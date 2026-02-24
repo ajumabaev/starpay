@@ -1,0 +1,14 @@
+aiogram>=3.0.0
+redis
+asyncpg
+cryptography
+sqlalchemy
+pydantic-settings
+python-dotenv
+greenlet
+fragment-api-py
+httpx
+pyrogram
+tgcrypto
+sentry-sdk
+tonutils<2.0

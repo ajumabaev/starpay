@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  bot:
+    build: .
+    container_name: stars_bot
+    restart: always
+    env_file:
+      - .env
+    depends_on:
+      - redis
+      - db
+    networks:
+      - bot_network
+
+  redis:
+    image: redis:alpine
+    container_name: stars_redis
+    restart: always
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "redis-server --requirepass \"$REDIS_PASSWORD\""]
+    volumes:
+      - redis_data:/data
+    networks:
+      - bot_network
+
+  db:
+    image: postgres:15-alpine
+    container_name: stars_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-stars_bot_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - bot_network
+
+volumes:
+  redis_data:
+  postgres_data:
+
+
+networks:
+  bot_network:
+    driver: bridge
