@@ -11,10 +11,11 @@ from bot.utils.payment import show_payment_instructions
 from bot.keyboards.orders_kb import orders_list_kb 
 from bot.states import OrdersState
 from bot.services.cleaner import MessageCleaner
-from bot.utils.msg import send_section, format_number, purge_after_batch
+from bot.utils.msg import send_section, send_transient, format_number, purge_after_batch
 from bot.locales.texts import get_all_variants, get_text
 from bot.services.queue import enqueue_order
 from bot.services.p2p import reserve_unique_amount
+from bot.services.config_store import get_config_value
 
 async def get_orders_page(session, user_id, filter_type, page: int = 1, per_page: int = 5):
     # Construct base query
@@ -272,7 +273,7 @@ async def show_order_details(callback: CallbackQuery, state: FSMContext, cleaner
 
 # Test helper: simulate payment for pending/awaiting orders
 @router.callback_query(OrdersState.view_list, F.data.startswith("order_simulate_pay_"))
-async def simulate_payment(callback: CallbackQuery, state: FSMContext, cleaner: MessageCleaner):
+async def simulate_payment(callback: CallbackQuery, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     parts = callback.data.split("_")
     if len(parts) < 4:
         await callback.answer(get_text(lang, "orders.invalid_order_id"), show_alert=True)
@@ -309,14 +310,23 @@ async def cancel_order_text(message: Message, state: FSMContext, cleaner: Messag
     order_id = data.get('viewing_order_id')
     await state.update_data(cancel_confirm_order_id=order_id)
     warn_text = get_text(lang, "orders.cancel_warning")
-    await message.answer(warn_text, reply_markup=cancel_confirm_kb(lang))
+    await send_section(
+        message,
+        cleaner,
+        warn_text,
+        reply_markup=cancel_confirm_kb(lang),
+        parse_mode="HTML",
+        section="orders",
+        force_purge=False,
+        keep_source_message=False
+    )
 
 @router.message(OrdersState.view_detail, F.text.in_(get_all_variants("buy.pay_now")))
 async def pay_order_text(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     data = await state.get_data()
     order_id = data.get('viewing_order_id')
     if not order_id:
-        await message.answer(get_text(lang, "orders.not_found"))
+        await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
         return
 
     async with async_session_factory() as session:
@@ -325,10 +335,10 @@ async def pay_order_text(message: Message, state: FSMContext, cleaner: MessageCl
         )
         order = result.scalars().first()
         if not order:
-            await message.answer(get_text(lang, "orders.not_found"))
+            await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
             return
 
-        result = await show_payment_instructions(message, session, order, lang)
+        result = await show_payment_instructions(message, session, order, lang, cleaner)
         if not result:
             return
         text, kb = result
@@ -393,7 +403,7 @@ async def cancel_yes(message: Message, state: FSMContext, cleaner: MessageCleane
                 val = await cleaner.redis.incr(key)
                 await cleaner.redis.expire(key, 600)
                 if val and int(val) >= 3:
-                    await message.answer(get_text(lang, "orders.too_many_cancels"))
+                    await send_transient(message, cleaner, get_text(lang, "orders.too_many_cancels"))
             except Exception:
                 pass
         else:
@@ -417,7 +427,7 @@ async def cancel_no(message: Message, state: FSMContext, cleaner: MessageCleaner
     await state.update_data(cancel_confirm_order_id=None)
     
     if not order_id:
-        await message.answer(get_text(lang, "orders.not_found"))
+        await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
         return
 
     async with async_session_factory() as session:
@@ -427,7 +437,7 @@ async def cancel_no(message: Message, state: FSMContext, cleaner: MessageCleaner
         order = result.scalars().first()
         
         if not order:
-            await message.answer(get_text(lang, "orders.not_found"))
+            await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
             return
 
         from bot.config import config as _cfg
@@ -478,7 +488,7 @@ async def back_to_list(message: Message, state: FSMContext, cleaner: MessageClea
             )
             order = result.scalars().first()
             if not order:
-                await message.answer(get_text(lang, "orders.not_found"))
+                await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
                 return
 
             from bot.config import config as _cfg

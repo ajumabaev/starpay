@@ -9,10 +9,11 @@ from bot.services.config_store import get_config_value
 from bot.keyboards.reply import payment_kb
 from bot.services.p2p import reserve_unique_amount, is_night_silence_now
 from bot.database.models import Order, PaymentReservation
+from bot.utils.msg import send_transient
 
 logger = logging.getLogger(__name__)
 
-async def show_payment_instructions(message: Message, session, order: Order, lang: str):
+async def show_payment_instructions(message: Message, session, order: Order, lang: str, cleaner):
     """
     Utility to show payment instructions with all necessary checks.
     Returns True if instructions shown, False if error shown.
@@ -20,8 +21,11 @@ async def show_payment_instructions(message: Message, session, order: Order, lan
     if await is_night_silence_now(session=session):
         quiet_from = (await get_config_value("P2P_NIGHT_SILENCE_FROM", session=session)) or str(config.P2P_NIGHT_SILENCE_FROM)
         quiet_to = (await get_config_value("P2P_NIGHT_SILENCE_TO", session=session)) or str(config.P2P_NIGHT_SILENCE_TO)
-        await message.answer(
-            get_text(lang, "buy.night_silence", from_time=quiet_from, to_time=quiet_to)
+        await send_transient(
+            message,
+            cleaner,
+            get_text(lang, "buy.night_silence", from_time=quiet_from, to_time=quiet_to),
+            parse_mode="HTML"
         )
         return False
 
@@ -36,7 +40,12 @@ async def show_payment_instructions(message: Message, session, order: Order, lan
     max_daily_str = await get_config_value("MAX_DAILY_TRANSACTIONS", session=session)
     max_daily = int(max_daily_str) if max_daily_str and max_daily_str.isdigit() else int(config.MAX_DAILY_TRANSACTIONS)
     if paid_count >= max_daily:
-        await message.answer(get_text(lang, "buy.daily_limit_exhausted"))
+        await send_transient(
+            message,
+            cleaner,
+            get_text(lang, "buy.daily_limit_exhausted"),
+            parse_mode="HTML"
+        )
         return False
 
     try:
@@ -84,7 +93,9 @@ async def show_payment_instructions(message: Message, session, order: Order, lan
         existing_order_id = int(existing[1])
         existing_status = str(existing[2] or "")
         if existing_order_id != order.id and existing_status not in ("cancelled", "failed"):
-            await message.answer(
+            await send_transient(
+                message,
+                cleaner,
                 get_text(
                     lang,
                     "buy.other_operation_in_progress",
@@ -97,7 +108,7 @@ async def show_payment_instructions(message: Message, session, order: Order, lan
         # Generate unique payment amount
         base = int(round(order.price_amount))
         if base <= 0:
-            await message.answer(get_text(lang, "buy.invalid_base_amount"))
+            await send_transient(message, cleaner, get_text(lang, "buy.invalid_base_amount"))
             return False
         assigned = await reserve_unique_amount(order.id, base)
         order.status = "awaiting_payment"

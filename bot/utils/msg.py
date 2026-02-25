@@ -133,3 +133,17 @@ async def purge_after_batch(
     if extra_exclude_ids:
         exclude.extend([mid for mid in extra_exclude_ids if mid])
     await cleaner.purge(message.bot, message.chat.id, exclude_ids=exclude)
+
+async def send_transient(
+    message: Message,
+    cleaner: MessageCleaner,
+    text: str,
+    reply_markup: ReplyKeyboardMarkup | InlineKeyboardMarkup | ReplyKeyboardRemove | None = None,
+    parse_mode: str | None = None
+):
+    sent = await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    try:
+        await cleaner.add(message.chat.id, sent.message_id)
+    except Exception:
+        pass
+    return sent

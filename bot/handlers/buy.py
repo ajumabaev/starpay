@@ -12,7 +12,7 @@ from bot.utils.payment import show_payment_instructions
 from bot.database.core import async_session_factory
 from bot.database.models import User, Order
 from bot.services.cleaner import MessageCleaner
-from bot.utils.msg import send_section, format_number, generate_steps, purge_after_batch
+from bot.utils.msg import send_section, send_transient, format_number, generate_steps, purge_after_batch
 from sqlalchemy import select
 from bot.locales.texts import get_text, get_all_variants
 from bot.keyboards.inline import amount_options_kb
@@ -49,7 +49,7 @@ async def cmd_buy(message: Message, state: FSMContext, cleaner: MessageCleaner, 
         block_key = f"spam:new_orders:block:{user.id}"
         blocked = await cleaner.redis.get(block_key)
         if blocked:
-            await message.answer(get_text(lang, "buy.too_many_new_orders"))
+            await send_transient(message, cleaner, get_text(lang, "buy.too_many_new_orders"))
             return
     except Exception as e:
         logger.exception(f"Failed to check new orders block for user {user.id}: {e}")
@@ -63,13 +63,20 @@ async def cmd_buy(message: Message, state: FSMContext, cleaner: MessageCleaner, 
         )
         existing = res.scalars().first()
         if existing:
-            await message.answer(
+            await send_section(
+                message,
+                cleaner,
                 get_text(
                     lang,
                     "buy.operation_in_progress",
                     id=existing.id,
                     status=get_text(lang, "orders.active")
-                )
+                ),
+                reply_markup=cancel_home_kb(lang),
+                parse_mode="HTML",
+                section="buy_error",
+                force_purge=True,
+                keep_source_message=False
             )
             return
     await state.update_data(recipient=user.username, recipient_id=user.id)
@@ -94,7 +101,7 @@ async def start_buy_flow(message: Message, state: FSMContext, cleaner: MessageCl
         block_key = f"spam:new_orders:block:{user.id}"
         blocked = await cleaner.redis.get(block_key)
         if blocked:
-            await message.answer(get_text(lang, "buy.too_many_new_orders"))
+            await send_transient(message, cleaner, get_text(lang, "buy.too_many_new_orders"))
             return
     except Exception as e:
         logger.exception(f"Failed to check new orders block for user {user.id}: {e}")
@@ -108,13 +115,20 @@ async def start_buy_flow(message: Message, state: FSMContext, cleaner: MessageCl
         )
         existing = res.scalars().first()
         if existing:
-            await message.answer(
+            await send_section(
+                message,
+                cleaner,
                 get_text(
                     lang,
                     "buy.operation_in_progress",
                     id=existing.id,
                     status=get_text(lang, "orders.active")
-                )
+                ),
+                reply_markup=cancel_home_kb(lang),
+                parse_mode="HTML",
+                section="buy_error",
+                force_purge=True,
+                keep_source_message=False
             )
             return
     await state.update_data(recipient=user.username, recipient_id=user.id)
@@ -289,7 +303,7 @@ async def enter_amount_text(message: Message, state: FSMContext, cleaner: Messag
         if amount < min_stars or amount > max_stars:
             raise ValueError
     except ValueError:
-        await message.answer(get_text(lang, "buy.invalid_amount", min=format_number(min_stars), max=format_number(max_stars)))
+        await send_transient(message, cleaner, get_text(lang, "buy.invalid_amount", min=format_number(min_stars), max=format_number(max_stars)))
         return
 
     await state.update_data(amount=amount)
@@ -343,7 +357,7 @@ async def confirm_order(message: Message, state: FSMContext, cleaner: MessageCle
         raw_restricted = await get_config_value("RESTRICTED_USERS", session=session)
         restricted_ids = _parse_restricted_users(raw_restricted)
         if message.from_user.id in restricted_ids:
-            await message.answer(get_text(lang, "buy.restricted_user"))
+            await send_transient(message, cleaner, get_text(lang, "buy.restricted_user"))
             return
 
         order = Order(
@@ -361,7 +375,7 @@ async def confirm_order(message: Message, state: FSMContext, cleaner: MessageCle
             cur = await cleaner.redis.incr(key)
             await cleaner.redis.expire(key, 600)
             if cur and int(cur) >= 3:
-                await message.answer(get_text(lang, "buy.creating_orders_too_often"))
+                await send_transient(message, cleaner, get_text(lang, "buy.creating_orders_too_often"))
                 block_key = f"spam:new_orders:block:{message.from_user.id}"
                 await cleaner.redis.set(block_key, "1", ex=600)
         except Exception as e:
@@ -405,11 +419,20 @@ async def confirm_order(message: Message, state: FSMContext, cleaner: MessageCle
     await state.set_state(BuyStarsState.order_created)
 
 @router.message(BuyStarsState.order_created, F.text.in_(get_all_variants("buy.cancel_order")))
-async def cancel_created_order_prompt(message: Message, state: FSMContext, lang: str = "en"):
+async def cancel_created_order_prompt(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     """
     Shows a confirmation prompt before cancelling the newly created order.
     """
-    await message.answer(get_text(lang, "orders.cancel_warning"), reply_markup=cancel_confirm_kb(lang))
+    await send_section(
+        message,
+        cleaner,
+        get_text(lang, "orders.cancel_warning"),
+        reply_markup=cancel_confirm_kb(lang),
+        parse_mode="HTML",
+        section="buy",
+        force_purge=False,
+        keep_source_message=False
+    )
 
 @router.message(BuyStarsState.order_created, F.text.in_(get_all_variants("common.yes")))
 async def cancel_yes_buy(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
@@ -462,7 +485,7 @@ async def cancel_no_buy(message: Message, state: FSMContext, cleaner: MessageCle
     order_id = data.get('created_order_id')
     
     if not order_id:
-        await message.answer(get_text(lang, "orders.not_found"))
+        await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
         return
 
     async with async_session_factory() as session:
@@ -472,7 +495,7 @@ async def cancel_no_buy(message: Message, state: FSMContext, cleaner: MessageCle
         order = result.scalars().first()
         
         if not order:
-            await message.answer(get_text(lang, "orders.not_found"))
+            await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
             return
 
         text = get_text(lang, "buy.order_created", id=order.id, status=get_text(lang, f"orders.{order.status}"), recipient=order.recipient_username, amount=order.stars_amount, price=format_number(order.price_amount), date=order.created_at.strftime("%Y-%m-%d %H:%M:%S"))
@@ -509,9 +532,9 @@ async def pay_created_order(message: Message, state: FSMContext, cleaner: Messag
     data = await state.get_data()
     order_id = data.get('created_order_id')
     if not order_id:
-        await message.answer(get_text(lang, "orders.not_found"))
+        await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
         return
-    await message.answer(get_text(lang, "buy.payment_processing"))
+    await send_transient(message, cleaner, get_text(lang, "buy.payment_processing"))
     async with async_session_factory() as session:
         result = await session.execute(
             select(Order).where(Order.id == order_id, Order.user_id == message.from_user.id)
@@ -530,7 +553,7 @@ async def pay_created_order(message: Message, state: FSMContext, cleaner: Messag
                 keep_source_message=False
             )
             return
-        result = await show_payment_instructions(message, session, order, lang)
+        result = await show_payment_instructions(message, session, order, lang, cleaner)
         if not result:
             return
         text, kb = result
@@ -563,7 +586,7 @@ async def back_from_payment_buy(message: Message, state: FSMContext, cleaner: Me
         )
         order = result.scalars().first()
         if not order:
-            await message.answer(get_text(lang, "orders.not_found"))
+            await send_transient(message, cleaner, get_text(lang, "orders.not_found"))
             return
 
         text = get_text(lang, "buy.order_created", id=order.id, status=get_text(lang, f"orders.{order.status}"), recipient=order.recipient_username, amount=order.stars_amount, price=format_number(order.price_amount), date=order.created_at.strftime("%Y-%m-%d %H:%M:%S"))
