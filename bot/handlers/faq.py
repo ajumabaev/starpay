@@ -4,7 +4,7 @@ from aiogram.types import Message, CallbackQuery
 from bot.keyboards.inline import faq_kb, faq_back_kb
 
 from bot.services.cleaner import MessageCleaner
-from bot.utils.msg import send_section
+from bot.utils.msg import send_section, purge_after_batch
 
 router = Router()
 
@@ -18,7 +18,7 @@ from bot.config import config
 async def cmd_help(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     """Command shortcut for FAQ section"""
     await state.clear()
-    await send_section(
+    sent = await send_section(
         message, 
         cleaner, 
         get_text(lang, "faq.header"), 
@@ -26,18 +26,20 @@ async def cmd_help(message: Message, state: FSMContext, cleaner: MessageCleaner,
         parse_mode="HTML",
         section="faq_cmd",  # Different section name to trigger purge
         force_purge=True,
-        keep_source_message=True
+        keep_source_message=True,
+        defer_purge=True
     )
     
     is_admin = message.from_user.id in config.ADMIN_IDS
     msg = await message.answer(get_text(lang, "faq.select"), reply_markup=faq_kb(lang=lang, is_admin=is_admin))
     await cleaner.add(message.chat.id, msg.message_id)
+    await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=True, extra_exclude_ids=[msg.message_id])
 
 @router.message(F.text.in_(get_all_variants("menu.faq")))
 async def show_faq(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     await state.clear()
     # Message 1: Navigation (Reply KB)
-    await send_section(
+    sent = await send_section(
         message, 
         cleaner, 
         get_text(lang, "faq.header"), 
@@ -45,13 +47,15 @@ async def show_faq(message: Message, state: FSMContext, cleaner: MessageCleaner,
         parse_mode="HTML",
         section="faq",
         force_purge=True,
-        keep_source_message=True  # Keep command/button message
+        keep_source_message=True,  # Keep command/button message
+        defer_purge=True
     )
     
     # Message 2: Questions (Inline KB)
     is_admin = message.from_user.id in config.ADMIN_IDS
     msg = await message.answer(get_text(lang, "faq.select"), reply_markup=faq_kb(lang=lang, is_admin=is_admin))
     await cleaner.add(message.chat.id, msg.message_id)
+    await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=True, extra_exclude_ids=[msg.message_id])
 
 @router.callback_query(F.data == "faq_menu")
 async def show_faq_callback(callback: CallbackQuery, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):

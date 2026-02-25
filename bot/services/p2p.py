@@ -149,7 +149,14 @@ class HumoListener:
             logger.info("HUMO listener started")
         except Exception as e:
             logger.exception(f"Failed to start HUMO listener: {e}")
-            await notify_admins(self.bot, "admin.userbot_logged_out")
+            msg_key = "admin.userbot_logged_out"
+            try:
+                from pyrogram.errors import AuthKeyDuplicated as _AuthKeyDuplicated  # type: ignore
+            except Exception:
+                _AuthKeyDuplicated = None  # type: ignore
+            if (_AuthKeyDuplicated and isinstance(e, _AuthKeyDuplicated)) or ("AUTH_KEY_DUPLICATED" in str(e)):
+                msg_key = "admin.userbot_auth_key_duplicated"
+            await notify_admins(self.bot, msg_key)
 
     async def stop(self):
         if self._app and self._started:

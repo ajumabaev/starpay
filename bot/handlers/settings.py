@@ -5,7 +5,7 @@ from aiogram.fsm.context import FSMContext
 from bot.keyboards.reply import settings_menu_kb, common_nav_kb, settings_sub_nav_kb
 from bot.keyboards.inline import language_selection_kb
 from bot.services.cleaner import MessageCleaner
-from bot.utils.msg import send_section
+from bot.utils.msg import send_section, purge_after_batch
 from bot.states import LanguageState, SettingsState
 
 router = Router()
@@ -63,7 +63,7 @@ async def replace_language(message: Message, state: FSMContext, cleaner: Message
     # When entering from Settings, we want Back/Home buttons (as per req)
     
     # Send the Language Selection Interface
-    await send_section(
+    sent = await send_section(
         message,
         cleaner,
         get_text(lang, "settings.lang_header"),
@@ -71,11 +71,13 @@ async def replace_language(message: Message, state: FSMContext, cleaner: Message
         parse_mode="HTML",
         section="settings",
         force_purge=True, 
-        keep_source_message=False
+        keep_source_message=False,
+        defer_purge=True
     )
     
     msg = await message.answer(get_text(lang, "settings.lang_prompt"), reply_markup=language_selection_kb(current_lang=lang))
     await cleaner.add(message.chat.id, msg.message_id)
+    await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=False, extra_exclude_ids=[msg.message_id])
     
     await state.set_state(LanguageState.choose_lang)
 

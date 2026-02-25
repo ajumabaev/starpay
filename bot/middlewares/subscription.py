@@ -24,6 +24,10 @@ class SubscriptionMiddleware(BaseMiddleware):
         data: Dict[str, Any]
     ) -> Any:
         data["subscription_service"] = self.service
+        
+        # Bypass subscription checks entirely when system is not ready
+        if data.get("system_ready") is False:
+            return await handler(event, data)
 
         if isinstance(event, (Message, CallbackQuery)):
             user = event.from_user

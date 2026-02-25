@@ -11,7 +11,7 @@ from bot.utils.payment import show_payment_instructions
 from bot.keyboards.orders_kb import orders_list_kb 
 from bot.states import OrdersState
 from bot.services.cleaner import MessageCleaner
-from bot.utils.msg import send_section, format_number
+from bot.utils.msg import send_section, format_number, purge_after_batch
 from bot.locales.texts import get_all_variants, get_text
 from bot.services.queue import enqueue_order
 from bot.services.p2p import reserve_unique_amount
@@ -162,7 +162,7 @@ async def list_orders_text(message: Message, state: FSMContext, cleaner: Message
         filter_name = get_text(lang, f"orders.{filter_type}")
         
         # Message 1: Filter Label with Reply Keyboard (Back)
-        await send_section(
+        sent = await send_section(
             message,
             cleaner,
             get_text(lang, "orders.header", filter=filter_name),
@@ -170,7 +170,8 @@ async def list_orders_text(message: Message, state: FSMContext, cleaner: Message
             parse_mode="HTML",
             section="orders",
             force_purge=True,
-            keep_source_message=False
+            keep_source_message=False,
+            defer_purge=True
         )
         
         # Message 2: Lists with Inline Keyboard
@@ -179,6 +180,7 @@ async def list_orders_text(message: Message, state: FSMContext, cleaner: Message
             reply_markup=orders_list_kb(orders, page=1, total_pages=total_pages)
         )
         await cleaner.add(message.chat.id, msg.message_id)
+        await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=False, extra_exclude_ids=[msg.message_id])
         
     await state.update_data(current_filter=filter_type)
     await state.set_state(OrdersState.view_list)
@@ -524,7 +526,7 @@ async def back_to_list(message: Message, state: FSMContext, cleaner: MessageClea
         filter_name = get_text(lang, f"orders.{filter_type}")
         
         # Message 1: Filter Label with Reply Keyboard (Back)
-        await send_section(
+        sent = await send_section(
             message,
             cleaner,
             get_text(lang, "orders.header", filter=filter_name),
@@ -532,7 +534,8 @@ async def back_to_list(message: Message, state: FSMContext, cleaner: MessageClea
             parse_mode="HTML",
             section="orders",
             force_purge=True,
-            keep_source_message=False
+            keep_source_message=False,
+            defer_purge=True
         )
         
         # Message 2: Lists with Inline Keyboard
@@ -542,5 +545,6 @@ async def back_to_list(message: Message, state: FSMContext, cleaner: MessageClea
                 reply_markup=orders_list_kb(orders, page, total_pages)
             )
             await cleaner.add(message.chat.id, msg.message_id)
+            await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=False, extra_exclude_ids=[msg.message_id])
         
     await state.set_state(OrdersState.view_list)

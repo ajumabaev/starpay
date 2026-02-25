@@ -44,7 +44,8 @@ async def send_section(
     parse_mode: str | None = None,
     keep_source_message: bool = True,
     section: str = "main",
-    force_purge: bool = False
+    force_purge: bool = False,
+    defer_purge: bool = False
 ):
     """
     Sends a new message.
@@ -98,8 +99,8 @@ async def send_section(
 
     asyncio.create_task(update_state_and_track())
     
-    # 5. Handle Purging (fire and forget)
-    if should_purge:
+    # 5. Handle Purging (fire and forget) unless deferred
+    if should_purge and not defer_purge:
         exclude = [sent_msg.message_id]
         if current_section != section:
             if keep_source_message:
@@ -111,3 +112,24 @@ async def send_section(
         asyncio.create_task(cleaner.purge(message.bot, chat_id, exclude_ids=exclude))
     
     return sent_msg
+
+async def purge_after_batch(
+    message: Message,
+    cleaner: MessageCleaner,
+    sent_msg_id: int,
+    keep_source_message: bool = True,
+    extra_exclude_ids: list[int] | None = None
+):
+    """
+    Purge previously tracked history after sending additional messages in the same section change.
+    Excludes:
+      - The section header message (sent_msg_id)
+      - The user's source message if keep_source_message is True
+      - Any extra_exclude_ids (e.g., a paginated inline list you sent right after)
+    """
+    exclude = [sent_msg_id]
+    if keep_source_message and message and message.message_id:
+        exclude.append(message.message_id)
+    if extra_exclude_ids:
+        exclude.extend([mid for mid in extra_exclude_ids if mid])
+    await cleaner.purge(message.bot, message.chat.id, exclude_ids=exclude)

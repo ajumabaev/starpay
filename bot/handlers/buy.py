@@ -12,7 +12,7 @@ from bot.utils.payment import show_payment_instructions
 from bot.database.core import async_session_factory
 from bot.database.models import User, Order
 from bot.services.cleaner import MessageCleaner
-from bot.utils.msg import send_section, format_number, generate_steps
+from bot.utils.msg import send_section, format_number, generate_steps, purge_after_batch
 from sqlalchemy import select
 from bot.locales.texts import get_text, get_all_variants
 from bot.keyboards.inline import amount_options_kb
@@ -182,7 +182,7 @@ async def continue_to_amount(message: Message, state: FSMContext, cleaner: Messa
     max_stars = int(max_stars_raw) if max_stars_raw else 3000
     steps = generate_steps(min_stars, max_stars)
 
-    await send_section(
+    sent = await send_section(
         message,
         cleaner,
         get_text(lang, "buy.select_amount", user=recipient, min=format_number(min_stars), max=format_number(max_stars)),
@@ -190,7 +190,8 @@ async def continue_to_amount(message: Message, state: FSMContext, cleaner: Messa
         parse_mode="HTML",
         section="buy",
         force_purge=True,
-        keep_source_message=False
+        keep_source_message=False,
+        defer_purge=True
     )
 
     msg = await message.answer(
@@ -198,6 +199,7 @@ async def continue_to_amount(message: Message, state: FSMContext, cleaner: Messa
         reply_markup=amount_options_kb(steps=steps, page=1)
     )
     await cleaner.add(message.chat.id, msg.message_id)
+    await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=False, extra_exclude_ids=[msg.message_id])
 
     await state.set_state(BuyStarsState.choose_amount)
 
@@ -254,7 +256,7 @@ async def back_from_custom_amount(message: Message, state: FSMContext, cleaner: 
     max_stars = int(max_stars_raw) if max_stars_raw else 3000
     steps = generate_steps(min_stars, max_stars)
 
-    await send_section(
+    sent = await send_section(
         message, 
         cleaner,
         get_text(lang, "buy.select_amount", user=recipient, min=format_number(min_stars), max=format_number(max_stars)),
@@ -262,7 +264,8 @@ async def back_from_custom_amount(message: Message, state: FSMContext, cleaner: 
         parse_mode="HTML",
         section="buy",
         force_purge=True,
-        keep_source_message=False
+        keep_source_message=False,
+        defer_purge=True
     )
     
     msg = await message.answer(
@@ -270,6 +273,7 @@ async def back_from_custom_amount(message: Message, state: FSMContext, cleaner: 
         reply_markup=amount_options_kb(steps=steps, page=1)
     )
     await cleaner.add(message.chat.id, msg.message_id)
+    await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=False, extra_exclude_ids=[msg.message_id])
     
     await state.set_state(BuyStarsState.choose_amount)
 
@@ -588,7 +592,7 @@ async def back_to_amount(message: Message, state: FSMContext, cleaner: MessageCl
     max_stars = int(max_stars_raw) if max_stars_raw else 3000
     steps = generate_steps(min_stars, max_stars)
 
-    await send_section(
+    sent = await send_section(
         message, 
         cleaner,
         get_text(lang, "buy.select_amount", user=recipient, min=format_number(min_stars), max=format_number(max_stars)),
@@ -596,7 +600,8 @@ async def back_to_amount(message: Message, state: FSMContext, cleaner: MessageCl
         parse_mode="HTML",
         section="buy",
         force_purge=True,
-        keep_source_message=False
+        keep_source_message=False,
+        defer_purge=True
     )
     
     msg = await message.answer(
@@ -604,6 +609,7 @@ async def back_to_amount(message: Message, state: FSMContext, cleaner: MessageCl
         reply_markup=amount_options_kb(steps=steps, page=1)
     )
     await cleaner.add(message.chat.id, msg.message_id)
+    await purge_after_batch(message, cleaner, sent.message_id, keep_source_message=False, extra_exclude_ids=[msg.message_id])
     
     await state.set_state(BuyStarsState.choose_amount)
 
