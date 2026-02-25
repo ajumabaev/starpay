@@ -70,7 +70,8 @@ async def send_section(
     should_purge = force_purge or (current_section != section)
     
     # 3. Send new message
-    sent_msg = await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    pm = parse_mode or "HTML"
+    sent_msg = await message.answer(text, reply_markup=reply_markup, parse_mode=pm)
     
     # 4. Update state and track in one round-trip (fire and forget)
     async def update_state_and_track():
@@ -141,7 +142,8 @@ async def send_transient(
     reply_markup: ReplyKeyboardMarkup | InlineKeyboardMarkup | ReplyKeyboardRemove | None = None,
     parse_mode: str | None = None
 ):
-    sent = await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    pm = parse_mode or "HTML"
+    sent = await message.answer(text, reply_markup=reply_markup, parse_mode=pm)
     try:
         await cleaner.add(message.chat.id, sent.message_id)
     except Exception:

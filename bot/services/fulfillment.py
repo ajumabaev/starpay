@@ -62,7 +62,8 @@ async def fulfill_order(bot: Bot, redis: Redis, order_id: int):
                         u_lang = user_res.scalar() or "en"
                         await bot.send_message(
                             chat_id=order.user_id,
-                            text=get_text(u_lang, "fulfillment.tech_work_queue")
+                            text=get_text(u_lang, "fulfillment.tech_work_queue"),
+                            parse_mode="HTML"
                         )
                     except Exception as e:
                         logger.exception(f"Failed to send tech work queue notification for order {order_id}: {e}")
@@ -96,7 +97,8 @@ async def fulfill_order(bot: Bot, redis: Redis, order_id: int):
                 u_lang = user_res.scalar() or "en"
                 await bot.send_message(
                     chat_id=order.user_id,
-                    text=get_text(u_lang, "fulfillment.completed", id=order.id, amount=order.stars_amount, recipient=order.recipient_username)
+                    text=get_text(u_lang, "fulfillment.completed", id=order.id, amount=order.stars_amount, recipient=order.recipient_username),
+                    parse_mode="HTML"
                 )
                 await mark_completed(redis, order_id)
                 return
@@ -105,11 +107,21 @@ async def fulfill_order(bot: Bot, redis: Redis, order_id: int):
             is_auth_error = "authenticationerror" in err_lower or "access denied" in err_lower
             is_user_not_found = "usernotfounderror" in err_lower or "user not found" in err_lower
             is_invalid_amount = "invalidamounterror" in err_lower or "invalid amount" in err_lower
-            # Insufficient balance on Fragment wallet → alert admin, re-queue (do NOT burn attempts)
+            # Insufficient balance on Fragment wallet → fail the order and notify user + admins
             if is_insufficient:
-                await notify_admins(bot, "admin.fragment_insufficient_balance", id=order.id, balance=err)
-                await asyncio.sleep(config.RETRY_BACKOFF_SECONDS)
-                await redis.lpush(QUEUE_KEY, order_id)
+                order.status = "failed"
+                await session.commit()
+                # Notify user about failure
+                user_res = await session.execute(select(User.language_code).where(User.id == order.user_id))
+                u_lang = user_res.scalar() or "en"
+                await bot.send_message(
+                    chat_id=order.user_id,
+                    text=get_text(u_lang, "fulfillment.failed"),
+                    parse_mode="HTML"
+                )
+                # Notify admins with reason
+                await notify_admins(bot, "admin.order_failed_retries", id=order.id, err=err or "insufficient_balance")
+                await mark_completed(redis, order_id)
                 return
             # Auth error → alert admin immediately, re-queue so it retries after cookies are fixed
             if is_auth_error:
@@ -124,7 +136,8 @@ async def fulfill_order(bot: Bot, redis: Redis, order_id: int):
                 u_lang = user_res.scalar() or "en"
                 await bot.send_message(
                     chat_id=order.user_id,
-                    text=get_text(u_lang, "fulfillment.failed")
+                    text=get_text(u_lang, "fulfillment.failed"),
+                    parse_mode="HTML"
                 )
                 await notify_admins(bot, "admin.order_failed_retries", id=order.id, err=err)
                 await mark_completed(redis, order_id)
@@ -139,7 +152,8 @@ async def fulfill_order(bot: Bot, redis: Redis, order_id: int):
                 u_lang = user_res.scalar() or "en"
                 await bot.send_message(
                     chat_id=order.user_id,
-                    text=get_text(u_lang, "fulfillment.failed")
+                    text=get_text(u_lang, "fulfillment.failed"),
+                    parse_mode="HTML"
                 )
                 await notify_admins(bot, "admin.order_failed_retries", id=order.id, err=err)
                 await mark_completed(redis, order_id)

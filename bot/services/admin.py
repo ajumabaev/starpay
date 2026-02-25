@@ -21,7 +21,7 @@ async def notify_admins(bot: Bot, message_key: str, **kwargs):
                         final_text = header.format(message=message_key)
                     else:
                         final_text = get_text(lang, "admin.alert_header", message=text)
-                    await bot.send_message(chat_id=admin_id, text=final_text)
+                    await bot.send_message(chat_id=admin_id, text=final_text, parse_mode="HTML")
                 except Exception as e:
                     logger.error(f"Failed to notify admin {admin_id}: {e}")
     except Exception as outer:
@@ -34,6 +34,6 @@ async def notify_admins(bot: Bot, message_key: str, **kwargs):
                     final_text = header.format(message=message_key)
                 else:
                     final_text = get_text(lang, "admin.alert_header", message=text)
-                await bot.send_message(chat_id=admin_id, text=final_text)
+                await bot.send_message(chat_id=admin_id, text=final_text, parse_mode="HTML")
             except Exception as e:
                 logger.error(f"Fallback notify failed for admin {admin_id}: {e}")

@@ -341,6 +341,7 @@ async def main():
                             await bot.send_message(
                                 chat_id=user.id,
                                 text=get_text(u_lang, "orders.expiry_warning", id=order.id),
+                                parse_mode="HTML",
                             )
                         except Exception as e:
                             logger.exception(f"Failed to send order expiry warning for order {order.id}: {e}")

@@ -320,7 +320,8 @@ class HumoListener:
                         u_lang = user.language_code or "en"
                         await self.bot.send_message(
                             chat_id=user.id,
-                            text=get_text(u_lang, "p2p.tech_work_user", amount=amount_uzs, order_id=order.id)
+                            text=get_text(u_lang, "p2p.tech_work_user", amount=amount_uzs, order_id=order.id),
+                            parse_mode="HTML"
                         )
                 except Exception as e:
                     logger.exception(f"Failed to notify user {order.user_id} about payment during tech work: {e}")
@@ -340,7 +341,8 @@ class HumoListener:
                     u_lang = user.language_code or "en"
                     await self.bot.send_message(
                         chat_id=user.id,
-                        text=get_text(u_lang, "p2p.payment_received", amount=amount_uzs, id=order.id)
+                        text=get_text(u_lang, "p2p.payment_received", amount=amount_uzs, id=order.id),
+                        parse_mode="HTML"
                     )
             except Exception as e:
                 logger.error(f"Failed to notify user for order {order.id}: {e}")
