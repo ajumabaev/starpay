@@ -93,6 +93,7 @@ class MessageCleaner:
             to_delete: list[int] = []
             seen_ids: set[int] = set()
             remaining: list[int] = []
+            failed: list[int] = []
             
             for raw in raw_ids:
                 try:
@@ -118,22 +119,27 @@ class MessageCleaner:
                         # Fallback to single deletes if batch fails (e.g. old aiogram or specific API error)
                         logger.debug(f"Batch delete failed, falling back to safe_delete: {e}")
                         for mid in batch:
-                            await self._safe_delete(bot, chat_id, mid)
+                            ok = await self._safe_delete(bot, chat_id, mid)
+                            if not ok:
+                                failed.append(mid)
             
             # Update Redis with remaining messages
             await self.redis.delete(key)
-            if remaining:
-                await self.redis.rpush(key, *remaining)
+            if remaining or failed:
+                keep = list(dict.fromkeys(remaining + failed))
+                await self.redis.rpush(key, *keep)
                 await self.redis.expire(key, 60 * 60 * 24)
         except Exception as e:
             logger.exception(f"Failed to purge messages for chat {chat_id}: {e}")
         
-    async def _safe_delete(self, bot: Bot, chat_id: int, message_id: int):
+    async def _safe_delete(self, bot: Bot, chat_id: int, message_id: int) -> bool:
         if not message_id:
-            return
+            return False
         try:
             await bot.delete_message(chat_id, message_id)
+            return True
         except Exception as e:
             logger.debug(f"Failed to delete message {message_id} in chat {chat_id}: {e}")
+            return False
 
 # We need to initialize this with Redis connection, likely in main.py or via DI

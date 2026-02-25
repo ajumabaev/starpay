@@ -103,6 +103,8 @@ async def main():
     dp = Dispatcher(storage=storage)
 
     subscription_service = SubscriptionService(bot, redis_client)
+    # Inject globally so it's available in chat_member handlers without middleware blocking
+    dp["subscription_service"] = subscription_service
 
     from bot.middlewares.i18n import I18nMiddleware
     dp.message.middleware(ThrottlingMiddleware(redis_client))
@@ -349,7 +351,8 @@ async def main():
 
     order_ttl_task = asyncio.create_task(order_expiration_worker()) if is_leader else None
     try:
-        await dp.start_polling(bot)
+        # Enable 'chat_member' updates to support Smart Subscription Detection
+        await dp.start_polling(bot, allowed_updates=["message", "callback_query", "chat_member", "my_chat_member", "inline_query"])
     finally:
         if worker_task:
             worker_task.cancel()

@@ -16,6 +16,7 @@ from bot.services.p2p import get_humo_listener
 from bot.services.queue import queue_length, active_locks_count, enqueue_order, remove_from_queue, reset_attempts
 from bot.services.cleaner import MessageCleaner
 from bot.services.config_store import get_config_value, set_config_value
+from bot.services.subscription import SubscriptionService
 from bot.states import AdminConfigState, AdminHumoAuthState, AdminUsersState, AdminOrdersState, AdminTransactionsState
 from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -46,6 +47,11 @@ def _parse_restricted_users(raw: str | None) -> set[int]:
         if p.isdigit():
             ids.add(int(p))
     return ids
+
+async def _clear_sub_cache(bot: Bot, redis):
+    """Utility to clear subscription cache when REQUIRED_CHANNELS changes."""
+    sub_service = SubscriptionService(bot, redis)
+    await sub_service.clear_cache()
 
 _PANEL_STATUS_CACHE = None
 _PANEL_STATUS_TS = 0
@@ -1064,7 +1070,7 @@ async def config_required_channel_update(callback: CallbackQuery, state: FSMCont
 
 
 @router.callback_query(F.data.startswith("config_required_channel_update_yes_"))
-async def config_required_channel_update_yes(callback: CallbackQuery, state: FSMContext, bot: Bot, lang: str = "en"):
+async def config_required_channel_update_yes(callback: CallbackQuery, state: FSMContext, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
     if not is_admin(callback.from_user.id):
         await callback.answer()
         return
@@ -1081,6 +1087,7 @@ async def config_required_channel_update_yes(callback: CallbackQuery, state: FSM
         channels[index] = canonical
         new_raw = ",".join(channels)
         await set_config_value("REQUIRED_CHANNELS", new_raw)
+        await _clear_sub_cache(bot, cleaner.redis)
     await state.clear()
     await _send_required_channel_detail(callback.message, bot, lang, index, edit=True)
 
@@ -1133,7 +1140,7 @@ async def config_required_channel_delete(callback: CallbackQuery, state: FSMCont
 
 
 @router.callback_query(F.data.startswith("config_required_channel_delete_yes_"))
-async def config_required_channel_delete_yes(callback: CallbackQuery, state: FSMContext, lang: str = "en"):
+async def config_required_channel_delete_yes(callback: CallbackQuery, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     if not is_admin(callback.from_user.id):
         await callback.answer()
         return
@@ -1149,6 +1156,7 @@ async def config_required_channel_delete_yes(callback: CallbackQuery, state: FSM
         channels = [c for c in channels if c != value]
         new_raw = ",".join(channels)
         await set_config_value("REQUIRED_CHANNELS", new_raw)
+        await _clear_sub_cache(callback.message.bot, cleaner.redis)
     await _send_required_channels_menu(callback.message, lang, edit=True, page=1)
 
 
@@ -1674,7 +1682,7 @@ async def config_choose_field(callback: CallbackQuery, state: FSMContext, lang: 
     await callback.answer()
 
 @router.message(AdminConfigState.waiting_value)
-async def config_receive_value(message: Message, state: FSMContext, bot: Bot, lang: str = "en"):
+async def config_receive_value(message: Message, state: FSMContext, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
     if not is_admin(message.from_user.id):
         return
     data = await state.get_data()
@@ -1724,6 +1732,8 @@ async def config_receive_value(message: Message, state: FSMContext, bot: Bot, la
                 detail_index = channels.index(canonical)
             new_val = ",".join(channels)
             await set_config_value("REQUIRED_CHANNELS", new_val)
+            # Clear subscription cache
+            await _clear_sub_cache(bot, cleaner.redis)
             await state.clear()
             await _send_required_channel_detail(message, bot, lang, detail_index, edit=False)
             return
@@ -1804,6 +1814,9 @@ async def config_receive_value(message: Message, state: FSMContext, bot: Bot, la
         else:
             value = raw
         await set_config_value(key, value)
+        # Clear subscription cache if REQUIRED_CHANNELS was modified
+        if key == "REQUIRED_CHANNELS":
+            await _clear_sub_cache(bot, cleaner.redis)
     except Exception as e:
         err_msg = str(e)
         localized_err = get_text(lang, err_msg) if "error." in err_msg else err_msg

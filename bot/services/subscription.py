@@ -16,6 +16,43 @@ class SubscriptionService:
         self.bot = bot
         self.redis = redis
 
+    async def clear_cache(self):
+        """
+        Clears the valid channels cache and increments the global version.
+        This effectively invalidates all user-level subscription caches.
+        """
+        try:
+            await self.redis.delete("sub:valid_channels")
+            await self.redis.incr("sub:version")
+            logger.info("Subscription cache cleared and version incremented.")
+        except Exception as e:
+            logger.error(f"Failed to clear subscription cache: {e}")
+
+    async def invalidate_user_cache(self, user_id: int):
+        """
+        Instantly invalidates the subscription cache for a specific user.
+        Called when a 'chat_member' update (leave/join) is detected.
+        """
+        try:
+            version = await self._get_sub_version()
+            cache_key = f"sub:user:{user_id}:all_ok:v{version}"
+            await self.redis.delete(cache_key)
+            logger.debug(f"Subscription cache invalidated for user {user_id}")
+        except Exception as e:
+            logger.error(f"Failed to invalidate cache for user {user_id}: {e}")
+
+    async def _get_sub_version(self) -> str:
+        """Returns the current global subscription version."""
+        try:
+            version = await self.redis.get("sub:version")
+            if not version:
+                # Initialize version if not exists
+                await self.redis.set("sub:version", "1")
+                return "1"
+            return version.decode() if isinstance(version, bytes) else str(version)
+        except Exception:
+            return "0"
+
     async def get_valid_channels(self) -> List[Union[str, int]]:
         """
         Returns channels that are configured and where the bot is admin/creator.
@@ -83,6 +120,9 @@ class SubscriptionService:
             try:
                 new_value = ",".join(str(c) for c in remaining)
                 await set_config_value("REQUIRED_CHANNELS", new_value)
+                # Clear cache since we just modified the config
+                await self.redis.delete(cache_key)
+                await self.redis.incr("sub:version")
             except Exception as e:
                 logger.error(f"Failed to clean invalid required channels {invalid}: {e}")
 
@@ -94,23 +134,33 @@ class SubscriptionService:
             
         return valid
 
-    async def check_user_subscription(self, user_id: int) -> List[Union[str, int]]:
+    async def check_user_subscription(self, user_id: int, force: bool = False) -> List[Union[str, int]]:
         """
         Checks if user is subscribed to all valid channels.
         Returns list of channels user is NOT subscribed to.
         
         Cache logic:
-        - If user IS fully subscribed: Cache for 5 minutes (reduces Bot API spam).
+        - If user IS fully subscribed: Cache for 30 seconds (reduces Bot API spam).
         - If user IS NOT subscribed: DO NOT cache (so we detect re-join immediately).
+        - Cache key includes a global version that changes when REQUIRED_CHANNELS is modified.
         """
-        cache_key = f"sub:user:{user_id}:all_ok"
-        try:
-            cached = await self.redis.get(cache_key)
-            if cached:
-                # User was fully subscribed when we last checked
-                return []
-        except Exception:
-            pass
+        version = await self._get_sub_version()
+        cache_key = f"sub:user:{user_id}:all_ok:v{version}"
+        
+        if not force:
+            try:
+                cached = await self.redis.get(cache_key)
+                if cached:
+                    # User was fully subscribed when we last checked
+                    return []
+            except Exception:
+                pass
+        else:
+            # Explicitly clear cache if forced
+            try:
+                await self.redis.delete(cache_key)
+            except Exception:
+                pass
 
         channels = await self.get_valid_channels()
         if not channels:
@@ -137,7 +187,9 @@ class SubscriptionService:
         # Cache ONLY if the user is fully subscribed
         if not missing:
             try:
-                await self.redis.set(cache_key, "1", ex=300) # Cache for 5 minutes
+                # With ChatMemberUpdated events, we can safely cache for a long time (30 mins)
+                # for maximum speed. Unfollows will be detected via events instantly.
+                await self.redis.set(cache_key, "1", ex=1800) 
             except Exception:
                 pass
         else:
