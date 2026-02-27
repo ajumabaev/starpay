@@ -26,6 +26,9 @@ TEXTS = {
         },
         "buy": {
             "recipient_default": "Recipient: @{user}",
+            "recipient_username_not_found": "This account has no username\n\n<i>Please select a recipient with @username</i>",
+            "recipient_error": "❌ Incorrent username",
+            "recipient_username_not_found_manual": "⚠️ <b>The privacy settings are hidden</b>\n\nTelegram does not allow you to get the username of this contact automatically. Please enter his <b>@username</b> manually below:",
             "recipient_selected": "Recipient: @{user}",
             "choose_user": "👤 Choose User",
             "select_me": "👤 Select Yourself",
@@ -431,6 +434,9 @@ TEXTS = {
         },
         "buy": {
             "recipient_default": "Получатель: @{user}",
+            "recipient_username_not_found": "Этот аккаунт не имеет username\n\n<i>Выберите получателя с @username</i>",
+            "recipient_username_error": "❌ Некорректный юзернейм",
+            "recipient_username_not_found_manual": "⚠️ <b>Настройки приватности скрыты</b>\n\nTelegram не позволяет получить юзернейм этого контакта автоматически. Пожалуйста, введите его <b>@username</b> вручную ниже:",
             "recipient_selected": "Получатель: @{user}",
             "choose_user": "👤 Выбрать пользователя",
             "select_me": "👤 Выбрать себя",
@@ -836,6 +842,9 @@ TEXTS = {
         },
         "buy": {
             "recipient_default": "Qabul qiluvchi: @{user}",
+            "recipient_username_not_found": "Bu akkauntda username yo'q\n\n<i>@username bilan foydalanuvchini tanlang</i>",
+            "recipient_username_error": "❌ Notog'ri username",
+            "recipient_username_not_found_manual": "⚠️ <b>Maxfiylik sozlamalari yopiq</b>\n\nTelegram ushbu kontaktning foydalanuvchi nomini avtomatik olishga ruxsat bermayapti. Iltimos, uning <b>@username</b>'ini pastda qo'lda kiriting:",
             "recipient_selected": "Qabul qiluvchi: @{user}",
             "choose_user": "👤 Foydalanuvchini tanlash",
             "select_me": "👤 O'zingizni tanlang",

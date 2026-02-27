@@ -29,6 +29,13 @@ class SubscriptionMiddleware(BaseMiddleware):
         if data.get("system_ready") is False:
             return await handler(event, data)
 
+        if isinstance(event, CallbackQuery) and event.data:
+            if event.data.startswith(("lang_", "lang_page_", "set_language")):
+                return await handler(event, data)
+
+        if not data.get("has_user_language"):
+            return await handler(event, data)
+
         if isinstance(event, (Message, CallbackQuery)):
             user = event.from_user
         else:

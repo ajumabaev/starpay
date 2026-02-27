@@ -26,6 +26,7 @@ from bot.services.config_store import get_config_value
 from sqlalchemy import and_, func
 from datetime import datetime, timedelta
 import logging
+import re
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -148,8 +149,20 @@ async def start_buy_flow(message: Message, state: FSMContext, cleaner: MessageCl
 @router.message(BuyStarsState.choose_recipient, F.text.in_(get_all_variants("buy.select_me")))
 async def select_yourself_btn(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     user = message.from_user
+    if not user.username:
+        await state.update_data(recipient_id=user.id)
+        await send_section(
+            message,
+            cleaner,
+            get_text(lang, "buy.recipient_username_not_found_manual"), 
+            reply_markup=cancel_home_kb(lang),
+            parse_mode="HTML",
+            section="buy",
+            force_purge=True
+        )
+        await state.set_state(BuyStarsState.enter_recipient_manual)
+        return
     await state.update_data(recipient=user.username, recipient_id=user.id)
-    
     await send_section(
         message,
         cleaner,
@@ -164,11 +177,26 @@ async def select_yourself_btn(message: Message, state: FSMContext, cleaner: Mess
 @router.message(F.user_shared)
 async def on_user_shared(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
     shared_user_id = message.user_shared.user_id
+    username = None
+
     try:
         user_chat = await message.bot.get_chat(shared_user_id)
-        username = user_chat.username or user_chat.first_name
-    except Exception:
-        username = str(shared_user_id)
+        username = user_chat.username
+    except Exception as e:
+        logger.warning(f"Couldn't get username for ID {shared_user_id}: {e}")
+    if not username:
+        await state.update_data(recipient_id=shared_user_id)
+        await send_section(
+            message,
+            cleaner,
+            get_text(lang, "buy.recipient_username_not_found_manual"),
+            reply_markup=cancel_home_kb(lang),
+            parse_mode="HTML",
+            section="buy",
+            force_purge=True
+        )
+        await state.set_state(BuyStarsState.enter_recipient_manual)
+        return
 
     await state.update_data(recipient=username, recipient_id=shared_user_id)
     
@@ -184,6 +212,42 @@ async def on_user_shared(message: Message, state: FSMContext, cleaner: MessageCl
         force_purge=True,
         keep_source_message=False
     )
+
+@router.message(BuyStarsState.enter_recipient_manual, F.text.in_(get_all_variants("common.home")))
+async def manual_cancel_to_main(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
+    await state.clear()
+    await send_section(
+        message, cleaner, get_text(lang, "start.welcome", user=message.from_user.username),
+        reply_markup=main_menu_kb(lang),
+        parse_mode="HTML",
+        section="main", 
+        force_purge=True
+    )
+
+@router.message(BuyStarsState.enter_recipient_manual)
+async def manual_username_input(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):
+    username = message.text.replace("@", "").strip()
+    
+    if not re.fullmatch(r"^[a-zA-Z0-9_]{3,32}$", username):
+        await send_transient(
+            message, 
+            cleaner, 
+            get_text(lang, "buy.recipient_username_error"),
+        )
+        return
+
+    await state.update_data(recipient=username)
+    
+    await send_section(
+        message,
+        cleaner,
+        get_text(lang, "buy.recipient_selected", user=username),
+        reply_markup=buy_recipient_kb(lang, show_me_btn=True),
+        parse_mode="HTML",
+        section="buy",
+        force_purge=True
+    )
+    await state.set_state(BuyStarsState.choose_recipient)
 
 @router.message(BuyStarsState.choose_recipient, F.text.in_(get_all_variants("buy.continue")))
 async def continue_to_amount(message: Message, state: FSMContext, cleaner: MessageCleaner, lang: str = "en"):

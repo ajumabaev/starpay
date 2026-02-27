@@ -2,6 +2,7 @@ from aiogram.fsm.state import State, StatesGroup
 
 class BuyStarsState(StatesGroup):
     choose_recipient = State()
+    enter_recipient_manual = State()
     choose_amount = State()
     enter_recipient = State() # If manual entry
     enter_amount = State()    # If custom amount
