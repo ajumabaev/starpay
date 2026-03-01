@@ -12,3 +12,4 @@ pyrogram
 tgcrypto
 sentry-sdk
 tonutils<2.0
+pytz

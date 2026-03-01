@@ -5,6 +5,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from sqlalchemy import select, func, text
 from datetime import datetime, timedelta
+from bot.utils.time_utils import get_local_time, format_local_time
 import aiohttp
 import logging
 
@@ -371,7 +372,7 @@ async def balance_cmd(message: Message, cleaner: MessageCleaner, lang: str = "en
         rate = await get_ton_uzs_rate()
     est_uzs = bal * rate if rate else None
     async with async_session_factory() as session:
-        last_week = datetime.utcnow() - timedelta(days=7)
+        last_week = get_local_time() - timedelta(days=7)
         res = await session.execute(
             select(func.avg(Order.price_amount)).where(
                 Order.created_at >= last_week,
@@ -451,7 +452,7 @@ async def balance_back(callback: CallbackQuery, cleaner: MessageCleaner, lang: s
         rate = await get_ton_uzs_rate()
     est_uzs = bal * rate if rate else None
     async with async_session_factory() as session:
-        last_week = datetime.utcnow() - timedelta(days=7)
+        last_week = get_local_time() - timedelta(days=7)
         res = await session.execute(
             select(func.avg(Order.price_amount)).where(
                 Order.created_at >= last_week,
@@ -533,7 +534,7 @@ async def commands_config_cb(callback: CallbackQuery, state: FSMContext, bot: Bo
 async def stats_cmd(message: Message, lang: str = "en"):
     if not is_admin(message.from_user.id):
         return
-    now = datetime.utcnow()
+    now = get_local_time()
     day_ago = now - timedelta(days=1)
     week_ago = now - timedelta(days=7)
     async with async_session_factory() as session:
@@ -2302,8 +2303,8 @@ async def cancel_operation(callback: CallbackQuery):
     await callback.answer("Операция отменена")
 
 @router.callback_query(F.data.startswith("admin_manual_confirm:"))
-async def process_manual_send(callback: CallbackQuery, bot: Bot, redis_client, lang: str = "en"):
-    from datetime import datetime
+async def process_manual_send(callback: CallbackQuery, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
+    from bot.utils.time_utils import get_local_time
     from bot.services.queue import mark_completed
     from sqlalchemy import select
     from bot.database.models import Order, User
@@ -2321,12 +2322,12 @@ async def process_manual_send(callback: CallbackQuery, bot: Bot, redis_client, l
         try:
             # 1. Меняем статус
             order.status = "completed"
-            order.completed_at = datetime.utcnow()
+            order.completed_at = get_local_time()
             await session.commit()
             
-            # 2. Убираем из очереди Redis (теперь переменная доступна из аргументов)
-            if redis_client:
-                await mark_completed(redis_client, order_id)
+            # 2. Убираем из очереди Redis
+            if cleaner.redis:
+                await mark_completed(cleaner.redis, order_id)
 
             # 3. Отвечаем админу
             await callback.message.edit_text(
