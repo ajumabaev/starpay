@@ -28,6 +28,7 @@ class Order(Base):
     stars_amount: Mapped[int] = mapped_column(Integer, nullable=False)
     price_amount: Mapped[float] = mapped_column(Float, nullable=False)
     currency: Mapped[str] = mapped_column(String, default="USD")
+    attempts = Column(Integer, default=0)
     
     status: Mapped[str] = mapped_column(String, default="pending") # pending, paid, completed, cancelled
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

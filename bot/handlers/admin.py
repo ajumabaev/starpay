@@ -549,20 +549,20 @@ async def stats_cmd(message: Message, lang: str = "en"):
             .where(Order.created_at >= week_ago, Order.status == "completed")
         )
         stars_week, usd_week = week_res.first()
-    rate = await get_ton_usd_rate()
+    rate = await get_ton_uzs_rate()
     tons_day = usd_day / rate if rate else None
     tons_week = usd_week / rate if rate else None
-    
+
     text = (
         get_text(lang, "admin.stats_header") + "\n\n" +
         get_text(lang, "admin.stats_daily_header") + "\n" +
         get_text(lang, "admin.stats_volume", count=stars_day) + "\n" +
         get_text(lang, "admin.stats_revenue", amount=format_number(usd_day)) + "\n" +
-        get_text(lang, "admin.stats_equivalent", amount=f"{tons_day:.4f}") + "\n\n" +
+        # get_text(lang, "admin.stats_equivalent", amount=f"{tons_day:.4f}") + "\n\n" +
         get_text(lang, "admin.stats_weekly_header") + "\n" +
         get_text(lang, "admin.stats_volume", count=stars_week) + "\n" +
         get_text(lang, "admin.stats_revenue", amount=format_number(usd_week)) + "\n" +
-        get_text(lang, "admin.stats_equivalent", amount=f"{tons_week:.4f}") + "\n"
+        # get_text(lang, "admin.stats_equivalent", amount=f"{tons_week:.4f}") + "\n"
     )
     await message.answer(text)
 
@@ -2201,36 +2201,160 @@ async def config_cancel(callback: CallbackQuery, state: FSMContext, bot: Bot, cl
 async def retry_cmd(message: Message, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
     if not is_admin(message.from_user.id):
         return
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2 or not parts[1].strip().isdigit():
-        await message.answer(get_text(lang, "admin.retry_usage"))
+
+    args = message.text.split()
+    if len(args) < 2 or not args[1].isdigit():
+        await message.answer(get_text(lang, "admin.order_retry_instructions"))
         return
-    order_id = int(parts[1].strip())
+
+    order_id = int(args[1])
+    
     async with async_session_factory() as session:
-        order = await session.get(Order, order_id)
+        result = await session.execute(select(Order).where(Order.id == order_id))
+        order = result.scalar_one_or_none()
+
         if not order:
-            await message.answer(get_text(lang, "admin.retry_not_found"))
+            await message.answer(get_text(lang, "admin.order_not_found"))
             return
-        order.status = "paid"
-        await session.commit()
-    await reset_attempts(cleaner.redis, order_id)
-    await enqueue_order(cleaner.redis, order_id)
-    await message.answer(get_text(lang, "admin.retry_requeued", id=order_id))
+
+        if order.status == "completed":
+            await message.answer(get_text(lang, "admin.order_already_completed"))
+            return
+
+        current_attempts = getattr(order, 'attempts', 0)
+        if current_attempts >= 3:
+            await message.answer(get_text(lang, "admin.order_retry_limit", id=order_id))
+            return
+
+        try:
+            order.attempts = current_attempts + 1
+            await session.commit()
+
+            success = await enqueue_order(order.id)
+
+            if success:
+                await message.answer(get_text(lang, "admin.order_retry_success", id=order_id))
+            else:
+                raise Exception("The queue system rejected the request")
+
+        except Exception as e:
+            await session.rollback()
+            error_msg = str(e)
+            
+            await message.answer(
+                get_text(lang, "admin.order_retry_failed", id=order_id, attempt=order.attempts, error=error_msg)
+            )
+            
+            if order.attempts >= 3:
+                await message.answer(get_text(lang, "admin.order_final_fail_admin", id=order_id))
+
+@router.message(Command("send"))
+async def manual_send_command(message: Message, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
+    if not is_admin(message.from_user.id):
+        return
+
+    args = message.text.split()
+    if len(args) < 2 or not args[1].isdigit():
+        await message.answer(get_text(lang, "admin.manual_send_instruction"))
+        return
+
+    order_id = int(args[1])
+    
+    async with async_session_factory() as session:
+        result = await session.execute(select(Order).where(Order.id == order_id))
+        order = result.scalar_one_or_none()
+
+        if not order:
+            await message.answer(get_text(lang, "admin.order_not_found"))
+            return
+
+        if order.status in ["completed", "cancelled"]:
+            await message.answer(f"❌ Заказ #{order_id} имеет статус {order.status}. Ручная отправка невозможна.")
+            return
+
+        builder = InlineKeyboardBuilder()
+        builder.button(
+            text="✅ Completed", 
+            callback_data=f"admin_manual_confirm:{order_id}"
+        )
+        builder.button(
+            text="❌ Cancel", 
+            callback_data="admin_cancel_op"
+        )
+        builder.adjust(1)
+
+        await message.answer(
+            f"❓ <b>Подтверждение ручной отправки</b>\n\n"
+            f"Заказ: #{order_id}\n"
+            f"Статус: {order.status}\n"
+            f"Сумма: {order.amount_stars} ⭐\n\n"
+            f"Вы уверены, что хотите принудительно отправить этот заказ через Fragment?",
+            reply_markup=builder.as_markup(),
+            parse_mode="HTML"
+        )
+
+@router.callback_query(F.data == "admin_cancel_op")
+async def cancel_operation(callback: CallbackQuery):
+    await callback.message.delete()
+    await callback.answer("Операция отменена")
+
+@router.callback_query(F.data.startswith("admin_manual_confirm:"))
+async def process_manual_send(callback: CallbackQuery, bot: Bot, lang: str = "en"):
+    order_id = int(callback.data.split(":")[1])
+    
+    await callback.message.edit_text(get_text(lang, "admin.manual_send_try", id=order_id))
+
+    async with async_session_factory() as session:
+        result = await session.execute(select(Order).where(Order.id == order_id))
+        order = result.scalar_one_or_none()
+
+        if not order:
+            await callback.message.edit_text("❌ Ошибка: Заказ пропал из базы.")
+            return
+
+        try:
+            success = await fragment_service.process_order(order) 
+
+            if success:
+                order.status = "completed"
+                order.completed_at = datetime.utcnow()
+                await session.commit()
+                await callback.message.edit_text(get_text(lang, "admin.manual_send_success", id=order_id))
+            else:
+                await callback.message.edit_text(get_text(lang, "admin.manual_send_failed", id=order_id))
+
+        except Exception as e:
+            await session.rollback()
+            logger.error(f"Manual send error: {e}")
+            await callback.message.edit_text(f"❌ Ошибка: {str(e)}")
 
 @router.message(Command("cancel"))
 async def cancel_cmd(message: Message, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
     if not is_admin(message.from_user.id):
         return
+    
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip().isdigit():
         await message.answer(get_text(lang, "admin.cancel_usage"))
         return
+        
     order_id = int(parts[1].strip())
+    
     async with async_session_factory() as session:
         order = await session.get(Order, order_id)
+        
         if not order:
             await message.answer(get_text(lang, "admin.cancel_not_found"))
             return
+
+        if order.status == "completed":
+            await message.answer(get_text(lang, "admin.cancel_order_already_in_process"))
+            return
+
+        if order.status == "cancelled":
+            await message.answer(get_text(lang, "admin.cancel_order_already_cancelled"))
+            return
+
         from bot.database.models import PaymentReservation
         pris = await session.execute(
             select(PaymentReservation).where(
@@ -2240,10 +2364,24 @@ async def cancel_cmd(message: Message, bot: Bot, cleaner: MessageCleaner, lang: 
         )
         for pr in pris.scalars().all():
             pr.status = "expired"
+        
         order.status = "cancelled"
+        if hasattr(order, 'attempts'):
+            order.attempts = 0
+            
         await session.commit()
+
     removed = await remove_from_queue(cleaner.redis, order_id)
+    
     await message.answer(get_text(lang, "admin.cancel_done", id=order_id, removed=removed))
+    
+    try:
+        await bot.send_message(
+            order.user_id, 
+            get_text(lang, "admin.cancel_user_inform", id=str(order_id))
+        )
+    except Exception:
+        pass
 
 @router.message(Command("auth"))
 async def auth_cmd(message: Message, state: FSMContext, lang: str = "en"):
