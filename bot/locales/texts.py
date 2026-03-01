@@ -967,7 +967,7 @@ TEXTS = {
             "order_already_completed": "⚠️ Ushbu buyurtma allaqachon muvaffaqiyatli bajarilgan.",
             "order_retry_limit": "🚫 Xato: # {id} buyurtmasi uchun maksimal urinishlar soni (3/3).",
             "order_retry_success": "✅ #{Id} buyurtmasi takrorlash uchun navbatga muvaffaqiyatli yuborildi.",
-            "order_retry_failed": "❌ Buyurtmani takrorlashda xato # {id}. {Attempt} / 3 ga urinish.\xato: {xato}",
+            "order_retry_failed": "❌ Buyurtmani takrorlashda xato # {id}. {Attempt} / 3 ga urinish. Xato: {error}",
             "order_final_fail_admin": "🚨 Diqqat: #{id} buyurtmasi 3 urinishdan so'ng butunlay muvaffaqiyatsiz tugadi!",
             "health_header": "<b>TIZIM AUDITI</b>",
             "health_infra_header": "<b>Infrastruktura yaxlitligi</b>",

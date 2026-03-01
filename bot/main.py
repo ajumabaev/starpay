@@ -281,7 +281,7 @@ async def main():
         from bot.database.models import Order, User
         from bot.services.config_store import get_config_value
         from bot.locales.texts import get_text
-        from sqlalchemy import select, and_
+        from sqlalchemy import select, and_, update
         import datetime
         from bot.config import config as _cfg
         key_prefix = "order:ttl_warned:"
@@ -297,11 +297,23 @@ async def main():
                 warn_before = min(ttl // 2, 900)
                 warn_from = now - datetime.timedelta(seconds=ttl - warn_before)
                 async with async_session_factory() as session:
+                    await session.execute(
+                        update(Order)
+                        .where(
+                            and_(
+                                Order.status.in_(["pending", "paid"]),
+                                Order.attempts >= 3
+                            )
+                        )
+                        .values(status="failed")
+                    )
+                    
                     res = await session.execute(
                         select(Order).where(
                             and_(
                                 Order.status.in_(["pending", "awaiting_payment", "paid"]),
                                 Order.created_at < cutoff,
+                                Order.attempts < 3
                             )
                         )
                     )

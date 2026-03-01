@@ -124,11 +124,38 @@ async def fulfill_order(bot: Bot, redis: Redis, order_id: int):
                 await mark_completed(redis, order_id)
                 return
             # Auth error → alert admin immediately, re-queue so it retries after cookies are fixed
+            # --- Находим блок обработки ошибок (примерно после 100-й строки) ---
+
+            # Обработка Auth Error (Access Denied / Cookies expired)
             if is_auth_error:
+                order.attempts = (order.attempts or 0) + 1
+                await session.commit()
+                
                 await notify_admins(bot, "admin.fragment_auth_error", id=order.id, err=err)
+                
+                if order.attempts >= config.MAX_FULFILL_RETRIES:
+                    order.status = "failed"
+                    await session.commit()
+                    await mark_completed(redis, order_id)
+                    return
+                
                 await asyncio.sleep(config.RETRY_BACKOFF_SECONDS)
                 await redis.lpush(QUEUE_KEY, order_id)
                 return
+
+            order.attempts = (order.attempts or 0) + 1
+            await session.commit()
+
+            attempts_total = order.attempts
+            max_retries = config.MAX_FULFILL_RETRIES
+
+            if attempts_total >= max_retries:
+                order.status = "failed"
+                await session.commit()
+                await mark_completed(redis, order_id)
+                return
+                return
+                
             if is_user_not_found or is_invalid_amount:
                 order.status = "failed"
                 await session.commit()

@@ -558,11 +558,11 @@ async def stats_cmd(message: Message, lang: str = "en"):
         get_text(lang, "admin.stats_daily_header") + "\n" +
         get_text(lang, "admin.stats_volume", count=stars_day) + "\n" +
         get_text(lang, "admin.stats_revenue", amount=format_number(usd_day)) + "\n" +
-        # get_text(lang, "admin.stats_equivalent", amount=f"{tons_day:.4f}") + "\n\n" +
+        get_text(lang, "admin.stats_equivalent", amount=f"{tons_day:.4f}") + "\n\n" +
         get_text(lang, "admin.stats_weekly_header") + "\n" +
         get_text(lang, "admin.stats_volume", count=stars_week) + "\n" +
         get_text(lang, "admin.stats_revenue", amount=format_number(usd_week)) + "\n" +
-        # get_text(lang, "admin.stats_equivalent", amount=f"{tons_week:.4f}") + "\n"
+        get_text(lang, "admin.stats_equivalent", amount=f"{tons_week:.4f}") + "\n"
     )
     await message.answer(text)
 
@@ -2230,7 +2230,7 @@ async def retry_cmd(message: Message, bot: Bot, cleaner: MessageCleaner, lang: s
             order.attempts = current_attempts + 1
             await session.commit()
 
-            success = await enqueue_order(order.id)
+            success = await enqueue_order(cleaner.redis, order.id)
 
             if success:
                 await message.answer(get_text(lang, "admin.order_retry_success", id=order_id))
@@ -2246,7 +2246,10 @@ async def retry_cmd(message: Message, bot: Bot, cleaner: MessageCleaner, lang: s
             )
             
             if order.attempts >= 3:
+                order.status = "failed"
+                await session.commit()
                 await message.answer(get_text(lang, "admin.order_final_fail_admin", id=order_id))
+                return
 
 @router.message(Command("send"))
 async def manual_send_command(message: Message, bot: Bot, cleaner: MessageCleaner, lang: str = "en"):
@@ -2287,7 +2290,7 @@ async def manual_send_command(message: Message, bot: Bot, cleaner: MessageCleane
             f"❓ <b>Подтверждение ручной отправки</b>\n\n"
             f"Заказ: #{order_id}\n"
             f"Статус: {order.status}\n"
-            f"Сумма: {order.amount_stars} ⭐\n\n"
+            f"Сумма: {order.stars_amount} ⭐\n\n"
             f"Вы уверены, что хотите принудительно отправить этот заказ через Fragment?",
             reply_markup=builder.as_markup(),
             parse_mode="HTML"
@@ -2299,33 +2302,58 @@ async def cancel_operation(callback: CallbackQuery):
     await callback.answer("Операция отменена")
 
 @router.callback_query(F.data.startswith("admin_manual_confirm:"))
-async def process_manual_send(callback: CallbackQuery, bot: Bot, lang: str = "en"):
-    order_id = int(callback.data.split(":")[1])
+async def process_manual_send(callback: CallbackQuery, bot: Bot, redis_client, lang: str = "en"):
+    from datetime import datetime
+    from bot.services.queue import mark_completed
+    from sqlalchemy import select
+    from bot.database.models import Order, User
     
-    await callback.message.edit_text(get_text(lang, "admin.manual_send_try", id=order_id))
+    order_id = int(callback.data.split(":")[1])
 
     async with async_session_factory() as session:
         result = await session.execute(select(Order).where(Order.id == order_id))
         order = result.scalar_one_or_none()
 
         if not order:
-            await callback.message.edit_text("❌ Ошибка: Заказ пропал из базы.")
+            await callback.answer("❌ Заказ не найден.", show_alert=True)
             return
 
         try:
-            success = await fragment_service.process_order(order) 
+            # 1. Меняем статус
+            order.status = "completed"
+            order.completed_at = datetime.utcnow()
+            await session.commit()
+            
+            # 2. Убираем из очереди Redis (теперь переменная доступна из аргументов)
+            if redis_client:
+                await mark_completed(redis_client, order_id)
 
-            if success:
-                order.status = "completed"
-                order.completed_at = datetime.utcnow()
-                await session.commit()
-                await callback.message.edit_text(get_text(lang, "admin.manual_send_success", id=order_id))
-            else:
-                await callback.message.edit_text(get_text(lang, "admin.manual_send_failed", id=order_id))
+            # 3. Отвечаем админу
+            await callback.message.edit_text(
+                f"✅ <b>Заказ #{order_id} подтвержден вручную.</b>\n"
+                f"Статус обновлен, закупка пропущена."
+            )
+            
+            # 4. Уведомляем юзера
+            try:
+                user_res = await session.execute(select(User).where(User.id == order.user_id))
+                user = user_res.scalar()
+                u_lang = user.language_code if user else "en"
+                
+                await bot.send_message(
+                    chat_id=order.user_id,
+                    text=get_text(u_lang, "fulfillment.completed", 
+                                  id=order.id, 
+                                  amount=order.stars_amount, 
+                                  recipient=order.recipient_username),
+                    parse_mode="HTML"
+                )
+            except Exception as e:
+                logger.error(f"User notify error: {e}")
 
         except Exception as e:
             await session.rollback()
-            logger.error(f"Manual send error: {e}")
+            logger.error(f"Manual confirm error: {e}")
             await callback.message.edit_text(f"❌ Ошибка: {str(e)}")
 
 @router.message(Command("cancel"))
