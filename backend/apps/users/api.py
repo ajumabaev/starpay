@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.http import HttpRequest, JsonResponse
 from django.utils.translation import gettext_lazy as _
-from ninja import Router
+from ninja import Router, Response
 from core.rate_limiter import rate_limit, ip_key, user_or_ip_key
 from core.telegram_auth import validate_telegram_init_data, parse_tg_user
 
@@ -23,11 +23,11 @@ router = Router(tags=["Users"])
 def get_me(request: HttpRequest):
     """GET /api/users/me/ — returns the current user's profile."""
     user = request.user
-    return 200, {
+    return Response({
         "id": user.id,
         "username": str(user.telegram_id),
         "is_active": user.is_active
-    }
+    }, status=200)
 
 
 @router.post("/tg-login/", response=TgLoginOut, auth=None)
@@ -89,4 +89,4 @@ def get_ws_ticket(request: HttpRequest):
     """
     ticket = uuid.uuid4().hex
     cache.set(f"ws_ticket:{ticket}", request.user.id, timeout=30)
-    return 200, {"ticket": ticket}
+    return Response({"ticket": ticket}, status=200)
