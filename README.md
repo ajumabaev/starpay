@@ -70,4 +70,4 @@ To update the backend code in real-time while running Docker:
 2. Backend code resides in `/backend/apps/`.
 
 ## 📜 License
-Unlicensed / Private
+This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
