@@ -22,8 +22,8 @@ jobs:
       - name: Build images
         run: docker compose build
 
+      - name: Start services
+        run: docker compose up -d
+
       - name: Run backend tests
-        run: |
-          # docker compose run will automatically wait for dependencies (db, redis)
-          # to become healthy before executing the command.
-          docker compose run --rm backend pytest
+        run: docker compose exec -T backend pytest
