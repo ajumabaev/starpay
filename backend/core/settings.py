@@ -240,7 +240,7 @@ LOGGING = {
         },
         'json': {
             'format': '{"timestamp": "%(asctime)s", "level": "%(levelname)s", "module": "%(module)s", "message": "%(message)s"}',
-            'class': 'pythonjsonlogger.json.JsonFormatter',
+            'class': 'pythonjsonlogger.jsonlogger.JsonFormatter',
         },
     },
     'handlers': {
