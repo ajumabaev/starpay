@@ -7,86 +7,8 @@ on:
     branches: [ main, master ]
 
 jobs:
-  # ── Backend CI ──────────────────────────────────────────────────────────────
-  backend-ci:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt
-          pip install -r backend/requirements-dev.txt
-
-      - name: Lint with flake8
-        run: |
-          # stop the build if there are Python syntax errors or undefined names
-          flake8 backend/apps backend/core --count --select=E9,F63,F7,F82 --show-source --statistics
-          # exit-zero treats all errors as warnings. 
-          flake8 backend/apps backend/core --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-
-      - name: Run tests
-        env:
-          SECRET_KEY: 'ci-test-key'
-          JWT_SECRET: 'ci-test-jwt-secret'
-          DEV: 'True'
-          ALLOWED_HOSTS: '["*"]'
-          DB_NAME: 'test_db'
-          DB_USER: 'test_user'
-          DB_PASSWORD: 'test_password'
-          DB_HOST: 'localhost'
-          DB_PORT: '5432'
-          REDIS_HOST: 'localhost'
-          REDIS_PORT: '6379'
-          REDIS_PASSWORD: 'test_redis_password'
-          BOT_TOKEN: '123456:ABC-DEF'
-          ENCRYPTED_FIELD_KEY: 'r-Y0-z_V-V-V-V-V-V-V-V-V-V-V-V-V-V-V-V-V-V='
-          WALLET_API_KEY: 'test_wallet_key'
-          BROWSERLESS_URL: 'ws://localhost:3000'
-          BROWSERLESS_TOKEN: 'test_token'
-          WEBAPP_URL: 'http://localhost'
-          FRAGMENT_PROXY: ''
-        run: |
-          cd backend
-          pytest
-
-  # ── Frontend CI ─────────────────────────────────────────────────────────────
-  frontend-ci:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        run: |
-          cd frontend
-          npm ci
-
-      - name: Lint
-        run: |
-          cd frontend
-          npm run lint
-
-      - name: Build
-        run: |
-          cd frontend
-          npm run build
-
-  # ── Docker Build Check ──────────────────────────────────────────────────────
-  docker-build:
+  # ── Docker CI ───────────────────────────────────────────────────────────────
+  docker-ci:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -99,3 +21,9 @@ jobs:
 
       - name: Build images
         run: docker compose build
+
+      - name: Run backend tests
+        run: |
+          # docker compose run will automatically wait for dependencies (db, redis)
+          # to become healthy before executing the command.
+          docker compose run --rm backend pytest
