@@ -1,0 +1,176 @@
+{
+  "common": {
+    "loading": "Loading...",
+    "error": "Error",
+    "success": "Success",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "buy": "Buy",
+    "submit": "Submit",
+    "save": "Save",
+    "delete": "Delete",
+    "close": "Close",
+    "ok": "OK",
+    "retry": "Retry",
+    "stars": "stars",
+    "uzs": "UZS",
+    "processing": "Processing…"
+  },
+  "modal": {
+    "defaultTitle": "Confirm Action",
+    "defaultMessage": "Are you sure you want to proceed?"
+  },
+  "loading": {
+    "default": "Loading…",
+    "initializing": "Initializing app...",
+    "checking": "Checking service..."
+  },
+  "maintenance": {
+    "title": "Technical work in progress",
+    "message": "Service unavailable. We will be back shortly.",
+    "waiting": "Please wait, the service will be available shortly"
+  },
+  "access": {
+    "restricted": "Access Restricted",
+    "telegramRequired": "Please open this app via Telegram to continue."
+  },
+  "auth": {
+    "notAuthenticated": "Not authenticated.",
+    "loginInvalid": "Invalid login credentials",
+    "authenticationRequired": "Authentication required.",
+    "emptyInitData": "Empty initData",
+    "hashMissing": "Hash missing",
+    "invalidSignature": "Invalid signature",
+    "tooManyLoginAttempts": "Too many login attempts. Please try again later.",
+    "loginSuccess": "Successfully logged in"
+  },
+  "orders": {
+    "failedToCreate": "Failed to create order. Please try again later.",
+    "pendingOrderExists": "You already have a pending order.",
+    "pendingOrderExistsDetail": "You already have a pending order. Please complete or cancel it before creating a new one.",
+    "paymentMethodUnavailable": "Payment method unavailable. Please try again later.",
+    "invalidUsername": "Invalid username or recipient not found.",
+    "failedToCancel": "Failed to cancel order. Please try again later.",
+    "cannotCancelStatus": "Cannot cancel order with status '%(status)s'.",
+    "restrictedFromCancelling": "You are restricted from cancelling orders for %(minutes)d more minutes.",
+    "tempRestrictedFromCancelling": "You are temporarily restricted from cancelling orders. Try again in %(minutes)d min.",
+    "restrictedDueToRepeatedCancels": "You are restricted from cancelling for %(minutes)d minutes due to repeated cancels.",
+    "cancelWarning": "You have cancelled %(count)d orders in a row. It may lead to restriction."
+  },
+  "wallet": {
+    "noPaymentCard": "No active payment card available.",
+    "transactionHistory": "Transaction History"
+  },
+  "fragment": {
+    "tooManyChecks": "Too many username checks. Please wait.",
+    "usernameRequired": "Username required.",
+    "invalidTaskResult": "Invalid task result."
+  },
+  "pages": {
+    "stars": {
+      "title": "Buy Stars",
+      "quantity": "Quantity",
+      "pricePerStar": "Price per star",
+      "total": "Total",
+      "purchase": "Purchase",
+      "buyForMyself": "Buy for myself",
+      "recipient": "Recipient",
+      "enterUsername": "Enter username",
+      "selectQuantity": "Select quantity",
+      "confirmPurchase": "Confirm Purchase",
+      "purchaseSuccess": "Purchase successful!",
+      "purchaseFailed": "Purchase failed",
+      "orderCreated": "Order created successfully",
+      "orderProcessing": "Order is processing...",
+      "quantityError": "Please enter a valid quantity",
+      "recipientError": "Please enter a valid Telegram username",
+      "packages": "Packages",
+      "or": "Or",
+      "showMore": "Show more options",
+      "showLess": "Show less"
+    },
+    "orders": {
+      "title": "My Orders",
+      "tabName": "Orders",
+      "noOrders": "No orders yet",
+      "status": "Status",
+      "amount": "Amount",
+      "recipient": "Recipient",
+      "createdAt": "Created",
+      "registrationDate": "Registration date",
+      "expiresAt": "Expires",
+      "cancel": "Cancel",
+      "pay": "Pay",
+      "cancelOrder": "Cancel Order",
+      "cancelTitle": "Cancel Order?",
+      "cancelConfirm": "Are you sure you want to cancel this order?",
+      "cancelSuccess": "Order cancelled successfully",
+      "cancelError": "Failed to cancel order",
+      "quantity": "Quantity"
+    },
+    "payment": {
+      "title": "Payment",
+      "amount": "Amount",
+      "cardNumber": "Card Number",
+      "cardHolder": "Card Holder",
+      "expiryDate": "Expiry Date",
+      "cvv": "CVV",
+      "processPayment": "Process Payment",
+      "paymentSuccess": "Payment successful!",
+      "paymentFailed": "Payment failed",
+      "invalidCard": "Invalid card information",
+      "cardRequired": "Card information required",
+      "copyButton": "Copy Card",
+      "amountCopied": "Amount copied!",
+      "cardNumberCopied": "Card number copied!",
+      "copyFailed": "Failed to copy",
+      "copyTooltip": "Copy amount",
+      "warning": "CAUTION: Pay the exact amount"
+    },
+    "wallet": {
+      "title": "Wallet",
+      "activeCard": "Active Payment Card",
+      "transactions": "Transactions",
+      "noTransactions": "No transactions yet",
+      "transactionType": "Type",
+      "transactionAmount": "Amount",
+      "transactionStatus": "Status",
+      "transactionDate": "Date",
+      "failedTransaction": "Failed"
+    },
+    "success": {
+      "title": "Success",
+      "orderPlaced": "Order placed",
+      "timeToPay": "Time to pay",
+      "payButton": "Pay",
+      "orderId": "Order ID",
+      "registrationDate": "Registration date",
+      "starAmount": "Star amount",
+      "total": "Total"
+    }
+  },
+  "components": {
+    "languageSwitcher": {
+      "language": "Language",
+      "english": "English",
+      "russian": "Русский",
+      "uzbek": "Ўзбек"
+    }
+  },
+  "statuses": {
+    "pending": "Pending",
+    "paid": "Paid",
+    "processing": "Processing",
+    "completed": "Completed",
+    "cancelled": "Cancelled",
+    "expired": "Expired",
+    "failed": "Failed"
+  },
+  "statusMessages": {
+    "serviceHealthy": "Service is healthy",
+    "serviceUnhealthy": "Service unhealthy",
+    "rateLimitExceeded": "Too many requests. Please slow down.",
+    "serviceUnavailable": "Service is temporarily unavailable. Please try again later.",
+    "badGateway": "Bad Gateway - Service error"
+  }
+}

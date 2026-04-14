@@ -1,0 +1,14 @@
+{% extends "admin/change_form.html" %}
+{% load static %}
+
+{% block extrahead %}
+{{ block.super }}
+{% if ton_connect_poll_url and ton_connect_done_redirect_url %}
+<div id="ton-poll-config" style="display: none;"
+     data-poll-url="{{ ton_connect_poll_url|escapejs }}"
+     data-redirect-url="{{ ton_connect_done_redirect_url|escapejs }}"
+     data-interval="{{ ton_connect_poll_interval_ms|default:3000 }}">
+</div>
+<script src="{% static 'admin/js/fragment_ton_poll.js' %}"></script>
+{% endif %}
+{% endblock %}

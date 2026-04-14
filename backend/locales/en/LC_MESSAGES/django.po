@@ -1,0 +1,333 @@
+# English translations for Premium Service
+# Generated manually — 2026-04
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+# ── core/admin.py ─────────────────────────────────────────────────────────────
+# msgid "Premium Service"
+# msgstr "Premium Service"
+
+msgid "Admin Portal"
+msgstr "Admin Portal"
+
+msgid "Welcome to %(name)s Management"
+msgstr "Welcome to %(name)s Management"
+
+# ── core/constants.py ─────────────────────────────────────────────────────────
+msgid "Webapp URL"
+msgstr "Webapp URL"
+
+msgid "Star price (USD)"
+msgstr "Star price (USD)"
+
+msgid "USD to UZS"
+msgstr "USD to UZS"
+
+msgid "Maintenance mode"
+msgstr "Maintenance mode"
+
+msgid "Russian"
+msgstr "Russian"
+
+msgid "Uzbek"
+msgstr "Uzbek"
+
+msgid "English"
+msgstr "English"
+
+# ── orders/constants.py ───────────────────────────────────────────────────────
+msgid "Order expiration hours"
+msgstr "Order expiration hours"
+
+msgid "Pending"
+msgstr "Pending"
+
+msgid "Paid"
+msgstr "Paid"
+
+msgid "Processing"
+msgstr "Processing"
+
+msgid "Completed"
+msgstr "Completed"
+
+msgid "Expired"
+msgstr "Expired"
+
+msgid "Cancelled"
+msgstr "Cancelled"
+
+msgid "Failed"
+msgstr "Failed"
+
+msgid "Order №%(id)s created successfully."
+msgstr "Order №%(id)s created successfully."
+
+msgid "Payment received for order №%(id)s"
+msgstr "Payment received for order №%(id)s"
+
+msgid "Processing order №%(id)s."
+msgstr "Processing order №%(id)s."
+
+msgid "Order №%(id)s completed! Stars sent."
+msgstr "Order №%(id)s completed! Stars sent."
+
+msgid "Payment time for order №%(id)s has expired."
+msgstr "Payment time for order №%(id)s has expired."
+
+msgid "Order №%(id)s cancelled."
+msgstr "Order №%(id)s cancelled."
+
+msgid "Error in order №%(id)s. Please contact support."
+msgstr "Error in order №%(id)s. Please contact support."
+
+msgid "Status of order №%(id)s changed."
+msgstr "Status of order №%(id)s changed."
+
+# ── orders/models.py ──────────────────────────────────────────────────────────
+msgid "User"
+msgstr "User"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Created at"
+msgstr "Created at"
+
+msgid "Updated at"
+msgstr "Updated at"
+
+msgid "Expires at"
+msgstr "Expires at"
+
+msgid "Should Retry (pending)"
+msgstr "Should Retry (pending)"
+
+msgid "Should Process (no payment)"
+msgstr "Should Process (no payment)"
+
+msgid "Order"
+msgstr "Order"
+
+msgid "Orders"
+msgstr "Orders"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "stars"
+msgstr "stars"
+
+msgid "for"
+msgstr "for"
+
+msgid "Recipient Username"
+msgstr "Recipient Username"
+
+msgid "Recipient Address"
+msgstr "Recipient Address"
+
+msgid "Quantity"
+msgstr "Quantity"
+
+msgid "Price"
+msgstr "Price"
+
+msgid "Subtotal"
+msgstr "Subtotal"
+
+msgid "Line"
+msgstr "Line"
+
+msgid "Lines"
+msgstr "Lines"
+
+# ── orders/admin.py ───────────────────────────────────────────────────────────
+msgid "Timestamps"
+msgstr "Timestamps"
+
+msgid "Not set"
+msgstr "Not set"
+
+msgid "Retry"
+msgstr "Retry"
+
+msgid "Order #%(id)s status changed to PAID for retry."
+msgstr "Order #%(id)s status changed to PAID for retry."
+
+msgid "Order #%(id)s is not FAILED, cannot retry."
+msgstr "Order #%(id)s is not FAILED, cannot retry."
+
+# ── orders/api.py ─────────────────────────────────────────────────────────────
+msgid "You already have a pending order. Please complete or cancel it before creating a new one."
+msgstr "You already have a pending order. Please complete or cancel it before creating a new one."
+
+msgid "You already have a pending order."
+msgstr "You already have a pending order."
+
+msgid "Payment method unavailable. Please try again later."
+msgstr "Payment method unavailable. Please try again later."
+
+msgid "Quantity must be between %(min)d and %(max)d stars."
+msgstr "Quantity must be between %(min)d and %(max)d stars."
+
+msgid "Please validate the username before placing an order."
+msgstr "Please validate the username before placing an order."
+
+msgid "Invalid username or recipient not found."
+msgstr "Invalid username or recipient not found."
+
+msgid "Failed to create order. Please try again later."
+msgstr "Failed to create order. Please try again later."
+
+msgid "You are temporarily restricted from cancelling orders. Try again in %(minutes)d min."
+msgstr "You are temporarily restricted from cancelling orders. Try again in %(minutes)d min."
+
+msgid "You are restricted from cancelling orders for %(minutes)d more minutes."
+msgstr "You are restricted from cancelling orders for %(minutes)d more minutes."
+
+msgid "You are restricted from cancelling for %(minutes)d minutes due to repeated cancels."
+msgstr "You are restricted from cancelling for %(minutes)d minutes due to repeated cancels."
+
+msgid "You have cancelled %(count)d orders in a row. It may lead to restriction."
+msgstr "You have cancelled %(count)d orders in a row. It may lead to restriction."
+
+msgid "Cannot cancel order with status '%(status)s'."
+msgstr "Cannot cancel order with status '%(status)s'."
+
+# ── users/models.py ───────────────────────────────────────────────────────────
+msgid "The Telegram ID must be set"
+msgstr "The Telegram ID must be set"
+
+msgid "Superuser must have a Telegram ID."
+msgstr "Superuser must have a Telegram ID."
+
+msgid "Telegram ID"
+msgstr "Telegram ID"
+
+msgid "Language"
+msgstr "Language"
+
+msgid "Staff"
+msgstr "Staff"
+
+msgid "Active"
+msgstr "Active"
+
+msgid "Superuser"
+msgstr "Superuser"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Date joined"
+msgstr "Date joined"
+
+msgid "Penalty Level"
+msgstr "Penalty Level"
+
+msgid "Cancel Restricted Until"
+msgstr "Cancel Restricted Until"
+
+msgid "Last Penalty At"
+msgstr "Last Penalty At"
+
+msgid "Users"
+msgstr "Users"
+
+msgid "ID №%(id)d"
+msgstr "ID №%(id)d"
+
+msgid "password"
+msgstr "password"
+
+# ── users/api.py ──────────────────────────────────────────────────────────────
+msgid "Too many login attempts. Please wait."
+msgstr "Too many login attempts. Please wait."
+
+msgid "Empty initData."
+msgstr "Empty initData."
+
+msgid "Invalid or expired initData."
+msgstr "Invalid or expired initData."
+
+msgid "No user ID in initData."
+msgstr "No user ID in initData."
+
+msgid "Server error during login."
+msgstr "Server error during login."
+
+# ── wallet/models.py ──────────────────────────────────────────────────────────
+msgid "Card number"
+msgstr "Card number"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Surname"
+msgstr "Surname"
+
+msgid "Address"
+msgstr "Address"
+
+msgid "Mnemonic"
+msgstr "Mnemonic"
+
+msgid "Card"
+msgstr "Card"
+
+msgid "Cards"
+msgstr "Cards"
+
+msgid "Wallet"
+msgstr "Wallet"
+
+msgid "Wallets"
+msgstr "Wallets"
+
+msgid "Extername ID"
+msgstr "External ID"
+
+msgid "Payment ID"
+msgstr "Payment ID"
+
+msgid "Archived Payment ID"
+msgstr "Archived Payment ID"
+
+msgid "Archive of payment ID used in this transaction, stays after payment_id is released"
+msgstr "Archive of payment ID used in this transaction, stays after payment_id is released"
+
+msgid "Amount"
+msgstr "Amount"
+
+msgid "Method"
+msgstr "Method"
+
+msgid "Confirmed at"
+msgstr "Confirmed at"
+
+msgid "Amount to Pay"
+msgstr "Amount to Pay"
+
+msgid "Transaction"
+msgstr "Transaction"
+
+msgid "Transactions"
+msgstr "Transactions"
+
+# ── products/models.py ────────────────────────────────────────────────────────
+msgid "Margin (%)"
+msgstr "Margin (%)"
+
+msgid "Only one Product (Star) can exist."
+msgstr "Only one Product (Star) can exist."
+
+msgid "Product"
+msgstr "Product"
+
+msgid "Products"
+msgstr "Products"

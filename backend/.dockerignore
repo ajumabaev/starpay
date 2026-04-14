@@ -1,0 +1,38 @@
+# Secrets — must NEVER be baked into the image layer
+.env
+.env.*
+*.env
+.secrets/
+**/.secrets/
+
+# Local dev database
+db.sqlite3
+
+# Python cache
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Telegram session files (contain auth tokens)
+sessions/
+
+# Log files
+logs/
+
+# Staticfiles output (generated at container startup via collectstatic)
+staticfiles/
+
+# Version control
+.git/
+.gitignore
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

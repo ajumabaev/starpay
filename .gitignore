@@ -1,0 +1,64 @@
+# Environments
+.env
+.env.local
+.env.*.local
+*.env
+! .env.example
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Distribution / build
+dist/
+dist-ssr
+build/
+staticfiles/
+
+# Logs and databases
+logs/
+*.log
+*.sqlite3
+*.db
+backups/
+*.dump
+*.sql.gz
+
+# Telegram sessions
+backend/sessions/*.session
+backend/sessions/*.lock
+sessions/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Node
+node_modules/
+package-lock.json
+npm-debug.log*
+
+# Editors
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.suo
+*.sln
+*.sw?
+
+# Project specific
+backend/.venv/
+backend/.pytest_cache/
+.secrets/
+**/.secrets/
+frontend/node_modules/
+frontend/dist/
+ngrok.exe
+audit.txt
+C:/Users/Alexey/.gemini/antigravity/brain/

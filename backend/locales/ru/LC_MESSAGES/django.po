@@ -1,0 +1,337 @@
+# Russian translations for Premium Service
+# Generated manually — 2026-04
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: ru\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+# ── core/admin.py ─────────────────────────────────────────────────────────────
+# msgid "Premium Service"
+# msgstr "Премиум Сервис"
+
+msgid "Admin Portal"
+msgstr "Портал администратора"
+
+msgid "Welcome to %(name)s Management"
+msgstr "Добро пожаловать в управление %(name)s"
+
+# ── core/constants.py ─────────────────────────────────────────────────────────
+msgid "Webapp URL"
+msgstr "URL веб-приложения"
+
+msgid "Star price (USD)"
+msgstr "Цена звезды (USD)"
+
+msgid "USD to UZS"
+msgstr "USD к UZS"
+
+msgid "Maintenance mode"
+msgstr "Режим обслуживания"
+
+msgid "Russian"
+msgstr "Русский"
+
+msgid "Uzbek"
+msgstr "Узбекский"
+
+msgid "English"
+msgstr "Английский"
+
+# ── orders/constants.py ───────────────────────────────────────────────────────
+msgid "Order expiration hours"
+msgstr "Время истечения заказа (ч)"
+
+msgid "Pending"
+msgstr "Ожидание"
+
+msgid "Paid"
+msgstr "Оплачен"
+
+msgid "Processing"
+msgstr "Обработка"
+
+msgid "Completed"
+msgstr "Выполнен"
+
+msgid "Expired"
+msgstr "Истёк"
+
+msgid "Cancelled"
+msgstr "Отменён"
+
+msgid "Failed"
+msgstr "Ошибка"
+
+msgid "Order №%(id)s created successfully."
+msgstr "Заказ №%(id)s успешно создан."
+
+msgid "Payment received for order №%(id)s"
+msgstr "Оплата получена для заказа №%(id)s"
+
+msgid "Processing order №%(id)s."
+msgstr "Заказ №%(id)s обрабатывается."
+
+msgid "Order №%(id)s completed! Stars sent."
+msgstr "Заказ №%(id)s выполнен! Звёзды отправлены."
+
+msgid "Payment time for order №%(id)s has expired."
+msgstr "Время оплаты для заказа №%(id)s истекло."
+
+msgid "Order №%(id)s cancelled."
+msgstr "Заказ №%(id)s отменён."
+
+msgid "Error in order №%(id)s. Please contact support."
+msgstr "Ошибка в заказе №%(id)s. Обратитесь в поддержку."
+
+msgid "Status of order №%(id)s changed."
+msgstr "Статус заказа №%(id)s изменён."
+
+# ── orders/models.py ──────────────────────────────────────────────────────────
+msgid "User"
+msgstr "Пользователь"
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Created at"
+msgstr "Создан"
+
+msgid "Updated at"
+msgstr "Обновлён"
+
+msgid "Expires at"
+msgstr "Истекает"
+
+msgid "Should Retry (pending)"
+msgstr "Повторить (ожидание)"
+
+msgid "Should Process (no payment)"
+msgstr "Обработать (без оплаты)"
+
+msgid "Order"
+msgstr "Заказ"
+
+msgid "Orders"
+msgstr "Заказы"
+
+msgid "Total"
+msgstr "Итого"
+
+msgid "stars"
+msgstr "звёзд"
+
+msgid "for"
+msgstr "для"
+
+msgid "Recipient Username"
+msgstr "Имя получателя"
+
+msgid "Recipient Address"
+msgstr "Адрес получателя"
+
+msgid "Quantity"
+msgstr "Количество"
+
+msgid "Price"
+msgstr "Цена"
+
+msgid "Subtotal"
+msgstr "Сумма"
+
+msgid "Line"
+msgstr "Позиция"
+
+msgid "Lines"
+msgstr "Позиции"
+
+# ── orders/admin.py ───────────────────────────────────────────────────────────
+msgid "Timestamps"
+msgstr "Временные метки"
+
+msgid "Not set"
+msgstr "Не указано"
+
+msgid "Retry"
+msgstr "Повторить"
+
+msgid "Order #%(id)s status changed to PAID for retry."
+msgstr "Статус заказа #%(id)s изменён на ОПЛАЧЕН для повтора."
+
+msgid "Order #%(id)s is not FAILED, cannot retry."
+msgstr "Заказ #%(id)s не в статусе ОШИБКА, повтор невозможен."
+
+# ── orders/api.py ─────────────────────────────────────────────────────────────
+msgid "You already have a pending order. Please complete or cancel it before creating a new one."
+msgstr "У вас уже есть незавершённый заказ. Завершите или отмените его перед созданием нового."
+
+msgid "You already have a pending order."
+msgstr "У вас уже есть незавершённый заказ."
+
+msgid "Payment method unavailable. Please try again later."
+msgstr "Способ оплаты недоступен. Повторите попытку позже."
+
+msgid "Quantity must be between %(min)d and %(max)d stars."
+msgstr "Количество должно быть от %(min)d до %(max)d звёзд."
+
+msgid "Please validate the username before placing an order."
+msgstr "Пожалуйста, подтвердите имя пользователя перед оформлением заказа."
+
+msgid "Invalid username or recipient not found."
+msgstr "Неверное имя пользователя или получатель не найден."
+
+msgid "Failed to create order. Please try again later."
+msgstr "Не удалось создать заказ. Повторите попытку позже."
+
+msgid "You are temporarily restricted from cancelling orders. Try again in %(minutes)d min."
+msgstr "Вам временно запрещено отменять заказы. Попробуйте через %(minutes)d мин."
+
+msgid "You are restricted from cancelling orders for %(minutes)d more minutes."
+msgstr "Вам запрещено отменять заказы ещё %(minutes)d мин."
+
+msgid "You are restricted from cancelling for %(minutes)d minutes due to repeated cancels."
+msgstr "Вам запрещено отменять заказы на %(minutes)d мин. из-за повторных отмен."
+
+msgid "You have cancelled %(count)d orders in a row. It may lead to restriction."
+msgstr "Вы отменили %(count)d заказа подряд. Это может привести к ограничению."
+
+msgid "Cannot cancel order with status '%(status)s'."
+msgstr "Невозможно отменить заказ со статусом '%(status)s'."
+
+# ── users/models.py ───────────────────────────────────────────────────────────
+msgid "The Telegram ID must be set"
+msgstr "Необходимо указать Telegram ID"
+
+msgid "Superuser must have a Telegram ID."
+msgstr "Суперпользователь должен иметь Telegram ID."
+
+msgid "Telegram ID"
+msgstr "Telegram ID"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Staff"
+msgstr "Персонал"
+
+msgid "Active"
+msgstr "Активен"
+
+msgid "Superuser"
+msgstr "Суперпользователь"
+
+msgid "Test"
+msgstr "Тест"
+
+msgid "Date joined"
+msgstr "Дата регистрации"
+
+msgid "Penalty Level"
+msgstr "Уровень штрафа"
+
+msgid "Cancel Restricted Until"
+msgstr "Запрет отмены до"
+
+msgid "Last Penalty At"
+msgstr "Последний штраф"
+
+msgid "Users"
+msgstr "Пользователи"
+
+msgid "ID №%(id)d"
+msgstr "ID №%(id)d"
+
+# ── users/admin.py ────────────────────────────────────────────────────────────
+msgid "password"
+msgstr "пароль"
+
+# ── users/api.py ──────────────────────────────────────────────────────────────
+msgid "Too many login attempts. Please wait."
+msgstr "Слишком много попыток входа. Подождите."
+
+msgid "Empty initData."
+msgstr "Пустые данные initData."
+
+msgid "Invalid or expired initData."
+msgstr "Недействительные или устаревшие данные initData."
+
+msgid "No user ID in initData."
+msgstr "В initData отсутствует ID пользователя."
+
+msgid "Server error during login."
+msgstr "Ошибка сервера при входе."
+
+# ── wallet/models.py ──────────────────────────────────────────────────────────
+msgid "Card number"
+msgstr "Номер карты"
+
+msgid "Name"
+msgstr "Имя"
+
+msgid "Surname"
+msgstr "Фамилия"
+
+msgid "Address"
+msgstr "Адрес"
+
+msgid "Mnemonic"
+msgstr "Мнемоника"
+
+msgid "Card"
+msgstr "Карта"
+
+msgid "Cards"
+msgstr "Карты"
+
+msgid "Wallet"
+msgstr "Кошелёк"
+
+msgid "Wallets"
+msgstr "Кошельки"
+
+msgid "Extername ID"
+msgstr "Внешний ID"
+
+msgid "Payment ID"
+msgstr "ID платежа"
+
+msgid "Archived Payment ID"
+msgstr "Архивный ID платежа"
+
+msgid "Archive of payment ID used in this transaction, stays after payment_id is released"
+msgstr "Архив ID платежа, используемого в транзакции, сохраняется после его освобождения"
+
+msgid "Amount"
+msgstr "Сумма"
+
+msgid "Method"
+msgstr "Метод"
+
+msgid "Confirmed at"
+msgstr "Подтверждён"
+
+msgid "Amount to Pay"
+msgstr "Сумма к оплате"
+
+msgid "Transaction"
+msgstr "Транзакция"
+
+msgid "Transactions"
+msgstr "Транзакции"
+
+# ── products/models.py ────────────────────────────────────────────────────────
+msgid "Margin (%)"
+msgstr "Маржа (%)"
+
+msgid "Only one Product (Star) can exist."
+msgstr "Может существовать только один продукт (Звезда)."
+
+msgid "Product"
+msgstr "Продукт"
+
+msgid "Products"
+msgstr "Продукты"
+
+msgid "🔒 Vault is locked"
+msgstr "🔒 Хранилище заблокировано"

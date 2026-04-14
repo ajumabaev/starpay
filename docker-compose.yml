@@ -1,0 +1,301 @@
+services:
+
+  # ── PostgreSQL ───────────────────────────────────────────────────────────────
+  # Hidden from the host: no `ports`, only `expose` for inter-container access.
+  db:
+    image: postgres:16-alpine
+    expose:
+      - "5432"
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - db_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # cap_drop: ALL is intentionally omitted for Postgres — the init script needs
+    # CAP_CHOWN to set ownership of the data directory on first boot.
+    # Network isolation (db_net only, no ports) is the primary containment.
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          pids: 100
+        reservations:
+          memory: 256m
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── Redis ────────────────────────────────────────────────────────────────────
+  # Hidden from the host: no `ports`, only `expose` for inter-container access.
+  redis:
+    image: redis:7-alpine
+    expose:
+      - "6379"
+    # maxmemory matches the container reservation so Redis self-limits before OOM
+    command: redis-server --save 60 1 --loglevel warning --maxmemory 64mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    networks:
+      - db_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          pids: 50
+        reservations:
+          memory: 128m
+    healthcheck:
+      test: [ "CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # ── Django / Daphne backend ───────────────────────────────────────────────────
+  # Sits on three networks: receives HTTP from caddy (web_net),
+  # talks to db/redis (db_net), and reaches browserless (chrome_net).
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file: ./backend/.env
+    expose:
+      - "8000"
+    volumes:
+      - telegram_sessions:/app/sessions
+      - static_files:/app/staticfiles
+      - vault_secrets:/vault
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      browserless:
+        condition: service_healthy
+    networks:
+      - web_net
+      - db_net
+      - chrome_net
+    restart: unless-stopped
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    deploy:
+      resources:
+        limits:
+          memory: 1024m
+          pids: 100
+        reservations:
+          memory: 512m
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import socket; s=socket.socket(); s.connect(('localhost',8000)); s.close()" ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # ── Browserless / Chrome microservice ────────────────────────────────────────
+  # Provides a remote CDP endpoint so Django never runs Chrome in-process.
+  # Django connects via: ws://browserless:3000  (connect_over_cdp)
+  browserless:
+    image: ghcr.io/browserless/chrome:latest
+    expose:
+      - "3000"
+    environment:
+      # Auth token — only requests carrying ?token=<value> are accepted.
+      # Value is injected from the host .env file; never hard-coded here.
+      TOKEN: ${BROWSERLESS_TOKEN}
+      # Disable Browserless debug namespaces in production; otherwise the image
+      # defaults to verbose trace/info output.
+      DEBUG: "-browserless*"
+      # Suppress Node.js [DEP0060] util._extend deprecation warning that comes
+      # from inside the Browserless image's own code (not ours).
+      NODE_NO_DEPRECATION: "1"
+      # Max simultaneous browser sessions
+      CONCURRENT: "3"
+      # Max page/context slots per session (mirrors CONCURRENT)
+      MAX_SESSION_SPACES: "5"
+      # Chrome args for better container compatibility and security hardening
+      CHROME_ARGS: "--disable-dev-shm-usage --no-sandbox --disable-setuid-sandbox --disable-background-networking --disable-background-timer-throttling --disable-renderer-backgrounding"
+      # Max sessions waiting in queue before rejecting
+      QUEUED: "5"
+      # Default session timeout (ms) — 30 minutes
+      TIMEOUT: "1800000"
+      # Recycle (restart) a browser after this many page loads
+      MAX_ITERATIONS: "10"
+    networks:
+      - chrome_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # Chrome requires elevated kernel capabilities; only block privilege escalation.
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
+          pids: 300
+        reservations:
+          memory: 768m
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -sf 'http://localhost:3000/json/version?token='$$TOKEN || exit 1" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # ── Telegram bot ─────────────────────────────────────────────────────────────
+  # Runs `python manage.py runbot` as a separate process.
+  # Only needs db_net (DB + Redis); no HTTP port required.
+  bot:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: python manage.py runbot
+    env_file: ./backend/.env
+    volumes:
+      - telegram_sessions:/app/sessions
+      - vault_secrets:/vault
+    depends_on:
+      backend:
+        condition: service_healthy
+      browserless:
+        condition: service_healthy
+    networks:
+      - db_net
+      - chrome_net
+    restart: unless-stopped
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          pids: 100
+        reservations:
+          memory: 256m
+
+  # ── PostgreSQL daily backup ─────────────────────────────────────────────────
+  # Runs pg_dump once every 24 hours.  Retains the last 7 daily dumps.
+  # Backups are stored in the 'db_backups' named volume.  Mount or rsync
+  # that volume to off-site storage to get off-host durability.
+  db-backup:
+    image: postgres:16-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+      PGUSER: ${DB_USER}
+      PGDATABASE: ${DB_NAME}
+      PGHOST: db
+    volumes:
+      - db_backups:/backups
+    networks:
+      - db_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Use YAML list so the string is passed as-is to sh -c without YAML folding
+    # mangling the && operators.  $$ is docker-compose's escape for a literal $.
+    command:
+      - sh
+      - -c
+      - >-
+        while true; do pg_dump -Fc -f /backups/backup_$$(date +%Y%m%d_%H%M%S).dump && find /backups -name '*.dump' -mtime +7 -delete && echo 'Backup completed'; sleep 86400; done
+
+  # ── Caddy (gateway + static SPA + automatic TLS) ──────────────────────────  # Builds the React frontend, serves dist/, and proxies /api/ /admin/ /ws/
+  # to the backend container. In production, set CADDY_SITE_ADDRESS=your-domain.com
+  # and Caddy will provision certificates automatically.
+  caddy:
+    build:
+      context: .
+      dockerfile: caddy/Dockerfile
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
+      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - static_files:/app/staticfiles:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+    networks:
+      - web_net
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETUID
+      - SETGID
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          pids: 50
+        reservations:
+          memory: 64m
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+# web_net    : caddy <-> backend   (public-facing traffic)
+# db_net     : backend <-> db, backend <-> redis   (internal data plane)
+# chrome_net : backend <-> browserless   (browser automation)
+# Each backing service sits on only its own network, unreachable from others.
+networks:
+  web_net:
+    driver: bridge
+  db_net:
+    driver: bridge
+  chrome_net:
+    driver: bridge
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  redis_data:
+  static_files:
+  caddy_data:
+  caddy_config:
+  db_backups:
+  vault_secrets:
+  telegram_sessions:

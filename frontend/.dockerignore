@@ -1,0 +1,22 @@
+# Secrets
+.env
+.env.*
+*.env
+
+# Dependencies — not needed in build context (installed fresh inside container)
+node_modules/
+
+# Previous build output
+dist/
+
+# Version control
+.git/
+.gitignore
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

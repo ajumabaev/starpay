@@ -1,0 +1,29 @@
+from django.utils.translation import gettext_lazy as _
+
+from core.validators import env
+
+CORE_CONFIG = {
+    'WEBAPP_URL': (env.WEBAPP_URL, _('Webapp URL'), str),
+    'STAR_COST_USD': (0.013, _('Star price (USD)'), float),
+    'USD_TO_UZS': (12850.0, _('USD to UZS'), float),
+    'MAINTENANCE_MODE': (False, _('Maintenance mode'), bool),
+}
+
+CORE_CONFIG_FIELDSETS = {
+    'Main': ('WEBAPP_URL', 'MAINTENANCE_MODE'),
+    'Finance': ('STAR_COST_USD', 'USD_TO_UZS'),
+    'Products': ('PRODUCT_STAR_NAME',),
+    'Orders': ('ORDER_EXPIRATION_HOURS',),
+    'System': ('MANUAL_PROCESS_RATE_LIMIT', 'SESSION_CHECK_CACHE_TIMEOUT'),
+}
+
+class Languages:
+    RU = 'ru'
+    UZ = 'uz'
+    EN = 'en'
+
+    CHOICES = [
+        (RU, _('Russian')),
+        (UZ, _('Uzbek')),
+        (EN, _('English')),
+    ]

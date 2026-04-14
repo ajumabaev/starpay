@@ -1,0 +1,336 @@
+# Uzbek translations for Premium Service
+# Generated manually — 2026-04
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: uz\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+# ── core/admin.py ─────────────────────────────────────────────────────────────
+# msgid "Premium Service"
+# msgstr "Premium Xizmat"
+
+msgid "Admin Portal"
+msgstr "Administrator Portali"
+
+msgid "Welcome to %(name)s Management"
+msgstr "%(name)s Boshqaruviga Xush Kelibsiz"
+
+# ── core/constants.py ─────────────────────────────────────────────────────────
+msgid "Webapp URL"
+msgstr "Veb-ilova URL"
+
+msgid "Star price (USD)"
+msgstr "Yulduz narxi (USD)"
+
+msgid "USD to UZS"
+msgstr "USD dan UZS ga"
+
+msgid "Maintenance mode"
+msgstr "Texnik xizmat rejimi"
+
+msgid "Russian"
+msgstr "Rus"
+
+msgid "Uzbek"
+msgstr "O'zbek"
+
+msgid "English"
+msgstr "Ingliz"
+
+# ── orders/constants.py ───────────────────────────────────────────────────────
+msgid "Order expiration hours"
+msgstr "Buyurtma amal qilish muddati (soat)"
+
+msgid "Pending"
+msgstr "Kutilmoqda"
+
+msgid "Paid"
+msgstr "To'langan"
+
+msgid "Processing"
+msgstr "Jarayonda"
+
+msgid "Completed"
+msgstr "Bajarilgan"
+
+msgid "Expired"
+msgstr "Muddati o'tgan"
+
+msgid "Cancelled"
+msgstr "Bekor qilingan"
+
+msgid "Failed"
+msgstr "Xatolik"
+
+msgid "Order №%(id)s created successfully."
+msgstr "Buyurtma №%(id)s muvaffaqiyatli yaratildi."
+
+msgid "Payment received for order №%(id)s"
+msgstr "Buyurtma №%(id)s uchun to'lov qabul qilindi"
+
+msgid "Processing order №%(id)s."
+msgstr "Buyurtma №%(id)s qayta ishlanmoqda."
+
+msgid "Order №%(id)s completed! Stars sent."
+msgstr "Buyurtma №%(id)s bajarildi! Yulduzlar yuborildi."
+
+msgid "Payment time for order №%(id)s has expired."
+msgstr "Buyurtma №%(id)s uchun to'lov muddati tugadi."
+
+msgid "Order №%(id)s cancelled."
+msgstr "Buyurtma №%(id)s bekor qilindi."
+
+msgid "Error in order №%(id)s. Please contact support."
+msgstr "Buyurtma №%(id)s da xatolik. Qo'llab-quvvatlash xizmatiga murojaat qiling."
+
+msgid "Status of order №%(id)s changed."
+msgstr "Buyurtma №%(id)s holati o'zgardi."
+
+# ── orders/models.py ──────────────────────────────────────────────────────────
+msgid "User"
+msgstr "Foydalanuvchi"
+
+msgid "Status"
+msgstr "Holat"
+
+msgid "Created at"
+msgstr "Yaratilgan"
+
+msgid "Updated at"
+msgstr "Yangilangan"
+
+msgid "Expires at"
+msgstr "Tugash vaqti"
+
+msgid "Should Retry (pending)"
+msgstr "Qayta urinish (kutish)"
+
+msgid "Should Process (no payment)"
+msgstr "Qayta ishlash (to'lov yo'q)"
+
+msgid "Order"
+msgstr "Buyurtma"
+
+msgid "Orders"
+msgstr "Buyurtmalar"
+
+msgid "Total"
+msgstr "Jami"
+
+msgid "stars"
+msgstr "yulduz"
+
+msgid "for"
+msgstr "uchun"
+
+msgid "Recipient Username"
+msgstr "Qabul qiluvchi foydalanuvchi nomi"
+
+msgid "Recipient Address"
+msgstr "Qabul qiluvchi manzili"
+
+msgid "Quantity"
+msgstr "Miqdor"
+
+msgid "Price"
+msgstr "Narx"
+
+msgid "Subtotal"
+msgstr "Oraliq jami"
+
+msgid "Line"
+msgstr "Qator"
+
+msgid "Lines"
+msgstr "Qatorlar"
+
+# ── orders/admin.py ───────────────────────────────────────────────────────────
+msgid "Timestamps"
+msgstr "Vaqt belgilari"
+
+msgid "Not set"
+msgstr "Belgilanmagan"
+
+msgid "Retry"
+msgstr "Qayta urinish"
+
+msgid "Order #%(id)s status changed to PAID for retry."
+msgstr "Buyurtma #%(id)s holati qayta urinish uchun TO'LANGAN ga o'zgartirildi."
+
+msgid "Order #%(id)s is not FAILED, cannot retry."
+msgstr "Buyurtma #%(id)s XATOLIK holatida emas, qayta urinish mumkin emas."
+
+# ── orders/api.py ─────────────────────────────────────────────────────────────
+msgid "You already have a pending order. Please complete or cancel it before creating a new one."
+msgstr "Sizda allaqachon kutilayotgan buyurtma mavjud. Yangisini yaratishdan oldin uni yakunlang yoki bekor qiling."
+
+msgid "You already have a pending order."
+msgstr "Sizda allaqachon kutilayotgan buyurtma mavjud."
+
+msgid "Payment method unavailable. Please try again later."
+msgstr "To'lov usuli mavjud emas. Keyinroq qayta urinib ko'ring."
+
+msgid "Quantity must be between %(min)d and %(max)d stars."
+msgstr "Miqdor %(min)d dan %(max)d yulduzgacha bo'lishi kerak."
+
+msgid "Please validate the username before placing an order."
+msgstr "Buyurtma berishdan oldin foydalanuvchi nomini tasdiqlang."
+
+msgid "Invalid username or recipient not found."
+msgstr "Noto'g'ri foydalanuvchi nomi yoki qabul qiluvchi topilmadi."
+
+msgid "Failed to create order. Please try again later."
+msgstr "Buyurtma yaratib bo'lmadi. Keyinroq qayta urinib ko'ring."
+
+msgid "You are temporarily restricted from cancelling orders. Try again in %(minutes)d min."
+msgstr "Siz vaqtincha buyurtmalarni bekor qila olmaysiz. %(minutes)d daqiqadan so'ng qayta urinib ko'ring."
+
+msgid "You are restricted from cancelling orders for %(minutes)d more minutes."
+msgstr "Siz yana %(minutes)d daqiqa davomida buyurtmalarni bekor qila olmaysiz."
+
+msgid "You are restricted from cancelling for %(minutes)d minutes due to repeated cancels."
+msgstr "Takroriy bekor qilishlar tufayli %(minutes)d daqiqa davomida cheklash qo'llanildi."
+
+msgid "You have cancelled %(count)d orders in a row. It may lead to restriction."
+msgstr "Siz ketma-ket %(count)d buyurtmani bekor qildingiz. Bu cheklashga olib kelishi mumkin."
+
+msgid "Cannot cancel order with status '%(status)s'."
+msgstr "'%(status)s' holatidagi buyurtmani bekor qilib bo'lmaydi."
+
+# ── users/models.py ───────────────────────────────────────────────────────────
+msgid "The Telegram ID must be set"
+msgstr "Telegram ID ko'rsatilishi shart"
+
+msgid "Superuser must have a Telegram ID."
+msgstr "Superuser Telegram ID ga ega bo'lishi kerak."
+
+msgid "Telegram ID"
+msgstr "Telegram ID"
+
+msgid "Language"
+msgstr "Til"
+
+msgid "Staff"
+msgstr "Xodim"
+
+msgid "Active"
+msgstr "Faol"
+
+msgid "Superuser"
+msgstr "Superuser"
+
+msgid "Test"
+msgstr "Test"
+
+msgid "Date joined"
+msgstr "Ro'yxatdan o'tgan sana"
+
+msgid "Penalty Level"
+msgstr "Jarima darajasi"
+
+msgid "Cancel Restricted Until"
+msgstr "Bekor qilishga chek qo'yish muddati"
+
+msgid "Last Penalty At"
+msgstr "Oxirgi jarima vaqti"
+
+msgid "Users"
+msgstr "Foydalanuvchilar"
+
+msgid "ID №%(id)d"
+msgstr "ID №%(id)d"
+
+msgid "password"
+msgstr "parol"
+
+# ── users/api.py ──────────────────────────────────────────────────────────────
+msgid "Too many login attempts. Please wait."
+msgstr "Juda ko'p kirish urinishlari. Iltimos, kuting."
+
+msgid "Empty initData."
+msgstr "initData bo'sh."
+
+msgid "Invalid or expired initData."
+msgstr "initData noto'g'ri yoki muddati o'tgan."
+
+msgid "No user ID in initData."
+msgstr "initData da foydalanuvchi ID si yo'q."
+
+msgid "Server error during login."
+msgstr "Kirish paytida server xatosi."
+
+# ── wallet/models.py ──────────────────────────────────────────────────────────
+msgid "Card number"
+msgstr "Karta raqami"
+
+msgid "Name"
+msgstr "Ism"
+
+msgid "Surname"
+msgstr "Familiya"
+
+msgid "Address"
+msgstr "Manzil"
+
+msgid "Mnemonic"
+msgstr "Mnemonik"
+
+msgid "Card"
+msgstr "Karta"
+
+msgid "Cards"
+msgstr "Kartalar"
+
+msgid "Wallet"
+msgstr "Hamyon"
+
+msgid "Wallets"
+msgstr "Hamyonlar"
+
+msgid "Extername ID"
+msgstr "Tashqi ID"
+
+msgid "Payment ID"
+msgstr "To'lov ID"
+
+msgid "Archived Payment ID"
+msgstr "Arxivlangan to'lov ID"
+
+msgid "Archive of payment ID used in this transaction, stays after payment_id is released"
+msgstr "Ushbu tranzaksiyada ishlatiladigan to'lov ID arxivi, payment_id ozod qilinganidan keyin saqlanadi"
+
+msgid "Amount"
+msgstr "Miqdor"
+
+msgid "Method"
+msgstr "Usul"
+
+msgid "Confirmed at"
+msgstr "Tasdiqlangan"
+
+msgid "Amount to Pay"
+msgstr "To'lov miqdori"
+
+msgid "Transaction"
+msgstr "Tranzaksiya"
+
+msgid "Transactions"
+msgstr "Tranzaksiyalar"
+
+# ── products/models.py ────────────────────────────────────────────────────────
+msgid "Margin (%)"
+msgstr "Marja (%)"
+
+msgid "Only one Product (Star) can exist."
+msgstr "Faqat bitta mahsulot (Yulduz) mavjud bo'lishi mumkin."
+
+msgid "Product"
+msgstr "Mahsulot"
+
+msgid "Products"
+msgstr "Mahsulotlar"
+
+msgid "🔒 Vault is locked"
+msgstr "🔒 Xotira qulflangan"

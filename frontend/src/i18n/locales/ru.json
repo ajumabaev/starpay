@@ -1,0 +1,176 @@
+{
+  "common": {
+    "loading": "Загрузка...",
+    "error": "Ошибка",
+    "success": "Успешно",
+    "cancel": "Отмена",
+    "confirm": "Подтвердить",
+    "buy": "Купить",
+    "submit": "Отправить",
+    "save": "Сохранить",
+    "delete": "Удалить",
+    "close": "Закрыть",
+    "ok": "ОК",
+    "retry": "Повторить",
+    "stars": "звезд",
+    "uzs": "UZS",
+    "processing": "Обработка…"
+  },
+  "modal": {
+    "defaultTitle": "Подтвердить действие",
+    "defaultMessage": "Вы уверены, что хотите продолжить?"
+  },
+  "loading": {
+    "default": "Загрузка…",
+    "initializing": "Инициализация приложения...",
+    "checking": "Проверка сервиса..."
+  },
+  "maintenance": {
+    "title": "Техническое обслуживание",
+    "message": "Сервис недоступен. Мы вернемся в ближайшее время.",
+    "waiting": "Пожалуйста, ожидайте, сервис скоро будет доступен"
+  },
+  "access": {
+    "restricted": "Доступ запрещен",
+    "telegramRequired": "Пожалуйста, откройте это приложение через Telegram для продолжения."
+  },
+  "auth": {
+    "notAuthenticated": "Не аутентифицирован.",
+    "loginInvalid": "Неверные учетные данные",
+    "authenticationRequired": "Требуется аутентификация.",
+    "emptyInitData": "Пустые данные инициализации",
+    "hashMissing": "Хеш отсутствует",
+    "invalidSignature": "Неверная подпись",
+    "tooManyLoginAttempts": "Слишком много попыток входа. Пожалуйста, повторите попытку позже.",
+    "loginSuccess": "Успешно вошли в систему"
+  },
+  "orders": {
+    "failedToCreate": "Ошибка при создании заказа. Пожалуйста, повторите попытку позже.",
+    "pendingOrderExists": "У вас уже есть незавершенный заказ.",
+    "pendingOrderExistsDetail": "У вас уже есть незавершенный заказ. Пожалуйста, завершите или отмените его перед созданием нового.",
+    "paymentMethodUnavailable": "Способ оплаты недоступен. Пожалуйста, повторите попытку позже.",
+    "invalidUsername": "Неверное имя пользователя или получатель не найден.",
+    "failedToCancel": "Ошибка при отмене заказа. Пожалуйста, повторите попытку позже.",
+    "cannotCancelStatus": "Невозможно отменить заказ со статусом '%(status)s'.",
+    "restrictedFromCancelling": "Вам запрещено отменять заказы еще %(minutes)d минут.",
+    "tempRestrictedFromCancelling": "Вам временно запрещено отменять заказы. Попробуйте еще через %(minutes)d мин.",
+    "restrictedDueToRepeatedCancels": "Вам запрещено отменять на %(minutes)d минут из-за повторных отмен.",
+    "cancelWarning": "Вы отменили %(count)d заказов подряд. Это может привести к ограничению."
+  },
+  "wallet": {
+    "noPaymentCard": "Нет доступной активной карты оплаты.",
+    "transactionHistory": "История транзакций"
+  },
+  "fragment": {
+    "tooManyChecks": "Слишком много проверок имени пользователя. Пожалуйста, подождите.",
+    "usernameRequired": "Требуется имя пользователя.",
+    "invalidTaskResult": "Неверный результат задачи."
+  },
+  "pages": {
+    "stars": {
+      "title": "Звезды",
+      "quantity": "Количество",
+      "pricePerStar": "Цена за звезду",
+      "total": "Итого",
+      "purchase": "Звезды",
+      "buyForMyself": "Купить себе",
+      "recipient": "Получатель",
+      "enterUsername": "Введите имя пользователя",
+      "selectQuantity": "Выберите количество",
+      "confirmPurchase": "Подтвердить покупку",
+      "purchaseSuccess": "Покупка успешна!",
+      "purchaseFailed": "Ошибка покупки",
+      "orderCreated": "Заказ успешно создан",
+      "orderProcessing": "Заказ обрабатывается...",
+      "quantityError": "Введите корректное количество",
+      "recipientError": "Введите корректное имя пользователя",
+      "packages": "Пакеты",
+      "or": "Или",
+      "showMore": "Показать еще",
+      "showLess": "Показать меньше"
+    },
+    "orders": {
+      "title": "Мои заказы",
+      "tabName": "Заказы",
+      "noOrders": "Заказов еще нет",
+      "status": "Статус",
+      "amount": "Сумма",
+      "recipient": "Получатель",
+      "createdAt": "Создан",
+      "registrationDate": "Дата создания",
+      "expiresAt": "Истекает",
+      "cancel": "Отмена",
+      "pay": "Оплатить",
+      "cancelOrder": "Отменить заказ",
+      "cancelTitle": "Подтверждение",
+      "cancelConfirm": "Вы уверены, что хотите отменить этот заказ?",
+      "cancelSuccess": "Заказ успешно отменен",
+      "cancelError": "Ошибка отмены заказа",
+      "quantity": "Количество"
+    },
+    "payment": {
+      "title": "Платеж",
+      "amount": "Сумма",
+      "cardNumber": "Номер карты",
+      "cardHolder": "Владелец карты",
+      "expiryDate": "Срок действия",
+      "cvv": "CVV",
+      "processPayment": "Обработать платеж",
+      "paymentSuccess": "Платеж успешен!",
+      "paymentFailed": "Платеж не удался",
+      "invalidCard": "Неверная информация карты",
+      "cardRequired": "Требуется информация карты",
+      "copyButton": "Скопировать карту",
+      "amountCopied": "Сумма скопирована!",
+      "cardNumberCopied": "Номер карты скопирован!",
+      "copyFailed": "Ошибка копирования",
+      "copyTooltip": "Скопировать сумму",
+      "warning": "ВНИМАНИЕ: Оплатите точную сумму"
+    },
+    "wallet": {
+      "title": "Кошелек",
+      "activeCard": "Активная карта оплаты",
+      "transactions": "Транзакции",
+      "noTransactions": "Транзакций еще нет",
+      "transactionType": "Тип",
+      "transactionAmount": "Сумма",
+      "transactionStatus": "Статус",
+      "transactionDate": "Дата",
+      "failedTransaction": "Не удалось"
+    },
+    "success": {
+      "title": "Успешно",
+      "orderPlaced": "Заказ размещен",
+      "timeToPay": "Время для оплаты",
+      "payButton": "Оплатить",
+      "orderId": "Номер заказа",
+      "registrationDate": "Дата создания",
+      "starAmount": "Количество звезд",
+      "total": "Итого"
+    }
+  },
+  "components": {
+    "languageSwitcher": {
+      "language": "Язык",
+      "english": "English",
+      "russian": "Русский",
+      "uzbek": "Ўзбек"
+    }
+  },
+  "statuses": {
+    "pending": "В ожидании",
+    "paid": "Оплачено",
+    "processing": "Обработка",
+    "completed": "Завершено",
+    "cancelled": "Отменено",
+    "expired": "Истекло",
+    "failed": "Ошибка"
+  },
+  "statusMessages": {
+    "serviceHealthy": "Сервис работает нормально",
+    "serviceUnhealthy": "Сервис неработоспособен",
+    "rateLimitExceeded": "Слишком много запросов. Пожалуйста, замедлитесь.",
+    "serviceUnavailable": "Сервис временно недоступен. Пожалуйста, повторите попытку позже.",
+    "badGateway": "Bad Gateway - Ошибка сервиса"
+  }
+}

@@ -1,0 +1,177 @@
+{
+  "common": {
+    "loading": "Yuklanmoqda...",
+    "error": "Xato",
+    "success": "Muvaffaqiyatli",
+    "cancel": "Bekor qilish",
+    "confirm": "Tasdiqlash",
+    "buy": "Sotib olish",
+    "submit": "Yuborish",
+    "save": "Saqlash",
+    "delete": "O'chirish",
+    "close": "Yopish",
+    "ok": "OK",
+    "retry": "Qaytadan urinish",
+    "stars": "yulduzlar",
+    "uzs": "UZS",
+    "processing": "Qayta ishlanmoqda…"
+  },
+  "modal": {
+    "defaultTitle": "Harakatni tasdiqlash",
+    "defaultMessage": "Siz davom etishni ishlaysizmi?"
+  },
+  "loading": {
+    "default": "Yuklanmoqda…",
+    "initializing": "Ilova ishga tushirilmoqda...",
+    "checking": "Xizmat tekshirilmoqda..."
+  },
+  "maintenance": {
+    "title": "Texnik ishlab chiqarish",
+    "message": "Xizmat mavjud emas. Biz tez orada qaytamiz.",
+    "waiting": "Iltimos, kuting, xizmat tez orada mavjud bo'ladi"
+  },
+  "access": {
+    "restricted": "Kirish taqiqlangan",
+    "telegramRequired": "Iltimos, davom etish uchun bu ilovani Telegram orqali oching."
+  },
+  "auth": {
+    "notAuthenticated": "Autentifikatsiya qilinmadi.",
+    "loginInvalid": "Noto'g'ri login ma'lumotlari",
+    "authenticationRequired": "Autentifikatsiya talab qilinadi.",
+    "emptyInitData": "Bo'sh initData",
+    "hashMissing": "Xesh yo'q",
+    "invalidSignature": "Noto'g'ri imzo",
+    "tooManyLoginAttempts": "Kirish urinishlari ko'p. Iltimos, keyinroq qayta urinib ko'ring.",
+    "loginSuccess": "Muvaffaqiyatli kirdingiz"
+  },
+  "orders": {
+    "failedToCreate": "Buyurtmani yaratishda xato. Iltimos, keyinroq qayta urinib ko'ring.",
+    "pendingOrderExists": "Sizda allaqachon tugatilmagan buyurtma mavjud.",
+    "pendingOrderExistsDetail": "Sizda allaqachon tugatilmagan buyurtma mavjud. Yangi buyurtma yaratishdan oldin buni tugatigiz yoki bekor qilib yuboring.",
+    "paymentMethodUnavailable": "To'lov usuli mavjud emas. Iltimos, keyinroq qayta urinib ko'ring.",
+    "invalidUsername": "Noto'g'ri foydalanuvchi nomi yoki qabul qiluvchi topilmadi.",
+    "failedToCancel": "Buyurtmani bekor qilishda xato. Iltimos, keyinroq qayta urinib ko'ring.",
+    "cannotCancelStatus": "'%(status)s' statusli buyurtmani bekor qilib bo'lmaydi.",
+    "restrictedFromCancelling": "Sizga %(minutes)d daqiqa buyurtmalarni bekor qilish taqiqlangan.",
+    "tempRestrictedFromCancelling": "Sizga vaqtincha buyurtmalarni bekor qilish taqiqlangan. %(minutes)d daqiqadan so'ng urinib ko'ring.",
+    "restrictedDueToRepeatedCancels": "Takror bekor qilishlar sababli sizga %(minutes)d daqiqa buyurtmalarni bekor qilish taqiqlangan.",
+    "cancelWarning": "Siz %(count)d buyurtmani ketma-ket bekor qildingiz. Bu cheklanishga olib kelishi mumkin."
+  },
+  "wallet": {
+    "noPaymentCard": "Mavjud faol to'lov kartasi yo'q.",
+    "transactionHistory": "Tranzaksiyalar tarixi"
+  },
+  "fragment": {
+    "tooManyChecks": "Foydalanuvchi nomi tekshirishlari ko'p. Iltimos kutab turing.",
+    "usernameRequired": "Foydalanuvchi nomi talab qilinadi.",
+    "invalidTaskResult": "Noto'g'ri vazifa natijasi."
+  },
+  "pages": {
+    "stars": {
+      "title": "Yulduzlarni xarid qilish",
+      "quantity": "Miqdori",
+      "pricePerStar": "Bir yulduzning narxi",
+      "total": "Jami",
+      "purchase": "Xarid qilish",
+      "buyForMyself": "O'zimga xarid qilish",
+      "recipient": "Qabul qiluvchi",
+      "enterUsername": "Foydalanuvchi nomini kiriting",
+      "selectQuantity": "Miqdorni tanlang",
+      "confirmPurchase": "Xaridni tasdiqlash",
+      "purchaseSuccess": "Xarid muvaffaqiyatli!",
+      "purchaseFailed": "Xarid muvaffaqiyatsizlik",
+      "orderCreated": "Buyurtma muvaffaqiyatli yaratildi",
+      "orderProcessing": "Buyurtma qayta ishlanmoqda...",
+      "quantityError": "Iltimos, to'g'ri miqdorni kiriting",
+      "recipientError": "Iltimos, to'g'ri Telegram foydalanuvchi nomi kiriting",
+      "packages": "Paketlar",
+      "or": "Yoki",
+      "showMore": "Yana ko'rsatish",
+      "showLess": "Kamroq ko'rsatish"
+    },
+    "orders": {
+      "title": "Mening buyurtmalarim",
+      "tabName": "Buyurtmalar",
+      "noOrders": "Hali buyurtma yo'q",
+      "status": "Status",
+      "amount": "Miqdori",
+      "recipient": "Qabul qiluvchi",
+      "createdAt": "Yaratilgan",
+      "registrationDate": "Yaratilgan sana",
+      "expiresAt": "Muddati o'tadi",
+      "cancel": "Bekor qilish",
+      "pay": "To'lash",
+      "cancelOrder": "Buyurtmani bekor qilish",
+      "cancelTitle": "Buyurtmani bekor qilishmi?",
+      "orderDetails": "Buyurtma tafsilotlari",
+      "cancelConfirm": "Ushbu buyurtmani bekor qilishni xohlaysizmi?",
+      "cancelSuccess": "Buyurtma muvaffaqiyatli bekor qilindi",
+      "cancelError": "Buyurtmani bekor qilishda xato",
+      "quantity": "Miqdori"
+    },
+    "payment": {
+      "title": "To'lov",
+      "amount": "Miqdori",
+      "cardNumber": "Karta raqami",
+      "cardHolder": "Karta egasi",
+      "expiryDate": "Amal qilish muddati",
+      "cvv": "CVV",
+      "processPayment": "To'lovni qayta ishlash",
+      "paymentSuccess": "To'lov muvaffaqiyatli!",
+      "paymentFailed": "To'lov muvaffaqiyatsizlik",
+      "invalidCard": "Noto'g'ri karta ma'lumotlari",
+      "cardRequired": "Karta ma'lumotlari talab qilinadi",
+      "copyButton": "Kartani nusxalash",
+      "amountCopied": "Miqdor nusxalandi!",
+      "cardNumberCopied": "Karta raqami nusxalandi!",
+      "copyFailed": "Nusxalash muvaffaqiyatsiz",
+      "copyTooltip": "Miqdorni nusxalash",
+      "warning": "OGOHLANTIRISH: Aniq miqdorni to'lang"
+    },
+    "wallet": {
+      "title": "Hamyon",
+      "activeCard": "Faol to'lov kartasi",
+      "transactions": "Tranzaksiyalar",
+      "noTransactions": "Hali tranzaksiya yo'q",
+      "transactionType": "Turi",
+      "transactionAmount": "Miqdori",
+      "transactionStatus": "Status",
+      "transactionDate": "Sana",
+      "failedTransaction": "Muvaffaqiyatsiz"
+    },
+    "success": {
+      "title": "Muvaffaqiyatli",
+      "orderPlaced": "Buyurtma qabul qilindi",
+      "timeToPay": "To'lov uchun vaqt",
+      "payButton": "To'lash",
+      "orderId": "Buyurtma raqami",
+      "registrationDate": "Yaratilgan sana",
+      "starAmount": "Yulduzlar soni",
+      "total": "Jami"
+    }
+  },
+  "components": {
+    "languageSwitcher": {
+      "language": "Til",
+      "english": "English",
+      "russian": "Русский",
+      "uzbek": "Ўзбек"
+    }
+  },
+  "statuses": {
+    "pending": "Kutilmoqda",
+    "paid": "To'langan",
+    "processing": "Qayta ishlanmoqda",
+    "completed": "Tugatilgan",
+    "cancelled": "Bekor qilindi",
+    "expired": "Muddati o'tgan",
+    "failed": "Muvaffaqiyatsiz"
+  },
+  "statusMessages": {
+    "serviceHealthy": "Xizmat sog'lom",
+    "serviceUnhealthy": "Xizmat sog'lom emas",
+    "rateLimitExceeded": "Juda ko'p so'rovlar. Iltimos, sekinlashing.",
+    "serviceUnavailable": "Xizmat vaqtincha mavjud emas. Iltimos, keyinroq qayta urinib ko'ring.",
+    "badGateway": "Bad Gateway - Xizmat xatosi"
+  }
+}
