@@ -9,7 +9,7 @@ from django.shortcuts import redirect, render
 from django.contrib import messages
 from django.http import JsonResponse
 from .forms import TelegramOTPForm, TelegramPasswordForm
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from django.urls import path
 from telethon import TelegramClient
 from django.core.cache import cache
@@ -194,10 +194,20 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
         try:
             from .telegram.runner import run_coro_on_shared_loop
             async def _disconnect():
-                # Note: api_id and api_hash will be correctly decrypted or raise VaultLockedError
-                client = TelegramClient(get_session_path(obj.phone), int(str(obj.api_id)), str(obj.api_hash))
-                await client.connect()
-                await client.log_out()
+                from .telegram.singleton import get_account_locks, get_client, release_client
+                _, lock = get_account_locks(obj.pk)
+                if lock.locked():
+                    logger.warning(f"Logout or other operation already in progress for account {obj.pk}")
+                    raise Exception(_("Another operation is in progress for this account. Please wait."))
+                
+                async with lock:
+                    try:
+                        api_id = int(str(obj.api_id))
+                        client = await get_client(obj.pk, get_session_path(obj.phone), api_id, str(obj.api_hash))
+                        await client.log_out()
+                    finally:
+                        # Ensure we remove it from singleton cache since it's now invalid
+                        await release_client(obj.pk)
             run_coro_on_shared_loop(_disconnect())
         except Exception:
             logger.exception('Telegram logout failed for account %s', pk)
@@ -313,41 +323,49 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
             if form.is_valid():
                 try:
                     async def do_auth():
-                        for attempt in range(2):
-                            # Ensure any background connections are closed before auth
-                            await release_client(obj.pk)
+                        from .telegram.singleton import get_account_locks, get_client
+                        _, lock = get_account_locks(obj.pk)
+                        
+                        # Use non-blocking check to fail fast for duplicate clicks
+                        if lock.locked():
+                            logger.warning(f"Auth already in progress for account {obj.pk}")
+                            raise Exception(_("Authentication is already in progress. Please wait."))
                             
-                            try:
-                                # Values will be properly decrypted strings or raise VaultLockedError
-                                api_id_int = int(str(obj.api_id))
-                                client = TelegramClient(get_session_path(obj.phone), api_id_int, str(obj.api_hash))
-                            except (ValueError, TypeError, Exception) as e:
-                                raise
-                            try:
-                                # Apply rate limiting for connect
-                                TelegramRateLimiter.check_and_wait(obj.pk, 'connect')
-                                await client.connect()
-                                TelegramRateLimiter.record_request()
-
-                                if not is_password_step:
-                                    TelegramRateLimiter.check_and_wait(obj.pk, 'sign_in')
-                                    code = form.cleaned_data['code']
-                                    phone_code_hash = cache.get(f"auth_hash_{obj.pk}")
-                                    await client.sign_in(obj.phone, code, phone_code_hash=phone_code_hash)
-                                else:
-                                    TelegramRateLimiter.check_and_wait(obj.pk, 'sign_in')
-                                    pwd = form.cleaned_data['password']
-                                    await client.sign_in(password=pwd)
-
-                                TelegramRateLimiter.record_request()
-                                return
-                            except AuthRestartError:
-                                if attempt == 0:
-                                    continue
-                                raise
-                            finally:
-                                if client.is_connected():
-                                    await client.disconnect()
+                        async with lock:
+                            for attempt in range(2):
+                                # Ensure any background monitors are paused while we re-auth
+                                await release_client(obj.pk)
+                                
+                                try:
+                                    api_id_int = int(str(obj.api_id))
+                                    # Use singleton client instead of creating a new one
+                                    client = await get_client(obj.pk, get_session_path(obj.phone), api_id_int, str(obj.api_hash))
+                                except (ValueError, TypeError, Exception) as e:
+                                    raise
+                                try:
+                                    # Apply rate limiting for sign_in (connection is already serialised by get_client)
+                                    if not is_password_step:
+                                        await TelegramRateLimiter.async_check_and_wait(obj.pk, 'sign_in')
+                                        code = form.cleaned_data['code']
+                                        phone_code_hash = cache.get(f"auth_hash_{obj.pk}")
+                                        if not phone_code_hash:
+                                            raise Exception(_("Authentication hash expired. Please request a new code."))
+                                        await client.sign_in(obj.phone, code, phone_code_hash=phone_code_hash)
+                                    else:
+                                        await TelegramRateLimiter.async_check_and_wait(obj.pk, 'sign_in')
+                                        pwd = form.cleaned_data['password']
+                                        await client.sign_in(password=pwd)
+    
+                                    TelegramRateLimiter.record_request()
+                                    return
+                                except AuthRestartError:
+                                    if attempt == 0:
+                                        continue
+                                    raise
+                                finally:
+                                    # We don't necessarily disconnect here if we want to keep it in the singleton,
+                                    # but for AUTH views it's safer to release to ensure a clean state
+                                    await release_client(obj.pk)
 
                     from .telegram.runner import run_coro_on_shared_loop
                     run_coro_on_shared_loop(do_auth())
@@ -387,31 +405,38 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
             form = TelegramOTPForm()
             try:
                 async def send():
-                    for attempt in range(2):
-                        # Ensure any background connections are closed before auth
-                        await release_client(obj.pk)
-                        
-                        try:
-                            api_id_int = int(str(obj.api_id))
-                            client = TelegramClient(get_session_path(obj.phone), api_id_int, str(obj.api_hash))
-                        except (ValueError, TypeError, Exception) as e:
-                            raise
-                        try:
-                            TelegramRateLimiter.check_and_wait(obj.pk, 'send_code_request')
-                            await client.connect()
-                            sent = await client.send_code_request(obj.phone)
-                            TelegramRateLimiter.record_request()
-                            cache.set(f"auth_hash_{obj.pk}", sent.phone_code_hash, 600)
-                            return
-                        except AuthRestartError:
-                            if attempt == 0:
-                                continue
-                            raise
-                        except Exception as e:
-                            raise
-                        finally:
-                            if client.is_connected():
-                                await client.disconnect()
+                    from .telegram.singleton import get_account_locks, get_client
+                    _, lock = get_account_locks(obj.pk)
+                    
+                    if lock.locked():
+                        logger.warning(f"Auth already in progress for account {obj.pk}")
+                        raise Exception(_("Authentication is already in progress. Please wait."))
+
+                    async with lock:
+                        for attempt in range(2):
+                            # Ensure any background connections are closed before auth
+                            await release_client(obj.pk)
+                            
+                            try:
+                                api_id_int = int(str(obj.api_id))
+                                client = await get_client(obj.pk, get_session_path(obj.phone), api_id_int, str(obj.api_hash))
+                            except (ValueError, TypeError, Exception) as e:
+                                raise
+                            try:
+                                await TelegramRateLimiter.async_check_and_wait(obj.pk, 'send_code_request')
+                                sent = await client.send_code_request(obj.phone)
+                                TelegramRateLimiter.record_request()
+                                cache.set(f"auth_hash_{obj.pk}", sent.phone_code_hash, 600)
+                                return
+                            except AuthRestartError:
+                                if attempt == 0:
+                                    continue
+                                raise
+                            except Exception as e:
+                                raise
+                            finally:
+                                # For auth views, we release client to avoid holding it indefinitely
+                                await release_client(obj.pk)
                 from .telegram.runner import run_coro_on_shared_loop
                 run_coro_on_shared_loop(send())
             except PhoneNumberInvalidError:
@@ -804,32 +829,36 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
     def fragment_auth_view(self, request, pk):
         """Handler for Fragment auth button - runs actual authentication"""
         obj = self.get_object(request, pk)
+        
         from core.vault import vault
         if not vault.is_unlocked():
             messages.error(request, _("The Vault is currently LOCKED. Please run 'initvault' first."))
             return redirect('admin:automation_fragmentaccount_changelist')
         
         # Check if Telegram account is authenticated and has Fragment permission
-        if not obj.telegram_account.is_authorized:
+        try:
+            tg_acc = obj.telegram_account
+        except Exception as e:
+            logger.error(f"Error accessing telegram_account: {e}")
+            raise
+
+        if not tg_acc.is_authorized:
             messages.error(request, _("Telegram account is not authenticated. Please authenticate Telegram account first."))
             return redirect('admin:automation_fragmentaccount_changelist')
         
-        if not obj.telegram_account.can_buy_fragment:
+        if not tg_acc.can_buy_fragment:
             messages.error(request, _("Telegram account does not have Fragment access permission."))
             return redirect('admin:automation_fragmentaccount_changelist')
         
         try:
             from .fragment.client import fragment_auto_auth
-            from .telegram.runner import run_coro_on_shared_loop
+            from .telegram.runner import schedule_coro_on_shared_loop
             
-            # Use run_coro_on_shared_loop to run the async function
-            success = run_coro_on_shared_loop(fragment_auto_auth.run_auth_flow(obj.id))
-            
-            if success:
-                messages.success(request, _("Fragment authenticated successfully"))
-            else:
-                messages.error(request, _("Fragment authentication failed. Check logs."))
+            # Use schedule_coro_on_shared_loop to run in background
+            schedule_coro_on_shared_loop(fragment_auto_auth.run_auth_flow(obj.id))
+            messages.info(request, _("Fragment authentication started in the background. Please refresh this page in 30-60 seconds to see the result."))
         except Exception as e:
+            logger.error(f"Error starting background auth: {e}")
             messages.error(request, f"Error: {str(e)}")
         
         return redirect('admin:automation_fragmentaccount_changelist')

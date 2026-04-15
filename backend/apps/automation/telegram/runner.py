@@ -3,7 +3,7 @@ import threading
 import logging
 import concurrent.futures
 from asgiref.sync import async_to_sync, sync_to_async
-from telethon import events
+from telethon import events, errors
 from django.conf import settings
 from apps.automation.telegram.singleton import get_client
 from apps.automation.telegram.payment_parser import parse_payment_message, match_payment_to_order, PAYMENT_BOT_ID
@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 _shared_loop = None
 _shared_thread = None
 _running_tasks = {}
+_loop_init_lock = threading.Lock()
 
 def _start_background_loop(loop):
     asyncio.set_event_loop(loop)
@@ -20,21 +21,66 @@ def _start_background_loop(loop):
 
 def get_shared_loop():
     global _shared_loop, _shared_thread
-    if _shared_loop is None or not _shared_loop.is_running():
-        _shared_loop = asyncio.new_event_loop()
-        _shared_thread = threading.Thread(target=_start_background_loop, args=(_shared_loop,), daemon=True, name="TelegramSharedLoopThread")
-        _shared_thread.start()
+    with _loop_init_lock:
+        if _shared_loop is None or not _shared_loop.is_running():
+            _shared_loop = asyncio.new_event_loop()
+            _shared_thread = threading.Thread(target=_start_background_loop, args=(_shared_loop,), daemon=True, name="TelegramSharedLoopThread")
+            _shared_thread.start()
+            logger.info("New shared loop thread started")
     return _shared_loop
 
-def run_coro_on_shared_loop(coro):
+def run_coro_on_shared_loop(coro, timeout=60):
     """
     Execute a coroutine on the centralized persistent loop and return its result.
     This provides a blocking bridge safe for use from Django sync threads.
+    
+    Ensures that if the sync thread times out or is interrupted, the async task
+    is actually cancelled on the shared loop to release locks and resources.
     """
     loop = get_shared_loop()
-    future = asyncio.run_coroutine_threadsafe(coro, loop)
-    # Block until result is available
-    return future.result(timeout=60)
+    
+    # We use a future to receive the task object from the shared loop
+    task_capture = concurrent.futures.Future()
+    
+    async def task_wrapper():
+        task = asyncio.current_task()
+        task_capture.set_result(task)
+        try:
+            return await coro
+        except asyncio.CancelledError:
+            logger.info("Background task successfully cancelled on shared loop")
+            raise
+
+    # Schedule the wrapper
+    result_future = asyncio.run_coroutine_threadsafe(task_wrapper(), loop)
+    
+    try:
+        # 1. Get the task object (should be near instant)
+        bg_task = task_capture.result(timeout=10)
+        
+        # 2. Wait for the actual result
+        try:
+            return result_future.result(timeout=timeout)
+        except (concurrent.futures.TimeoutError, Exception) as e:
+            if isinstance(e, concurrent.futures.TimeoutError):
+                logger.warning(f"Sync thread timed out waiting ({timeout}s); cancelling background task...")
+            # Operational errors like SessionPasswordNeededError are handled by the caller
+            loop.call_soon_threadsafe(bg_task.cancel)
+            raise
+    except concurrent.futures.TimeoutError:
+        logger.error("CRITICAL: Failed to capture task from shared loop within 10s. The loop might be blocked!")
+        result_future.cancel()
+        raise
+    except Exception as e:
+        # If it's a known auth-related exception, don't log the full traceback as an error.
+        # These are handled by the calling view (e.g. SessionPasswordNeededError).
+        if isinstance(e, (errors.SessionPasswordNeededError, errors.RPCError)):
+            logger.info(f"Background task finished with Telethon status: {type(e).__name__}")
+        else:
+            logger.exception(f"Error during run_coro_on_shared_loop: {e}")
+        
+        result_future.cancel()
+        raise
 
 async def start_monitor(account):
     client = await get_client(
@@ -106,4 +152,27 @@ def is_monitor_running(account_id=None):
         return future is not None and not future.done()
     
     return any(not f.done() for f in _running_tasks.values())
+
+
+def stop_telegram_monitoring():
+    """Stop all active monitoring tasks across all accounts."""
+    logger.info("Stopping all Telegram monitoring tasks...")
+    for account_id in list(_running_tasks.keys()):
+        stop_monitor(account_id)
+
+
+def schedule_coro_on_shared_loop(coro):
+    """
+    Schedule a coroutine on the shared loop without waiting for its result.
+    Safe to call from any sync thread.
+    """
+    loop = get_shared_loop()
+    
+    async def task_wrapper():
+        try:
+            return await coro
+        except Exception:
+            logger.exception(f"Background task failed: {coro}")
+
+    loop.call_soon_threadsafe(lambda: loop.create_task(task_wrapper()))
 

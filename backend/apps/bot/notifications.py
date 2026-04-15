@@ -2,6 +2,7 @@ import asyncio
 import logging
 from typing import Optional, List, Dict, Any
 from aiogram import Bot
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
 from django.conf import settings
 from django.db.models import Q
@@ -39,7 +40,14 @@ class StaffNotificationManager:
         """Return a bot instance and whether the caller must close it."""
         if self._bot is not None:
             return self._bot, False
-        return Bot(token=settings.BOT_TOKEN), True
+            
+        proxy_url = getattr(settings, "FRAGMENT_PROXY", None)
+        session = None
+        if proxy_url:
+            from aiogram.client.session.aiohttp import AiohttpSession
+            session = AiohttpSession(proxy=proxy_url)
+            
+        return Bot(token=settings.BOT_TOKEN, session=session), True
     
     async def _get_staff_users(self) -> List[User]:
         """
@@ -113,13 +121,20 @@ class StaffNotificationManager:
                         logger.info("Notification sent to staff user")
                         success = True
                         break
+                    except TelegramNetworkError as e:
+                        if attempt < max_retries - 1:
+                            wait_time = 2 ** attempt
+                            logger.warning(f"Telegram network error (attempt {attempt + 1}/{max_retries}); retrying in {wait_time}s: {e}")
+                            await asyncio.sleep(wait_time)
+                        else:
+                            logger.error(f"Failed to send to staff user after {max_retries} attempts due to network error: {e}")
                     except Exception as e:
                         if attempt < max_retries - 1:
                             wait_time = 2 ** attempt
-                            logger.warning(f"Failed to send to staff user (attempt {attempt + 1}/{max_retries}); retrying in {wait_time}s")
+                            logger.warning(f"Failed to send to staff user (attempt {attempt + 1}/{max_retries}); retrying in {wait_time}s: {e}")
                             await asyncio.sleep(wait_time)
                         else:
-                            logger.exception(f"Failed to send to staff user after {max_retries} attempts")
+                            logger.exception(f"Unexpected error sending to staff user after {max_retries} attempts")
 
                 results[user.telegram_id] = success
         finally:
@@ -187,14 +202,21 @@ class StaffNotificationManager:
                     )
                     logger.info("Message sent to user")
                     return True
-                except Exception:
+                except TelegramNetworkError as e:
+                    if attempt < max_retries - 1:
+                        wait_time = 2 ** attempt
+                        logger.warning(f"Telegram network error (attempt {attempt + 1}/{max_retries}); retrying in {wait_time}s: {e}")
+                        await asyncio.sleep(wait_time)
+                    else:
+                        logger.error(f"Failed to send message to user after {max_retries} attempts due to network error: {e}")
+                except Exception as e:
                     if attempt < max_retries - 1:
                         # Exponential backoff: 1s, 2s, 4s, etc.
                         wait_time = 2 ** attempt
-                        logger.warning(f"Failed to send message to user (attempt {attempt + 1}/{max_retries}); retrying in {wait_time}s")
+                        logger.warning(f"Failed to send message to user (attempt {attempt + 1}/{max_retries}); retrying in {wait_time}s: {e}")
                         await asyncio.sleep(wait_time)
                     else:
-                        logger.exception(f"Failed to send message to user after {max_retries} attempts")
+                        logger.exception(f"Unexpected error sending message to user after {max_retries} attempts")
         finally:
             if should_close_bot:
                 try:

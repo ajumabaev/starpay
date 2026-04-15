@@ -31,7 +31,7 @@ def _unified_signal_handler(signum, frame):
         
         # Shutdown monitoring subprocess if it exists
         try:
-            from apps.automation.telegram.client import stop_telegram_monitoring
+            from apps.automation.telegram.runner import stop_telegram_monitoring
             stop_telegram_monitoring()
         except Exception:
             logger.exception("Error shutting down monitoring subprocess")
@@ -96,7 +96,7 @@ class CoreConfig(AppConfig):
                     if not _shutdown_in_progress:
                         _shutdown_in_progress = True
                     try:
-                        from apps.automation.telegram.client import stop_telegram_monitoring
+                        from apps.automation.telegram.runner import stop_telegram_monitoring
                         stop_telegram_monitoring()
                     except Exception:
                         logger.exception("Error stopping monitoring in atexit")

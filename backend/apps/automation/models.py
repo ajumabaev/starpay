@@ -100,17 +100,21 @@ class TelegramAccount(models.Model):
         try:
             async def validate():
                 try:
-                    # Apply connection rate limit
-                    TelegramRateLimiter.check_and_wait(self.pk, 'connect')
-                    client = await get_client(self.id, self.session_file_path, self.api_id, self.api_hash)
-                    # Record this API request
-                    TelegramRateLimiter.record_request()
+                    from apps.automation.telegram.singleton import get_account_locks
+                    _, lock = get_account_locks(self.id)
                     
-                    me = await client.get_me()
-                    # Record this API request
-                    TelegramRateLimiter.record_request()
-                    
-                    return me is not None
+                    async with lock:
+                        # Apply connection rate limit
+                        await TelegramRateLimiter.async_check_and_wait(self.pk, 'connect')
+                        client = await get_client(self.id, self.session_file_path, self.api_id, self.api_hash)
+                        # Record this API request
+                        TelegramRateLimiter.record_request()
+                        
+                        me = await client.get_me()
+                        # Record this API request
+                        TelegramRateLimiter.record_request()
+                        
+                        return me is not None
                 except Exception:
                     logger.exception("Failed inside validate()")
                     return False

@@ -25,7 +25,8 @@ import asyncio
 import logging
 import threading
 from typing import Optional
-
+import socket
+from django.conf import settings
 from telethon import TelegramClient
 
 logger = logging.getLogger(__name__)
@@ -33,24 +34,23 @@ logger = logging.getLogger(__name__)
 # Registry: account_id -> TelegramClient
 _clients: dict[int, TelegramClient] = {}
 
-# One threading.RLock per account so that concurrent threads for
-# different accounts never block each other, while concurrent threads
-# for the *same* account serialize around connect().
+# We use both a threading lock and an asyncio lock.
+# The threading lock protects the registry dictionaries themselves.
+# The asyncio lock ensures that concurrent coroutines on the SAME loop
+# (the shared_loop) serialize their connection attempts.
+_async_locks: dict[int, asyncio.Lock] = {}
 _locks: dict[int, threading.RLock] = {}
-_registry_lock = threading.Lock()   # guards _locks dict creation
+_registry_lock = threading.Lock()   # guards _locks and _async_locks dict creation
 
 
-def _get_lock(account_id: int) -> threading.RLock:
-    """Return a per-account threading.RLock, creating it lazily."""
-    # Fast path — no need to take the registry lock if it already exists.
-    lock = _locks.get(account_id)
-    if lock is not None:
-        return lock
+def get_account_locks(account_id: int) -> tuple[threading.RLock, asyncio.Lock]:
+    """Return per-account locks, creating them lazily. Public version of internal locks."""
     with _registry_lock:
-        # Re-check inside the critical section (double-checked locking).
         if account_id not in _locks:
             _locks[account_id] = threading.RLock()
-        return _locks[account_id]
+        if account_id not in _async_locks:
+            _async_locks[account_id] = asyncio.Lock()
+        return _locks[account_id], _async_locks[account_id]
 
 
 async def get_client(
@@ -61,76 +61,108 @@ async def get_client(
 ) -> TelegramClient:
     """
     Return an already-connected TelegramClient for *account_id*, or
-    create and connect a new one if none exists or the current one is
-    disconnected.
-
-    Safe to call from multiple threads via async_to_sync() because the
-    per-account guard is a threading.RLock, not an asyncio.Lock.
+    create and connect a new one. 
+    
+    NOTE: Callers are now responsible for acquiring the account lock
+    (accessible via get_account_locks) before calling this function to 
+    ensure serialised access to the session file on the shared loop.
     """
-    lock = _get_lock(account_id)
+    # 1. Existing check
+    existing = _clients.get(account_id)
+    if existing is not None and existing.is_connected():
+        logger.debug("singleton: returning existing connected client for account %d", account_id)
+        return existing
 
-    # Blocking acquire — safe inside async_to_sync worker threads.
-    logger.debug("singleton: acquiring lock for account %d", account_id)
-    with lock:
-        logger.debug("singleton: lock acquired for account %d", account_id)
-        existing = _clients.get(account_id)
-        if existing is not None and existing.is_connected():
-            logger.debug("singleton: returning existing connected client for account %d", account_id)
-            return existing
-
-        # Disconnect stale client if present
-        if existing is not None:
-            try:
-                await existing.disconnect()
-            except Exception:
-                pass
-            _clients.pop(account_id, None)
-            logger.debug("singleton: reconnecting client for account %d", account_id)
-
-        logger.debug("singleton: creating new TelegramClient for account %d", account_id)
+    # Disconnect stale client if present
+    if existing is not None:
         try:
-            # api_id may arrive as a localized error string if decryption failed
-            val = str(api_id)
-            if "🔒" in val:
-                logger.error("singleton: cannot connect for account %d because Vault is LOCKED or decryption failed: %s", account_id, val)
-                raise ValueError(f"Vault error: {val}")
+            logger.info(f"singleton: disconnecting stale client for account {account_id}...")
+            await asyncio.wait_for(existing.disconnect(), timeout=10)
+        except asyncio.TimeoutError:
+            logger.warning(f"singleton: disconnection timed out for account {account_id}")
+        except Exception:
+            pass
+        _clients.pop(account_id, None)
 
-            api_id_int = int(val)
-            client = TelegramClient(
-                session_path,
-                api_id_int,
-                str(api_hash),
-                connection_retries=5,
-                retry_delay=5,
-            )
-        except (ValueError, TypeError) as e:
-            logger.error("singleton: invalid api_id for account %d. Ensure the Vault is unlocked with the correct password. Value received: %s", account_id, api_id)
-            raise
-        logger.debug("singleton: connecting to Telegram for account %d...", account_id)
-        await client.connect()
+    try:
+        # api_id may arrive as a localized error string if decryption failed
+        val = str(api_id)
+        if "🔒" in val:
+            logger.error("singleton: cannot connect for account %d because Vault is LOCKED or decryption failed: %s", account_id, val)
+            raise ValueError(f"Vault error: {val}")
+
+        api_id_int = int(val)
+        
+        # Get the current loop to pass to TelegramClient explicitly
+        loop = asyncio.get_event_loop()
+        
+        # Support proxy for restricted environments (like Uzbekistan)
+        proxy = None
+        proxy_url = getattr(settings, 'FRAGMENT_PROXY', None)
+        if proxy_url:
+            from urllib.parse import urlparse
+            try:
+                parsed = urlparse(proxy_url)
+                # Telethon expects (proxy_type, addr, port, rdns, user, password)
+                import socks
+                ptype = socks.SOCKS5 if parsed.scheme.lower() == 'socks5' else socks.HTTP
+                proxy = (ptype, parsed.hostname, parsed.port, True, parsed.username, parsed.password)
+                logger.info("singleton: using proxy for account %d", account_id)
+            except Exception as e:
+                logger.warning("singleton: failed to parse FRAGMENT_PROXY: %s", e)
+
+        client = TelegramClient(
+            session_path,
+            api_id_int,
+            str(api_hash),
+            proxy=proxy,
+            connection_retries=3,
+            retry_delay=2,
+            timeout=15,
+            loop=loop
+        )
+    except (ValueError, TypeError) as e:
+        logger.error("singleton: invalid api_id for account %d. Value: %s", account_id, api_id)
+        raise
+    
+    logger.info(f"singleton: connecting to Telegram for account {account_id}...")
+    try:
+        await asyncio.wait_for(client.connect(), timeout=30)
+        
+        # Check if authorized to provide better logs
+        if not await asyncio.wait_for(client.is_user_authorized(), timeout=10):
+            logger.info(f"singleton: client connected but NOT authorized for account {account_id}")
+        else:
+            logger.info(f"singleton: client connected and authorized for account {account_id}")
+            
         _clients[account_id] = client
-        logger.debug("singleton: new client connected for account %d", account_id)
         return client
+    except asyncio.TimeoutError:
+        logger.error(f"singleton: connection timed out for account {account_id}")
+        raise
+    except Exception as e:
+        logger.exception(f"singleton: connection failed for account {account_id}")
+        raise
 
 
 async def release_client(account_id: int) -> None:
     """
     Disconnect and remove the client for *account_id* from the registry.
     Call this when an account is deactivated / deleted.
+    
+    NOTE: Callers are now responsible for acquiring the account lock
+    before calling this to ensure consistency.
     """
-    lock = _get_lock(account_id)
-    logger.debug("singleton: releasing client - acquiring lock for account %d", account_id)
-    with lock:
-        client = _clients.pop(account_id, None)
-        if client is not None:
-            try:
-                logger.debug("singleton: disconnecting client for account %d", account_id)
-                await client.disconnect()
-                logger.debug("singleton: client disconnected and removed for account %d", account_id)
-            except Exception:
-                logger.debug("singleton: error disconnecting client for account %d", account_id)
-        else:
-            logger.debug("singleton: no client found to release for account %d", account_id)
+    client = _clients.pop(account_id, None)
+    if client is not None:
+        try:
+            logger.debug("singleton: disconnecting client for account %d", account_id)
+            await client.disconnect()
+            logger.debug("singleton: client disconnected and removed for account %d", account_id)
+        except Exception:
+            logger.debug("singleton: error disconnecting client for account %d", account_id)
+    else:
+        logger.debug("singleton: no client found to release for account %d", account_id)
 
 
 async def release_all_clients() -> None:

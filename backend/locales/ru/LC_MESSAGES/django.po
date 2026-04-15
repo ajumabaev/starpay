@@ -333,5 +333,12 @@ msgstr "Продукт"
 msgid "Products"
 msgstr "Продукты"
 
+
 msgid "🔒 Vault is locked"
 msgstr "🔒 Хранилище заблокировано"
+
+msgid "Welcome, %(name)s!"
+msgstr "Добро пожаловать, %(name)s!"
+
+msgid "Open App"
+msgstr "Открыть приложение"

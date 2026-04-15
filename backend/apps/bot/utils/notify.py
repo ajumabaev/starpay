@@ -18,33 +18,28 @@ logger = logging.getLogger(__name__)
 ResultT = TypeVar('ResultT')
 
 
-def _run_async_from_sync(coro_factory: Callable[[], "asyncio.Future[ResultT] | asyncio.coroutines" ]) -> ResultT:
+def _run_async_from_sync(coro_factory: Callable[[], "asyncio.Future[ResultT] | asyncio.coroutines" ], wait: bool = True) -> Optional[ResultT]:
     """
-    Run an async coroutine from sync code (e.g. APScheduler background threads).
-
-    Strategy:
-    1. If the bot's main event loop is running (normal production case), schedule
-       the coroutine on that loop via run_coroutine_threadsafe so the existing
-       aiohttp session — which is bound to that loop — is reused without conflict.
-    2. Otherwise (tests, dev, standalone scripts) fall back to asyncio.run() which
-       creates a fresh loop and a fresh Bot/aiohttp session inside it.
+    Run an async coroutine from sync code.
+    If wait=False, scheduling is "fire and forget".
     """
-    from apps.bot.notifications import get_bot_event_loop
-
-    bot_loop = get_bot_event_loop()
+    from apps.automation.telegram.runner import get_shared_loop
+    bot_loop = get_shared_loop()
+    
     if bot_loop is not None and bot_loop.is_running():
-        # We are in a background thread; the bot's loop lives in the main thread.
-        # run_coroutine_threadsafe is the correct cross-thread bridge.
         future = asyncio.run_coroutine_threadsafe(coro_factory(), bot_loop)
+        if not wait:
+            return None
         try:
-            return future.result(timeout=30)
+            return future.result(timeout=15)
         except Exception:
-            logger.exception("Error dispatching notification to bot event loop")
+            logger.exception("Error dispatching notification to shared event loop")
             raise
 
-    # No live bot loop (fallback: standalone management command, tests, etc.).
-    # asyncio.run() wraps the coroutine in a proper Task so aiohttp timeouts work.
+    # Fallback to asyncio.run
     try:
+        # If fire-and-forget but no loop exists, we still have to run it to completion 
+        # because asyncio.run creates a loop that closes immediately.
         return asyncio.run(coro_factory())
     except Exception:
         logger.exception("Error executing async notification via asyncio.run()")
@@ -263,10 +258,12 @@ def notify_staff_error_sync(
     title: str,
     details: Optional[Dict[str, str]] = None,
     error_code: Optional[str] = None,
-    keyboard: Optional[InlineKeyboardMarkup] = None
-) -> Dict[int, bool]:
+    keyboard: Optional[InlineKeyboardMarkup] = None,
+    wait: bool = True
+) -> Optional[Dict[int, bool]]:
     return _run_async_from_sync(
-        lambda: notify_staff_error(title, details, error_code=error_code, keyboard=keyboard)
+        lambda: notify_staff_error(title, details, error_code=error_code, keyboard=keyboard),
+        wait=wait
     )
 
 

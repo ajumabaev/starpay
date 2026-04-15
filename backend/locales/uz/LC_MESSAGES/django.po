@@ -334,3 +334,9 @@ msgstr "Mahsulotlar"
 
 msgid "🔒 Vault is locked"
 msgstr "🔒 Xotira qulflangan"
+
+msgid "Welcome, %(name)s!"
+msgstr "Xush kelibsiz, %(name)s!"
+
+msgid "Open App"
+msgstr "Ilovani ochish"

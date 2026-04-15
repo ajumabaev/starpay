@@ -62,28 +62,45 @@ class TelegramRateLimiter:
     @classmethod
     def check_and_wait(cls, account_id, operation='generic'):
         """
-        Check if operation is allowed, wait if necessary.
+        Check if operation is allowed, wait if HYPER-BLOCKING sync time.sleep().
         Returns wait time in seconds (0 if immediate).
         """
+        wait_time = cls._get_wait_time(account_id, operation)
+        if wait_time > 0:
+            logger.info(f"Rate limiter sync-delaying Telegram operation '{operation}' for {wait_time:.2f}s")
+            time.sleep(wait_time)
+        return wait_time
+
+    @classmethod
+    async def async_check_and_wait(cls, account_id, operation='generic'):
+        """
+        Async version of check_and_wait that uses asyncio.sleep().
+        """
+        import asyncio
+        wait_time = cls._get_wait_time(account_id, operation)
+        if wait_time > 0:
+            logger.info(f"Rate limiter async-delaying Telegram operation '{operation}' for {wait_time:.2f}s")
+            await asyncio.sleep(wait_time)
+        return wait_time
+
+    @classmethod
+    def _get_wait_time(cls, account_id, operation):
+        """Internal helper to calculate wait time and record operation."""
         operation_key = cls.get_operation_key(account_id, operation)
         delay = cls.OPERATION_DELAYS.get(operation, cls.OPERATION_DELAYS['generic'])
         
-        # Check last operation time for this account/operation combo
         last_operation = cache.get(operation_key)
         now = timezone.now().timestamp()
         
+        wait_time = 0
         if last_operation is not None:
             elapsed = now - last_operation
             if elapsed < delay:
                 wait_time = delay - elapsed
-                logger.info("Rate limiter delaying Telegram operation")
-                time.sleep(wait_time)
-                return wait_time
         
-        # Record this operation
-        cache.set(operation_key, now, timeout=3600)  # Keep for 1 hour
-        
-        return 0
+        # Record this operation (update timestamp now)
+        cache.set(operation_key, now + wait_time, timeout=3600)
+        return wait_time
     
     @classmethod
     def check_global_limit(cls):
@@ -103,18 +120,12 @@ class TelegramRateLimiter:
         now = timezone.now().timestamp()
         minute_ago = now - 60
         hour_ago = now - 3600
-        # Trim entries older than an hour in the same round-trip
+        # Trim entries older than an hour
         client.zremrangebyscore(key, '-inf', hour_ago)
         minute_count = int(client.zcount(key, minute_ago, '+inf'))
         hour_count = int(client.zcount(key, hour_ago, '+inf'))
         minute_limited = minute_count >= cls.GLOBAL_LIMITS['requests_per_minute']
         hour_limited = hour_count >= cls.GLOBAL_LIMITS['requests_per_hour']
-        if minute_limited or hour_limited:
-            logger.warning(
-                "Global rate limit check - Minute: %d/%d, Hour: %d/%d",
-                minute_count, cls.GLOBAL_LIMITS['requests_per_minute'],
-                hour_count, cls.GLOBAL_LIMITS['requests_per_hour'],
-            )
         return (minute_limited or hour_limited), minute_count, hour_count
 
     @classmethod
@@ -140,17 +151,14 @@ class TelegramRateLimiter:
 
     @classmethod
     def _record_request_redis(cls, client):
-        """O(log N): add timestamped entry to ZSET, trim old entries, set TTL."""
         key = cls.get_global_key()
         now = timezone.now().timestamp()
-        # Unique member prevents concurrent writes from colliding on identical timestamps.
         client.zadd(key, {f"{now}:{uuid.uuid4().hex[:8]}": now})
         client.zremrangebyscore(key, '-inf', now - 3600)
-        client.expire(key, 3700)  # slightly longer than one hour
+        client.expire(key, 3700)
 
     @classmethod
     def _record_request_list(cls):
-        """Fallback list-based recorder for LocMemCache (dev)."""
         global_key = cls.get_global_key()
         now = timezone.now().timestamp()
         history = cache.get(global_key, [])
@@ -202,8 +210,7 @@ class TelegramRateLimiter:
     
     @classmethod
     def clear_account_limits(cls, account_id):
-        """Clear all rate limits for an account (useful after reauth)"""
-        # Clear all operation keys for this account
+        """Clear all rate limits for an account"""
         for operation in cls.OPERATION_DELAYS.keys():
             operation_key = cls.get_operation_key(account_id, operation)
             cache.delete(operation_key)
@@ -213,41 +220,20 @@ class TelegramRateLimiter:
 def rate_limited(operation='generic', max_retries=3):
     """
     Decorator to apply rate limiting to Telegram operations.
-    Handles waiting, global limits, and retries.
+    DEPRECATED: Use async_check_and_wait instead.
     """
     def decorator(func):
         def wrapper(account_id, *args, **kwargs):
-            retries = 0
-            while retries < max_retries:
-                try:
-                    # Check global limit
-                    is_limited, min_req, hour_req = TelegramRateLimiter.check_global_limit()
-                    if is_limited:
-                        logger.warning(f"Global rate limit reached. Retrying... ({retries + 1}/{max_retries})")
-                        wait_time = 10 * (retries + 1)  # Exponential backoff: 10, 20, 30 seconds
-                        time.sleep(wait_time)
-                        retries += 1
-                        continue
-                    
-                    # Wait for per-account operation limit
-                    TelegramRateLimiter.check_and_wait(account_id, operation)
-                    
-                    # Execute operation
-                    result = func(account_id, *args, **kwargs)
-                    
-                    # Record successful request
-                    TelegramRateLimiter.record_request()
-                    
-                    return result
-                
-                except Exception:
-                    logger.exception("Error in rate-limited Telegram operation")
-                    retries += 1
-                    if retries >= max_retries:
-                        raise
-                    
-                    wait_time = 5 * retries  # Simple backoff
-                    time.sleep(wait_time)
-        
+            # This sync decorator is dangerous on the shared loop.
+            # We remove the blocking logic to prevent loop-wide freezes.
+            is_limited, _, _ = TelegramRateLimiter.check_global_limit()
+            if is_limited:
+                logger.warning("Global rate limit reached in sync decorator. Skipping operation.")
+                return None
+            
+            # Execute operation (no wait to avoid blocking loop)
+            result = func(account_id, *args, **kwargs)
+            TelegramRateLimiter.record_request()
+            return result
         return wrapper
     return decorator

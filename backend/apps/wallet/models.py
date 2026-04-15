@@ -186,6 +186,25 @@ class Transaction(models.Model):
         self.confirmed_at = timezone.now()
         self.save()
 
+    def confirm_order_payment(self):
+        """
+        Finalize payment for this transaction and its associated order.
+        Returns True if successful.
+        """
+        from apps.orders.constants import OrderStatus
+        from django.db import transaction as db_transaction
+        with db_transaction.atomic():
+            # Refresh and lock
+            tx = Transaction.objects.select_for_update().get(id=self.id)
+            if tx.status != TransactionStatus.PENDING:
+                return False
+            
+            tx.mark_as_completed()
+            if tx.order and tx.order.status == OrderStatus.PENDING:
+                tx.order.transition_to(OrderStatus.PAID)
+                return True
+        return False
+
     class Meta:
         db_table = 'transactions'
         verbose_name = _("Transaction")

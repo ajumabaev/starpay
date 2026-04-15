@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import logging
 import os
 import json
@@ -59,8 +60,15 @@ async def get_browser_context(browser_state=None, proxy=None):
         # Could be a file path
         is_valid_state = os.path.exists(browser_state)
     
+    logger.info(f"Connecting to Browserless: {ws_endpoint}")
     async with async_playwright() as p:
-        browser = await p.chromium.connect_over_cdp(ws_endpoint, **connect_kwargs)
+        try:
+            browser = await p.chromium.connect_over_cdp(ws_endpoint, **connect_kwargs)
+            logger.info("Connected to Browserless.")
+        except Exception as e:
+            logger.error(f"Failed to connect to Browserless: {e}")
+            raise
+        
         context = await browser.new_context(
             storage_state=browser_state if is_valid_state else None,
             user_agent=_BROWSER_HEADERS["User-Agent"],
@@ -123,6 +131,7 @@ class FragmentBrowserAuth:
         # Setup Telethon for auto-approval using the Telegram account's credentials
         phone = str(telegram_account.phone)
         fragment_client = None
+        telethon_task = None
         
         if TelegramClient and phone:
             try:
@@ -130,11 +139,16 @@ class FragmentBrowserAuth:
                 if not session_path:
                     logger.error("No session file path for Telegram account")
                     return None, None, None, None, None, None
+                # Restore missing variables
                 api_id = int(telegram_account.api_id)
                 api_hash = str(telegram_account.api_hash)
                 
-                fragment_client = TelegramClient(session_path, api_id, api_hash)
-                await fragment_client.connect()
+                from apps.automation.telegram.singleton import get_client
+                from apps.automation.rate_limiter import TelegramRateLimiter
+                
+                await TelegramRateLimiter.async_check_and_wait(telegram_account.pk, 'connect')
+                fragment_client = await get_client(telegram_account.pk, session_path, api_id, api_hash)
+                # Client returned by get_client is already connected
                 
                 # We need to listen for the Telegram verification message
                 auth_message_handled = False
@@ -150,9 +164,7 @@ class FragmentBrowserAuth:
                     is_login_attempt = any(word in msg_lower for word in ['login', 'sign in', 'вход', 'кириш', 'авторизац', 'принять'])
                     
                     if is_fragment and is_login_attempt:
-                        logger.info("Fragment login attempt detected")
                         if event.message.buttons:
-                            logger.info("Buttons found")
                             try:
                                 # Find the correct button: 'Confirm', 'Allow', 'Принять', etc.
                                 target_button = None
@@ -168,17 +180,12 @@ class FragmentBrowserAuth:
                                 # Fallback to first button if no keyword match
                                 target_button = target_button or event.message.buttons[0][0]
                                 
-                                logger.info("Clicking confirmation button")
                                 await target_button.click()
-                                logger.info("Confirmation button clicked")
                                 auth_message_handled = True
                             except Exception as click_err:
                                 logger.exception("Failed to click confirmation button")
-                        else:
-                            logger.warning("No buttons found in Fragment login message")
-
-                telethon_task = asyncio.create_task(fragment_client.run_until_disconnected())
-                logger.info("Telethon connected and listening for Telegram service messages")
+                                
+                    telethon_task = asyncio.create_task(fragment_client.run_until_disconnected())
             except Exception as e:
                 logger.exception("Telethon setup failed")
 
@@ -193,25 +200,28 @@ class FragmentBrowserAuth:
             try:
                 page = await context.new_page()
                 logger.info("Navigating to Fragment for auth...")
-                await page.goto("https://fragment.com/", wait_until="load", timeout=30000)
-
-                await page.screenshot(type="png")
+                # Reduce timeout to 20s to stay within Daphne's 60s limit
+                await page.goto("https://fragment.com/", wait_until="load", timeout=20000)
+                # Render wait: taking a screenshot (discarded) forces Playwright to sync the render tree
+                await asyncio.sleep(5)
+                try:
+                    await page.screenshot(type="png") 
+                except:
+                    pass
 
                 # Wait and click 'Connect Telegram'
                 popup_page = page
                 try:
                     connect_btn = page.locator(
-                        "button:has-text('Connect Telegram'), a:has-text('Connect Telegram')"
+                        "button:has-text('Connect'), a:has-text('Connect')"
                     ).first
                     if await connect_btn.is_visible(timeout=5000):
                         try:
                             async with page.expect_popup(timeout=8000) as popup_info:
                                 await connect_btn.click()
                             popup_page = await popup_info.value
-                            await popup_page.wait_for_load_state()
-                            logger.info("Auth popup captured!")
+                            await popup_page.wait_for_load_state(timeout=10000)
                         except Exception as popup_err:
-                            logger.warning("Popup not captured, checking frames")
                             await asyncio.sleep(2)
                             for frame in page.frames:
                                 if "oauth.telegram.org" in (frame.url or ""):
@@ -219,9 +229,9 @@ class FragmentBrowserAuth:
                                     logger.info("Found Telegram login iframe")
                                     break
                     else:
-                        logger.warning("'Connect Telegram' button not visible")
+                        logger.warning("Connect button not visible")
                 except Exception as e:
-                    logger.warning("Connect Telegram button flow failed")
+                    logger.warning(f"Connect Telegram button flow failed: {e}")
                     popup_page = page
 
                 # Enter phone number and login
@@ -238,7 +248,6 @@ class FragmentBrowserAuth:
                     
                     if phone_input:
                         await phone_input.fill(phone)
-                        logger.info("Phone field filled")
                         
                         # Click submit
                         for selector in [
@@ -250,37 +259,30 @@ class FragmentBrowserAuth:
                                 btn = popup_page.locator(selector).first
                                 if await btn.is_visible(timeout=2000):
                                     await btn.click()
-                                    logger.info("Login form submitted")
                                     break
                             except Exception:
                                 pass
                     else:
-                        logger.warning("Phone input field NOT found on popup or main page")
+                        logger.warning("Phone input not found on popup or main page")
                 except Exception as e:
-                    logger.warning("Phone input flow failed")
+                    logger.warning(f"Phone input flow failed: {e}")
 
                 # Wait for Telethon auto-approval: use event-based and polling backup
-                logger.info("Waiting for auto-approval (max 30s)...")
                 for i in range(300):
                     if auth_message_handled:
-                        logger.info("✓ Auto-approved via event!")
                         await asyncio.sleep(2)
                         break
                     
                     # Every 3 seconds, perform a manual poll as a backup
                     if i > 0 and i % 30 == 0:
                         try:
-                            # Search the last 1 message in service chat 777000
                             async for message in fragment_client.iter_messages(777000, limit=1):
                                 msg_text = message.message or ""
                                 msg_lower = msg_text.lower()
-                                # Use same broadened check
                                 is_fragment = 'fragment' in msg_lower
                                 is_login_attempt = any(word in msg_lower for word in ['login', 'sign in', 'вход', 'кириш', 'авторизац', 'принять'])
                                 
                                 if is_fragment and is_login_attempt and message.buttons:
-                                    logger.info("Backup poll detected Fragment login attempt")
-                                    # Find matching button
                                     target_button = None
                                     for row in message.buttons:
                                         for btn in row:
@@ -292,7 +294,6 @@ class FragmentBrowserAuth:
                                             break
                                     
                                     target_button = target_button or message.buttons[0][0]
-                                    logger.info("Backup clicking confirmation button")
                                     await target_button.click()
                                     auth_message_handled = True
                                     await asyncio.sleep(2)
@@ -307,14 +308,11 @@ class FragmentBrowserAuth:
                 if not auth_message_handled:
                     logger.warning("Auto-approval timed out after 30s")
 
-                # Navigate to the buy page so we capture the hash and cookies in
-                # the authenticated session state.  The Telegram OAuth popup runs
-                # on a separate page; the original `page` may still hold a
-                # pre-login context with a guest hash that is rejected by
-                # initBuyStarsRequest.
+                # Navigate to the buy page
                 try:
                     logger.info("Navigating to Fragment buy page to capture authenticated hash...")
-                    await page.goto(FRAGMENT_STARS_BUY_URL, wait_until="load", timeout=30000)
+                    # Reduce timeout to 15s
+                    await page.goto(FRAGMENT_STARS_BUY_URL, wait_until="load", timeout=15000)
                     await asyncio.sleep(1)
                 except Exception:
                     logger.warning("Could not navigate to buy page after auth, using current page state")
@@ -337,11 +335,8 @@ class FragmentBrowserAuth:
                         elif c['name'] == 'stel_ton_token':
                             stel_ton_token = c['value']
 
-                # Extract hash from the authenticated buy page
                 frag_hash = await self._extract_hash_from_page(page)
                 
-                # Save browser state (initialise so the name is always bound
-                # even if storage_state() raises below)
                 browser_state_data = None
                 try:
                     browser_state_data = await context.storage_state()
@@ -350,26 +345,28 @@ class FragmentBrowserAuth:
 
                 logger.info("Fragment credentials extracted")
 
-
-                if telethon_task:
-                    telethon_task.cancel()
+                # CLEANUP: Remove our handler but DO NOT disconnect the singleton client
                 if fragment_client:
                     try:
-                        await fragment_client.disconnect()
-                    except:
-                        pass
+                        fragment_client.remove_event_handler(handler)
+                        logger.info("Telethon auth handler removed")
+                    except Exception as e:
+                        logger.warning(f"Error removing handler: {e}")
+
+                if telethon_task and not telethon_task.done():
+                    telethon_task.cancel()
 
                 return stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, browser_state_data
 
             except Exception as e:
                 logger.exception("Auth flow error")
-                if telethon_task:
-                    telethon_task.cancel()
                 if fragment_client:
                     try:
-                        await fragment_client.disconnect()
+                        fragment_client.remove_event_handler(handler)
                     except:
                         pass
+                if telethon_task and not telethon_task.done():
+                    telethon_task.cancel()
                 return None, None, None, None, None, None
 
     async def get_ton_connect_info(
@@ -771,6 +768,9 @@ class FragmentBrowserAuth:
 class FragmentAutoAuth:
     """Orchestrator for Fragment authentication"""
     
+    def __init__(self):
+        pass
+
     async def run_auth_flow(self, fragment_account_id: int, force_full: bool = False) -> bool:
         """
         Main entry point: run full or refresh auth flow.
@@ -784,57 +784,66 @@ class FragmentAutoAuth:
                         would just re-save the same stale cookies.
         """
         from ..models import FragmentAccount
-        
         try:
             # Fetch both related objects in one sync context
             fragment_account = await sync_to_async(
-                lambda: FragmentAccount.objects.select_related('telegram_account').get(id=fragment_account_id)
+                lambda: FragmentAccount.objects.select_related('telegram_account').get(id=fragment_account_id),
+                thread_sensitive=False
             )()
         except FragmentAccount.DoesNotExist:
             logger.error("Fragment account not found")
             return False
 
+        # Use Telegram account's PK for lock ID to ensure consistency with other operations
         telegram_account = fragment_account.telegram_account
+        from apps.automation.telegram.singleton import get_account_locks
+        _, lock = get_account_locks(telegram_account.pk)
         
-        # Check if Telegram account is authenticated
-        if not telegram_account.is_authorized:
-            logger.error("Telegram account is not authorized")
+        if lock.locked():
+            logger.warning(f"Authentication flow already in progress for Telegram account {telegram_account.pk}. Not starting another.")
             return False
+        
+        async with lock:
+            
+            # Check if Telegram account is authenticated
+            if not telegram_account.is_authorized:
+                logger.error("Telegram account is not authorized")
+                return False
 
-        browser_auth = FragmentBrowserAuth()
+            browser_auth = FragmentBrowserAuth()
 
-        # Try lightweight refresh only when not forced to full auth.
-        # NOTE: refresh_hash re-reads whatever cookies are in the saved browser
-        # state — it does NOT call Telegram/Telethon.  If the session is fully
-        # expired, it will re-save the same stale cookies and report success.
-        # Always use force_full=True from automated retry paths.
-        if fragment_account.browser_state and not force_full:
-            logger.info("Attempting refresh with saved browser state...")
-            stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, new_browser_state = await browser_auth.refresh_hash(
-                fragment_account.browser_state
+            # Try lightweight refresh only when not forced to full auth.
+            if fragment_account.browser_state and not force_full:
+                logger.info("Attempting refresh with saved browser state...")
+                stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, new_browser_state = await browser_auth.refresh_hash(
+                    fragment_account.browser_state
+                )
+                
+                if stel_ssid and stel_token:
+                    logger.info("Fragment refresh successful")
+                    await sync_to_async(self._save_credentials, thread_sensitive=False)(
+                        fragment_account, stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, new_browser_state
+                    )
+                    return True
+                logger.warning("Refresh failed or partial; falling back to full authentication")
+
+            # Full authentication
+            logger.info("Starting full Fragment authentication flow...")
+            stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, new_browser_state = await browser_auth.get_fresh_keys(
+                telegram_account,
+                auth_state=fragment_account.browser_state
             )
-            if stel_ssid and stel_token and frag_hash:
-                logger.info("✓ Refresh successful")
-                await sync_to_async(self._save_credentials)(
+
+            if stel_ssid and stel_token:
+                logger.info("Full Fragment authentication successful")
+                await sync_to_async(self._save_credentials, thread_sensitive=False)(
                     fragment_account, stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, new_browser_state
                 )
                 return True
-            else:
-                logger.warning("Refresh failed, running fresh auth...")
-
-        # Full Telethon + Playwright auth
-        logger.info("Running full authentication (Telethon + Playwright)...")
-        stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, browser_state = await browser_auth.get_fresh_keys(telegram_account)
-        
-        if stel_ssid and stel_token and frag_hash:
-            logger.info("✓ Fresh auth successful")
-            await sync_to_async(self._save_credentials)(
-                fragment_account, stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, browser_state
-            )
-            return True
-        else:
-            logger.error("Fresh auth failed")
+            
+            logger.error("Full Fragment authentication failed")
             return False
+        
     
 
 
@@ -953,7 +962,7 @@ class FragmentService:
         
         try:
             # Call sync task asynchronously
-            result = await sync_to_async(health_check_task)()
+            result = await sync_to_async(health_check_task, thread_sensitive=False)()
             return result
         except Exception as e:
             logger.error(f"Fragment health check failed: {str(e)[:200]}")

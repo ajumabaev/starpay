@@ -142,23 +142,26 @@ def rotate_sessions():
                 from apps.automation.telegram.singleton import get_client
                 
                 async def rotate():
+                    from apps.automation.telegram.singleton import get_account_locks
+                    _, lock = get_account_locks(account.pk)
+                    
                     try:
-                        # Apply rate limiting
-                        TelegramRateLimiter.check_and_wait(account.pk, 'connect')
-                        client = await get_client(account.id, account.session_file_path, account.api_id, account.api_hash)
-                        TelegramRateLimiter.record_request()
-                        
-                        # Get current user to validate session
-                        me = await client.get_me()
-                        TelegramRateLimiter.record_request()
-                        
-                        if me is None:
-                            logger.warning("Session validation failed during rotation")
-                            return False
-                        
-                        logger.info("Session validated during rotation")
-                        return True
-                        
+                        async with lock:
+                            # Apply rate limiting
+                            await TelegramRateLimiter.async_check_and_wait(account.pk, 'connect')
+                            client = await get_client(account.id, account.session_file_path, account.api_id, account.api_hash)
+                            TelegramRateLimiter.record_request()
+                            
+                            # Get current user to validate session
+                            me = await client.get_me()
+                            TelegramRateLimiter.record_request()
+                            
+                            if me is None:
+                                logger.warning("Session validation failed during rotation")
+                                return False
+                            
+                            logger.info("Session validated during rotation")
+                            return True
                     except Exception:
                         logger.exception("Error during session rotation")
                         return False

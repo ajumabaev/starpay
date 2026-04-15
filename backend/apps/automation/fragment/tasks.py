@@ -106,7 +106,8 @@ def buy_stars_task(recipient_username: str, amount: int, recipient_address: str 
                     str(_('Action')): str(_('Please top up the Fragment wallet to continue'))
                 },
                 error_code="INSUFFICIENT_BALANCE",
-                keyboard=keyboard
+                keyboard=keyboard,
+                wait=False
             )
         except Exception:
             logger.exception("Failed to send insufficient balance notification")
@@ -128,7 +129,8 @@ def buy_stars_task(recipient_username: str, amount: int, recipient_address: str 
                     "Amount": f"{amount} stars",
                     "Error": str(e)
                 },
-                error_code="BUY_STARS_ERROR"
+                error_code="BUY_STARS_ERROR",
+                wait=False
             )
         except Exception:
             logger.exception("Failed to send Fragment purchase error notification")

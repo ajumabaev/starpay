@@ -55,37 +55,35 @@ def health_check(request):
         return cached_result
 
     try:
+        # Check for cached overall service status (computed deep check)
         cached_status = cache.get("service_status_cache")
         if cached_status:
             status = cached_status
         else:
-            with connection.cursor() as cursor:
-                cursor.execute('SELECT 1')
+            # Performs DB and component checks
             status = _compute_service_status()
+            cache.set("service_status_cache", status, 60)
 
         if status.get('state') == 'error':
             result = {"status": "unhealthy", "message": status.get('message', str(_('Service unhealthy')))}
-            # Notify admins and rate limit it (10 mins)
+            # Notify admins (non-blocking, 10 min rate limit)
             if not cache.get("health_error_notified"):
-                try:
-                    notify_staff_error_sync(
-                        title="System Unavailable (Health Check Failed)",
-                        details={"Reason": result["message"]}
-                    )
-                    cache.set("health_error_notified", True, 600)
-                except Exception as e:
-                    logger.error(f"Failed to notify staff of health check failure: {e}")
-            cache.set(cache_key, result, 15)
+                notify_staff_error_sync(
+                    title="System Unavailable (Health Check Failed)",
+                    details={"Reason": result["message"]},
+                    wait=False
+                )
+                cache.set("health_error_notified", True, 600)
+            
+            cache.set(cache_key, result, 10)
             return JsonResponse(result, status=503)
         
         result = {"status": "healthy", "message": str(_("Backend is operational"))}
         cache.delete("health_error_notified")
         cache.set(cache_key, result, 15)
         return result
-    except OperationalError:
-        return JsonResponse({"status": "unhealthy", "message": str(_("Database connection failed"))}, status=503)
-    except Exception:
-        logger.exception("Health check failed")
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
         return JsonResponse({"status": "unhealthy", "message": str(_("Health check failed"))}, status=503)
 
 def _compute_service_status() -> dict:
@@ -120,19 +118,20 @@ def _compute_service_status() -> dict:
         if not has_wallet:
             return {"state": "error", "message": str(_("Wallet configuration unavailable. Please try again later."))}
 
-        # 3. Validate Monitoring Capability
-        # Needs at least one active authorized monitor account AND the background loop running
+        from apps.automation.models import TelegramAccount
+        from apps.automation.telegram.runner import is_monitor_running
+
         has_monitor_db = TelegramAccount.objects.filter(
             is_active=True, 
             is_authorized=True,
             can_monitor_payments=True
         ).exists()
-        
-        from apps.automation.telegram.runner import is_monitor_running
         is_running = is_monitor_running()
-        
+
         if not has_monitor_db or not is_running:
-            return {"state": "error", "message": str(_("Payment monitoring unavailable. Please try again later."))}
+            return {"state": "error", "message": str(_("Payment monitoring is inactive. Real-time monitor must be running."))}
+        
+        monitoring_state = "realtime"
 
         # 3. Validate Fragment Capability
         # Needs at least one active Fragment account where the linked Telegram account is authorized

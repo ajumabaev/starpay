@@ -103,15 +103,7 @@ def match_payment_to_order(amount: Decimal, card_last4: str) -> bool:
         try:
             tx_amount = Decimal(str(tx.amount_to_pay))
             if tx_amount == amount:                
-                # Mark transaction as completed
-                tx.mark_as_completed()
-                
-                # Mark order as PAID if attached
-                if tx.order and tx.order.status == OrderStatus.PENDING:
-                    tx.order.transition_to(OrderStatus.PAID)
-                    return True
-                
-                return True
+                return tx.confirm_order_payment()
             else:
                 continue
         except Exception as e:
