@@ -74,7 +74,7 @@ async function attemptRecovery(
   const isHealthy = await checkBackendHealth();
   if (!isHealthy) {
     healthCheckRetries.count++;
-    
+
     // If health checks exceed max retries, trigger maintenance mode
     if (healthCheckRetries.count >= healthCheckRetries.max) {
       maintenanceMode.current = true;
@@ -82,7 +82,7 @@ async function attemptRecovery(
       window.dispatchEvent(new CustomEvent('trigger-maintenance'));
       return;
     }
-    
+
     // Backend is down but still have retries left, just exit recovery
     window.dispatchEvent(new CustomEvent('backend-unhealthy'));
     return;
@@ -95,7 +95,7 @@ async function attemptRecovery(
   const refreshSuccess = await refreshAccessToken();
   if (!refreshSuccess) {
     tokenRefreshRetries.count++;
-    
+
     // If token refresh exceeds max retries, trigger maintenance mode
     if (tokenRefreshRetries.count >= tokenRefreshRetries.max) {
       maintenanceMode.current = true;
@@ -122,7 +122,7 @@ export function useNotificationSocket(enabled: boolean = true) {
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCount = useRef(0);
   const shouldCloseRef = useRef(false);
-  
+
   // Track retry attempts for health checks and token refresh
   const healthCheckRetries = useRef({ count: 0, max: 3 });
   const tokenRefreshRetries = useRef({ count: 0, max: 3 });
