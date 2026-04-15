@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 _shared_loop = None
 _shared_thread = None
+_running_tasks = {}
 
 def _start_background_loop(loop):
     asyncio.set_event_loop(loop)
