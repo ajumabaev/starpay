@@ -37,6 +37,7 @@ api.add_router("/fragment/",  fragment_router)
 
 from django.core.cache import cache
 from core.rate_limiter import rate_limit, ip_key
+from apps.bot.utils.notify import notify_staff_error_sync
 
 @api.get("/health", tags=["health"], auth=None)
 @rate_limit(ip_key, limit=120, period=60)
@@ -64,10 +65,21 @@ def health_check(request):
 
         if status.get('state') == 'error':
             result = {"status": "unhealthy", "message": status.get('message', str(_('Service unhealthy')))}
+            # Notify admins and rate limit it (10 mins)
+            if not cache.get("health_error_notified"):
+                try:
+                    notify_staff_error_sync(
+                        title="System Unavailable (Health Check Failed)",
+                        details={"Reason": result["message"]}
+                    )
+                    cache.set("health_error_notified", True, 600)
+                except Exception as e:
+                    logger.error(f"Failed to notify staff of health check failure: {e}")
             cache.set(cache_key, result, 15)
             return JsonResponse(result, status=503)
         
         result = {"status": "healthy", "message": str(_("Backend is operational"))}
+        cache.delete("health_error_notified")
         cache.set(cache_key, result, 15)
         return result
     except OperationalError:
@@ -109,14 +121,17 @@ def _compute_service_status() -> dict:
             return {"state": "error", "message": str(_("Wallet configuration unavailable. Please try again later."))}
 
         # 3. Validate Monitoring Capability
-        # Needs at least one active authorized monitor account
-        has_monitor = TelegramAccount.objects.filter(
+        # Needs at least one active authorized monitor account AND the background loop running
+        has_monitor_db = TelegramAccount.objects.filter(
             is_active=True, 
             is_authorized=True,
             can_monitor_payments=True
         ).exists()
         
-        if not has_monitor:
+        from apps.automation.telegram.runner import is_monitor_running
+        is_running = is_monitor_running()
+        
+        if not has_monitor_db or not is_running:
             return {"state": "error", "message": str(_("Payment monitoring unavailable. Please try again later."))}
 
         # 3. Validate Fragment Capability

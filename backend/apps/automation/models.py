@@ -6,7 +6,6 @@ from datetime import timedelta
 from .validators import phone_regex
 from .rate_limiter import TelegramRateLimiter
 from constance import config
-from telethon import TelegramClient
 from asgiref.sync import async_to_sync
 import logging
 import os
@@ -116,7 +115,8 @@ class TelegramAccount(models.Model):
                     logger.exception("Failed inside validate()")
                     return False
             
-            is_valid = async_to_sync(validate)()
+            from .telegram.runner import run_coro_on_shared_loop
+            is_valid = run_coro_on_shared_loop(validate())
             logger.info("Session check completed")
             
             # Update is_authorized if status changed
@@ -276,8 +276,8 @@ def create_fragment_account(sender, instance, created, **kwargs):
 @receiver(post_delete, sender=TelegramAccount)
 def delete_telegram_account_cleanup(sender, instance, **kwargs):
     from apps.automation.telegram.singleton import release_client
-    from asgiref.sync import async_to_sync
-    async_to_sync(release_client)(instance.id)
+    from apps.automation.telegram.runner import run_coro_on_shared_loop
+    run_coro_on_shared_loop(release_client(instance.id))
     if instance.session_file_path:
         possible_file = f"{instance.session_file_path}.session"
         
@@ -294,13 +294,11 @@ def delete_telegram_account_cleanup(sender, instance, **kwargs):
 def start_monitoring_trigger(sender, instance, **kwargs):
     """Trigger monitoring startup when an account is updated to be a monitor."""
     if instance.is_active and instance.can_monitor_payments and instance.is_authorized:
-        from .telegram.client import start_telegram_monitoring, is_monitoring_running
+        from .telegram.runner import ensure_monitor_running
         
         def _check_and_start():
             logger.info(f"Signal caught: Account {instance.id} is authorized for monitoring. Checking monitor status...")
-            # We use force=False so that if a monitor is already running, we don't kill it.
-            # This prevents restart loops if the model is saved frequently.
-            start_telegram_monitoring(force=False)
+            ensure_monitor_running(instance)
             logger.info("Checked monitoring status from signal (post-commit)")
         
         transaction.on_commit(_check_and_start)

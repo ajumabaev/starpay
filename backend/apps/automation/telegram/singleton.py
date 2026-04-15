@@ -15,6 +15,11 @@ so they cannot protect the shared _clients dict in this scenario.
 
 All guards here therefore use threading.RLock / threading.Lock, which
 are safe to acquire from any thread regardless of event loop identity.
+
+CRITICAL: Since TelegramClient is bound to the loop where it connected,
+all calls to this module MUST happen on the shared loop provided by 
+`apps.automation.telegram.runner.get_shared_loop()`. 
+Use `run_coro_on_shared_loop()` for sync-to-async bridging.
 """
 import asyncio
 import logging

@@ -7,22 +7,30 @@ class AutomationConfig(AppConfig):
     verbose_name = _('Automation')
 
     def ready(self):
-        # Import inside ready to avoid AppRegistryNotReady
-        from .telegram.client import start_telegram_monitoring, stop_telegram_monitoring
-        import atexit
         import logging
-        
-        # In production or dev, we attempt to start the monitor.
-        # The start_telegram_monitoring function now uses a file-based lock
-        # to ensure only one instance runs system-wide.
         import sys
-        allowed_commands = {'runserver', 'runbot', 'daphne', 'gunicorn'}
-        if any(cmd in sys.argv for cmd in allowed_commands):
-            start_telegram_monitoring()
-        
-        # Register graceful shutdown handler for the monitoring subprocess
-        # Note: Signal handlers are coordinated by CoreConfig's unified handler
-        atexit.register(stop_telegram_monitoring)
         
         logger = logging.getLogger(__name__)
-        logger.debug("Automation app initialized with graceful shutdown handlers")
+        
+        # Only start in API backend containers (not runbot!) to avoid dual-container conflicts
+        allowed_commands = {'runserver', 'daphne', 'gunicorn'}
+        
+        # Check if any allowed_command is present in any argument of sys.argv (to catch paths like /usr/bin/gunicorn)
+        is_server_process = any(cmd in arg for arg in sys.argv for cmd in allowed_commands)
+        
+        if is_server_process:
+            try:
+                from .models import TelegramAccount
+                from .telegram.runner import ensure_monitor_running
+                
+                accounts = TelegramAccount.objects.filter(
+                    can_monitor_payments=True,
+                    is_authorized=True,
+                    is_active=True
+                )
+                for account in accounts:
+                    ensure_monitor_running(account)
+            except Exception as e:
+                logger.debug(f"Could not auto-start monitoring (possibly during migrations): {e}")
+                
+        logger.debug("Automation app initialized")

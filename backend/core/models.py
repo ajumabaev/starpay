@@ -48,11 +48,20 @@ class EncryptedJSONField(models.JSONField):
         name, path, args, kwargs = super().deconstruct()
         return name, path, args, kwargs
     
+    def get_db_converters(self, connection):
+        converters = super().get_db_converters(connection)
+        converters.append(self.from_db_value)
+        return converters
+    
     def from_db_value(self, value, expression, connection):
         if value is None:
             return value
-        if isinstance(value, bytes):
-            value = value.decode('utf-8')
+        
+        # If the value is already a dict/list (e.g. from a test or some backend conversion), 
+        # we can't decrypt it as a string. But usually JSONField returns the raw string 
+        # to converters if we override get_db_converters correctly.
+        if not isinstance(value, str):
+            return value
         
         try:
             decrypted = vault.decrypt(value)

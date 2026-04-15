@@ -163,7 +163,8 @@ def rotate_sessions():
                         logger.exception("Error during session rotation")
                         return False
                 
-                is_valid = async_to_sync(rotate)()
+                from .telegram.runner import run_coro_on_shared_loop
+                is_valid = run_coro_on_shared_loop(rotate())
                 
                 if is_valid:
                     results['rotated'] += 1

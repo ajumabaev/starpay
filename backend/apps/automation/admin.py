@@ -161,9 +161,9 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
     
     def monitor_button(self, obj):
         """Display monitor status or start button."""
-        from .telegram.client import is_monitoring_running
+        from .telegram.runner import is_monitor_running
         
-        if is_monitoring_running():
+        if is_monitor_running(obj.pk):
             return self._get_badge_html(_("Monitoring ACTIVE"), bg_color='#15803D')
         
         if obj.is_active and obj.can_monitor_payments and obj.is_authorized:
@@ -192,13 +192,13 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
             return redirect('admin:automation_telegramaccount_changelist')
 
         try:
-            from asgiref.sync import async_to_sync
+            from .telegram.runner import run_coro_on_shared_loop
             async def _disconnect():
                 # Note: api_id and api_hash will be correctly decrypted or raise VaultLockedError
                 client = TelegramClient(get_session_path(obj.phone), int(str(obj.api_id)), str(obj.api_hash))
                 await client.connect()
                 await client.log_out()
-            async_to_sync(_disconnect)()
+            run_coro_on_shared_loop(_disconnect())
         except Exception:
             logger.exception('Telegram logout failed for account %s', pk)
             # Try to delete file manually even if API logout fail
@@ -215,27 +215,27 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
         obj.clear_session_cache()
         
         # Stop monitoring if it was running with this account
-        from .telegram.client import stop_telegram_monitoring
-        stop_telegram_monitoring()
+        from .telegram.runner import stop_monitor
+        stop_monitor(obj.pk)
         messages.success(request, _('Telegram account logged out successfully.'))
         return redirect('admin:automation_telegramaccount_changelist')
 
     def monitor_view(self, request, pk):
         """Manually trigger monitor startup."""
         obj = self.get_object(request, pk)
-        from .telegram.client import start_telegram_monitoring, is_monitoring_running
+        from .telegram.runner import ensure_monitor_running, is_monitor_running
         
         if not obj.is_authorized or not obj.can_monitor_payments or not obj.is_active:
             messages.error(request, _("This account is not valid or not marked for monitoring."))
             return redirect('admin:automation_telegramaccount_changelist')
 
-        if is_monitoring_running():
+        if is_monitor_running(obj.pk):
             messages.warning(request, _("Monitoring is already active on the server."))
             return redirect('admin:automation_telegramaccount_changelist')
         
         try:
-            start_telegram_monitoring(force=True)
-            messages.success(request, _("Payment monitoring subprocess spawned successfully!"))
+            ensure_monitor_running(obj)
+            messages.success(request, _("Payment monitoring spawned successfully!"))
         except Exception as e:
             messages.error(request, _("Failed to start monitor: %(error)s") % {'error': str(e)})
             
@@ -349,7 +349,8 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
                                 if client.is_connected():
                                     await client.disconnect()
 
-                    async_to_sync(do_auth)()
+                    from .telegram.runner import run_coro_on_shared_loop
+                    run_coro_on_shared_loop(do_auth())
                     obj.is_authorized = True
                     obj.session_file_path = get_session_path(obj.phone)
                     obj.save()
@@ -411,7 +412,8 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
                         finally:
                             if client.is_connected():
                                 await client.disconnect()
-                async_to_sync(send)()
+                from .telegram.runner import run_coro_on_shared_loop
+                run_coro_on_shared_loop(send())
             except PhoneNumberInvalidError:
                 messages.error(request, _("The phone number format is invalid."))
                 return redirect('admin:automation_telegramaccount_changelist')
@@ -760,9 +762,8 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
 
     def fragment_check_status(self, request, pk):
         """Check Fragment account status deeply by hitting the real page in background"""
-        import asyncio
-        from asgiref.sync import async_to_sync
         from .fragment.client import FragmentBrowserAuth
+        from .telegram.runner import run_coro_on_shared_loop
 
         obj = self.get_object(request, pk)
         from core.vault import vault
@@ -776,7 +777,7 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
 
         try:
             client = FragmentBrowserAuth()
-            stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, updated_browser_state = async_to_sync(client.refresh_hash)(obj.browser_state)
+            stel_ssid, stel_token, stel_dt, stel_ton_token, frag_hash, updated_browser_state = run_coro_on_shared_loop(client.refresh_hash(obj.browser_state))
             
             if frag_hash and stel_token:
                 obj.stel_ssid = stel_ssid or obj.stel_ssid
@@ -819,10 +820,10 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
         
         try:
             from .fragment.client import fragment_auto_auth
-            from asgiref.sync import async_to_sync
+            from .telegram.runner import run_coro_on_shared_loop
             
-            # Use async_to_sync to run the async function
-            success = async_to_sync(fragment_auto_auth.run_auth_flow)(obj.id)
+            # Use run_coro_on_shared_loop to run the async function
+            success = run_coro_on_shared_loop(fragment_auto_auth.run_auth_flow(obj.id))
             
             if success:
                 messages.success(request, _("Fragment authenticated successfully"))
@@ -854,7 +855,7 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
 
         try:
             from .fragment.client import FragmentBrowserAuth
-            from asgiref.sync import async_to_sync, sync_to_async
+            from .telegram.runner import run_coro_on_shared_loop
 
             client = FragmentBrowserAuth()
             client._fragment_account_id = obj.pk
@@ -870,11 +871,11 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
                     account.qr_code = qr_code or ''
                     account.save(update_fields=['connect_link', 'qr_code'])
 
-                await sync_to_async(_save)()
+                await sync_to_async(_save, thread_sensitive=False)()
 
-            connect_link, qr_code, bg_thread = async_to_sync(client.get_ton_connect_info)(
+            connect_link, qr_code, bg_thread = run_coro_on_shared_loop(client.get_ton_connect_info(
                 obj.browser_state, on_qr_ready=on_qr_ready
-            )
+            ))
 
             if connect_link or qr_code:
                 messages.success(request, _("TON connect flow started successfully."))
@@ -906,10 +907,10 @@ class FragmentAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
         
         try:
             from .fragment.client import FragmentBrowserAuth
-            from asgiref.sync import async_to_sync
+            from .telegram.runner import run_coro_on_shared_loop
             
             client = FragmentBrowserAuth()
-            ton_token = async_to_sync(client.check_ton_token)(obj.browser_state)
+            ton_token = run_coro_on_shared_loop(client.check_ton_token(obj.browser_state))
             
             if ton_token:
                 obj.stel_ton_token = ton_token
