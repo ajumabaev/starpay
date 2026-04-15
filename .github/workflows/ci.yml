@@ -58,5 +58,6 @@ jobs:
           script: |
             set -e
             cd premium-service
-            git pull
+            git fetch origin
+            git reset --hard origin/main
             docker compose up -d --build
