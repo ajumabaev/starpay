@@ -16,7 +16,12 @@ def check_stuck_orders():
     """
     try:
         stuck_threshold = timezone.now() - timedelta(minutes=5)
-        stuck_statuses = [OrderStatus.FAILED, OrderStatus.PAID, OrderStatus.PROCESSING]
+        stuck_statuses = [
+            OrderStatus.PENDING,
+            OrderStatus.FAILED,
+            OrderStatus.PAID,
+            OrderStatus.PROCESSING
+        ]
         
         # Find stuck orders
         stuck_orders = list(Order.objects.filter(
@@ -29,16 +34,20 @@ def check_stuck_orders():
             return {"status": "ok", "stuck_orders_count": 0}
         
         # Notify admins
-        stuck_orders_list = "\n".join([
-            f"• Order #{order.id}: Status {order.status}, Last updated {order.updated_at.strftime('%Y-%m-%d %H:%M:%S')}"
-            for order in stuck_orders[:5]
-        ])
+        summary_lines = []
+        for order in stuck_orders:
+            line = f"• Order #{order.id}: {order.status}"
+            if order.status == OrderStatus.PENDING:
+                line += f" (Aged PENDING)"
+            summary_lines.append(line)
+        
+        stuck_orders_list = "\n".join(summary_lines[:7])
         
         notify_staff_warning_sync(
-            str(_('Stuck Orders Detected')),
+            str(_('Order Monitor Alert')),
             {
-                str(_('Count')): str(len(stuck_orders)),
-                str(_('Orders')): stuck_orders_list
+                str(_('Total Stuck/Aged')): str(len(stuck_orders)),
+                str(_('Recent Items')): stuck_orders_list
             }
         )
         

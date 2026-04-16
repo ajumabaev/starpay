@@ -62,12 +62,12 @@ async def cmd_process(message: types.Message):
         order = await asyncio.to_thread(Order.objects.get, id=order_id)
         
         # Check if order is already paid or completed
-        if order.status in [OrderStatus.COMPLETED, OrderStatus.CANCELLED]:
+        if order.status in [OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.COMPLETED, OrderStatus.CANCELLED]:
             status_display = _(order.status)
             await message.answer(
                 _("ℹ️ <b>Order #%(id)s</b>\n\n")
                 + _("Current status: <b>%(status)s</b>\n")
-                + _("This order is already in progress or completed.") % {
+                + _("This order is already in progress, paid, or completed.") % {
                     "id": order_id,
                     "status": status_display
                 },

@@ -80,17 +80,6 @@ def start_scheduler():
             max_instances=1,
         )
         
-        # Check pending payments via Telegram checker - every 5 seconds
-        _scheduler.add_job(
-            func=_run_payment_checker,
-            trigger="interval",
-            seconds=5,
-            id="payment_checker",
-            name="Manual Telegram payment checker",
-            replace_existing=True,
-            max_instances=1,
-        )
-        
         _scheduler.start()
         logger.debug("Scheduler started successfully with periodic tasks")
         
@@ -452,68 +441,3 @@ def _run_buy_stars_for_order(order_id: int) -> None:
         # Return the DB connection to the pool so threads don't exhaust connections
         connection.close()
 
-def _run_payment_checker():
-    """
-    Background task to check for pending payments via Telegram.
-    Triggered every 5 seconds, but only proceeds if there are pending transactions.
-    """
-    from apps.automation.models import TelegramAccount
-    from apps.wallet.models import Transaction
-    from apps.wallet.constants import TransactionStatus
-    from apps.orders.constants import OrderStatus
-    from core.distributed_lock import distributed_lock
-    from django import db
-    
-    # 1. Quick check for active AND authorized monitoring accounts
-    if not TelegramAccount.objects.filter(
-        is_active=True, 
-        is_authorized=True,
-        can_monitor_payments=True
-    ).exists():
-        return
-
-    # 2. Quick check for pending orders that actually have an associated pending order line
-    # (to avoid "phantom" transactions without product data)
-    from django.utils import timezone
-    from datetime import timedelta
-    
-    # We fetch ALL pending transactions once to decide if we need to run
-    pending_txs = list(Transaction.objects.filter(
-        status=TransactionStatus.PENDING,
-        order__status=OrderStatus.PENDING
-    ).select_related('order'))
-    
-    if not pending_txs:
-        return
-    
-    # Check if we should skip manual check because real-time monitor is NOT running
-    # As per user request: "if the realtime is not running, the manual one should also not work"
-    from apps.automation.telegram.runner import is_monitor_running
-    realtime_active = is_monitor_running()
-    
-    if not realtime_active:
-        return
-    
-    # Threshold for manual audit: run if transactions are older than 2 minutes
-    # to find anything the real-time monitor might have missed.
-    now = timezone.now()
-    aged_txs = [tx for tx in pending_txs if (now - tx.created_at) > timedelta(minutes=2)]
-    
-    if not aged_txs:
-        # Everything is fresh; we trust the real-time monitor
-        return
-    
-    logger.info(f"Triggering manual payment audit (total_pending={len(pending_txs)}, aged={len(aged_txs)})")
-
-    with distributed_lock("payment_checker", ttl_seconds=30) as acquired:
-        if not acquired: return
-        db.close_old_connections()
-        try:
-            from apps.automation.telegram.checker import run_checker
-            logger.debug("Running payment_checker task")
-            run_checker()
-            logger.debug("payment_checker completed")
-        except Exception:
-            logger.exception("Error in payment_checker task")
-        finally:
-            db.connection.close()

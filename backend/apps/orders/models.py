@@ -112,6 +112,12 @@ class Order(models.Model):
                 if not (requested_retry or requested_process):
                     return False
 
+                # Guard: Do not re-process if already being handled by monitor or already paid/completed
+                # This prevents double confirmation/purchase conflicts.
+                if locked_order.status in [OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.COMPLETED]:
+                    logger.warning(f"Order {locked_order.id} retry/process skipped: already in {locked_order.status}")
+                    return False
+
                 last_transaction = locked_order.get_last_transaction()
                 if not last_transaction:
                     logger.warning("Order has no transaction for retry handling")
