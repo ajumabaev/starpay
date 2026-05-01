@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { showToast } from '@/store/toastStore';
 import { useQueryClient } from '@tanstack/react-query';
 import { API_PREFIX, BASE_URL } from '@/lib/apiClient';
+import i18n from '@/i18n/config';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
 const INITIAL_RECONNECT_DELAY_MS = 3000;
@@ -15,7 +16,9 @@ interface NotifyMessage {
   order_id?: number;
   status?: string;
   message?: string;
+  dispatch?: string;
   order?: Order;
+  silent?: boolean;
 }
 
 export type SocketStatus = 'connecting' | 'connected' | 'error';
@@ -218,7 +221,7 @@ export function useNotificationSocket(enabled: boolean = true) {
                   : data.status === 'failed' || data.status === 'cancelled' ? 'error'
                     : 'info'
               );
-              showToast(data.message || `Order №${data.order_id}: ${data.status}`, toastType, 5000);
+              showToast(data.message || i18n.t('orders.orderStatusUpdate', { id: data.order_id, status: i18n.t(`statuses.${data.status}`) }), toastType, 5000);
               if (data.order) {
                 queryClient.setQueryData(['order', data.order_id], data.order);
                 queryClient.setQueryData<Order[]>(['orders'], (old) => {
@@ -231,7 +234,7 @@ export function useNotificationSocket(enabled: boolean = true) {
               }
             } else if (data.type === 'new_order') {
               const toastType: import('@/store/toastStore').ToastType = data.toast_type || 'success';
-              showToast(data.message || 'Order created successfully', toastType, 5000);
+              showToast(data.message || i18n.t('pages.stars.orderCreated'), toastType, 5000);
               if (data.order) {
                 queryClient.setQueryData(['order', data.order_id], data.order);
                 queryClient.setQueryData<Order[]>(['orders'], (old) => {
@@ -244,7 +247,14 @@ export function useNotificationSocket(enabled: boolean = true) {
               }
             } else if (data.type === 'order_duplicate') {
               const toastType: import('@/store/toastStore').ToastType = data.toast_type || 'info';
-              showToast(data.message || 'You already have a pending order', toastType, 5000);
+              showToast(data.message || i18n.t('orders.pendingOrderExists'), toastType, 5000);
+            } else if (data.dispatch === 'rewards_updated') {
+              queryClient.invalidateQueries({ queryKey: ['ranks'] });
+              queryClient.invalidateQueries({ queryKey: ['referral'] });
+              queryClient.invalidateQueries({ queryKey: ['rankings'] });
+              if (data.message && !data.silent) {
+                showToast(data.message, 'success');
+              }
             }
           } catch { }
         };

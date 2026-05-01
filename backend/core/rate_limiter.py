@@ -1,9 +1,10 @@
-import time
 import functools
+import time
+from typing import Callable
+
 from django.core.cache import cache
 from django.http import JsonResponse
 from django.utils.translation import gettext_lazy as _
-from typing import Callable
 
 # Helper: get client IP from request
 
@@ -17,7 +18,7 @@ def get_client_ip(request):
 
 # Rate limit decorator
 
-def rate_limit(key_func, limit: int, period: int, block_time: int = 0, cooldown: int = 0, error_msg: str = None):
+def rate_limit(key_func, limit: int, period: int, block_time: int = 0, cooldown: int = 0, error_msg: str | None = None):
     """
     key_func: function(request) -> str (unique key per user/IP)
     limit: max requests per period
@@ -26,6 +27,14 @@ def rate_limit(key_func, limit: int, period: int, block_time: int = 0, cooldown:
     cooldown: seconds to wait after each failed attempt (0 = no cooldown)
     error_msg: custom error message
     """
+    def format_error(message: str | None, seconds: int) -> str:
+        if not message:
+            return str(_("Too many requests. Please try later."))
+        try:
+            return str(message) % {"seconds": seconds}
+        except (ValueError, TypeError):
+            return str(message)
+
     def decorator(view_func: Callable):
         @functools.wraps(view_func)
         def _wrapped(request, *args, **kwargs):
@@ -38,17 +47,17 @@ def rate_limit(key_func, limit: int, period: int, block_time: int = 0, cooldown:
 
             # Blocked?
             if block_time and cache.get(block_key):
-                return JsonResponse({"detail": error_msg or str(_("Too many requests. Please try later."))}, status=429)
+                return JsonResponse({"detail": format_error(error_msg, block_time or period)}, status=429)
 
             # Cooldown?
             if cooldown and cache.get(cooldown_key):
-                return JsonResponse({"detail": error_msg or str(_("Too many attempts. Please wait."))}, status=429)
+                return JsonResponse({"detail": format_error(error_msg, cooldown or period)}, status=429)
 
             count = cache.get(count_key, 0)
             if count >= limit:
                 if block_time:
                     cache.set(block_key, 1, timeout=block_time)
-                return JsonResponse({"detail": error_msg or str(_("Rate limit exceeded."))}, status=429)
+                return JsonResponse({"detail": format_error(error_msg, period)}, status=429)
             try:
                 cache.incr(count_key)
             except ValueError:
@@ -56,7 +65,7 @@ def rate_limit(key_func, limit: int, period: int, block_time: int = 0, cooldown:
             try:
                 resp = view_func(request, *args, **kwargs)
                 return resp
-            except Exception as e:
+            except Exception:
                 # On failure, set cooldown
                 if cooldown:
                     cache.set(cooldown_key, 1, timeout=cooldown)

@@ -1,0 +1,4 @@
+# ── Caddy serves SPA + reverse proxy ───────────────────────────────
+FROM caddy:2.8-alpine
+
+EXPOSE 80 443

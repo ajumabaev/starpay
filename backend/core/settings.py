@@ -66,6 +66,10 @@ VAULT_STORE_PATH = '/vault/vault.json'
 INSTALLED_APPS = [
     'daphne',
     'django.contrib.admin',
+    
+    # Local Apps - must come before django.contrib.auth to override its commands
+    'users.apps.UsersConfig',
+    
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -87,7 +91,7 @@ INSTALLED_APPS = [
     'products.apps.ProductsConfig',
     'orders.apps.OrdersConfig',
     'wallet.apps.WalletConfig',
-    'users.apps.UsersConfig',
+    'referrals.apps.ReferralsConfig',
     'notify.apps.NotifyConfig',
     'axes',
 ]
@@ -112,7 +116,7 @@ ROOT_URLCONF = 'core.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [os.path.join(BASE_DIR, 'templates')],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -363,6 +367,7 @@ USE_I18N = True
 USE_TZ = True
 
 LOCALE_PATHS = [BASE_DIR / 'locales']
+
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'

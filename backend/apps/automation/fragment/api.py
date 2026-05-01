@@ -1,9 +1,11 @@
+import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from core.rate_limiter import rate_limit, user_or_ip_key
 from django.http import JsonResponse
 from django.utils.translation import gettext_lazy as _
 from ninja import Router, Schema
-import logging
-from concurrent.futures import ThreadPoolExecutor
-from core.rate_limiter import rate_limit, user_or_ip_key
+
 from .tasks import validate_username_task
 
 logger = logging.getLogger(__name__)
@@ -18,7 +20,7 @@ class UsernameSchema(Schema):
     username: str
 
 @router.post("/validate-username/")
-@rate_limit(user_or_ip_key, limit=25, period=60, cooldown=1, error_msg=str(_("Too many username checks. Please wait.")))
+@rate_limit(user_or_ip_key, limit=25, period=60, cooldown=1, error_msg=_("Too many username checks. Please wait."))
 def validate_username(request, data: UsernameSchema):
     username = data.username
     if not username:

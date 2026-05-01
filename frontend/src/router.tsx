@@ -3,6 +3,8 @@ import { StarsPage } from '@/pages/StarsPage';
 import { OrdersPage } from '@/pages/OrdersPage';
 import { PaymentPage } from '@/pages/PaymentPage';
 import { SuccessPage } from '@/pages/SuccessPage';
+import { ReferralPage } from '@/pages/ReferralPage';
+// import { RankingsPage } from '@/pages/RankingsPage';
 
 export const router = createBrowserRouter([
     {
@@ -13,6 +15,14 @@ export const router = createBrowserRouter([
         path: '/stars',
         element: <StarsPage />,
     },
+    {
+        path: '/referral',
+        element: <ReferralPage />,
+    },
+    /* {
+        path: '/rankings',
+        element: <RankingsPage />,
+    }, */
     {
         path: '/orders',
         element: <OrdersPage />,

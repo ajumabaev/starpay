@@ -14,7 +14,8 @@
     "retry": "Retry",
     "stars": "stars",
     "uzs": "UZS",
-    "processing": "Processing…"
+    "processing": "Processing…",
+    "daysLeft": "days left"
   },
   "modal": {
     "defaultTitle": "Confirm Action",
@@ -55,7 +56,8 @@
     "restrictedFromCancelling": "You are restricted from cancelling orders for %(minutes)d more minutes.",
     "tempRestrictedFromCancelling": "You are temporarily restricted from cancelling orders. Try again in %(minutes)d min.",
     "restrictedDueToRepeatedCancels": "You are restricted from cancelling for %(minutes)d minutes due to repeated cancels.",
-    "cancelWarning": "You have cancelled %(count)d orders in a row. It may lead to restriction."
+    "cancelWarning": "You have cancelled %(count)d orders in a row. It may lead to restriction.",
+    "orderStatusUpdate": "Order №{{id}}: {{status}}"
   },
   "wallet": {
     "noPaymentCard": "No active payment card available.",
@@ -87,7 +89,44 @@
       "packages": "Packages",
       "or": "Or",
       "showMore": "Show more options",
-      "showLess": "Show less"
+      "showLess": "Show less",
+      "usernameRequiredAlert": "To buy Stars, please set a Username in Telegram settings."
+    },
+    "referral": {
+      "title": "Referral Program",
+      "tabName": "Referral",
+      "inviteFriend": "Invite a Friend",
+      "inviteTitle": "Invite Friends & Earn",
+      "inviteSubtitle": "Earn up to {{maxPct}}% of your friend's purchase",
+      "referredBy": "Referred by",
+      "claim": "Claim",
+      "totalInvited": "Total Invited",
+      "claimAll": "Claim all",
+      "noFriends": "No friends invited yet",
+      "minClaimAmount": "Minimum claim amount is 50 stars.",
+      "claimSuccess": "Claim successful!",
+      "claimFailed": "Claim failed.",
+      "nothingToClaim": "Nothing to claim.",
+      "linkCopied": "Link copied!",
+      "earnedFromFriend": "You earned {{amount}} stars from a friend's purchase!",
+      "claimProcessed": "Reward claim processed!",
+      "yourPercentage": "Your Percentage",
+      "percentageDesc": "Earned from all friends' purchases",
+      "inviteTimeline": "Recent Invite Bonus (+{{diff}}%)",
+      "bonusActive": "Active",
+      "bonusInactive": "Inactive",
+      "inviteSomeone": "Invite someone to activate",
+      "activenessLevel": "Activeness",
+      "purchases": "purchases",
+      "shareMessage": "⭐️ TELEGRAM STARS 🔥\n\n💸 Earn stars by inviting users\n⚡️ Instant payouts inside the bot\n🛒 Buy stars anytime, no waiting\n\n👇 Click and start earning:",
+      "inviteFailed": "Invite failed. Please try again.",
+      "yourStatus": "Your Status",
+      "freshBlood": "Fresh Blood",
+      "daysLeftCount": "{{count}} days",
+      "networkActivity": "Network Activity",
+      "activeFriends": "active friends",
+      "inactive": "Inactive",
+      "activity": "Activity"
     },
     "orders": {
       "title": "My Orders",
@@ -147,6 +186,17 @@
       "registrationDate": "Registration date",
       "starAmount": "Star amount",
       "total": "Total"
+    },
+    "rankings": {
+      "tabName": "Rankings",
+      "title": "Rankings",
+      "buyers": "Top Buyers",
+      "referrers": "Top Referrers",
+      "earners": "Top Earners",
+      "weekly": "Weekly Movers",
+      "myRank": "My Stats",
+      "claimAll": "Claim All",
+      "noData": "No ranking data available yet."
     }
   },
   "components": {

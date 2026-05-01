@@ -3,6 +3,7 @@ import apiClient from '@/lib/apiClient';
 import { showToast } from '@/store/toastStore';
 import { MOCK_ORDERS } from '@/lib/mockData';
 import { useAuth } from '@/providers/AuthProvider';
+import i18n from '@/i18n/config';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
 
@@ -16,7 +17,9 @@ export interface Order {
     id: number;
     status: 'pending' | 'paid' | 'processing' | 'completed' | 'cancelled' | 'expired' | 'failed';
     created_at: string;
+    created_at_fmt: string;
     expires_at: string | null;
+    expires_at_fmt: string | null;
     line: OrderLine;
     payment_amount: number;
     payment_card_number?: string;
@@ -91,7 +94,7 @@ export function useCreateOrder() {
         },
         onSuccess: (data) => {
             if (!data || !(data as Order).id) {
-                showToast('Order creation failed.', 'error');
+                showToast(i18n.t('orders.failedToCreate'), 'error');
                 return;
             }
             const order = data as Order;
@@ -101,6 +104,9 @@ export function useCreateOrder() {
                 if (old.find((o) => o.id === order.id)) return old;
                 return [order, ...old];
             });
+            // Invalidate orders query to ensure fresh data when component mounts
+            // This fixes the issue where stale cache isn't properly refreshed after page switches
+            queryClient.invalidateQueries({ queryKey: ['orders'] });
         },
     });
 }
@@ -120,6 +126,8 @@ export function useCancelOrder() {
                 if (!old) return old;
                 return old.map((o) => o.id === data.id ? data : o);
             });
+            // Invalidate to ensure fresh data if component remounts
+            queryClient.invalidateQueries({ queryKey: ['orders'] });
         },
     });
 }

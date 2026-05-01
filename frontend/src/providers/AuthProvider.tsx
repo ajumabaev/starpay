@@ -72,6 +72,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     useEffect(() => {
         let cancelled = false;
+        let isInitializing = true;
 
         async function restrict() {
             if (!cancelled) {
@@ -171,12 +172,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
             } else {
                 await finish(() => restrict());
             }
+
+            isInitializing = false;
         }
 
         init();
 
         const handleAuthExpired = () => {
-            restrict();
+            if (!isInitializing) {
+                restrict();
+            }
         };
         window.addEventListener('auth-expired', handleAuthExpired);
 

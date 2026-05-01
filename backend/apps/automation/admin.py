@@ -359,9 +359,18 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
                                     TelegramRateLimiter.record_request()
                                     return
                                 except AuthRestartError:
+                                    try:
+                                        import os
+                                        os.remove(f"{get_session_path(obj.phone)}.session")
+                                    except Exception:
+                                        pass
                                     if attempt == 0:
                                         continue
-                                    raise
+                                    raise Exception(_("Authentication process was restarted by Telegram. Please start over."))
+                                except ConnectionError:
+                                    if attempt == 0:
+                                        continue
+                                    raise Exception(_("Telegram connection lost unexpectedly. Please try again."))
                                 finally:
                                     # We don't necessarily disconnect here if we want to keep it in the singleton,
                                     # but for AUTH views it's safer to release to ensure a clean state
@@ -429,9 +438,18 @@ class TelegramAccountAdmin(AutomationAdminMixin, admin.ModelAdmin):
                                 cache.set(f"auth_hash_{obj.pk}", sent.phone_code_hash, 600)
                                 return
                             except AuthRestartError:
+                                try:
+                                    import os
+                                    os.remove(f"{get_session_path(obj.phone)}.session")
+                                except Exception:
+                                    pass
                                 if attempt == 0:
                                     continue
-                                raise
+                                raise Exception(_("Authentication process was restarted by Telegram. Please try again."))
+                            except ConnectionError:
+                                if attempt == 0:
+                                    continue
+                                raise Exception(_("Telegram connection lost unexpectedly. Please try again."))
                             except Exception as e:
                                 raise
                             finally:

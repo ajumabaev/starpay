@@ -1,0 +1,54 @@
+# Dev/local: set CADDY_SITE_ADDRESS=:80
+# Prod/VPS: set CADDY_SITE_ADDRESS=your-domain.com for automatic HTTPS certs.
+{$CADDY_SITE_ADDRESS:80} {
+	encode zstd gzip
+
+	# Security headers equivalent to previous nginx policy
+	header {
+		-Server
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Permitted-Cross-Domain-Policies "none"
+		Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=()"
+		Content-Security-Policy "default-src 'self'; connect-src 'self' 'unsafe-inline' https: wss:; img-src 'self' data: https: https://*.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://telegram.org https://*.cloudflare.com https://*.cloudflareinsights.com; script-src-elem 'self' 'unsafe-inline' 'unsafe-eval' https://telegram.org https://*.cloudflare.com https://*.cloudflareinsights.com; font-src 'self' data: https://fonts.gstatic.com; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		Strict-Transport-Security "max-age=86400"
+	}
+
+	# Django API/admin/fragment routes
+	@backend_routes path /api/* /admin-84f3k2x9/* /fragment/*
+	handle @backend_routes {
+		reverse_proxy backend:8000 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+
+	# WebSocket notifications
+	@ws_routes path /ws/*
+	handle @ws_routes {
+		reverse_proxy backend:8000 {
+			header_up X-Forwarded-Proto https
+			header_up Host {host}
+		}
+	}
+
+	# Django collected static files volume
+	handle_path /static/* {
+		root * /app/staticfiles
+		file_server
+	}
+
+	# SPA frontend with index fallback - proxy to dev server
+	handle {
+		reverse_proxy frontend:5173
+	}
+
+	# Mirror previous bad-gateway fallback behavior
+	handle_errors {
+		@upstream expression `{http.error.status_code} == 502 || {http.error.status_code} == 503 || {http.error.status_code} == 504`
+		handle @upstream {
+			rewrite * /api/v1/bad-gateway/
+			reverse_proxy backend:8000
+		}
+	}
+}

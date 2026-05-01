@@ -16,6 +16,7 @@ module.exports = {
         muted: 'var(--text-muted)',
         error: 'var(--text-error)',
         success: 'var(--text-success)',
+        warning: '#FBBF24',
       },
       fontFamily: {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],

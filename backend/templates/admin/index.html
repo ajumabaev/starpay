@@ -1,0 +1,12 @@
+{% extends "admin/index.html" %}
+{% load i18n %}
+
+{% block content %}
+<div style="margin-bottom: 20px;">
+    <a href="{% url 'metrics' %}" class="button"
+        style="display: block; text-align: center; padding: 12px 20px; font-size: 15px; font-weight: bold; text-decoration: none;">
+        📈 {% trans "Executive Metrics Dashboard" %} &rarr;
+    </a>
+</div>
+{{ block.super }}
+{% endblock %}

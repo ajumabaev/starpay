@@ -4,6 +4,7 @@ Replaces Celery Beat - runs in-process without external services.
 """
 
 import logging
+
 from apscheduler.schedulers.background import BackgroundScheduler
 
 logger = logging.getLogger(__name__)
@@ -111,9 +112,9 @@ def stop_scheduler(wait=True):
 
 def _run_sync_finance_data():
     """Wrapper for sync_finance_data task."""
-    from core.distributed_lock import distributed_lock
-    import django
     import sys
+
+    from core.distributed_lock import distributed_lock
     # Don't try locking heavily in test runs, but it's safe if cache is setup.
     if 'test' in sys.argv:
         lock_manager = distributed_lock("sync_finance_data", ttl_seconds=30, skip_if_held=False)
@@ -190,14 +191,16 @@ def _run_check_stuck_orders():
 
 def _run_update_service_status():
     """Background task to regularly update SSE service status cache."""
-    from core.distributed_lock import distributed_lock
     from django import db
+
+    from core.distributed_lock import distributed_lock
     with distributed_lock("update_service_status", ttl_seconds=5) as acquired:
         if not acquired: return
         db.close_old_connections()
         try:
-            from core.api import _compute_service_status
             from django.core.cache import cache
+
+            from core.api import _compute_service_status
             status = _compute_service_status()
             cache.set("service_status_cache", status, 30)
         except Exception:
@@ -286,8 +289,8 @@ def _try_refresh_fragment_auth() -> bool:
     """
     import asyncio
     try:
-        from apps.automation.models import FragmentAccount
         from apps.automation.fragment.client import fragment_auto_auth
+        from apps.automation.models import FragmentAccount
 
         account = FragmentAccount.objects.filter(is_active=True).first()
         if not account:
@@ -327,9 +330,9 @@ def _run_buy_stars_for_order(order_id: int) -> None:
         django.setup()
 
     try:
-        from apps.orders.models import Order
-        from apps.orders.constants import OrderStatus
         from apps.notify.utils import send_notify
+        from apps.orders.constants import OrderStatus
+        from apps.orders.models import Order
         from apps.wallet.constants import TransactionStatus
         from django.utils.translation import gettext_lazy as _
 
@@ -352,6 +355,28 @@ def _run_buy_stars_for_order(order_id: int) -> None:
         line = getattr(order, 'lines', None)
         if not line or not line.recipient_username:
             logger.error("buy_stars background: missing order recipient data")
+            order.status = OrderStatus.FAILED
+            order.save(update_fields=['status', 'updated_at'])
+            for tx in order.transactions.all():
+                if tx.status in [TransactionStatus.PENDING, TransactionStatus.PROCESSING, TransactionStatus.PAID]:
+                    tx.status = TransactionStatus.FAILED
+                    if tx.payment_id:
+                        tx.archived_payment_id = tx.payment_id
+                        tx.payment_id = None
+                    tx.save(update_fields=['status', 'payment_id', 'archived_payment_id'])
+            try:
+                from django.utils.translation import gettext as _
+                from django.utils.translation import override as lang_override
+                _user_lang = getattr(order.user, 'language', None) or 'en'
+                with lang_override(_user_lang):
+                    send_notify(order.user.id, {
+                        'type': 'order_star_purchase_failed',
+                        'message': _("Failed to send stars for order \u2116%(id)s. Please contact support.") % {"id": order.id},
+                        'order_id': order.id,
+                        'toast_type': 'error',
+                    })
+            except Exception:
+                logger.exception("buy_stars background: failed to notify user")
             return
 
         logger.info("buy_stars background: starting purchase")
@@ -399,6 +424,13 @@ def _run_buy_stars_for_order(order_id: int) -> None:
             # ── Success: mark order COMPLETED ────────────────────────────────
             order.status = OrderStatus.COMPLETED
             order.save(update_fields=['status', 'updated_at'])
+            
+            # Since we bypassed transition_to() to avoid infinite loops, we must explicitly trigger rewards
+            from apps.orders.rewards import RewardEngine
+            try:
+                RewardEngine.process_completed_order(order)
+            except Exception as e:
+                logger.error(f"buy_stars background: RewardEngine failed: {e}")
 
             for tx in order.transactions.all():
                 if tx.status in [TransactionStatus.PENDING, TransactionStatus.PROCESSING, TransactionStatus.PAID]:
@@ -425,7 +457,8 @@ def _run_buy_stars_for_order(order_id: int) -> None:
 
             # Notify the user via WebSocket
             try:
-                from django.utils.translation import override as lang_override, gettext as _
+                from django.utils.translation import gettext as _
+                from django.utils.translation import override as lang_override
                 _user_lang = getattr(order.user, 'language', None) or 'en'
                 with lang_override(_user_lang):
                     send_notify(order.user.id, {

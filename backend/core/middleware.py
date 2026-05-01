@@ -1,9 +1,9 @@
 import logging
-import json
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from core.telegram_auth import validate_telegram_init_data, parse_tg_user
+
+from core.telegram_auth import parse_tg_user, validate_telegram_init_data
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -103,13 +103,24 @@ class TelegramAuthMiddleware:
             if not user.is_active:
                 return None
 
-            # Sync language from Telegram initdata on every request
+            # Sync language and username from Telegram initdata on every request
             from core.constants import Languages
             lang = user_data.get('language_code', '').split('-')[0].lower()
             valid_langs = {code for code, _ in Languages.CHOICES}
+            
+            fields_to_update = []
             if lang in valid_langs and user.language != lang:
                 user.language = lang
-                user.save(update_fields=['language'])
+                fields_to_update.append('language')
+            
+            # Sync Telegram username
+            tg_username = user_data.get('username')
+            if user.telegram_username != tg_username:
+                user.telegram_username = tg_username
+                fields_to_update.append('telegram_username')
+            
+            if fields_to_update:
+                user.save(update_fields=fields_to_update)
 
             return user
         except Exception:

@@ -1,0 +1,125 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+    .metrics-header {
+        margin-bottom: 24px;
+    }
+
+    .metrics-header p {
+        color: var(--body-quiet-color);
+        margin-top: 6px;
+        font-size: 13px;
+    }
+
+    .dashboard-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 16px;
+        margin-top: 20px;
+    }
+
+    .metric-card {
+        background: var(--darkened-bg);
+        border: 1px solid var(--border-color);
+        padding: 20px 24px;
+        border-radius: 6px;
+        border-left: 4px solid var(--primary);
+        transition: box-shadow 0.15s ease;
+    }
+
+    .metric-card:hover {
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    }
+
+    .metric-card h3 {
+        margin: 0 0 8px 0;
+        color: var(--body-quiet-color);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        font-weight: 600;
+    }
+
+    .metric-card .value {
+        font-size: 26px;
+        font-weight: bold;
+        color: var(--body-fg);
+        line-height: 1.2;
+    }
+
+    .metric-card.warning {
+        border-left-color: var(--message-warning-bg, #f0ad4e);
+    }
+
+    .metric-card.danger {
+        border-left-color: var(--delete-button-bg, #d9534f);
+    }
+
+    .metric-card.success {
+        border-left-color: var(--message-success-bg, #5cb85c);
+    }
+
+    .metrics-footer {
+        margin-top: 28px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-color);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+    <div class="metrics-header">
+        <h1>{% trans "Executive Metrics Dashboard (Today)" %}</h1>
+        <p>{% trans "Real-time key performance indicators for the Premium Service ecosystem." %}</p>
+    </div>
+
+    <div class="dashboard-grid">
+        <div class="metric-card success">
+            <h3>{% trans "Today Revenue (UZS)" %}</h3>
+            <div class="value">{{ metrics.today_revenue|floatformat:2 }}</div>
+        </div>
+
+        <div class="metric-card success">
+            <h3>{% trans "Est. Profit" %}</h3>
+            <div class="value">{{ metrics.profit_est|floatformat:2 }}</div>
+        </div>
+
+        <div class="metric-card">
+            <h3>{% trans "Completed Orders" %}</h3>
+            <div class="value">{{ metrics.orders_today }}</div>
+        </div>
+
+        <div class="metric-card">
+            <h3>{% trans "Claimed Rewards Today" %}</h3>
+            <div class="value">{{ metrics.claimed_today }} ⭐</div>
+        </div>
+
+        <div class="metric-card">
+            <h3>{% trans "New Users Today" %}</h3>
+            <div class="value">{{ metrics.new_users }} <small style="font-size:14px; color: var(--body-quiet-color);">/
+                    {{ metrics.total_users }} {% trans "total" %}</small></div>
+        </div>
+
+        <div class="metric-card warning">
+            <h3>{% trans "Pending Payouts" %}</h3>
+            <div class="value">{{ metrics.pending_payouts }}</div>
+        </div>
+
+        <div class="metric-card danger">
+            <h3>{% trans "Failed Payouts" %}</h3>
+            <div class="value">{{ metrics.failed_orders }}</div>
+        </div>
+    </div>
+
+    <div class="metrics-footer">
+        <a href="{% url 'admin:index' %}" class="button">
+            &larr; {% trans "Back to Admin Operations" %}
+        </a>
+    </div>
+</div>
+{% endblock %}

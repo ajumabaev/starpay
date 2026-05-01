@@ -4,8 +4,10 @@ from django.conf import settings
 from django.conf.urls.static import static
 from core.api import api, bad_gateway_view
 from apps.users.jwt_refresh import refresh_token_view
+from core import admin_views
 
 urlpatterns = [
+    path('admin-84f3k2x9/metrics/', admin_views.metrics_dashboard, name='metrics'),
     path('admin-84f3k2x9/', admin.site.urls),
     path('api/v1/', api.urls),
     path('api/v1/bad-gateway/', bad_gateway_view, name='bad_gateway_v1'),

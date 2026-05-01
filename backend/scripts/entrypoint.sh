@@ -22,6 +22,12 @@ chmod 700 /vault 2>/dev/null || true
 mkdir -p /app/sessions && chown -R app:app /app/sessions 2>/dev/null || true
 chmod 700 /app/sessions 2>/dev/null || true
 
+# Always compile translation .mo files — even when a custom command is passed
+# (e.g. the bot container runs `python manage.py runbot` and would skip this
+# otherwise because of the early-exit branch below).
+echo "==> Compiling translation messages..."
+gosu app python manage.py compilemessages --verbosity 0 || true
+
 # If extra arguments were passed, exec them as the app user directly.
 # The backend service will have already applied migrations before this runs.
 if [ $# -gt 0 ]; then
@@ -38,8 +44,6 @@ gosu app python manage.py migrate --noinput
 echo "==> Collecting static files..."
 gosu app python manage.py collectstatic --noinput --clear
 
-echo "==> Compiling translation messages..."
-gosu app python manage.py compilemessages --verbosity 0
 
 echo "==> Starting Daphne ASGI server on 0.0.0.0:8000 (as app user)..."
 export DAPHNE_RUNNING=true

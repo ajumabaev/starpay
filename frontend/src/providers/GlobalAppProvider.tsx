@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNotificationSocket } from '@/hooks/useNotificationSocket';
 import { fetchOrders } from '@/hooks/useOrders';
 import { fetchStarsConfig } from '@/hooks/useStarsConfig';
+import { /* fetchRanks, */ fetchReferral, /* fetchRankings */ } from '@/hooks/useRewards';
 import { useAuth } from '@/providers/AuthProvider';
 import { LoadingScreen } from '@/components/ui/LoadingScreen';
 
@@ -36,6 +37,9 @@ export function GlobalAppProvider({ children }: { children: React.ReactNode }) {
       Promise.allSettled([
         queryClient.prefetchQuery({ queryKey: ['orders'], queryFn: fetchOrders }),
         queryClient.prefetchQuery({ queryKey: ['starsConfig'], queryFn: fetchStarsConfig }),
+        // queryClient.prefetchQuery({ queryKey: ['ranks'], queryFn: fetchRanks }),
+        queryClient.prefetchQuery({ queryKey: ['referral'], queryFn: fetchReferral }),
+        // queryClient.prefetchQuery({ queryKey: ['rankings'], queryFn: fetchRankings }),
       ]).then(() => {
         if (!cancelled) setDataReady(true);
       });

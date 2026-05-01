@@ -1,13 +1,13 @@
-from django.db import models, transaction
-from django.conf import settings
-from .constants import OrderStatus
-from django.utils.translation import gettext_lazy as _
-from django.db.models import Sum, F, DecimalField, ExpressionWrapper
-from django.db.models.functions import Coalesce
+import logging
+
 from apps.products.models import Product
 from constance import config
+from django.conf import settings
+from django.db import models, transaction
 from django.utils import timezone
-import logging
+from django.utils.translation import gettext_lazy as _
+
+from .constants import OrderStatus
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,8 @@ class Order(models.Model):
     # Flags for triggering automatic transaction creation (set by bot commands)
     should_retry = models.BooleanField(default=False, verbose_name=_("Should Retry (pending)"))
     should_process = models.BooleanField(default=False, verbose_name=_("Should Process (no payment)"))
+    
+    is_reward_payout = models.BooleanField(default=False, verbose_name=_("Is Reward Payout"))
 
     # State Machine Definition
     STATE_TRANSITIONS = {
@@ -56,10 +58,15 @@ class Order(models.Model):
             self.save(update_fields=['status', 'updated_at', 'expires_at'] if new_status == OrderStatus.PENDING else ['status', 'updated_at'])
 
         # Delegate side-effects to domain services
+        from .rewards import RewardEngine
         from .services import reset_user_penalty, schedule_purchase, sync_transactions
+        
         reset_user_penalty(self, new_status)
         schedule_purchase(self, new_status)
         sync_transactions(self)
+        
+        if new_status == OrderStatus.COMPLETED:
+            RewardEngine.process_completed_order(self)
             
         return True
     
@@ -91,8 +98,8 @@ class Order(models.Model):
         
         Returns: True if transaction was created and order transitioned, False otherwise
         """
+        from apps.wallet.constants import TransactionMethod, TransactionStatus
         from apps.wallet.models import Transaction
-        from apps.wallet.constants import TransactionStatus, TransactionMethod
 
         if not (self.should_retry or self.should_process):
             return False
@@ -207,7 +214,10 @@ class Order(models.Model):
 
     @property
     def total(self):
-        return self.lines.aggregate(total=Sum(F('quantity') * F('price'), output_field=DecimalField()))['total'] or 0
+        try:
+            return self.lines.subtotal if getattr(self, 'lines', None) else 0
+        except Exception:
+            return 0
     total.fget.short_description = _("Total")
 
     def save(self, *args, **kwargs):
@@ -247,7 +257,6 @@ class Order(models.Model):
         ]
 
 def get_default_product_id():
-    from apps.products.models import Product
     return Product.get_star().id
 
 class Line(models.Model):
@@ -264,7 +273,7 @@ class Line(models.Model):
     subtotal.fget.short_description = _("Subtotal")
 
     def save(self, *args, **kwargs):
-        if not self.price:
+        if self.price is None:
             self.price = self.product.price_uzs
         super().save(*args, **kwargs)
 
@@ -275,3 +284,94 @@ class Line(models.Model):
         db_table = 'lines'
         verbose_name = _("Line")
         verbose_name_plural = _("Lines")
+
+class RewardEvent(models.Model):
+    REWARD_TYPES = (
+        ('self', _('Self Reward')),
+        ('invited', _('Invited Reward')),
+        ('referral', _('Referral Income')),
+        ('invite_bonus', _('Invite Bonus (25 Stars)')),
+    )
+    STATUS_CHOICES = [
+        ('pending', _('Pending')),
+        ('claimable', _('Claimable')),
+        ('claimed', _('Claimed')),
+        ('cancelled', _('Cancelled')),
+    ]
+    
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='rewards_generated', null=True, blank=True)
+    source_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='rewards_sourced')
+    beneficiary_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='rewards_benefited')
+    
+    reward_type = models.CharField(max_length=20, choices=REWARD_TYPES)
+    percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    stars_amount = models.IntegerField()
+    progression_order_count = models.IntegerField(help_text=_("Snapshot of the source user's completed order count"))
+    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='claimable', db_index=True)
+    payout_order = models.ForeignKey(Order, null=True, blank=True, on_delete=models.SET_NULL, related_name='payout_for_rewards')
+    metadata = models.JSONField(default=dict, blank=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    def calculate_expected_stars(self):
+        """Re-calculates what the stars_amount should be based on order quantity and percentage."""
+        if self.reward_type == 'invite_bonus':
+            return 25
+
+        from .rewards import calculate_stars_amount
+        
+        if not self.order:
+            return 0
+            
+        line = getattr(self.order, 'lines', None)
+        if not line:
+            return 0
+            
+        expected_amount, _, _ = calculate_stars_amount(
+            line.quantity, 
+            self.percentage, 
+            self.reward_type
+        )
+        return expected_amount
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        
+        if self.reward_type == 'invite_bonus' and self.order is not None:
+            raise ValidationError({'order': _("Invite bonus should not be tied to an order directly upon creation.")})
+            
+        if self.reward_type != 'invite_bonus' and self.order is None:
+            raise ValidationError({'order': _("Standard rewards must be tied to an order.")})
+
+        expected = self.calculate_expected_stars()
+        if self.stars_amount != expected:
+            raise ValidationError({
+                'stars_amount': _("Mismatched reward: expected %(expected)d based on quantity and percentage, but got %(actual)d.") % {
+                    'expected': expected,
+                    'actual': self.stars_amount
+                }
+            })
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    class Meta:
+        db_table = 'reward_events'
+        verbose_name = _("Reward Event")
+        verbose_name_plural = _("Reward Events")
+        constraints = [
+            models.UniqueConstraint(fields=['order', 'beneficiary_user', 'reward_type'], name='unique_reward_event')
+        ]
+        indexes = [
+            models.Index(fields=['status']),
+            models.Index(fields=['beneficiary_user']),
+            models.Index(fields=['reward_type']),
+            models.Index(fields=['created_at']),
+        ]
+
+    def __str__(self):
+        if self.order:
+            return f"Reward {self.reward_type} on Order #{self.order.id} for User {self.beneficiary_user_id}"
+        return f"Reward {self.reward_type} for User {self.beneficiary_user_id}"

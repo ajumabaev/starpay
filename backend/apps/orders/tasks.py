@@ -1,10 +1,11 @@
 import logging
-from .models import Order, OrderStatus
-from django.utils import timezone
-from django.utils.timezone import make_aware
-from django.utils.translation import gettext_lazy as _
 from datetime import timedelta
-from apps.bot.utils import notify_staff_warning_sync, notify_staff_error_sync, notify_staff_success
+
+from apps.bot.utils import notify_staff_error_sync, notify_staff_warning_sync
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+from .models import Order, OrderStatus
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +13,8 @@ logger = logging.getLogger(__name__)
 def check_stuck_orders():
     """
     Check for orders stuck in FAILED, PAID, or PROCESSING status for more than 5 minutes.
+    If a PENDING order has expired before the admin sees it, mark it as EXPIRED instead
+    of notifying admins incorrectly.
     Notify admins via Telegram bot if any stuck orders are found.
     """
     try:
@@ -33,12 +36,38 @@ def check_stuck_orders():
             logger.info("No stuck orders found")
             return {"status": "ok", "stuck_orders_count": 0}
         
+        # Normalize aged PENDING orders by marking expired ones before notification.
+        from apps.wallet.constants import TransactionStatus
+
+        normalized_orders = []
+        for order in stuck_orders:
+            if order.status == OrderStatus.PENDING:
+                order = Order.check_and_update_expiration(order)
+                if order.status == OrderStatus.EXPIRED:
+                    logger.info("Order #%s expired during stuck order check", order.id)
+                    for tx in order.transactions.filter(status__in=[
+                        TransactionStatus.PENDING,
+                        TransactionStatus.PROCESSING,
+                        TransactionStatus.PAID,
+                    ]):
+                        tx.status = TransactionStatus.EXPIRED
+                        if tx.payment_id is not None:
+                            tx.archived_payment_id = tx.payment_id
+                            tx.payment_id = None
+                        tx.save(update_fields=['status', 'payment_id', 'archived_payment_id'])
+                    continue
+            normalized_orders.append(order)
+
+        if not normalized_orders:
+            logger.info("No stuck orders remain after expiration normalization")
+            return {"status": "ok", "stuck_orders_count": 0}
+
         # Notify admins
         summary_lines = []
-        for order in stuck_orders:
+        for order in normalized_orders:
             line = f"• Order #{order.id}: {order.status}"
             if order.status == OrderStatus.PENDING:
-                line += f" (Aged PENDING)"
+                line += " (Aged PENDING)"
             summary_lines.append(line)
         
         stuck_orders_list = "\n".join(summary_lines[:7])

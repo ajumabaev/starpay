@@ -14,7 +14,8 @@
     "retry": "Qaytadan urinish",
     "stars": "yulduzlar",
     "uzs": "UZS",
-    "processing": "Qayta ishlanmoqda…"
+    "processing": "Qayta ishlanmoqda…",
+    "daysLeft": "kun qoldi"
   },
   "modal": {
     "defaultTitle": "Harakatni tasdiqlash",
@@ -55,7 +56,8 @@
     "restrictedFromCancelling": "Sizga %(minutes)d daqiqa buyurtmalarni bekor qilish taqiqlangan.",
     "tempRestrictedFromCancelling": "Sizga vaqtincha buyurtmalarni bekor qilish taqiqlangan. %(minutes)d daqiqadan so'ng urinib ko'ring.",
     "restrictedDueToRepeatedCancels": "Takror bekor qilishlar sababli sizga %(minutes)d daqiqa buyurtmalarni bekor qilish taqiqlangan.",
-    "cancelWarning": "Siz %(count)d buyurtmani ketma-ket bekor qildingiz. Bu cheklanishga olib kelishi mumkin."
+    "cancelWarning": "Siz %(count)d buyurtmani ketma-ket bekor qildingiz. Bu cheklanishga olib kelishi mumkin.",
+    "orderStatusUpdate": "Buyurtma №{{id}}: {{status}}"
   },
   "wallet": {
     "noPaymentCard": "Mavjud faol to'lov kartasi yo'q.",
@@ -68,12 +70,12 @@
   },
   "pages": {
     "stars": {
-      "title": "Yulduzlarni xarid qilish",
+      "title": "Yulduzlar",
       "quantity": "Miqdori",
       "pricePerStar": "Bir yulduzning narxi",
       "total": "Jami",
       "purchase": "Xarid qilish",
-      "buyForMyself": "O'zimga xarid qilish",
+      "buyForMyself": "O'zimni tanlash",
       "recipient": "Qabul qiluvchi",
       "enterUsername": "Foydalanuvchi nomini kiriting",
       "selectQuantity": "Miqdorni tanlang",
@@ -82,19 +84,56 @@
       "purchaseFailed": "Xarid muvaffaqiyatsizlik",
       "orderCreated": "Buyurtma muvaffaqiyatli yaratildi",
       "orderProcessing": "Buyurtma qayta ishlanmoqda...",
-      "quantityError": "Iltimos, to'g'ri miqdorni kiriting",
-      "recipientError": "Iltimos, to'g'ri Telegram foydalanuvchi nomi kiriting",
+      "quantityError": "To'g'ri miqdorni kiriting",
+      "recipientError": "To'g'ri Telegram foydalanuvchi nomini kiriting",
       "packages": "Paketlar",
       "or": "Yoki",
       "showMore": "Yana ko'rsatish",
-      "showLess": "Kamroq ko'rsatish"
+      "showLess": "Kamroq ko'rsatish",
+      "usernameRequiredAlert": "Yulduz xarid qilish uchun Telegram sozlamalarida foydalanuvchi nomini o'rnating."
+    },
+    "referral": {
+      "title": "Referral Program",
+      "tabName": "Referral",
+      "inviteFriend": "Do'stni taklif qilish",
+      "inviteTitle": "Do'stlarni chaqiring va daromad oling",
+      "inviteSubtitle": "Do'stlar xarididan {{maxPct}}% gacha oling",
+      "referredBy": "Sizni taklif qilgan",
+      "claim": "Olish",
+      "totalInvited": "Taklif qilingan",
+      "claimAll": "Barchasini olish",
+      "noFriends": "Hali do'stlar taklif qilinmagan",
+      "minClaimAmount": "Olish uchun eng kam miqdor 50 yulduz.",
+      "claimSuccess": "Muvaffaqiyatli olindi!",
+      "claimFailed": "Olish amalga oshmadi.",
+      "nothingToClaim": "Olish uchun yulduzlar yo'q.",
+      "linkCopied": "Havola nusxalandi!",
+      "earnedFromFriend": "Do'stingiz xarididan {{amount}} yulduz oldingiz!",
+      "claimProcessed": "Mukofotni olish so'rovi qayta ishlandi!",
+      "yourPercentage": "Sizning foizingiz",
+      "percentageDesc": "Do'stlaringiz xaridlaridan olingan",
+      "inviteTimeline": "Taklif bonusi (+3%)",
+      "bonusActive": "Faol",
+      "bonusInactive": "Nofaol",
+      "inviteSomeone": "Faollashtirish uchun do'stingizni taklif qiling",
+      "activenessLevel": "Faollik",
+      "purchases": "xaridlar",
+      "shareMessage": "⭐️ TELEGRAM STARS 🔥\n\n💸 Takliflar uchun yulduzlar oling\n⚡️ Qulay va tez bot ichida doim ishlaydi\n🛒 Kutishlarsiz, istalgan paytda yulduz oling\n\n👇 Bosing va ishlashni boshlang:",
+      "inviteFailed": "Taklif yuborilmadi. Iltimos, qayta urinib ko'ring.",
+      "yourStatus": "Sizning holatingiz",
+      "freshBlood": "Yangi qon",
+      "daysLeftCount": "{{count}} kun",
+      "networkActivity": "Tarmoq faolligi",
+      "activeFriends": "faol do'stlar",
+      "inactive": "Faol emas",
+      "activity": "Faollik"
     },
     "orders": {
       "title": "Mening buyurtmalarim",
       "tabName": "Buyurtmalar",
       "noOrders": "Hali buyurtma yo'q",
       "status": "Status",
-      "amount": "Miqdori",
+      "amount": "Summa",
       "recipient": "Qabul qiluvchi",
       "createdAt": "Yaratilgan",
       "registrationDate": "Yaratilgan sana",
@@ -102,7 +141,7 @@
       "cancel": "Bekor qilish",
       "pay": "To'lash",
       "cancelOrder": "Buyurtmani bekor qilish",
-      "cancelTitle": "Buyurtmani bekor qilishmi?",
+      "cancelTitle": "Tasdiqlash",
       "orderDetails": "Buyurtma tafsilotlari",
       "cancelConfirm": "Ushbu buyurtmani bekor qilishni xohlaysizmi?",
       "cancelSuccess": "Buyurtma muvaffaqiyatli bekor qilindi",
@@ -111,7 +150,7 @@
     },
     "payment": {
       "title": "To'lov",
-      "amount": "Miqdori",
+      "amount": "Summa",
       "cardNumber": "Karta raqami",
       "cardHolder": "Karta egasi",
       "expiryDate": "Amal qilish muddati",
@@ -122,11 +161,11 @@
       "invalidCard": "Noto'g'ri karta ma'lumotlari",
       "cardRequired": "Karta ma'lumotlari talab qilinadi",
       "copyButton": "Kartani nusxalash",
-      "amountCopied": "Miqdor nusxalandi!",
+      "amountCopied": "Summa nusxalandi!",
       "cardNumberCopied": "Karta raqami nusxalandi!",
       "copyFailed": "Nusxalash muvaffaqiyatsiz",
-      "copyTooltip": "Miqdorni nusxalash",
-      "warning": "OGOHLANTIRISH: Aniq miqdorni to'lang"
+      "copyTooltip": "Summani nusxalash",
+      "warning": "OGOHLANTIRISH: Aniq summani to'lang"
     },
     "wallet": {
       "title": "Hamyon",
@@ -134,7 +173,7 @@
       "transactions": "Tranzaksiyalar",
       "noTransactions": "Hali tranzaksiya yo'q",
       "transactionType": "Turi",
-      "transactionAmount": "Miqdori",
+      "transactionAmount": "Summa",
       "transactionStatus": "Status",
       "transactionDate": "Sana",
       "failedTransaction": "Muvaffaqiyatsiz"
@@ -148,6 +187,17 @@
       "registrationDate": "Yaratilgan sana",
       "starAmount": "Yulduzlar soni",
       "total": "Jami"
+    },
+    "rankings": {
+      "tabName": "Reytinglar",
+      "title": "Rankings",
+      "buyers": "Top Xaridorlar",
+      "referrers": "Top Taklif qiluvchilar",
+      "earners": "Top Daromad",
+      "weekly": "Hafta Qahramonlari",
+      "myRank": "Mening statistikam",
+      "claimAll": "Barchasini olish",
+      "noData": "Hozircha malumot yoq."
     }
   },
   "components": {

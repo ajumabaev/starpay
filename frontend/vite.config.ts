@@ -11,18 +11,23 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    host: true, // обязательно для доступа снаружи контейнера
+    strictPort: true,
+    watch: {
+      usePolling: true,
+    },
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: 'http://backend:8000',
         changeOrigin: true,
         ws: true, // proxy WebSocket upgrades too
       },
       '/fragment': {
-        target: 'http://localhost:8000',
+        target: 'http://backend:8000',
         changeOrigin: true,
       },
       '/ws': {
-        target: 'ws://localhost:8000',
+        target: 'ws://backend:8000',
         changeOrigin: true,
         ws: true,
       },

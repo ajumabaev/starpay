@@ -14,8 +14,8 @@ msgstr ""
 msgid "Admin Portal"
 msgstr "Портал администратора"
 
-msgid "Welcome to %(name)s Management"
-msgstr "Добро пожаловать в управление %(name)s"
+msgid "Welcome to Premium Service Management"
+msgstr "Добро пожаловать в Premium Service Management"
 
 # ── core/constants.py ─────────────────────────────────────────────────────────
 msgid "Webapp URL"
@@ -250,6 +250,21 @@ msgstr "пароль"
 msgid "Too many login attempts. Please wait."
 msgstr "Слишком много попыток входа. Подождите."
 
+msgid "Please wait %(seconds)d seconds between claims."
+msgstr "Пожалуйста, подождите %(seconds)d секунд между попытками вывода."
+
+msgid "Too many username checks. Please wait."
+msgstr "Слишком много проверок имени пользователя. Пожалуйста, подождите."
+
+msgid "Minimum claim amount is %(amount)d stars."
+msgstr "Минимальная сумма вывода составляет %(amount)d звезд."
+
+msgid "You must complete at least 1 order."
+msgstr "Вам нужно совершить как минимум 1 заказ."
+
+msgid "%(name)s must complete at least 1 order."
+msgstr "%(name)s должен совершить как минимум 1 заказ."
+
 msgid "Empty initData."
 msgstr "Пустые данные initData."
 
@@ -261,6 +276,9 @@ msgstr "В initData отсутствует ID пользователя."
 
 msgid "Server error during login."
 msgstr "Ошибка сервера при входе."
+
+msgid "Server error during claim. Please try again later."
+msgstr "Ошибка сервера при подтверждении. Пожалуйста, попробуйте позже."
 
 # ── wallet/models.py ──────────────────────────────────────────────────────────
 msgid "Card number"
@@ -342,3 +360,188 @@ msgstr "Добро пожаловать, %(name)s!"
 
 msgid "Open App"
 msgstr "Открыть приложение"
+
+# ── bot/handlers/admin/system/commands_list.py ────────────────────────────────
+msgid "🛠 <b>Admin Commands Panel</b>\n\n"
+msgstr "🛠 <b>Панель команд администратора</b>\n\n"
+
+msgid "<b>System & Monitoring:</b>\n"
+msgstr "<b>Система и мониторинг:</b>\n"
+
+msgid "• /health - <i>System health and connection status</i>\n"
+msgstr "• /health - <i>Статус системы и подключений</i>\n"
+
+msgid "• /metrics - <i>Quick executive dashboard summary</i>\n"
+msgstr "• /metrics - <i>Краткая сводка метрик</i>\n"
+
+msgid "• /status - <i>Vault encryption and hardware lock status</i>\n\n"
+msgstr "• /status - <i>Статус шифрования и аппаратной блокировки</i>\n\n"
+
+msgid "<b>Wallet & Treasury:</b>\n"
+msgstr "<b>Кошелёк и казначейство:</b>\n"
+
+msgid "• /balance - <i>Check Fragment Wallet balance</i>\n\n"
+msgstr "• /balance - <i>Проверить баланс кошелька</i>\n\n"
+
+msgid "<b>Order Operations:</b>\n"
+msgstr "<b>Операции с заказами:</b>\n"
+
+msgid "• /process &lt;id&gt; - <i>Manually process an order bypassing payment</i>\n"
+msgstr "• /process &lt;id&gt; - <i>Обработать заказ вручную, минуя оплату</i>\n"
+
+msgid "• /retry &lt;id&gt; - <i>Retry a failed order</i>\n"
+msgstr "• /retry &lt;id&gt; - <i>Повторить неудачный заказ</i>\n"
+
+# ── bot/handlers/admin/system/health.py ──────────────────────────────────────
+msgid "🔍 <b>System Health Check</b>\n\n"
+msgstr "🔍 <b>Проверка состояния системы</b>\n\n"
+
+msgid "✅ <b>Telegram Bot:</b> %(status)s\n"
+msgstr "✅ <b>Telegram Bot:</b> %(status)s\n"
+
+msgid "❌ <b>Telegram Bot:</b> %(status)s\n"
+msgstr "❌ <b>Telegram Bot:</b> %(status)s\n"
+
+msgid "❌ <b>Telegram Bot:</b> Unexpected Error (%(error)s)\n"
+msgstr "❌ <b>Telegram Bot:</b> Непредвиденная ошибка (%(error)s)\n"
+
+msgid "✅ <b>WebApp:</b> %(status)s\n"
+msgstr "✅ <b>WebApp:</b> %(status)s\n"
+
+msgid "❌ <b>WebApp:</b> %(status)s\n"
+msgstr "❌ <b>WebApp:</b> %(status)s\n"
+
+msgid "❌ <b>WebApp:</b> Exception (%(error)s)\n"
+msgstr "❌ <b>WebApp:</b> Исключение (%(error)s)\n"
+
+msgid "⚠️ <b>Payment Monitoring:</b> Not configured\n"
+msgstr "⚠️ <b>Мониторинг платежей:</b> Не настроен\n"
+
+msgid "✅ <b>Payment Monitoring:</b> Active (%(active)d/%(total)d accounts)\n"
+msgstr "✅ <b>Мониторинг платежей:</b> Активен (%(active)d/%(total)d аккаунтов)\n"
+
+msgid "❌ <b>Payment Monitoring:</b> Paused or Unauthorized (0/%(total)d)\n"
+msgstr "❌ <b>Мониторинг платежей:</b> Приостановлен (0/%(total)d)\n"
+
+msgid "❌ <b>Payment Monitoring:</b> Exception\n"
+msgstr "❌ <b>Мониторинг платежей:</b> Ошибка\n"
+
+msgid "⚠️ <b>Wallet:</b> Low Balance (%(balance).2f TON)\n"
+msgstr "⚠️ <b>Кошелёк:</b> Низкий баланс (%(balance).2f TON)\n"
+
+msgid "✅ <b>Wallet:</b> OK (%(balance).2f TON)\n"
+msgstr "✅ <b>Кошелёк:</b> OK (%(balance).2f TON)\n"
+
+msgid "❌ <b>Wallet:</b> %(warning)s\n"
+msgstr "❌ <b>Кошелёк:</b> %(warning)s\n"
+
+msgid "⚠️ <b>Wallet:</b> Status Unknown\n"
+msgstr "⚠️ <b>Кошелёк:</b> Статус неизвестен\n"
+
+msgid "  🏦 Address: <code>%(address)s</code>\n"
+msgstr "  🏦 Адрес: <code>%(address)s</code>\n"
+
+msgid "❌ <b>Wallet:</b> Exception (%(error)s)\n"
+msgstr "❌ <b>Кошелёк:</b> Ошибка (%(error)s)\n"
+
+# ── bot/handlers/admin/system/metrics.py ─────────────────────────────────────
+msgid "📊 <b>Executive Metrics (Today)</b>\n\n"
+msgstr "📊 <b>Метрики за сегодня</b>\n\n"
+
+msgid "💰 <b>Revenue:</b> %(revenue).2f UZS\n"
+msgstr "💰 <b>Доход:</b> %(revenue).2f UZS\n"
+
+msgid "📈 <b>Profit Est:</b> %(profit).2f UZS\n"
+msgstr "📈 <b>Прибыль:</b> %(profit).2f UZS\n"
+
+msgid "📦 <b>Orders:</b> %(orders)d\n"
+msgstr "📦 <b>Заказы:</b> %(orders)d\n"
+
+msgid "👥 <b>New Users:</b> %(users)d\n"
+msgstr "👥 <b>Новые пользователи:</b> %(users)d\n"
+
+msgid "🎁 <b>Claimed Rewards:</b> %(claimed)d stars\n"
+msgstr "🎁 <b>Награды:</b> %(claimed)d звёзд\n"
+
+# ── bot/handlers/admin/system/vault.py ───────────────────────────────────────
+msgid "✅ <b>Vault: Operational</b>\n\nEncryption system is active and hardware-bound. Critical operations are running normally."
+msgstr "✅ <b>Vault: Работает</b>\n\nСистема шифрования активна и привязана к оборудованию. Всё работает нормально."
+
+msgid "❌ <b>Vault: Locked</b>\n\nThe automated vault could not be initialized. Check /root/.secrets/ and run 'initvault' in the container."
+msgstr "❌ <b>Vault: Заблокирован</b>\n\nХранилище не инициализировано. Проверьте /root/.secrets/ и запустите 'initvault' в контейнере."
+
+# ── bot/handlers/admin/wallet/balance.py ─────────────────────────────────────
+msgid "💰 <b>Wallet Balance:</b> %(balance).2f TON\n"
+msgstr "💰 <b>Баланс кошелька:</b> %(balance).2f TON\n"
+
+msgid "💰 <b>Wallet Balance:</b> Unknown\n"
+msgstr "💰 <b>Баланс кошелька:</b> Неизвестен\n"
+
+# ── bot/handlers/admin/orders/process.py ─────────────────────────────────────
+msgid "⚠️ <b>Usage:</b> <code>/process &lt;order_id&gt;</code>\n\n"
+msgstr "⚠️ <b>Использование:</b> <code>/process &lt;order_id&gt;</code>\n\n"
+
+msgid "Example: <code>/process 123</code>"
+msgstr "Пример: <code>/process 123</code>"
+
+# ── bot/handlers/admin/orders/retry.py ───────────────────────────────────────
+msgid "⚠️ Please provide an order ID: `/retry 123`"
+msgstr "⚠️ Укажите ID заказа: `/retry 123`"
+
+# ── automation/models.py ────────────────────────────────────────────────
+msgid "Telegram Account"
+msgstr "Аккаунт Telegram"
+
+msgid "Telegram Accounts"
+msgstr "Аккаунты Telegram"
+
+msgid "Fragment Account"
+msgstr "Аккаунт Fragment"
+
+msgid "Fragment Accounts"
+msgstr "Аккаунты Fragment"
+
+msgid "Automation"
+msgstr "Автоматизация"
+
+# ── orders/models.py (RewardEvent) ─────────────────────────────────────────
+msgid "Reward Event"
+msgstr "Событие награды"
+
+msgid "Reward Events"
+msgstr "События наград"
+
+# ── admin/metrics_dashboard.html ───────────────────────────────────────────
+msgid "Executive Metrics Dashboard (Today)"
+msgstr "Исполнительная панель метрик (Сегодня)"
+
+msgid "Real-time key performance indicators for the Premium Service ecosystem."
+msgstr "Ключевые показатели эффективности в режиме реального времени."
+
+msgid "Today Revenue (UZS)"
+msgstr "Доход за сегодня (UZS)"
+
+msgid "Est. Profit"
+msgstr "Прибыль (оценка)"
+
+msgid "Completed Orders"
+msgstr "Выполненные заказы"
+
+msgid "Claimed Rewards Today"
+msgstr "Награды за сегодня"
+
+msgid "New Users Today"
+msgstr "Новые пользователи за сегодня"
+
+msgid "Pending Payouts"
+msgstr "Ожидающие выплаты"
+
+msgid "Failed Payouts"
+msgstr "Неудачные выплаты"
+
+msgid "Back to Admin Operations"
+msgstr "Назад в административную панель"
+
+msgid "Executive Metrics Dashboard"
+msgstr "Исполнительная панель метрик"
+

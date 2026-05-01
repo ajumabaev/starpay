@@ -14,7 +14,7 @@ export function BottomNavbar({ children, ...props }: BottomNavbarButtonProps) {
         type="button"
         {...props}
         className={
-          'w-full h-12 bg-accent text-black p-3 rounded-full font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed transition-opacity ' +
+          'w-full h-12 bg-accent text-black p-3 rounded-full font-medium text-sm disabled:opacity-60 disabled:cursor-not-allowed transition-opacity' +
           (props.className || '')
         }
       >

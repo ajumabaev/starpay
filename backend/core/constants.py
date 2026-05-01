@@ -14,7 +14,17 @@ CORE_CONFIG_FIELDSETS = {
     'Finance': ('STAR_COST_USD', 'USD_TO_UZS'),
     'Products': ('PRODUCT_STAR_NAME',),
     'Orders': ('ORDER_EXPIRATION_HOURS',),
+    'Bot': ('TG_BOT_USERNAME',),
     'System': ('MANUAL_PROCESS_RATE_LIMIT', 'SESSION_CHECK_CACHE_TIMEOUT'),
+    'Referrals': (
+        'REFERRAL_REFERRER_MAX_ORDERS',
+        'REFERRAL_INVITED_MAX_ORDERS',
+        'REFERRAL_REFERRER_MAX_PCT',
+        'REFERRAL_INVITED_MAX_PCT',
+        'REFERRAL_INCOME_MAX_STARS',
+        'REFERRAL_INVITED_MAX_STARS',
+        'REFERRAL_SELF_MAX_STARS',
+    ),
 }
 
 class Languages:

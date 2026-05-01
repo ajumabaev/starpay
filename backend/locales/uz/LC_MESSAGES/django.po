@@ -14,6 +14,9 @@ msgstr ""
 msgid "Admin Portal"
 msgstr "Administrator Portali"
 
+msgid "Welcome to Premium Service Management"
+msgstr "Premium Service Management ga xush kelibsiz"
+
 msgid "Welcome to %(name)s Management"
 msgstr "%(name)s Boshqaruviga Xush Kelibsiz"
 
@@ -249,6 +252,21 @@ msgstr "parol"
 msgid "Too many login attempts. Please wait."
 msgstr "Juda ko'p kirish urinishlari. Iltimos, kuting."
 
+msgid "Please wait %(seconds)d seconds between claims."
+msgstr "Iltimos, da'vo qilishdan oldin %(seconds)d soniya kuting."
+
+msgid "Too many username checks. Please wait."
+msgstr "Foydalanuvchi nomini tekshirish juda ko'p. Iltimos, kuting."
+
+msgid "Minimum claim amount is %(amount)d stars."
+msgstr "Minimal da'vo miqdori %(amount)d yulduzchadir."
+
+msgid "You must complete at least 1 order."
+msgstr "Siz kamida 1 ta buyurtma berishingiz kerak."
+
+msgid "%(name)s must complete at least 1 order."
+msgstr "%(name)s kamida 1 ta buyurtma berishi kerak."
+
 msgid "Empty initData."
 msgstr "initData bo'sh."
 
@@ -260,6 +278,9 @@ msgstr "initData da foydalanuvchi ID si yo'q."
 
 msgid "Server error during login."
 msgstr "Kirish paytida server xatosi."
+
+msgid "Server error during claim. Please try again later."
+msgstr "Da'vo paytida server xatosi. Iltimos, keyinroq qayta urinib ko'ring."
 
 # ── wallet/models.py ──────────────────────────────────────────────────────────
 msgid "Card number"
@@ -340,3 +361,181 @@ msgstr "Xush kelibsiz, %(name)s!"
 
 msgid "Open App"
 msgstr "Ilovani ochish"
+
+# ── bot/handlers (auto-appended) ─────────────────────────────────────────────
+msgid "🛠 <b>Admin Commands Panel</b>\n\n"
+msgstr "🛠 <b>Admin buyruqlari paneli</b>\n\n"
+
+msgid "<b>System & Monitoring:</b>\n"
+msgstr "<b>Tizim va monitoring:</b>\n"
+
+msgid "• /health - <i>System health and connection status</i>\n"
+msgstr "• /health - <i>Tizim va ulanish holati</i>\n"
+
+msgid "• /metrics - <i>Quick executive dashboard summary</i>\n"
+msgstr "• /metrics - <i>Boshqaruv ko'rsatkichlari xulosasi</i>\n"
+
+msgid "• /status - <i>Vault encryption and hardware lock status</i>\n\n"
+msgstr "• /status - <i>Vault shifrlash va apparat qulfi holati</i>\n\n"
+
+msgid "<b>Wallet & Treasury:</b>\n"
+msgstr "<b>Hamyon va xazina:</b>\n"
+
+msgid "• /balance - <i>Check Fragment Wallet balance</i>\n\n"
+msgstr "• /balance - <i>Fragment hamyon balansini tekshirish</i>\n\n"
+
+msgid "<b>Order Operations:</b>\n"
+msgstr "<b>Buyurtma amallari:</b>\n"
+
+msgid "• /process &lt;id&gt; - <i>Manually process an order bypassing payment</i>\n"
+msgstr "• /process &lt;id&gt; - <i>Buyurtmani to'lovsiz qo'lda qayta ishlash</i>\n"
+
+msgid "• /retry &lt;id&gt; - <i>Retry a failed order</i>\n"
+msgstr "• /retry &lt;id&gt; - <i>Muvaffaqiyatsiz buyurtmani qaytadan urinish</i>\n"
+
+msgid "🔍 <b>System Health Check</b>\n\n"
+msgstr "🔍 <b>Tizim holati tekshiruvi</b>\n\n"
+
+msgid "✅ <b>Telegram Bot:</b> %(status)s\n"
+msgstr "✅ <b>Telegram Bot:</b> %(status)s\n"
+
+msgid "❌ <b>Telegram Bot:</b> %(status)s\n"
+msgstr "❌ <b>Telegram Bot:</b> %(status)s\n"
+
+msgid "❌ <b>Telegram Bot:</b> Unexpected Error (%(error)s)\n"
+msgstr "❌ <b>Telegram Bot:</b> Kutilmagan xatolik (%(error)s)\n"
+
+msgid "✅ <b>WebApp:</b> %(status)s\n"
+msgstr "✅ <b>WebApp:</b> %(status)s\n"
+
+msgid "❌ <b>WebApp:</b> %(status)s\n"
+msgstr "❌ <b>WebApp:</b> %(status)s\n"
+
+msgid "❌ <b>WebApp:</b> Exception (%(error)s)\n"
+msgstr "❌ <b>WebApp:</b> Istisno (%(error)s)\n"
+
+msgid "⚠️ <b>Payment Monitoring:</b> Not configured\n"
+msgstr "⚠️ <b>To'lov monitoringi:</b> Sozlanmagan\n"
+
+msgid "✅ <b>Payment Monitoring:</b> Active (%(active)d/%(total)d accounts)\n"
+msgstr "✅ <b>To'lov monitoringi:</b> Faol (%(active)d/%(total)d hisob)\n"
+
+msgid "❌ <b>Payment Monitoring:</b> Paused or Unauthorized (0/%(total)d)\n"
+msgstr "❌ <b>To'lov monitoringi:</b> To'xtatilgan (0/%(total)d)\n"
+
+msgid "❌ <b>Payment Monitoring:</b> Exception\n"
+msgstr "❌ <b>To'lov monitoringi:</b> Xatolik\n"
+
+msgid "⚠️ <b>Wallet:</b> Low Balance (%(balance).2f TON)\n"
+msgstr "⚠️ <b>Hamyon:</b> Past balans (%(balance).2f TON)\n"
+
+msgid "✅ <b>Wallet:</b> OK (%(balance).2f TON)\n"
+msgstr "✅ <b>Hamyon:</b> OK (%(balance).2f TON)\n"
+
+msgid "❌ <b>Wallet:</b> %(warning)s\n"
+msgstr "❌ <b>Hamyon:</b> %(warning)s\n"
+
+msgid "⚠️ <b>Wallet:</b> Status Unknown\n"
+msgstr "⚠️ <b>Hamyon:</b> Holat noma'lum\n"
+
+msgid "  🏦 Address: <code>%(address)s</code>\n"
+msgstr "  🏦 Manzil: <code>%(address)s</code>\n"
+
+msgid "❌ <b>Wallet:</b> Exception (%(error)s)\n"
+msgstr "❌ <b>Hamyon:</b> Xatolik (%(error)s)\n"
+
+msgid "📊 <b>Executive Metrics (Today)</b>\n\n"
+msgstr "📊 <b>Bugungi ko'rsatkichlar</b>\n\n"
+
+msgid "💰 <b>Revenue:</b> %(revenue).2f UZS\n"
+msgstr "💰 <b>Daromad:</b> %(revenue).2f UZS\n"
+
+msgid "📈 <b>Profit Est:</b> %(profit).2f UZS\n"
+msgstr "📈 <b>Foyda:</b> %(profit).2f UZS\n"
+
+msgid "📦 <b>Orders:</b> %(orders)d\n"
+msgstr "📦 <b>Buyurtmalar:</b> %(orders)d\n"
+
+msgid "👥 <b>New Users:</b> %(users)d\n"
+msgstr "👥 <b>Yangi foydalanuvchilar:</b> %(users)d\n"
+
+msgid "🎁 <b>Claimed Rewards:</b> %(claimed)d stars\n"
+msgstr "🎁 <b>Mukofotlar:</b> %(claimed)d yulduz\n"
+
+msgid "✅ <b>Vault: Operational</b>\n\nEncryption system is active and hardware-bound. Critical operations are running normally."
+msgstr "✅ <b>Vault: Ishlaydi</b>\n\nShifrlash tizimi faol va apparat bilan bog'langan. Muhim amallar normal ishlaydi."
+
+msgid "❌ <b>Vault: Locked</b>\n\nThe automated vault could not be initialized. Check /root/.secrets/ and run 'initvault' in the container."
+msgstr "❌ <b>Vault: Qulflangan</b>\n\nVaultni ishga tushirib bo'lmadi. /root/.secrets/ ni tekshiring va konteynerda 'initvault' ni ishga tushiring."
+
+msgid "💰 <b>Wallet Balance:</b> %(balance).2f TON\n"
+msgstr "💰 <b>Hamyon balansi:</b> %(balance).2f TON\n"
+
+msgid "💰 <b>Wallet Balance:</b> Unknown\n"
+msgstr "💰 <b>Hamyon balansi:</b> Noma'lum\n"
+
+msgid "⚠️ <b>Usage:</b> <code>/process &lt;order_id&gt;</code>\n\n"
+msgstr "⚠️ <b>Foydalanish:</b> <code>/process &lt;order_id&gt;</code>\n\n"
+
+msgid "Example: <code>/process 123</code>"
+msgstr "Misol: <code>/process 123</code>"
+
+msgid "⚠️ Please provide an order ID: `/retry 123`"
+msgstr "⚠️ Buyurtma ID sini kiriting: `/retry 123`"
+
+# ── automation/models.py ────────────────────────────────────────────────
+msgid "Telegram Account"
+msgstr "Telegram Hisobi"
+
+msgid "Telegram Accounts"
+msgstr "Telegram Hisoblari"
+
+msgid "Fragment Account"
+msgstr "Fragment Hisobi"
+
+msgid "Fragment Accounts"
+msgstr "Fragment Hisoblari"
+
+msgid "Automation"
+msgstr "Avtomatlashtirish"
+
+# ── orders/models.py (RewardEvent) ─────────────────────────────────────────
+msgid "Reward Event"
+msgstr "Mukofot hodisasi"
+
+msgid "Reward Events"
+msgstr "Mukofot hodisalari"
+
+# ── admin/metrics_dashboard.html ───────────────────────────────────────────
+msgid "Executive Metrics Dashboard (Today)"
+msgstr "Boshqaruv ko'rsatkichlari (Bugun)"
+
+msgid "Real-time key performance indicators for the Premium Service ecosystem."
+msgstr "Premium Service ekotizimi uchun real vaqt rejimida asosiy ko'rsatkichlar."
+
+msgid "Today Revenue (UZS)"
+msgstr "Bugungi daromad (UZS)"
+
+msgid "Est. Profit"
+msgstr "Taxminiy foyda"
+
+msgid "Completed Orders"
+msgstr "Bajarilgan buyurtmalar"
+
+msgid "Claimed Rewards Today"
+msgstr "Bugungi mukofotlar"
+
+msgid "New Users Today"
+msgstr "Bugungi yangi foydalanuvchilar"
+
+msgid "Pending Payouts"
+msgstr "Kutilayotgan to'lovlar"
+
+msgid "Failed Payouts"
+msgstr "Muvaffaqiyatsiz to'lovlar"
+
+msgid "Back to Admin Operations"
+msgstr "Admin paneliga qaytish"
+
+msgid "Executive Metrics Dashboard"
+msgstr "Boshqaruv ko'rsatkichlari paneli"

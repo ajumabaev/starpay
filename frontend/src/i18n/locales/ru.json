@@ -14,7 +14,8 @@
     "retry": "Повторить",
     "stars": "звезд",
     "uzs": "UZS",
-    "processing": "Обработка…"
+    "processing": "Обработка…",
+    "daysLeft": "дней осталось"
   },
   "modal": {
     "defaultTitle": "Подтвердить действие",
@@ -55,7 +56,8 @@
     "restrictedFromCancelling": "Вам запрещено отменять заказы еще %(minutes)d минут.",
     "tempRestrictedFromCancelling": "Вам временно запрещено отменять заказы. Попробуйте еще через %(minutes)d мин.",
     "restrictedDueToRepeatedCancels": "Вам запрещено отменять на %(minutes)d минут из-за повторных отмен.",
-    "cancelWarning": "Вы отменили %(count)d заказов подряд. Это может привести к ограничению."
+    "cancelWarning": "Вы отменили %(count)d заказов подряд. Это может привести к ограничению.",
+    "orderStatusUpdate": "Заказ №{{id}}: {{status}}"
   },
   "wallet": {
     "noPaymentCard": "Нет доступной активной карты оплаты.",
@@ -87,7 +89,44 @@
       "packages": "Пакеты",
       "or": "Или",
       "showMore": "Показать еще",
-      "showLess": "Показать меньше"
+      "showLess": "Показать меньше",
+      "usernameRequiredAlert": "Для покупки звезд установите имя пользователя (@username) в настройках Telegram."
+    },
+    "referral": {
+      "title": "Реферальная программа",
+      "tabName": "Реферал",
+      "inviteFriend": "Пригласить друга",
+      "inviteTitle": "Приглашайте друзей и зарабатывайте",
+      "inviteSubtitle": "Получайте до {{maxPct}}% от покупок друзей",
+      "referredBy": "Вас пригласил",
+      "claim": "Забрать",
+      "totalInvited": "Всего приглашено",
+      "claimAll": "Забрать все",
+      "noFriends": "Пока нету приглашенных",
+      "minClaimAmount": "Минимальная сумма для получения 50 звезд.",
+      "claimSuccess": "Успешно получено!",
+      "claimFailed": "Не удалось получить.",
+      "nothingToClaim": "Нет звезд для получения.",
+      "linkCopied": "Ссылка скопирована!",
+      "earnedFromFriend": "Вы получили {{amount}} звезд за покупку друга!",
+      "claimProcessed": "Заявка на вознаграждение обработана!",
+      "yourPercentage": "Ваш процент",
+      "percentageDesc": "От покупок ваших друзей",
+      "inviteTimeline": "Бонус за приглашение (+{{diff}}%)",
+      "bonusActive": "Активен",
+      "bonusInactive": "Неактивен",
+      "inviteSomeone": "Пригласите друга для активации",
+      "activenessLevel": "Активность",
+      "purchases": "покупки",
+      "shareMessage": "⭐️ TELEGRAM STARS 🔥\n\n💸 Получай звезды за приглашения\n⚡️ Моментальные выплаты\n🛒 Покупай звезды в любое время\n\n👇 Начни зарабатывать:",
+      "inviteFailed": "Не удалось пригласить. Пожалуйста, попробуйте снова.",
+      "yourStatus": "Ваш статус",
+      "freshBlood": "Свежая кровь",
+      "daysLeftCount": "{{count}} дней",
+      "networkActivity": "Активность сети",
+      "activeFriends": "активных друзей",
+      "inactive": "Неактивен",
+      "activity": "Активность"
     },
     "orders": {
       "title": "Мои заказы",
@@ -147,6 +186,17 @@
       "registrationDate": "Дата создания",
       "starAmount": "Количество звезд",
       "total": "Итого"
+    },
+    "rankings": {
+      "tabName": "Топы",
+      "title": "Rankings",
+      "buyers": "Топ Покупателей",
+      "referrers": "Топ Рефоводов",
+      "earners": "Топ Заработков",
+      "weekly": "Топ Недели",
+      "myRank": "Моя статистика",
+      "claimAll": "Собрать всё",
+      "noData": "Данных пока нет."
     }
   },
   "components": {

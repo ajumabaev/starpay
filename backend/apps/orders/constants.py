@@ -1,7 +1,22 @@
 from django.utils.translation import gettext_lazy as _
 
+# Referral reward configuration — all values are Constance-managed (admin-editable)
+REFERRAL_CONFIG = {
+    # How many qualifying purchases generate rewards (per role)
+    'REFERRAL_REFERRER_MAX_ORDERS': (6, _('Max qualifying orders for referrer'), int),
+    'REFERRAL_INVITED_MAX_ORDERS':  (4,  _('Max qualifying orders for referred user'), int),
+    # Max percentage awarded at the cap (per role)
+    'REFERRAL_REFERRER_MAX_PCT':    (10.0, _('Max % reward per order — referrer'), float),
+    'REFERRAL_INVITED_MAX_PCT':     (5.0, _('Max % reward per order — referred user'), float),
+    # Max stars from a single reward event (per role)
+    'REFERRAL_INCOME_MAX_STARS':    (300, _('Max stars per referrer reward event'), int),
+    'REFERRAL_INVITED_MAX_STARS':   (150, _('Max stars per invited reward event'), int),
+    'REFERRAL_SELF_MAX_STARS':      (200, _('Max stars per self-purchase reward event'), int),
+}
+
 ORDERS_CONFIG = {
     'ORDER_EXPIRATION_HOURS': (1, _('Order expiration hours'), int),
+    **REFERRAL_CONFIG,
 }
 
 class OrderStatus:

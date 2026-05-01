@@ -249,6 +249,21 @@ msgstr "password"
 msgid "Too many login attempts. Please wait."
 msgstr "Too many login attempts. Please wait."
 
+msgid "Please wait %(seconds)d seconds between claims."
+msgstr "Please wait %(seconds)d seconds between claims."
+
+msgid "Too many username checks. Please wait."
+msgstr "Too many username checks. Please wait."
+
+msgid "Minimum claim amount is %(amount)d stars."
+msgstr "Minimum claim amount is %(amount)d stars."
+
+msgid "You must complete at least 1 order."
+msgstr "You must complete at least 1 order."
+
+msgid "%(name)s must complete at least 1 order."
+msgstr "%(name)s must complete at least 1 order."
+
 msgid "Empty initData."
 msgstr "Empty initData."
 
@@ -260,6 +275,9 @@ msgstr "No user ID in initData."
 
 msgid "Server error during login."
 msgstr "Server error during login."
+
+msgid "Server error during claim. Please try again later."
+msgstr "Server error during claim. Please try again later."
 
 # ── wallet/models.py ──────────────────────────────────────────────────────────
 msgid "Card number"
@@ -331,3 +349,190 @@ msgstr "Product"
 
 msgid "Products"
 msgstr "Products"
+
+# ── bot/handlers (auto-appended) ─────────────────────────────────────────────
+msgid "🛠 <b>Admin Commands Panel</b>\n\n"
+msgstr "🛠 <b>Admin Commands Panel</b>\n\n"
+
+msgid "<b>System & Monitoring:</b>\n"
+msgstr "<b>System & Monitoring:</b>\n"
+
+msgid "• /health - <i>System health and connection status</i>\n"
+msgstr "• /health - <i>System health and connection status</i>\n"
+
+msgid "• /metrics - <i>Quick executive dashboard summary</i>\n"
+msgstr "• /metrics - <i>Quick executive dashboard summary</i>\n"
+
+msgid "• /status - <i>Vault encryption and hardware lock status</i>\n\n"
+msgstr "• /status - <i>Vault encryption and hardware lock status</i>\n\n"
+
+msgid "<b>Wallet & Treasury:</b>\n"
+msgstr "<b>Wallet & Treasury:</b>\n"
+
+msgid "• /balance - <i>Check Fragment Wallet balance</i>\n\n"
+msgstr "• /balance - <i>Check Fragment Wallet balance</i>\n\n"
+
+msgid "<b>Order Operations:</b>\n"
+msgstr "<b>Order Operations:</b>\n"
+
+msgid "• /process &lt;id&gt; - <i>Manually process an order bypassing payment</i>\n"
+msgstr "• /process &lt;id&gt; - <i>Manually process an order bypassing payment</i>\n"
+
+msgid "• /retry &lt;id&gt; - <i>Retry a failed order</i>\n"
+msgstr "• /retry &lt;id&gt; - <i>Retry a failed order</i>\n"
+
+msgid "🔍 <b>System Health Check</b>\n\n"
+msgstr "🔍 <b>System Health Check</b>\n\n"
+
+msgid "✅ <b>Telegram Bot:</b> %(status)s\n"
+msgstr "✅ <b>Telegram Bot:</b> %(status)s\n"
+
+msgid "❌ <b>Telegram Bot:</b> %(status)s\n"
+msgstr "❌ <b>Telegram Bot:</b> %(status)s\n"
+
+msgid "❌ <b>Telegram Bot:</b> Unexpected Error (%(error)s)\n"
+msgstr "❌ <b>Telegram Bot:</b> Unexpected Error (%(error)s)\n"
+
+msgid "✅ <b>WebApp:</b> %(status)s\n"
+msgstr "✅ <b>WebApp:</b> %(status)s\n"
+
+msgid "❌ <b>WebApp:</b> %(status)s\n"
+msgstr "❌ <b>WebApp:</b> %(status)s\n"
+
+msgid "❌ <b>WebApp:</b> Exception (%(error)s)\n"
+msgstr "❌ <b>WebApp:</b> Exception (%(error)s)\n"
+
+msgid "⚠️ <b>Payment Monitoring:</b> Not configured\n"
+msgstr "⚠️ <b>Payment Monitoring:</b> Not configured\n"
+
+msgid "✅ <b>Payment Monitoring:</b> Active (%(active)d/%(total)d accounts)\n"
+msgstr "✅ <b>Payment Monitoring:</b> Active (%(active)d/%(total)d accounts)\n"
+
+msgid "❌ <b>Payment Monitoring:</b> Paused or Unauthorized (0/%(total)d)\n"
+msgstr "❌ <b>Payment Monitoring:</b> Paused or Unauthorized (0/%(total)d)\n"
+
+msgid "❌ <b>Payment Monitoring:</b> Exception\n"
+msgstr "❌ <b>Payment Monitoring:</b> Exception\n"
+
+msgid "⚠️ <b>Wallet:</b> Low Balance (%(balance).2f TON)\n"
+msgstr "⚠️ <b>Wallet:</b> Low Balance (%(balance).2f TON)\n"
+
+msgid "✅ <b>Wallet:</b> OK (%(balance).2f TON)\n"
+msgstr "✅ <b>Wallet:</b> OK (%(balance).2f TON)\n"
+
+msgid "❌ <b>Wallet:</b> %(warning)s\n"
+msgstr "❌ <b>Wallet:</b> %(warning)s\n"
+
+msgid "⚠️ <b>Wallet:</b> Status Unknown\n"
+msgstr "⚠️ <b>Wallet:</b> Status Unknown\n"
+
+msgid "  🏦 Address: <code>%(address)s</code>\n"
+msgstr "  🏦 Address: <code>%(address)s</code>\n"
+
+msgid "❌ <b>Wallet:</b> Exception (%(error)s)\n"
+msgstr "❌ <b>Wallet:</b> Exception (%(error)s)\n"
+
+msgid "📊 <b>Executive Metrics (Today)</b>\n\n"
+msgstr "📊 <b>Executive Metrics (Today)</b>\n\n"
+
+msgid "💰 <b>Revenue:</b> %(revenue).2f UZS\n"
+msgstr "💰 <b>Revenue:</b> %(revenue).2f UZS\n"
+
+msgid "📈 <b>Profit Est:</b> %(profit).2f UZS\n"
+msgstr "📈 <b>Profit Est:</b> %(profit).2f UZS\n"
+
+msgid "📦 <b>Orders:</b> %(orders)d\n"
+msgstr "📦 <b>Orders:</b> %(orders)d\n"
+
+msgid "👥 <b>New Users:</b> %(users)d\n"
+msgstr "👥 <b>New Users:</b> %(users)d\n"
+
+msgid "🎁 <b>Claimed Rewards:</b> %(claimed)d stars\n"
+msgstr "🎁 <b>Claimed Rewards:</b> %(claimed)d stars\n"
+
+msgid "✅ <b>Vault: Operational</b>\n\nEncryption system is active and hardware-bound. Critical operations are running normally."
+msgstr "✅ <b>Vault: Operational</b>\n\nEncryption system is active and hardware-bound. Critical operations are running normally."
+
+msgid "❌ <b>Vault: Locked</b>\n\nThe automated vault could not be initialized. Check /root/.secrets/ and run 'initvault' in the container."
+msgstr "❌ <b>Vault: Locked</b>\n\nThe automated vault could not be initialized. Check /root/.secrets/ and run 'initvault' in the container."
+
+msgid "💰 <b>Wallet Balance:</b> %(balance).2f TON\n"
+msgstr "💰 <b>Wallet Balance:</b> %(balance).2f TON\n"
+
+msgid "💰 <b>Wallet Balance:</b> Unknown\n"
+msgstr "💰 <b>Wallet Balance:</b> Unknown\n"
+
+msgid "⚠️ <b>Usage:</b> <code>/process &lt;order_id&gt;</code>\n\n"
+msgstr "⚠️ <b>Usage:</b> <code>/process &lt;order_id&gt;</code>\n\n"
+
+msgid "Example: <code>/process 123</code>"
+msgstr "Example: <code>/process 123</code>"
+
+msgid "⚠️ Please provide an order ID: `/retry 123`"
+msgstr "⚠️ Please provide an order ID: `/retry 123`"
+
+# ── automation/models.py ────────────────────────────────────────────────
+msgid "Telegram Account"
+msgstr "Telegram Account"
+
+msgid "Telegram Accounts"
+msgstr "Telegram Accounts"
+
+msgid "Fragment Account"
+msgstr "Fragment Account"
+
+msgid "Fragment Accounts"
+msgstr "Fragment Accounts"
+
+msgid "Automation"
+msgstr "Automation"
+
+# ── orders/models.py (RewardEvent) ─────────────────────────────────────────
+msgid "Reward Event"
+msgstr "Reward Event"
+
+msgid "Reward Events"
+msgstr "Reward Events"
+
+# ── admin/metrics_dashboard.html ───────────────────────────────────────────
+msgid "Executive Metrics Dashboard (Today)"
+msgstr "Executive Metrics Dashboard (Today)"
+
+msgid "Real-time key performance indicators for the Premium Service ecosystem."
+msgstr "Real-time key performance indicators for the Premium Service ecosystem."
+
+msgid "Today Revenue (UZS)"
+msgstr "Today Revenue (UZS)"
+
+msgid "Est. Profit"
+msgstr "Est. Profit"
+
+msgid "Completed Orders"
+msgstr "Completed Orders"
+
+msgid "Claimed Rewards Today"
+msgstr "Claimed Rewards Today"
+
+msgid "New Users Today"
+msgstr "New Users Today"
+
+msgid "Pending Payouts"
+msgstr "Pending Payouts"
+
+msgid "Failed Payouts"
+msgstr "Failed Payouts"
+
+msgid "Back to Admin Operations"
+msgstr "Back to Admin Operations"
+
+msgid "Executive Metrics Dashboard"
+msgstr "Executive Metrics Dashboard"
+
+msgid "🔒 Vault is locked"
+msgstr "🔒 Vault is locked"
+
+msgid "Welcome, %(name)s!"
+msgstr "Welcome, %(name)s!"
+
+msgid "Open App"
+msgstr "Open App"

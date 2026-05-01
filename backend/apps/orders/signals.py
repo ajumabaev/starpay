@@ -1,10 +1,11 @@
+import logging
+
+from apps.notify.utils import send_notify
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from .models import Order
 from .constants import OrderStatus
-from apps.notify.utils import send_notify
-import logging
+from .models import Order
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ def notify_order_status(sender, instance, created, update_fields=None, **kwargs)
         return
 
     from datetime import datetime
+
     from apps.orders.api import _build_order_out
     try:
         order_data = _build_order_out(instance)
@@ -52,6 +54,33 @@ def notify_order_status(sender, instance, created, update_fields=None, **kwargs)
 
     with lang_override(user_lang):
         message = OrderStatus.get_message(instance.status, instance.id)
+
+        # If this is a reward payout order, update linked reward events only when the order completes or fails.
+        if instance.is_reward_payout:
+            from .models import RewardEvent
+            if instance.status == OrderStatus.COMPLETED:
+                claimed_events = RewardEvent.objects.filter(
+                    payout_order=instance,
+                    status='pending'
+                )
+                if claimed_events.exists():
+                    claimed_events.update(status='claimed')
+                    send_notify(instance.user.id, {
+                        'dispatch': 'rewards_updated',
+                        'silent': True,
+                    })
+            elif instance.status in (OrderStatus.FAILED, OrderStatus.CANCELLED, OrderStatus.EXPIRED):
+                reset_events = RewardEvent.objects.filter(
+                    payout_order=instance,
+                    status='pending'
+                )
+                if reset_events.exists():
+                    reset_events.update(status='claimable', payout_order=None)
+                    send_notify(instance.user.id, {
+                        'dispatch': 'rewards_updated',
+                        'silent': True,
+                    })
+
         if message:
 
             # Determine toast_type based on status
