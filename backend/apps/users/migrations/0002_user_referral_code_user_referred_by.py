@@ -7,18 +7,27 @@ from django.db import migrations, models
 
 def generate_referral_codes(apps, schema_editor):
     User = apps.get_model('users', 'User')
+    db_alias = schema_editor.connection.alias
     alphabet = string.ascii_letters + string.digits
-    for user in User.objects.filter(models.Q(referral_code='') | models.Q(referral_code__isnull=True)):
-        while True:
-            # Mirror the logic from User.save()
-            code = ''.join(secrets.choice(alphabet) for _ in range(12))
-            has_letter = any(c.isalpha() for c in code)
-            has_number = any(c.isdigit() for c in code)
-            if has_letter and has_number:
-                if not User.objects.filter(referral_code=code).exists():
-                    user.referral_code = code
-                    user.save()
-                    break
+    
+    # We check all users to ensure every single one has a unique referral code
+    users = User.objects.using(db_alias).all()
+    print(f"\n[MIGRATION DEBUG] Scanning {users.count()} users for missing referral codes...")
+    
+    count = 0
+    for user in users:
+        if not user.referral_code:
+            while True:
+                code = ''.join(secrets.choice(alphabet) for _ in range(12))
+                has_letter = any(c.isalpha() for c in code)
+                has_number = any(c.isdigit() for c in code)
+                if has_letter and has_number:
+                    if not User.objects.using(db_alias).filter(referral_code=code).exists():
+                        # Using update() to bypass any custom save() logic and ensure direct DB write
+                        User.objects.using(db_alias).filter(pk=user.pk).update(referral_code=code)
+                        count += 1
+                        break
+    print(f"[MIGRATION DEBUG] Assigned new unique codes to {count} users.\n")
 
 
 class Migration(migrations.Migration):
