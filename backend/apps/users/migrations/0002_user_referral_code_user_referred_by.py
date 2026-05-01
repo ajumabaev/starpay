@@ -40,9 +40,12 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='user',
             name='referral_code',
-            field=models.CharField(blank=True, db_index=True, max_length=12, verbose_name='Referral Code', null=True),
+            field=models.CharField(blank=True, max_length=12, verbose_name='Referral Code', null=True),
         ),
         migrations.RunPython(generate_referral_codes, reverse_code=migrations.RunPython.noop),
+        # Safely cleanup any stale indexes from previous failed migration attempts
+        migrations.RunSQL("DROP INDEX IF EXISTS users_referral_code_b8dfad32_like;"),
+        migrations.RunSQL("DROP INDEX IF EXISTS users_referral_code_key;"),
         migrations.AlterField(
             model_name='user',
             name='referral_code',
