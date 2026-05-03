@@ -57,6 +57,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('orders', '0005_line_quantity_decimal'),
+        ('products', '0002_product_type_starproductconfig_tonproductconfig'),
     ]
 
     operations = [
