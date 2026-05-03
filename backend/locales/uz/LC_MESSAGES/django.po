@@ -76,8 +76,8 @@ msgstr "Buyurtma №%(id)s uchun to'lov qabul qilindi"
 msgid "Processing order №%(id)s."
 msgstr "Buyurtma №%(id)s qayta ishlanmoqda."
 
-msgid "Order №%(id)s completed! Stars sent."
-msgstr "Buyurtma №%(id)s bajarildi! Yulduzlar yuborildi."
+msgid "Order №%(id)s completed!"
+msgstr "Buyurtma №%(id)s bajarildi!"
 
 msgid "Payment time for order №%(id)s has expired."
 msgstr "Buyurtma №%(id)s uchun to'lov muddati tugadi."

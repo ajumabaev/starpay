@@ -73,8 +73,8 @@ msgstr "Оплата получена для заказа №%(id)s"
 msgid "Processing order №%(id)s."
 msgstr "Заказ №%(id)s обрабатывается."
 
-msgid "Order №%(id)s completed! Stars sent."
-msgstr "Заказ №%(id)s выполнен! Звёзды отправлены."
+msgid "Order №%(id)s completed!"
+msgstr "Заказ №%(id)s выполнен!"
 
 msgid "Payment time for order №%(id)s has expired."
 msgstr "Время оплаты для заказа №%(id)s истекло."

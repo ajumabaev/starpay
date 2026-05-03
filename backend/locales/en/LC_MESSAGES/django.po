@@ -73,8 +73,8 @@ msgstr "Payment received for order №%(id)s"
 msgid "Processing order №%(id)s."
 msgstr "Processing order №%(id)s."
 
-msgid "Order №%(id)s completed! Stars sent."
-msgstr "Order №%(id)s completed! Stars sent."
+msgid "Order №%(id)s completed!"
+msgstr "Order №%(id)s completed!"
 
 msgid "Payment time for order №%(id)s has expired."
 msgstr "Payment time for order №%(id)s has expired."
