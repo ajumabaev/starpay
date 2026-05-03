@@ -44,7 +44,7 @@ class OrderStatus:
             cls.PENDING: _("Order №%(id)s created successfully.") % {"id": order_id},
             cls.PAID: _("Payment received for order №%(id)s") % {"id": order_id},
             cls.PROCESSING: _("Processing order №%(id)s.") % {"id": order_id},
-            cls.COMPLETED: _("Order №%(id)s completed! Stars sent.") % {"id": order_id},
+            cls.COMPLETED: _("Order №%(id)s completed!") % {"id": order_id},
             cls.EXPIRED: _("Payment time for order №%(id)s has expired.") % {"id": order_id},
             cls.CANCELLED: _("Order №%(id)s cancelled.") % {"id": order_id},
             cls.FAILED: _("Error in order №%(id)s. Please contact support.") % {"id": order_id},
