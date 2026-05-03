@@ -1,11 +1,14 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { useNotificationSocket } from '@/hooks/useNotificationSocket';
-import { fetchOrders } from '@/hooks/useOrders';
-import { fetchStarsConfig } from '@/hooks/useStarsConfig';
-import { /* fetchRanks, */ fetchReferral, /* fetchRankings */ } from '@/hooks/useRewards';
-import { useAuth } from '@/providers/AuthProvider';
-import { LoadingScreen } from '@/components/ui/LoadingScreen';
+import { createContext, useContext, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNotificationSocket } from "@/hooks/useNotificationSocket";
+import { fetchOrders } from "@/hooks/useOrders";
+import { fetchStarsConfig } from "@/hooks/useStarsConfig";
+import { fetchTonConfig } from "@/hooks/useTonConfig";
+import {
+  /* fetchRanks, */ fetchReferral /* fetchRankings */,
+} from "@/hooks/useRewards";
+import { useAuth } from "@/providers/AuthProvider";
+import { LoadingScreen } from "@/components/ui/LoadingScreen";
 
 interface GlobalAppContextValue {
   ready: boolean;
@@ -25,7 +28,7 @@ export function GlobalAppProvider({ children }: { children: React.ReactNode }) {
   // Subscribe to notification socket and track readiness
   const { status: socketStatus } = useNotificationSocket(!!user && !isLoading);
   useEffect(() => {
-    setSocketReady(socketStatus === 'connected');
+    setSocketReady(socketStatus === "connected");
   }, [socketStatus]);
 
   // Prefetch data and track readiness
@@ -35,10 +38,23 @@ export function GlobalAppProvider({ children }: { children: React.ReactNode }) {
 
     if (canPrefetch && !isLoading) {
       Promise.allSettled([
-        queryClient.prefetchQuery({ queryKey: ['orders'], queryFn: fetchOrders }),
-        queryClient.prefetchQuery({ queryKey: ['starsConfig'], queryFn: fetchStarsConfig }),
+        queryClient.prefetchQuery({
+          queryKey: ["orders"],
+          queryFn: fetchOrders,
+        }),
+        queryClient.prefetchQuery({
+          queryKey: ["starsConfig"],
+          queryFn: fetchStarsConfig,
+        }),
+        queryClient.prefetchQuery({
+          queryKey: ["tonConfig"],
+          queryFn: fetchTonConfig,
+        }),
         // queryClient.prefetchQuery({ queryKey: ['ranks'], queryFn: fetchRanks }),
-        queryClient.prefetchQuery({ queryKey: ['referral'], queryFn: fetchReferral }),
+        queryClient.prefetchQuery({
+          queryKey: ["referral"],
+          queryFn: fetchReferral,
+        }),
         // queryClient.prefetchQuery({ queryKey: ['rankings'], queryFn: fetchRankings }),
       ]).then(() => {
         if (!cancelled) setDataReady(true);
@@ -47,10 +63,14 @@ export function GlobalAppProvider({ children }: { children: React.ReactNode }) {
       // Not logged in and no token saved
       setDataReady(true);
     }
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [queryClient, user, isLoading]);
 
-  const ready = (!!user && !isLoading && socketReady && dataReady) || telegramState === 'denied';
+  const ready =
+    (!!user && !isLoading && socketReady && dataReady) ||
+    telegramState === "denied";
 
   return (
     <GlobalAppContext.Provider value={{ ready }}>

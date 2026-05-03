@@ -39,7 +39,8 @@ class LanguageMiddleware(BaseMiddleware):
                 db_user, created = User.objects.get_or_create(telegram_id=tid)
 
                 fields_to_update = []
-                if db_user.language != lcode:
+                # Only seed language from Telegram if the user has never had one set
+                if db_user.language is None:
                     db_user.language = lcode
                     fields_to_update.append('language')
                     

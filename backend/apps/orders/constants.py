@@ -50,3 +50,13 @@ class OrderStatus:
             cls.FAILED: _("Error in order №%(id)s. Please contact support.") % {"id": order_id},
         }
         return messages.get(status, _("Status of order №%(id)s changed.") % {"id": order_id})
+    
+ORDER_STATE_TRANSITIONS = {
+    OrderStatus.PENDING: [OrderStatus.PAID, OrderStatus.EXPIRED, OrderStatus.CANCELLED, OrderStatus.PROCESSING],  # Allow process
+    OrderStatus.PAID: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],
+    OrderStatus.PROCESSING: [OrderStatus.COMPLETED, OrderStatus.FAILED],
+    OrderStatus.FAILED: [OrderStatus.PENDING, OrderStatus.PROCESSING, OrderStatus.CANCELLED],  # Allow retry (PENDING), process (PROCESSING), or cancel
+    OrderStatus.EXPIRED: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],  # Allow process and cancel
+    OrderStatus.COMPLETED: [],  # Terminal state
+    OrderStatus.CANCELLED: [],  # Terminal state
+}

@@ -13,3 +13,9 @@ class StarsConfigOut(Schema):
     max_stars: int
     price_per_star: int
     packages: List[PackageOut]
+
+
+class TonConfigOut(Schema):
+    min_ton: float
+    max_ton: float
+    price_per_ton: int

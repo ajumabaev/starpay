@@ -27,11 +27,25 @@ def reset_user_penalty(order, new_status):
 
 
 def schedule_purchase(order, new_status):
-    """Schedule the Fragment star purchase when order is paid or processing."""
+    """Schedule the Fragment purchase (stars or TON top-up) when order is paid or processing."""
     if new_status not in (OrderStatus.PAID, OrderStatus.PROCESSING):
         return
     line = getattr(order, 'lines', None)
-    if line and line.recipient_username:
+    if not line:
+        return
+
+    from apps.products.constants import ProductType
+
+    product_type = getattr(line.product, 'type', None) if line.product_id else None
+
+    if product_type == ProductType.TON and line.get_ton_data():
+        from core.scheduler import schedule_topup_ton
+        schedule_topup_ton(order.id)
+    elif product_type == ProductType.STAR and line.get_star_data():
+        from core.scheduler import schedule_buy_stars
+        schedule_buy_stars(order.id)
+    elif line.recipient_username:
+        # Fallback for legacy rows not yet backfilled into `data`
         from core.scheduler import schedule_buy_stars
         schedule_buy_stars(order.id)
 

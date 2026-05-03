@@ -21,22 +21,21 @@ const SUPPORTED_LANGUAGES = new Set(['en', 'ru', 'uz']);
  *  4. Fallback → 'en'
  */
 function detectInitialLanguage(): string {
-  // 1. Telegram language_code
+  // 1. localStorage (Db synced cache)
+  try {
+    const saved = localStorage.getItem('i18nextLng');
+    if (saved && SUPPORTED_LANGUAGES.has(saved)) return saved;
+  } catch { /* ignore */ }
+
+  // 2. Telegram language_code (Fallback for new users)
   try {
     const tg = (window as any).Telegram?.WebApp;
     if (tg?.initDataUnsafe?.user?.language_code) {
       const tgLang = tg.initDataUnsafe.user.language_code.split('-')[0].toLowerCase();
       if (SUPPORTED_LANGUAGES.has(tgLang)) {
-        localStorage.setItem('i18nextLng', tgLang);
         return tgLang;
       }
     }
-  } catch { /* ignore */ }
-
-  // 2. localStorage
-  try {
-    const saved = localStorage.getItem('i18nextLng');
-    if (saved && SUPPORTED_LANGUAGES.has(saved)) return saved;
   } catch { /* ignore */ }
 
   // 3. Browser navigator

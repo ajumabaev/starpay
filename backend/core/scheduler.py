@@ -353,7 +353,9 @@ def _run_buy_stars_for_order(order_id: int) -> None:
             return
 
         line = getattr(order, 'lines', None)
-        if not line or not line.recipient_username:
+        star_data = line.get_star_data() if line else None
+
+        if not star_data or not star_data.get('recipient_username'):
             logger.error("buy_stars background: missing order recipient data")
             order.status = OrderStatus.FAILED
             order.save(update_fields=['status', 'updated_at'])
@@ -387,7 +389,7 @@ def _run_buy_stars_for_order(order_id: int) -> None:
 
         def _attempt_purchase():
             nonlocal last_exc
-            success = buy_stars_task(line.recipient_username, line.quantity, line.recipient_address)
+            success = buy_stars_task(star_data.get('recipient_username'), line.quantity, star_data.get('recipient_address'))
             if success is not True:
                 raise ValueError("buy_stars_task returned unexpected value: %r" % success)
 
@@ -474,3 +476,190 @@ def _run_buy_stars_for_order(order_id: int) -> None:
         # Return the DB connection to the pool so threads don't exhaust connections
         connection.close()
 
+
+# ── Background TON top-up ──────────────────────────────────────────────────────
+
+def schedule_topup_ton(order_id: int) -> None:
+    """
+    Schedule topup_ton_task to run immediately in a background thread via APScheduler.
+
+    Mirrors schedule_buy_stars exactly. Falls back to a daemon thread if the
+    scheduler is not running yet.
+    """
+    scheduler = get_scheduler()
+    if scheduler is not None and scheduler.running:
+        try:
+            scheduler.add_job(
+                func=_run_topup_ton_for_order,
+                args=[order_id],
+                trigger='date',
+                id=f"topup_ton_{order_id}",
+                replace_existing=True,
+                max_instances=1,
+            )
+            logger.info("Scheduled background topup_ton job")
+            return
+        except Exception:
+            logger.exception("Failed to add scheduler job; falling back to thread")
+
+    import threading
+    t = threading.Thread(
+        target=_run_topup_ton_for_order,
+        args=(order_id,),
+        daemon=True,
+        name=f"topup_ton_{order_id}",
+    )
+    t.start()
+    logger.info("Spawned daemon thread for topup_ton")
+
+
+def _run_topup_ton_for_order(order_id: int) -> None:
+    """
+    Background task: executes topup_ton_task and updates order/transaction status.
+
+    Does NOT call Order.transition_to() to avoid infinite loops — does a direct
+    status update so the post_save signal fires for WebSocket notifications.
+    """
+    import django
+    from django.db import connection
+
+    try:
+        from django.apps import apps as _apps
+        _apps.check_apps_ready()
+    except Exception:
+        django.setup()
+
+    try:
+        from apps.notify.utils import send_notify
+        from apps.orders.constants import OrderStatus
+        from apps.orders.models import Order
+        from apps.wallet.constants import TransactionStatus
+
+        try:
+            order = (
+                Order.objects
+                .select_related('lines', 'lines__product', 'user')
+                .prefetch_related('transactions')
+                .get(id=order_id)
+            )
+        except Order.DoesNotExist:
+            logger.error("topup_ton background: order not found")
+            return
+
+        if order.status not in [OrderStatus.PAID, OrderStatus.PROCESSING]:
+            logger.warning("topup_ton background: unexpected order status; skipping")
+            return
+
+        line = getattr(order, 'lines', None)
+        ton_data = line.get_ton_data() if line else None
+
+        if not ton_data or not ton_data.get('recipient_address'):
+            logger.error("topup_ton background: missing TON recipient data")
+            order.status = OrderStatus.FAILED
+            order.save(update_fields=['status', 'updated_at'])
+            for tx in order.transactions.all():
+                if tx.status in [TransactionStatus.PENDING, TransactionStatus.PROCESSING, TransactionStatus.PAID]:
+                    tx.status = TransactionStatus.FAILED
+                    if tx.payment_id:
+                        tx.archived_payment_id = tx.payment_id
+                        tx.payment_id = None
+                    tx.save(update_fields=['status', 'payment_id', 'archived_payment_id'])
+            try:
+                from django.utils.translation import gettext as _
+                from django.utils.translation import override as lang_override
+                _user_lang = getattr(order.user, 'language', None) or 'en'
+                with lang_override(_user_lang):
+                    send_notify(order.user.id, {
+                        'type': 'order_ton_topup_failed',
+                        'message': _("Failed to top up TON for order \u2116%(id)s. Please contact support.") % {"id": order.id},
+                        'order_id': order.id,
+                        'toast_type': 'error',
+                    })
+            except Exception:
+                logger.exception("topup_ton background: failed to notify user")
+            return
+
+        recipient_address = ton_data['recipient_address']
+        # quantity = how many TON the user ordered; price = per-1-TON price in UZS
+        amount_ton = float(line.quantity)
+
+        logger.info("topup_ton background: starting purchase")
+
+        from apps.automation.fragment.tasks import topup_ton_task
+
+        last_exc = None
+        try:
+            topup_ton_task(recipient_address, amount_ton)
+        except Exception as exc:
+            last_exc = exc
+            if _is_fragment_config_error(exc):
+                logger.error("topup_ton background: Fragment account not configured: %s", exc)
+                try:
+                    from apps.bot.utils import notify_staff_error_sync
+                    notify_staff_error_sync(
+                        "Fragment Account Needs Attention",
+                        {"Action": str(exc)},
+                        error_code="FRAGMENT_CONFIG_ERROR"
+                    )
+                except Exception:
+                    logger.exception("topup_ton background: failed to send config error notification")
+            else:
+                if type(exc).__name__ in (
+                    'ValueError', 'InsufficientBalanceError', 'InvalidAmountError',
+                    'UserNotFoundError', 'TransactionError', 'PaymentInitiationError',
+                    'AuthenticationError', 'FragmentAPIException'
+                ):
+                    logger.error("topup_ton background: purchase failed - %s", type(exc).__name__)
+                else:
+                    logger.exception("topup_ton background: purchase failed")
+
+        if last_exc is None:
+            # ── Success ──────────────────────────────────────────────────────────
+            order.status = OrderStatus.COMPLETED
+            order.save(update_fields=['status', 'updated_at'])
+
+            from apps.orders.rewards import RewardEngine
+            try:
+                RewardEngine.process_completed_order(order)
+            except Exception as e:
+                logger.error(f"topup_ton background: RewardEngine failed: {e}")
+
+            for tx in order.transactions.all():
+                if tx.status in [TransactionStatus.PENDING, TransactionStatus.PROCESSING, TransactionStatus.PAID]:
+                    tx.status = TransactionStatus.COMPLETED
+                    if tx.payment_id:
+                        tx.archived_payment_id = tx.payment_id
+                        tx.payment_id = None
+                    tx.save(update_fields=['status', 'payment_id', 'archived_payment_id'])
+
+            logger.info("topup_ton background: order completed successfully")
+
+        if last_exc is not None:
+            # ── Failure ──────────────────────────────────────────────────────────
+            order.status = OrderStatus.FAILED
+            order.save(update_fields=['status', 'updated_at'])
+
+            for tx in order.transactions.all():
+                if tx.status in [TransactionStatus.PENDING, TransactionStatus.PROCESSING, TransactionStatus.PAID]:
+                    tx.status = TransactionStatus.FAILED
+                    if tx.payment_id:
+                        tx.archived_payment_id = tx.payment_id
+                        tx.payment_id = None
+                    tx.save(update_fields=['status', 'payment_id', 'archived_payment_id'])
+
+            try:
+                from django.utils.translation import gettext as _
+                from django.utils.translation import override as lang_override
+                _user_lang = getattr(order.user, 'language', None) or 'en'
+                with lang_override(_user_lang):
+                    send_notify(order.user.id, {
+                        "type": "order_ton_topup_failed",
+                        "message": _("Failed to top up TON for order \u2116%(id)s. Please contact support.") % {"id": order_id},
+                        "order_id": order_id,
+                        "toast_type": "error",
+                    })
+            except Exception:
+                logger.exception("topup_ton background: failed to notify user")
+
+    finally:
+        connection.close()

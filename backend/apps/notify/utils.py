@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -9,6 +10,8 @@ def _sanitize_payload(value):
         return value.isoformat()
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
     if isinstance(value, dict):
         return {k: _sanitize_payload(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

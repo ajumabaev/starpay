@@ -23,8 +23,8 @@ def _run_async_from_sync(coro_factory: Callable[[], "asyncio.Future[ResultT] | a
     Run an async coroutine from sync code.
     If wait=False, scheduling is "fire and forget".
     """
-    from apps.automation.telegram.runner import get_shared_loop
-    bot_loop = get_shared_loop()
+    from apps.bot.notifications import get_bot_event_loop
+    bot_loop = get_bot_event_loop()
     
     if bot_loop is not None and bot_loop.is_running():
         future = asyncio.run_coroutine_threadsafe(coro_factory(), bot_loop)
@@ -33,7 +33,7 @@ def _run_async_from_sync(coro_factory: Callable[[], "asyncio.Future[ResultT] | a
         try:
             return future.result(timeout=15)
         except Exception:
-            logger.exception("Error dispatching notification to shared event loop")
+            logger.exception("Error dispatching notification to bot event loop")
             raise
 
     # Fallback to asyncio.run

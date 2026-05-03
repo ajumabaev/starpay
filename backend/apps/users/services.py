@@ -185,12 +185,12 @@ def ensure_welcome_bonus(user):
     if user.referred_by_id:
         with transaction.atomic():
             # For referrer
-            RewardEvent.objects.get_or_create(
-                source_user=user,
-                beneficiary_user_id=user.referred_by_id,
-                reward_type='invite_bonus',
+                RewardEvent.objects.get_or_create(
+                    source_user=user,
+                    beneficiary_user_id=user.referred_by_id,
+                    reward_type='invite_bonus',
                 defaults={'stars_amount': 25, 'progression_order_count': 0, 'status': 'claimable'}
-            )
+                )
             # For user
             RewardEvent.objects.get_or_create(
                 source_user=user,

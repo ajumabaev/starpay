@@ -85,6 +85,7 @@
       "orderCreated": "Order created successfully",
       "orderProcessing": "Order is processing...",
       "quantityError": "Please enter a valid quantity",
+      "integerQuantityError": "Number of stars must be a whole number",
       "recipientError": "Please enter a valid Telegram username",
       "packages": "Packages",
       "or": "Or",
@@ -92,9 +93,77 @@
       "showLess": "Show less",
       "usernameRequiredAlert": "To buy Stars, please set a Username in Telegram settings."
     },
+    "settings": {
+      "language": {
+        "title": "Language",
+        "list": {
+          "en": {
+            "label": "English"
+          },
+          "ru": {
+            "label": "Russian"
+          },
+          "uz": {
+            "label": "Uzbek"
+          }
+        }
+      }
+    },
+    "faq": {
+      "title": "FAQ",
+      "list": {
+        "0": {
+          "question": "How long does it take to receive Telegram Stars or TON?",
+          "answer": "Typically, orders are processed and delivered within 1 to 15 minutes after successful payment. In rare cases, network congestion might cause slight delays."
+        },
+        "1": {
+          "question": "What payment methods do you accept?",
+          "answer": "We currently accept local bank cards (Uzcard, Humo) for seamless and fast transactions."
+        },
+        "2": {
+          "question": "Is it safe to buy Stars and TON here?",
+          "answer": "Yes, absolutely safe. All transactions are securely processed, and deliveries are fully automated. We will never ask for your account passwords or wallet seed phrases."
+        },
+        "3": {
+          "question": "How do I find my Telegram Username or TON Address?",
+          "answer": "For Stars, ensure you have set a public @username in your Telegram profile settings. For TON, open your wallet app (like Tonkeeper or Wallet in Telegram) and copy your receiving address."
+        },
+        "4": {
+          "question": "What happens if I enter the wrong username or address?",
+          "answer": "Please double-check your details before paying! If the order hasn't been paid yet, you can cancel it in 'My Orders'. However, once the crypto or stars are sent, transactions are irreversible."
+        },
+        "5": {
+          "question": "How does the referral program work?",
+          "answer": "Share your unique invite link with friends. When they make purchases, you earn a percentage of their order. You can withdraw your earnings as Telegram Stars once you reach the minimum balance."
+        },
+        "6": {
+          "question": "Can I cancel a paid order and get a refund?",
+          "answer": "Orders can only be cancelled before payment is made. Once a payment is completed and automated delivery starts, refunds are not possible due to the non-reversible nature of digital goods."
+        },
+        "7": {
+          "question": "Who can I contact if I have an issue?",
+          "answer": "If your order has been pending for more than 15 minutes, or if you have any other questions, please contact our support team via the 'Support' page."
+        }
+      }
+    },
+    "support": {
+      "title": "Support"
+    },
+    "exchange": {
+      "title": "TON",
+      "address": "Address",
+      "enterAddress": "Enter wallet address",
+      "addressCopied": "Address copied!",
+      "addressError": "Please enter a valid wallet address"
+    },
+    "profile": {
+      "title": "Profile"
+    },
+    "home": {
+      "title": "Home"
+    },
     "referral": {
-      "title": "Referral Program",
-      "tabName": "Referral",
+      "title": "Referrals",
       "inviteFriend": "Invite a Friend",
       "inviteTitle": "Invite Friends & Earn",
       "inviteSubtitle": "Earn up to {{maxPct}}% of your friend's purchase",
@@ -145,7 +214,11 @@
       "cancelConfirm": "Are you sure you want to cancel this order?",
       "cancelSuccess": "Order cancelled successfully",
       "cancelError": "Failed to cancel order",
-      "quantity": "Quantity"
+      "quantity": "Quantity",
+      "all": "All",
+      "active": "Active",
+      "completed": "Completed",
+      "cancelled": "Cancelled"
     },
     "payment": {
       "title": "Payment",
@@ -185,6 +258,7 @@
       "orderId": "Order ID",
       "registrationDate": "Registration date",
       "starAmount": "Star amount",
+      "tonAmount": "TON amount",
       "total": "Total"
     },
     "rankings": {

@@ -5,8 +5,9 @@ from datetime import datetime
 
 class OrderLineOut(Schema):
     recipient: str
-    quantity: int
+    quantity: float
     price: float
+    product_type: str = "star"
 
 
 class OrderOut(Schema):
@@ -21,8 +22,9 @@ class OrderOut(Schema):
 
 
 class OrderCreateIn(Schema):
+    product_type: str = "star"
     recipient: str
-    quantity: int
+    quantity: float
     product_id: Optional[int] = None
 
 

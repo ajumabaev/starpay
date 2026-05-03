@@ -363,3 +363,137 @@ class ListOrdersNoWriteTests(TestCase):
         # Order should be expired via batch update
         order.refresh_from_db()
         self.assertEqual(order.status, 'expired')
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class LineMetadataValidationTests(TestCase):
+    """Test that Line.data is validated strictly based on product type."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(telegram_id=999888)
+        from apps.products.models import Product
+        self.star_product = Product.get_star()
+        self.ton_product = Product.get_ton()
+
+    def _make_order(self):
+        from apps.orders.models import Order
+        return Order.objects.create(user=self.user)
+
+    # ── Star data ─────────────────────────────────────────────────────────────
+
+    def test_star_line_valid_data_passes_clean(self):
+        from apps.orders.models import Line
+        order = self._make_order()
+        line = Line(
+            order=order,
+            product=self.star_product,
+            recipient_username='testuser',
+            recipient_address='addr',
+            data={'recipient_username': 'testuser', 'recipient_address': 'addr'},
+            quantity=100,
+            price=100,
+        )
+        line.clean()  # should not raise
+
+    def test_star_line_missing_data_key_raises(self):
+        from django.core.exceptions import ValidationError
+        from apps.orders.models import Line
+        order = self._make_order()
+        line = Line(
+            order=order,
+            product=self.star_product,
+            data={'recipient_username': 'testuser'},  # missing recipient_address
+            quantity=100,
+            price=100,
+        )
+        with self.assertRaises(ValidationError):
+            line.clean()
+
+    def test_star_line_extra_data_key_raises(self):
+        from django.core.exceptions import ValidationError
+        from apps.orders.models import Line
+        order = self._make_order()
+        line = Line(
+            order=order,
+            product=self.star_product,
+            data={
+                'recipient_username': 'testuser',
+                'recipient_address': 'addr',
+                'extra_key': 'bad',
+            },
+            quantity=100,
+            price=100,
+        )
+        with self.assertRaises(ValidationError):
+            line.clean()
+
+    # ── TON data ──────────────────────────────────────────────────────────────
+
+    def test_ton_line_valid_data_passes_clean(self):
+        from apps.orders.models import Line
+        order = self._make_order()
+        line = Line(
+            order=order,
+            product=self.ton_product,
+            recipient_address='EQaddr',
+            data={'recipient_address': 'EQaddr'},
+            quantity='1.5',
+            price=1000,
+        )
+        line.clean()  # should not raise
+
+    def test_ton_line_missing_data_key_raises(self):
+        from django.core.exceptions import ValidationError
+        from apps.orders.models import Line
+        order = self._make_order()
+        line = Line(
+            order=order,
+            product=self.ton_product,
+            data={},
+            quantity='1.5',
+            price=1000,
+        )
+        # empty data skips validation; set non-empty but wrong keys
+        line.data = {'wrong_key': 'value'}
+        with self.assertRaises(ValidationError):
+            line.clean()
+
+    def test_ton_line_extra_data_key_raises(self):
+        from django.core.exceptions import ValidationError
+        from apps.orders.models import Line
+        order = self._make_order()
+        line = Line(
+            order=order,
+            product=self.ton_product,
+            data={'recipient_address': 'EQaddr', 'extra': 'bad'},
+            quantity='1.5',
+            price=1000,
+        )
+        with self.assertRaises(ValidationError):
+            line.clean()
+
+    # ── Helper methods ────────────────────────────────────────────────────────
+
+    def test_get_star_data_returns_data_for_star_product(self):
+        from apps.orders.models import Line
+        order = self._make_order()
+        data = {'recipient_username': 'u', 'recipient_address': 'a'}
+        line = Line.objects.create(
+            order=order, product=self.star_product,
+            recipient_username='u', recipient_address='a',
+            data=data, quantity=50, price=100,
+        )
+        self.assertEqual(line.get_star_data(), data)
+        self.assertIsNone(line.get_ton_data())
+
+    def test_get_ton_data_returns_data_for_ton_product(self):
+        from apps.orders.models import Line, Order
+        order2 = Order.objects.create(user=User.objects.create_user(telegram_id=777555))
+        data = {'recipient_address': 'EQaddr'}
+        line = Line.objects.create(
+            order=order2, product=self.ton_product,
+            recipient_address='EQaddr',
+            data=data, quantity='2.5', price=5000,
+        )
+        self.assertEqual(line.get_ton_data(), data)
+        self.assertIsNone(line.get_star_data())

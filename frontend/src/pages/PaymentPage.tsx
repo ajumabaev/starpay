@@ -77,7 +77,7 @@ export function PaymentPage() {
         rightUrl="/orders"
         rightIcon="x"
       />
-      <main className="pb-24">
+      <main className="pb-[158px]">
         {isLoading || !order ? null : (
           <div className="space-y-4.5 pb-5">
             {/* Amount header */}

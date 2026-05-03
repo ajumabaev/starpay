@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Users, Copy } from "lucide-react";
-import { Header } from "@/components/layout/Header";
+
 import { AppLayout } from "@/components/layout/AppLayout";
 import { showToast } from "@/store/toastStore";
 import {
@@ -24,13 +24,6 @@ export function ReferralPage() {
 
   const pendingFriendIds = useRef<Set<number>>(new Set());
   const claimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const TABS = [
-    { name: t("pages.stars.title"), url: "/stars" },
-    { name: t("pages.referral.tabName"), url: "/referral" },
-    // { name: t('pages.rankings.tabName'), url: '/rankings' },
-    { name: t("pages.orders.tabName"), url: "/orders" },
-  ];
 
   const refCode = referralData?.referral_code;
   const botUser = referralData?.bot_username;
@@ -276,7 +269,7 @@ export function ReferralPage() {
   return (
     <AppLayout
       subNav={
-        <div className="sub-navbar flex justify-center items-center py-3 px-3.5 bg-primary gap-2">
+        <div className="sub-navbar flex justify-center items-center py-3 gap-2">
           <button
             onClick={handleInvite}
             disabled={!refCode}
@@ -298,8 +291,7 @@ export function ReferralPage() {
         </div>
       }
     >
-      <Header tabs={TABS} activeTab={t("pages.referral.tabName")} />
-      <main className="pt-4 space-y-6 pb-28">
+      <main className="pt-4 space-y-6 pb-[174px]">
         <div className="space-y-4">
           {/* ── Instructions & Referral Link ── */}
           <section className="bg-secondary py-2.5 px-3.5 rounded-full flex flex-col gap-4 relative overflow-hidden">
@@ -460,8 +452,11 @@ export function ReferralPage() {
                       {t("pages.referral.purchases") || "purchases"}
                     </span>
                     <span className="text-[11px] text-accent font-medium">
-                      {referrer.completed_orders || 0}/
-                      {referrer.max_orders || 4}
+                      {Math.min(
+                        referrer.completed_orders || 0,
+                        referrer.max_orders || 4,
+                      )}
+                      /{referrer.max_orders || 4}
                     </span>
                   </div>
                   {renderProgressBar(
@@ -573,7 +568,7 @@ export function ReferralPage() {
                         {t("pages.referral.activenessLevel") || "Activeness"}
                       </span>
                       <span className="text-[11px] text-accent font-medium">
-                        {friend.activeness_level}/3
+                        {Math.min(friend.activeness_level || 0, 3)}/3
                       </span>
                     </div>
                     {renderProgressBar(friend.activeness_level || 0, 3, true)}

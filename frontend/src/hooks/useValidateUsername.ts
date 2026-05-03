@@ -38,9 +38,20 @@ export function useValidateUsername(): UsernameValidationResult {
         const username = normalizeUsername(input);
         currentInputRef.current = username;
 
-        if (!username || username.length < 2) {
+        if (!username) {
             if (timerRef.current) clearTimeout(timerRef.current);
             setStatus('idle');
+            setValidatedUsername(null);
+            setDisplayName(null);
+            setPhotoUrl(null);
+            return;
+        }
+
+        // Frontend validation
+        const isValidFormat = /^[a-zA-Z0-9_]{4,32}$/.test(username);
+        if (!isValidFormat) {
+            if (timerRef.current) clearTimeout(timerRef.current);
+            setStatus('not_found');
             setValidatedUsername(null);
             setDisplayName(null);
             setPhotoUrl(null);

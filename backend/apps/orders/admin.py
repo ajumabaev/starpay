@@ -10,9 +10,11 @@ class LineInline(admin.StackedInline):
 
     @admin.display(description=_("Recipient Address"))
     def get_masked_address(self, obj):
-        if not obj or not obj.recipient_address:
+        if not obj or not obj.data:
             return _("Not set")
-        val_str = str(obj.recipient_address)
+        addr = obj.data.get('recipient_address')
+        if not addr: return _("Not set")
+        val_str = str(addr)
         if "🔒" in val_str:
             return val_str
         return val_str[:4] + '****' + val_str[-4:] if len(val_str) > 8 else '****'
@@ -107,11 +109,16 @@ class OrderAdmin(admin.ModelAdmin):
         return val_str[:max_full_chars] + '****' + val_str[-max_full_chars:] if len(val_str) > min_total_len else '****'
 
     def get_recipient_username(self, obj):
-        return obj.lines.recipient_username if hasattr(obj, 'lines') else "-"
+        if hasattr(obj, 'lines') and obj.lines.data:
+            return obj.lines.data.get('recipient_username') or "-"
+        return "-"
     get_recipient_username.short_description = _("Recipient Username")
 
     def masked_recipient_address(self, obj):
-        return self._get_masked_value(obj.lines.recipient_address) if hasattr(obj, 'lines') else "-"
+        if hasattr(obj, 'lines') and obj.lines.data:
+            addr = obj.lines.data.get('recipient_address')
+            return self._get_masked_value(addr)
+        return "-"
     masked_recipient_address.short_description = _("Recipient Address")
 
     def get_quantity(self, obj):

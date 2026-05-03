@@ -20,9 +20,9 @@ export function StarsPage() {
 
   const TABS = [
     { name: t("pages.stars.title"), url: "/stars" },
-    { name: t("pages.referral.tabName"), url: "/referral" },
+    { name: t("pages.exchange.title"), url: "/exchange" },
+    // { name: t("pages.premium.title"), url: "/premium" },
     // { name: t('pages.rankings.tabName'), url: '/rankings' },
-    { name: t("pages.orders.tabName"), url: "/orders" },
   ];
   const { data: config } = useStarsConfig();
   const { validatedUsername, displayName, photoUrl, status, validate, reset } =
@@ -64,6 +64,7 @@ export function StarsPage() {
     if (isLocked) return;
     const val = e.target.value;
     setInputValue(val);
+    reset();
     setUsernameError("");
   };
 
@@ -80,13 +81,9 @@ export function StarsPage() {
 
   const handleClear = () => {
     if (isLoading) return;
-    if (status === "valid") {
-      reset();
-      setInputValue("");
-      setUsernameError("");
-    } else {
-      setInputValue("");
-    }
+    reset();
+    setInputValue("");
+    setUsernameError("");
   };
 
   const handleBuyForMyself = () => {
@@ -125,13 +122,13 @@ export function StarsPage() {
     if (qtyTimerRef.current) clearTimeout(qtyTimerRef.current);
     if (val) {
       qtyTimerRef.current = setTimeout(() => {
-        const qty = parseInt(val) || 0;
-        if (qty < minStars) {
+        const numVal = Number(val);
+        if (isNaN(numVal) || numVal < minStars || numVal > maxStars) {
           setQtyError(t("pages.stars.quantityError"));
-        } else if (qty > maxStars) {
-          setQtyError(t("pages.stars.quantityError"));
+        } else if (!Number.isInteger(numVal)) {
+          setQtyError(t("pages.stars.integerQuantityError"));
         } else {
-          setPriceDisplay(formatNumber(qty * pricePerStar) + " UZS");
+          setPriceDisplay(formatNumber(numVal * pricePerStar) + " UZS");
         }
       }, 750);
     }
@@ -153,16 +150,23 @@ export function StarsPage() {
       return;
     }
 
-    const qty = parseInt(quantity || "0");
-    if (!selectedPkgId && (isNaN(qty) || qty < minStars || qty > maxStars)) {
+    const numVal = Number(quantity || "0");
+    if (
+      !selectedPkgId &&
+      (isNaN(numVal) || numVal < minStars || numVal > maxStars)
+    ) {
       setQtyError(t("pages.stars.quantityError"));
+      return;
+    }
+    if (!selectedPkgId && !Number.isInteger(numVal)) {
+      setQtyError(t("pages.stars.integerQuantityError"));
       return;
     }
 
     try {
       const order = await createOrder.mutateAsync({
         recipient: validatedUsername,
-        quantity: qty,
+        quantity: numVal,
         category: "stars",
         product_id: selectedPkgId ?? undefined,
       });
@@ -180,7 +184,7 @@ export function StarsPage() {
   // Recipient icon logic
   const showAvatar = status === "valid" && !!photoUrl && !imgError;
   const showAvatarFallback = status === "valid" && (!photoUrl || imgError);
-  const showError = status === "not_found";
+  const showError = status === "not_found" && usernameError;
   const showSearch = !showAvatar && !showAvatarFallback && !showError;
 
   const visiblePackages = showMore ? packages : packages.slice(0, 3);
@@ -198,7 +202,7 @@ export function StarsPage() {
       }
     >
       <Header tabs={TABS} activeTab={t("pages.stars.title")} />
-      <main className="pb-28">
+      <main className="pb-[174px]">
         <div className="space-y-4.5 py-5">
           {/* ── Recipient ── */}
           <div className="flex flex-col gap-3">
@@ -276,6 +280,9 @@ export function StarsPage() {
                   spellCheck="false"
                   className={cn(
                     "w-full h-12 focus:outline-none focus:ring-1 focus:ring-accent text-[13px] placeholder-on-secondary text-on-primary py-3 pl-13 pr-10 bg-secondary rounded-full transition-colors",
+                    showError
+                      ? "focus:ring-error ring-1 ring-error"
+                      : "focus:ring-accent",
                     isLocked &&
                       "read-only:focus:outline-none read-only:focus:ring-0 pointer-events-none cursor-default",
                   )}

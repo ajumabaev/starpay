@@ -85,6 +85,7 @@
       "orderCreated": "Buyurtma muvaffaqiyatli yaratildi",
       "orderProcessing": "Buyurtma qayta ishlanmoqda...",
       "quantityError": "To'g'ri miqdorni kiriting",
+      "integerQuantityError": "Yulduzlar soni butun son bo'lishi kerak",
       "recipientError": "To'g'ri Telegram foydalanuvchi nomini kiriting",
       "packages": "Paketlar",
       "or": "Yoki",
@@ -92,9 +93,18 @@
       "showLess": "Kamroq ko'rsatish",
       "usernameRequiredAlert": "Yulduz xarid qilish uchun Telegram sozlamalarida foydalanuvchi nomini o'rnating."
     },
+    "exchange": {
+      "title": "TON",
+      "address": "Adres",
+      "enterAddress": "Hamyon adresini kiriting",
+      "addressCopied": "Adres nusxalandi!",
+      "addressError": "Hamyon manzilini to'g'ri kiriting"
+    },
+    "home": {
+      "title": "Bosh sahifa"
+    },
     "referral": {
-      "title": "Referral Program",
-      "tabName": "Referral",
+      "title": "Referrallar",
       "inviteFriend": "Do'stni taklif qilish",
       "inviteTitle": "Do'stlarni chaqiring va daromad oling",
       "inviteSubtitle": "Do'stlar xarididan {{maxPct}}% gacha oling",
@@ -128,6 +138,49 @@
       "inactive": "Faol emas",
       "activity": "Faollik"
     },
+    "faq": {
+      "title": "Ko'p so'raladigan savollar",
+      "list": {
+        "0": {
+          "question": "Telegram Yulduzlari yoki TON qancha vaqtda yetib keladi?",
+          "answer": "Odatda buyurtmalar muvaffaqiyatli to'lovdan so'ng 1-15 daqiqa ichida qayta ishlanadi va yetkazib beriladi. Kamdan-kam hollarda, tarmoqdagi yuklanish sababli biroz kechikishlar bo'lishi mumkin."
+        },
+        "1": {
+          "question": "Qanday to'lov usullarini qabul qilasiz?",
+          "answer": "Hozirda tez va xavfsiz o'tkazmalar uchun mahalliy bank kartalarini (Uzcard, Humo) qabul qilamiz."
+        },
+        "2": {
+          "question": "Bu yerdan Yulduzlar va TON sotib olish xavfsizmi?",
+          "answer": "Ha, mutlaqo xavfsiz. Barcha tranzaksiyalar ishonchli himoyalangan va yetkazib berish to'liq avtomatlashtirilgan. Biz hech qachon sizning parolingiz yoki hamyoningiz maxfiy so'zlarini (seed phrase) so'ramaymiz."
+        },
+        "3": {
+          "question": "Telegram Username yoki TON manzilimni qayerdan topaman?",
+          "answer": "Yulduzlar uchun Telegram profilingiz sozlamalarida ochiq @username o'rnatilganligiga ishonch hosil qiling. TON uchun hamyoningizni (masalan, Tonkeeper yoki Telegram'dagi Wallet) oching va qabul qilish manzilini nusxalang."
+        },
+        "4": {
+          "question": "Noto'g'ri username yoki manzil kiritsam nima bo'ladi?",
+          "answer": "Iltimos, to'lovdan oldin ma'lumotlaringizni diqqat bilan tekshiring! Agar buyurtma hali to'lanmagan bo'lsa, uni 'Mening buyurtmalarim' bo'limida bekor qilishingiz mumkin. Raqamli tovarlar yuborilgandan so'ng, tranzaksiyani qaytarib bo'lmaydi."
+        },
+        "5": {
+          "question": "Referal dasturi qanday ishlaydi?",
+          "answer": "Do'stlaringiz bilan maxsus taklif havolangizni ulashing. Ular xarid qilganda, siz u xaridlardan foiz olasiz. Minimal balans yig'ilganda, ishlagan mablag'ingizni Telegram Yulduzlari ko'rinishida olishingiz mumkin."
+        },
+        "6": {
+          "question": "To'langan buyurtmani bekor qilib, pulni qaytarib olsam bo'ladimi?",
+          "answer": "Buyurtmani faqat to'lovni amalga oshirishdan oldin bekor qilish mumkin. To'lov tasdiqlanib, yetkazib berish boshlangandan so'ng, raqamli tovarlarning tabiati tufayli pulni qaytarish imkonsiz."
+        },
+        "7": {
+          "question": "Muammo yuzaga kelsa kimga murojaat qilishim mumkin?",
+          "answer": "Agar buyurtmangiz 15 daqiqadan ortiq kutilayotgan bo'lsa yoki boshqa savollaringiz bo'lsa, iltimos, 'Qo'llab-quvvatlash' sahifasi orqali bizning qo'llab-quvvatlash jamoamizga murojaat qiling."
+        }
+      }
+    },
+    "support": {
+      "title": "Qo'llab-quvvatlash"
+    },
+    "profile": {
+      "title": "Profil"
+    },
     "orders": {
       "title": "Mening buyurtmalarim",
       "tabName": "Buyurtmalar",
@@ -146,7 +199,27 @@
       "cancelConfirm": "Ushbu buyurtmani bekor qilishni xohlaysizmi?",
       "cancelSuccess": "Buyurtma muvaffaqiyatli bekor qilindi",
       "cancelError": "Buyurtmani bekor qilishda xato",
-      "quantity": "Miqdori"
+      "quantity": "Miqdori",
+      "all": "Hammasi",
+      "active": "Faol",
+      "completed": "Tugallangan",
+      "cancelled": "Bekor qilingan"
+    },
+    "settings": {
+      "language": {
+        "title": "Til",
+        "list": {
+          "en": {
+            "label": "Inglizcha"
+          },
+          "ru": {
+            "label": "Ruscha"
+          },
+          "uz": {
+            "label": "O'zbekcha"
+          }
+        }
+      }
     },
     "payment": {
       "title": "To'lov",
@@ -186,6 +259,7 @@
       "orderId": "Buyurtma raqami",
       "registrationDate": "Yaratilgan sana",
       "starAmount": "Yulduzlar soni",
+      "tonAmount": "TON miqdori",
       "total": "Jami"
     },
     "rankings": {

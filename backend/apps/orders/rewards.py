@@ -54,10 +54,19 @@ def get_percentage(count, progression):
             return percent
     return 0.0
 
-def calculate_stars_amount(quantity, percentage, reward_type):
+def calculate_stars_amount(total_spent, percentage, reward_type):
+    from apps.products.models import Product
+    star_price = Product.get_star().price_uzs
+    
+    if star_price <= 0:
+        return 0, 0.0, 0
     
     # 1. Base Math
-    raw = quantity * (float(percentage) / 100.0)
+    # Money earned as reward in UZS
+    reward_uzs = float(total_spent) * (float(percentage) / 100.0)
+    
+    # Convert money back to stars
+    raw_stars = reward_uzs / float(star_price)
     
     # 2. Apply Caps
     cap_key = {
@@ -67,11 +76,11 @@ def calculate_stars_amount(quantity, percentage, reward_type):
     }.get(reward_type)
     
     cap = getattr(config, cap_key, 300) if cap_key else 300
-    capped = min(raw, cap)
+    capped_stars = min(raw_stars, cap)
     
     # 3. Round and Enforce Minimum 1 Star
-    amount = max(1, int(round(capped)))
-    return amount, raw, cap
+    amount = max(1, int(round(capped_stars))) if raw_stars > 0 else 0
+    return amount, raw_stars, cap
 
 def calculate_referrer_global_percentage(referrer):
     import datetime
@@ -150,12 +159,12 @@ class RewardEngine:
         if RewardEvent.objects.filter(order=order, reward_type__in=['self', 'invited', 'referral']).exists():
             return
 
-        # Ensure order qty is valid
+        # Ensure order subtotal is valid
         line = getattr(order, 'lines', None)
-        if not line or not line.quantity:
+        if not line or not line.subtotal:
             return
             
-        quantity = line.quantity
+        total_spent = line.subtotal
         user = order.user
 
         prev_completed = Order.objects.filter(
@@ -177,7 +186,7 @@ class RewardEngine:
                     # Ensure percentage satisfies DecimalField(decimal_places=2)
                     pct_decimal = Decimal(str(pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                     
-                    amount, raw_amount, cap_limit = calculate_stars_amount(quantity, pct_decimal, r_type)
+                    amount, raw_amount, cap_limit = calculate_stars_amount(total_spent, pct_decimal, r_type)
                     
                     evt, created = RewardEvent.objects.get_or_create(
                         order=order,
@@ -277,15 +286,11 @@ class RewardEngine:
         for uid, total in user_sums.items():
             try:
                 user = User.objects.get(pk=uid)
-                # Apply localized message based on user preference
-                with override(user.language or 'en'):
-                    msg = _("You earned %(amount)d stars from a friend's purchase!") % {'amount': total}
 
                 # Tell the client's frontend to re-fetch their rankings and referral data
                 send_notify(uid, {
                     'dispatch': 'rewards_updated',
-                    'silent': False,
-                    'message': msg,
+                    'silent': True,
                 })
             except Exception as e:
                 logger.error(f"Failed to emit realtime update for user {uid}: {e}")

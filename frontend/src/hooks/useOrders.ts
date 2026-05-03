@@ -11,6 +11,7 @@ export interface OrderLine {
     recipient: string;
     quantity: number;
     price: number;
+    product_type?: 'star' | 'ton';
 }
 
 export interface Order {
@@ -73,6 +74,7 @@ interface CreateOrderPayload {
     recipient: string;
     quantity: number;
     category?: 'stars';
+    product_type?: 'star' | 'ton';
     product_id?: number;
 }
 
@@ -88,6 +90,7 @@ export function useCreateOrder() {
             const res = await apiClient.post<Order | { detail?: string }>('/api/v1/orders/create/', {
                 recipient: payload.recipient,
                 quantity: payload.quantity,
+                ...(payload.product_type ? { product_type: payload.product_type } : {}),
                 ...(payload.product_id ? { product_id: payload.product_id } : {}),
             });
             return res.data;
@@ -100,7 +103,7 @@ export function useCreateOrder() {
             const order = data as Order;
             queryClient.setQueryData(['order', order.id], order);
             queryClient.setQueryData<Order[]>(['orders'], (old) => {
-                if (!old) return [order];
+                if (!old) return undefined;
                 if (old.find((o) => o.id === order.id)) return old;
                 return [order, ...old];
             });

@@ -46,6 +46,8 @@ def buy_stars_task(recipient_username: str, amount: int, recipient_address: str 
     Returns:
         True if stars were successfully sent, False otherwise
     """
+    amount = int(amount)
+
     # Pre-flight check: give a clear actionable error when credentials are incomplete
     # before handing off to the API layer whose error messages are less informative.
     from apps.automation.models import FragmentAccount
@@ -299,3 +301,79 @@ def health_check_task():
         health_data["warning"] = f"Health check error: {str(e)}"
     
     return health_data
+
+
+def topup_ton_task(recipient_address: str, amount_ton: float) -> bool:
+    """Top up Telegram Ads TON balance for the given recipient address.
+
+    Args:
+        recipient_address: Fragment/Telegram username or TON address to top up
+        amount_ton: Amount of TON to send
+
+    Returns:
+        True if the top-up was successfully initiated.
+    """
+    from apps.automation.models import FragmentAccount
+    account = FragmentAccount.objects.filter(is_active=True).first()
+    if not account:
+        raise ValueError(
+            "No active Fragment account found. "
+            "Go to Django Admin \u2192 Fragment Accounts and ensure an account is active and fully authenticated."
+        )
+
+    api = get_fragment_api(sync=True)
+    try:
+        result = api.transfer_ton(recipient_address, amount_ton)
+
+        if getattr(result, 'success', False) is False:
+            error_msg = getattr(result, 'error', 'TON transfer failed without error message')
+            if 'insufficient balance' in error_msg.lower():
+                raise InsufficientBalanceError(error_msg)
+            raise ValueError(error_msg)
+        return bool(getattr(result, 'success', False))
+
+    except InsufficientBalanceError:
+        logger.error("Insufficient balance in Fragment wallet for TON top-up")
+
+        from apps.wallet.models import Wallet
+        wallet = Wallet.objects.filter(is_active=True).first()
+        wallet_address = wallet.address if wallet else ""
+
+        tonkeeper_deeplink = f"https://app.tonkeeper.com/transfer/{wallet_address}"
+        keyboard = NotificationKeyboard.link_buttons({"💰 Top Up Wallet": tonkeeper_deeplink})
+
+        try:
+            notify_staff_error_sync(
+                str(_('Insufficient Fragment Wallet Balance')),
+                {
+                    str(_('Recipient')): recipient_address,
+                    str(_('Amount Needed')): f"{amount_ton} TON",
+                    str(_('Action')): str(_('Please top up the Fragment wallet to continue'))
+                },
+                error_code="INSUFFICIENT_BALANCE",
+                keyboard=keyboard,
+                wait=False
+            )
+        except Exception:
+            logger.exception("Failed to send insufficient balance notification")
+        raise
+
+    except Exception as e:
+        logger.error("Error in topup_ton_task: %s", e)
+        try:
+            notify_staff_error_sync(
+                "TON Top-Up Failed",
+                {
+                    "Recipient": recipient_address,
+                    "Amount": f"{amount_ton} TON",
+                    "Error": str(e)
+                },
+                error_code="TOPUP_TON_ERROR",
+                wait=False
+            )
+        except Exception:
+            logger.exception("Failed to send TON top-up error notification")
+        raise
+
+    finally:
+        api.close()

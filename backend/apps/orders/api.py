@@ -60,9 +60,10 @@ def _build_order_out(order: Order, check_expiry: bool = True) -> dict:
     }
     if line:
         line_data = {
-            "recipient": getattr(line, 'recipient_username', None) or "",
+            "recipient": line.data.get('recipient_username') or line.data.get('recipient_address') if line and line.data else "",
             "quantity": line.quantity,
             "price": float(line.price),
+            "product_type": getattr(getattr(line, 'product', None), 'type', 'star'),
         }
 
     return {
@@ -131,27 +132,54 @@ def create_order(request: HttpRequest, data: OrderCreateIn):
         logger.error("create_order: no active card available")
         return 400, {"detail": str(_("Payment method unavailable. Please try again later."))}
 
-    # Product & pricing — validate quantity bounds first
-    MIN_STARS, MAX_STARS = 50, 3000
-    if not (MIN_STARS <= data.quantity <= MAX_STARS):
-        return 400, {"detail": str(_("Quantity must be between %(min)d and %(max)d stars.") % {"min": MIN_STARS, "max": MAX_STARS})}
+    if data.product_type == 'ton':
+        product = Product.get_ton()
+        product_config = product.config
+        if not product_config:
+            return 400, {"detail": str(_("Product configuration unavailable. Please try again later."))}
+        min_qty = float(product_config.min_quantity)
+        max_qty = float(product_config.max_quantity)
+        if not (min_qty <= data.quantity <= max_qty):
+            return 400, {"detail": str(_("Quantity must be between %(min)s and %(max)s TON.") % {"min": min_qty, "max": max_qty})}
+        
+        price_per_item = product.price_uzs  # price per 1 TON
+        total_amount = round(float(price_per_item) * data.quantity, 2)
+        
+        recipient_dir_address = data.recipient.strip()
+        username_key = ""
+        
+        data_json = {'recipient_address': recipient_dir_address}
+        lines_update_fields = ['product', 'recipient_address', 'data', 'quantity', 'price']
+        
+    else:
+        product = Product.get_star()
+        product_config = product.config
+        if not product_config:
+            return 400, {"detail": str(_("Product configuration unavailable. Please try again later."))}
+        min_qty = int(product_config.min_quantity)
+        max_qty = int(product_config.max_quantity)
+        if not (min_qty <= data.quantity <= max_qty):
+            return 400, {"detail": str(_("Quantity must be between %(min)d and %(max)d stars.") % {"min": min_qty, "max": max_qty})}
+        if data.quantity % 1 != 0:
+            return 400, {"detail": str(_("Quantity must be a whole number for stars."))}
+        
+        data.quantity = int(data.quantity)
+        price_per_item = product.price_uzs  # price per 1 star in UZS
+        total_amount = round(float(price_per_item) * data.quantity, 2)
 
-    product = Product.get_star()
-    price_per_star = product.price_uzs  # price per 1 star in UZS
-    total_amount = round(price_per_star * data.quantity, 2)
+        # Username must have been validated beforehand via /fragment/validate-username/
+        username_key = data.recipient.strip().lstrip('@').lower()
+        validation = cache.get(f"validated_username:{username_key}")
+        
+        if not validation or not validation.get('recipient'):
+            return 400, {"detail": str(_("Please validate the username before placing an order."))}
+        
+        recipient_dir_address = validation.get('recipient')
+        if not recipient_dir_address:
+            return 400, {"detail": str(_("Invalid username or recipient not found."))}
 
-    # Username must have been validated beforehand via /fragment/validate-username/
-    # which caches the result. This avoids blocking the request thread with a
-    # synchronous Playwright call to the Fragment API.
-    username_key = data.recipient.strip().lstrip('@').lower()
-    validation = cache.get(f"validated_username:{username_key}")
-    
-    if not validation or not validation.get('recipient'):
-        return 400, {"detail": str(_("Please validate the username before placing an order."))}
-    
-    recipient_dir_address = validation.get('recipient')
-    if not recipient_dir_address:
-        return 400, {"detail": str(_("Invalid username or recipient not found."))}
+        data_json = {'recipient_username': username_key, 'recipient_address': recipient_dir_address}
+        lines_update_fields = ['product', 'recipient_username', 'recipient_address', 'data', 'quantity', 'price']
 
     # Create order, line, and transaction in a single atomic transaction
     # to prevent race conditions and UNIQUE constraint violations
@@ -168,20 +196,21 @@ def create_order(request: HttpRequest, data: OrderCreateIn):
                     'product': product,
                     'recipient_username': username_key,
                     'recipient_address': recipient_dir_address,
+                    'data': data_json,
                     'quantity': data.quantity,
-                    'price': price_per_star,
+                    'price': price_per_item,
                 }
             )
             
             if not created:
                 # Line already exists for this order - update it
-                # This shouldn't happen in normal flow but handles edge cases
                 line.product = product
                 line.recipient_username = username_key
                 line.recipient_address = recipient_dir_address
+                line.data = data_json
                 line.quantity = data.quantity
-                line.price = price_per_star
-                line.save(update_fields=['product', 'recipient_username', 'recipient_address', 'quantity', 'price'])
+                line.price = price_per_item
+                line.save(update_fields=lines_update_fields)
 
             # Create transaction immediately so payment card is available
             Transaction.objects.create(

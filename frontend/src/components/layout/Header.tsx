@@ -31,7 +31,7 @@ export function Header({
     return (
         <div
             id="page-header"
-            className="sticky top-0 px-3.5 pt-5 -mx-3.5 bg-primary z-50"
+            className="sticky top-0 px-3.5 pt-2.5 -mx-3.5 bg-primary z-50"
         >
             {title && (
                 <header className="pb-4.5 z-40">
@@ -43,7 +43,7 @@ export function Header({
                                 </Link>
                             </div>
                         )}
-                        <h1 className="text-base font-bold text-on-primary">{title}</h1>
+                        <h1 className="text-base font-semibold text-on-primary">{title}</h1>
                         {rightUrl && (
                             <div className="absolute right-0 top-1/2 -translate-y-1/2">
                                 <Link to={rightUrl} className="p-2 flex items-center justify-center">

@@ -54,6 +54,11 @@ function OrderItem({ order, t }: { order: Order; t: any }) {
       ? formatNumber(order.payment_amount) + " UZS"
       : "—";
 
+  const handleCopy = (text: string) => {
+    navigator.clipboard.writeText(text);
+    showToast(t("pages.exchange.addressCopied"), "success");
+  };
+
   return (
     <div className="order-item px-1.5 bg-secondary">
       <div className="flex flex-col gap-3 pt-3 pb-4.5 px-3.5">
@@ -101,14 +106,26 @@ function OrderItem({ order, t }: { order: Order; t: any }) {
               {t("pages.orders.recipient")}
             </span>
             {order.line?.recipient ? (
-              <a
-                href={`https://t.me/${order.line.recipient}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs text-accent font-medium"
-              >
-                {order.line.recipient}
-              </a>
+              order.line.product_type === "ton" ? (
+                <button
+                  type="button"
+                  onClick={() => handleCopy(order.line.recipient)}
+                  className="text-xs text-accent font-medium focus:outline-none"
+                >
+                  {order.line.recipient.length > 10
+                    ? `${order.line.recipient.slice(0, 4)}...${order.line.recipient.slice(-4)}`
+                    : order.line.recipient}
+                </button>
+              ) : (
+                <a
+                  href={`https://t.me/${order.line.recipient}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-accent font-medium"
+                >
+                  {order.line.recipient}
+                </a>
+              )
             ) : (
               <span className="text-xs text-on-primary font-medium">—</span>
             )}
@@ -121,7 +138,7 @@ function OrderItem({ order, t }: { order: Order; t: any }) {
               {order.line?.quantity != null
                 ? formatNumber(order.line.quantity)
                 : "—"}{" "}
-              {t("common.stars")}
+              {order.line?.product_type === "ton" ? "TON" : t("common.stars")}
             </h2>
           </div>
           <div className="flex justify-between">
@@ -138,23 +155,54 @@ function OrderItem({ order, t }: { order: Order; t: any }) {
   );
 }
 
-export function OrdersPage() {
+interface OrdersPageProps {
+  activeOnly?: boolean;
+  completedOnly?: boolean;
+  cancelledOnly?: boolean;
+}
+
+export function OrdersPage({
+  activeOnly,
+  completedOnly,
+  cancelledOnly,
+}: OrdersPageProps) {
   const { t } = useTranslation();
   const { data: orders = [], isLoading } = useOrders();
 
+  const filteredOrders = orders.filter((order) => {
+    if (activeOnly)
+      return ["pending", "paid", "processing"].includes(order.status);
+    if (completedOnly) return order.status === "completed";
+    if (cancelledOnly)
+      return ["cancelled", "expired", "failed"].includes(order.status);
+    return true;
+  });
+
   const TABS = [
-    { name: t("pages.stars.title"), url: "/stars" },
-    { name: t("pages.referral.tabName"), url: "/referral" },
-    // { name: t('pages.rankings.tabName'), url: '/rankings' },
-    { name: t("pages.orders.tabName"), url: "/orders" },
+    { name: t("pages.orders.all"), url: "/orders" },
+    { name: t("pages.orders.completed"), url: "/orders/completed" },
+    { name: t("pages.orders.cancelled"), url: "/orders/cancelled" },
   ];
 
+  const activeTab = activeOnly
+    ? t("pages.orders.active")
+    : completedOnly
+      ? t("pages.orders.completed")
+      : cancelledOnly
+        ? t("pages.orders.cancelled")
+        : t("pages.orders.all");
+
   return (
-    <AppLayout>
-      <Header tabs={TABS} activeTab={t("pages.orders.tabName")} />
+    <AppLayout hideNav={true}>
+      <Header
+        title={t("pages.orders.title")}
+        backUrl="/profile"
+        tabs={TABS}
+        activeTab={activeTab}
+      />
       <main className="pb-24">
         <div className="space-y-2.5 py-3.5 flex flex-col -mx-3.5">
-          {isLoading ? null : orders.length === 0 ? (
+          {isLoading ? null : filteredOrders.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 gap-3 text-center min-h-[50vh]">
               <div className="bg-secondary p-6 rounded-full">
                 <Package className="w-12 h-12 text-on-secondary" />
@@ -164,7 +212,7 @@ export function OrdersPage() {
               </p>
             </div>
           ) : (
-            orders.map((order) => (
+            filteredOrders.map((order) => (
               <OrderItem key={order.id} order={order} t={t} />
             ))
           )}

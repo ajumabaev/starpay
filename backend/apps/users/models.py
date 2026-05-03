@@ -60,7 +60,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     language = models.CharField(
         max_length=10,
         choices=Languages.CHOICES,
-        default="en",
+        null=True,
+        blank=True,
+        default=None,
         verbose_name=_("Language"),
     )
 

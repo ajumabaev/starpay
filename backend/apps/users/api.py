@@ -29,7 +29,28 @@ def get_me(request: HttpRequest):
         "id": user.pk,
         "username": str(user.telegram_id),
         "is_active": user.is_active,
+        "language": user.language,
     }
+
+
+@router.post("/me/language/", response={200: dict, 400: dict})
+@rate_limit(user_or_ip_key, limit=5, period=60)
+def update_language(request: HttpRequest, data: schemas.LanguageUpdateIn):
+    """POST /api/users/me/language/ — updates the current user's language preference."""
+    from core.constants import Languages
+    user = request.user
+    
+    valid_langs = {code for code, _ in Languages.CHOICES}
+    new_lang = data.language.lower()
+    
+    if new_lang not in valid_langs:
+        return 400, {"success": False, "error": str(_("Unsupported language."))}
+        
+    if user.language != new_lang:
+        user.language = new_lang
+        user.save(update_fields=["language"])
+        
+    return 200, {"success": True, "language": user.language}
 
 
 @router.post("/tg-login/", response=TgLoginOut, auth=None)
@@ -65,18 +86,17 @@ def tg_login(request: HttpRequest, data: TgLoginIn):
         from apps.users.services import ensure_welcome_bonus
         ensure_welcome_bonus(user)
 
-        # Sync language and names from Telegram initdata
-        # We update it whenever the user logs in so their Telegram preference is reflected in the DB.
-        from core.constants import Languages
+        update_fields = []
+        needs_update = False
 
+        # Sync language from Telegram ONLY if not already set,
+        # so we don't overwrite manual preferences made in the web app
+        from core.constants import Languages
         tg_lang_raw = user_data.get("language_code", "")
         lang = tg_lang_raw.split("-")[0].lower()
         valid_langs = {code for code, _ in Languages.CHOICES}
-        
-        needs_update = False
-        update_fields = []
 
-        if lang in valid_langs and user.language != lang:
+        if lang in valid_langs and user.language is None:
             user.language = lang
             update_fields.append("language")
             needs_update = True
@@ -276,20 +296,20 @@ def claim_rewards(request: HttpRequest, payload: schemas.ClaimIn):
                     try:
                         ev.clean()
                         
-                        # Invite bonuses are only claimable after the bonus owner has completed at least one real order.
+                        # Invite bonuses are only claimable after the bonus owner has completed at least 5 real orders.
                         if ev.reward_type == 'invite_bonus':
                             order_owner = ev.beneficiary_user if ev.beneficiary_user == ev.source_user else ev.source_user
-                            has_purchase = Order.objects.filter(
+                            completed_count = Order.objects.filter(
                                 user=order_owner,
                                 status='completed',
                                 is_reward_payout=False
-                            ).exists()
-                            if not has_purchase:
+                            ).count()
+                            if completed_count < 5:
                                 if ev.beneficiary_user == ev.source_user:
-                                    error_text = _("You must complete at least 1 order.")
+                                    error_text = _("You must complete at least 5 orders.")
                                 else:
                                     friend_name = ev.source_user.get_display_name()
-                                    error_text = _("%(name)s must complete at least 1 order.") % {
+                                    error_text = _("%(name)s must complete at least 5 orders.") % {
                                         "name": friend_name,
                                     }
                                 return 400, {
@@ -298,7 +318,7 @@ def claim_rewards(request: HttpRequest, payload: schemas.ClaimIn):
                                     "payout_order_id": None,
                                     "error": str(error_text)
                                 }
-                                
+                            
                     except ValidationError:
                         # Log the technical detail for admins, but show generic error to user
                         logger.error(f"Validation failed for reward #{ev.id} during claim by user {user.pk}")
@@ -370,6 +390,10 @@ def claim_rewards(request: HttpRequest, payload: schemas.ClaimIn):
                     product_id=get_default_product_id(),
                     recipient_username=username_key,
                     recipient_address=recipient_dir_address,
+                    data={
+                        'recipient_username': username_key,
+                        'recipient_address': recipient_dir_address,
+                    },
                     quantity=total_claimed,
                     price=price_per_star,
                 )

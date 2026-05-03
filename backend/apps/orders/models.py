@@ -7,7 +7,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from .constants import OrderStatus
+from .constants import ORDER_STATE_TRANSITIONS, OrderStatus
 
 logger = logging.getLogger(__name__)
 
@@ -24,24 +24,13 @@ class Order(models.Model):
     should_process = models.BooleanField(default=False, verbose_name=_("Should Process (no payment)"))
     
     is_reward_payout = models.BooleanField(default=False, verbose_name=_("Is Reward Payout"))
-
-    # State Machine Definition
-    STATE_TRANSITIONS = {
-        OrderStatus.PENDING: [OrderStatus.PAID, OrderStatus.EXPIRED, OrderStatus.CANCELLED, OrderStatus.PROCESSING],  # Allow process
-        OrderStatus.PAID: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],
-        OrderStatus.PROCESSING: [OrderStatus.COMPLETED, OrderStatus.FAILED],
-        OrderStatus.FAILED: [OrderStatus.PENDING, OrderStatus.PROCESSING, OrderStatus.CANCELLED],  # Allow retry (PENDING), process (PROCESSING), or cancel
-        OrderStatus.EXPIRED: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],  # Allow process and cancel
-        OrderStatus.COMPLETED: [],  # Terminal state
-        OrderStatus.CANCELLED: [],  # Terminal state
-    }
     
     def is_expired(self):
         return self.expires_at and timezone.now() >= self.expires_at
 
     def can_transition_to(self, new_status):
         """Check if transition from current status to new_status is allowed."""
-        return new_status in self.STATE_TRANSITIONS.get(self.status, [])
+        return new_status in ORDER_STATE_TRANSITIONS.get(self.status, [])
 
     def transition_to(self, new_status, save=True):
         """Transition to new status if allowed. Raises ValueError if invalid."""
@@ -200,9 +189,12 @@ class Order(models.Model):
                 else:
                     if target_status == OrderStatus.PROCESSING:
                         line = getattr(locked_order, 'lines', None)
-                        if line and line.recipient_username:
+                        if line and line.get_star_data():
                             from core.scheduler import schedule_buy_stars
                             schedule_buy_stars(locked_order.id)
+                        elif line and line.get_ton_data():
+                            from core.scheduler import schedule_topup_ton
+                            schedule_topup_ton(locked_order.id)
 
             # Refresh self from DB to reflect all changes made on locked_order
             self.refresh_from_db()
@@ -260,12 +252,85 @@ def get_default_product_id():
     return Product.get_star().id
 
 class Line(models.Model):
+    # Required keys in the `data` JSONField per product type
+    STAR_DATA_KEYS = frozenset({'recipient_username', 'recipient_address'})
+    TON_DATA_KEYS = frozenset({'recipient_address'})
+
     order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name="lines", verbose_name=_("Order"))
     product = models.ForeignKey('products.Product', on_delete=models.PROTECT, related_name="lines", default=get_default_product_id, verbose_name=_("Product"))
-    recipient_username = models.CharField(max_length=255, verbose_name=_("Recipient Username"))
-    recipient_address = models.CharField(max_length=255, verbose_name=_("Recipient Address"))
-    quantity = models.PositiveIntegerField(verbose_name=_("Quantity"))
+    
+    # Legacy fields — kept for backwards-compatibility with existing VPS data.
+    # New code writes here AND to `data`. Future task will drop these columns once
+    # all rows are confirmed backfilled.
+    recipient_username = models.CharField(max_length=255, null=True, verbose_name=_("Recipient Username"))
+    recipient_address = models.CharField(max_length=255, null=True, verbose_name=_("Recipient Address"))
+    
+    # Strict metadata, populated by product type:
+    #   star -> {recipient_username, recipient_address}
+    #   ton  -> {recipient_address}
+    data = models.JSONField(default=dict, blank=True, verbose_name=_("Data"))
+
+    # DecimalField supports both integer star quantities and fractional TON amounts.
+    quantity = models.DecimalField(max_digits=20, decimal_places=9, verbose_name=_("Quantity"))
     price = models.DecimalField(max_digits=10, decimal_places=2, verbose_name=_("Price"))
+
+    # ── Helpers ────────────────────────────────────────────────────────────────
+
+    def get_star_data(self):
+        """Return data dict if this is a star order, else None."""
+        from apps.products.constants import ProductType
+        if self.product.type == ProductType.STAR:
+            return self.data or None
+        return None
+
+    def get_ton_data(self):
+        """Return data dict if this is a TON order, else None."""
+        from apps.products.constants import ProductType
+        if self.product.type == ProductType.TON:
+            return self.data or None
+        return None
+
+    # ── Validation ─────────────────────────────────────────────────────────────
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from apps.products.constants import ProductType
+
+        if not self.data:
+            return  # allow empty dict during creation before data is set
+
+        product_type = self.product.type if self.product_id else None
+        data_keys = frozenset(self.data.keys())
+
+        if product_type == ProductType.STAR:
+            missing = self.STAR_DATA_KEYS - data_keys
+            extra = data_keys - self.STAR_DATA_KEYS
+            if missing or extra:
+                raise ValidationError({
+                    'data': _(
+                        "Star order data must contain exactly: %(keys)s. "
+                        "Missing: %(missing)s. Extra: %(extra)s."
+                    ) % {
+                        'keys': ', '.join(sorted(self.STAR_DATA_KEYS)),
+                        'missing': ', '.join(sorted(missing)) or '—',
+                        'extra': ', '.join(sorted(extra)) or '—',
+                    }
+                })
+
+        elif product_type == ProductType.TON:
+            missing = self.TON_DATA_KEYS - data_keys
+            extra = data_keys - self.TON_DATA_KEYS
+            if missing or extra:
+                raise ValidationError({
+                    'data': _(
+                        "TON order data must contain exactly: %(keys)s. "
+                        "Missing: %(missing)s. Extra: %(extra)s."
+                    ) % {
+                        'keys': ', '.join(sorted(self.TON_DATA_KEYS)),
+                        'missing': ', '.join(sorted(missing)) or '—',
+                        'extra': ', '.join(sorted(extra)) or '—',
+                    }
+                })
 
     @property
     def subtotal(self):
@@ -278,7 +343,13 @@ class Line(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.quantity} {_('stars')} {_('for')} {self.recipient_username}"
+        from apps.products.constants import ProductType
+        product_type = getattr(self.product, 'type', None) if self.product_id else None
+        if product_type == ProductType.TON:
+            address = (self.data or {}).get('recipient_address') or self.recipient_address or '?'
+            return f"{self.quantity} TON {_('for')} {address}"
+        recipient = (self.data or {}).get('recipient_username') or self.recipient_username or '?'
+        return f"{self.quantity} {_('stars')} {_('for')} {recipient}"
 
     class Meta:
         db_table = 'lines'
@@ -329,7 +400,7 @@ class RewardEvent(models.Model):
             return 0
             
         expected_amount, _, _ = calculate_stars_amount(
-            line.quantity, 
+            line.subtotal, 
             self.percentage, 
             self.reward_type
         )
@@ -347,7 +418,7 @@ class RewardEvent(models.Model):
         expected = self.calculate_expected_stars()
         if self.stars_amount != expected:
             raise ValidationError({
-                'stars_amount': _("Mismatched reward: expected %(expected)d based on quantity and percentage, but got %(actual)d.") % {
+                'stars_amount': _("Mismatched reward: expected %(expected)d based on subtotal and percentage, but got %(actual)d.") % {
                     'expected': expected,
                     'actual': self.stars_amount
                 }

@@ -7,6 +7,11 @@ class UserMeOut(Schema):
     id: int
     username: str
     is_active: bool
+    language: Optional[str] = None
+
+
+class LanguageUpdateIn(Schema):
+    language: str
 
 
 class TgLoginIn(Schema):

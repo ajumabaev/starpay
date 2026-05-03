@@ -51,3 +51,22 @@ def validate_username(request, data: UsernameSchema):
             
         logger.exception("Username validation failed")
         return JsonResponse({"valid": False, "detail": str(_("Validation failed. Please try again."))}, status=400)
+
+@router.post("/validate-ton/")
+@rate_limit(user_or_ip_key, limit=25, period=60, cooldown=1, error_msg=_("Too many address checks. Please wait."))
+def validate_ton(request, data: UsernameSchema):
+    address = data.username.strip()
+    if not address:
+        return JsonResponse({"valid": False, "detail": str(_("Address required."))}, status=400)
+    try:
+        from pytoniq_core import Address
+        # pytoniq_core automatically validates base64url checksums and lengths.
+        addr = Address(address)
+        # Standardize return object to mirror the username validator.
+        return JsonResponse({
+            "valid": True,
+            "name": addr.to_str(is_bounceable=False),
+            "found": True,
+        })
+    except Exception:
+        return JsonResponse({"valid": False, "found": False, "error": str(_("Invalid TON address format."))})
