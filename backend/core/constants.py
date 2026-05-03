@@ -5,7 +5,7 @@ from core.validators import env
 CORE_CONFIG = {
     'WEBAPP_URL': (env.WEBAPP_URL, _('Webapp URL'), str),
     'STAR_COST_USD': (0.013, _('Star price (USD)'), float),
-    'TON_PRICE_USD': (1.0, _('TON price (USD)'), float),
+    'TON_PRICE_USD': (14.0, _('TON price (USD)'), float),
     'USD_TO_UZS': (12850.0, _('USD to UZS'), float),
     'MAINTENANCE_MODE': (False, _('Maintenance mode'), bool),
 }
