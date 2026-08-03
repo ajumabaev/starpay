@@ -1,0 +1,195 @@
+"""Unfold admin dashboard callbacks for bitz."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from django.db.models import Sum
+from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
+from django.utils.formats import number_format
+from django.utils.translation import gettext_lazy as _
+
+from apps.core.bot_docker import status as bot_container_status
+from apps.core.models import Account, AppConfigSingleton, BuyOrder, PaymentCard, User, Wallet
+from apps.core.services import treasury_balance
+
+
+def _admin_link(app_label: str, model_name: str, *, query: str = "") -> str | None:
+    try:
+        return f"{reverse(f'admin:{app_label}_{model_name}_changelist')}{query}"
+    except NoReverseMatch:
+        return None
+
+
+def _singleton_link(model, *, add_name: str, change_name: str) -> str | None:
+    obj = model.objects.order_by("pk").only("pk").first()
+    try:
+        if obj is None:
+            return reverse(add_name)
+        return reverse(change_name, args=[obj.pk])
+    except NoReverseMatch:
+        return None
+
+
+def _launcher(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {"title": str(entry["title"]), "icon": entry["icon"], "link": entry["link"]}
+        for entry in entries
+        if entry.get("link")
+    ]
+
+
+def _fmt(value) -> str:
+    try:
+        return number_format(value, force_grouping=True, use_l10n=True)
+    except Exception:
+        return str(value)
+
+
+def build_monitoring_apps() -> list[dict[str, Any]]:
+    return _launcher(
+        [
+            {
+                "title": _("Analytics events"),
+                "icon": "monitoring",
+                "link": _admin_link("core", "analyticsevent"),
+            },
+            {
+                "title": _("Treasury ledger"),
+                "icon": "account_balance",
+                "link": _admin_link("core", "treasuryledgerentry"),
+            },
+            {
+                "title": _("Wallet ledger"),
+                "icon": "menu_book",
+                "link": _admin_link("core", "walletledgerentry"),
+            },
+            {
+                "title": _("Payments"),
+                "icon": "payments",
+                "link": _admin_link("core", "payment"),
+            },
+            {
+                "title": _("Login lockouts"),
+                "icon": "lock",
+                "link": _admin_link("axes", "accessattempt"),
+            },
+        ]
+    )
+
+
+def build_settings_link() -> str | None:
+    return _singleton_link(
+        AppConfigSingleton,
+        add_name="admin:core_appconfigsingleton_add",
+        change_name="admin:core_appconfigsingleton_change",
+    )
+
+
+def build_payment_card_link() -> str | None:
+    return _singleton_link(
+        PaymentCard,
+        add_name="admin:core_paymentcard_add",
+        change_name="admin:core_paymentcard_change",
+    )
+
+
+def build_account_link() -> str | None:
+    return _singleton_link(
+        Account,
+        add_name="admin:core_account_add",
+        change_name="admin:core_account_change",
+    )
+
+
+def build_wallet_link() -> str | None:
+    return _singleton_link(
+        Wallet,
+        add_name="admin:core_wallet_add",
+        change_name="admin:core_wallet_change",
+    )
+
+
+def build_config_apps() -> list[dict[str, Any]]:
+    return _launcher(
+        [
+            {
+                "title": _("Account"),
+                "icon": "manage_accounts",
+                "link": build_account_link(),
+            },
+            {
+                "title": _("Wallet"),
+                "icon": "account_balance_wallet",
+                "link": build_wallet_link(),
+            },
+            {
+                "title": _("Payment card"),
+                "icon": "credit_card",
+                "link": build_payment_card_link(),
+            },
+            {
+                "title": _("Assets"),
+                "icon": "token",
+                "link": _admin_link("core", "asset"),
+            },
+        ]
+    )
+
+
+def _metric_cards() -> list[dict[str, Any]]:
+    now = timezone.now()
+    day_ago = now - timedelta(days=1)
+    cfg = AppConfigSingleton.objects.filter(singleton_key="default").first()
+    bot_st = bot_container_status()
+
+    orders_24h = BuyOrder.objects.filter(created_at__gte=day_ago).count()
+    completed_24h = BuyOrder.objects.filter(status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago).count()
+    volume = (
+        BuyOrder.objects.filter(status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago).aggregate(
+            v=Sum("amount_usdt_charged")
+        )["v"]
+        or 0
+    )
+    users = User.objects.filter(telegram_id__isnull=False).count()
+    pending = BuyOrder.objects.filter(status=BuyOrder.STATUS_PENDING_PAYMENT).count()
+
+    return [
+        {"label": str(_("Users")), "value": _fmt(users), "hint": str(_("Telegram accounts"))},
+        {"label": str(_("Orders 24h")), "value": _fmt(orders_24h), "hint": str(_("Created"))},
+        {"label": str(_("Completed 24h")), "value": _fmt(completed_24h), "hint": str(_("Fulfilled"))},
+        {"label": str(_("USDT volume 24h")), "value": _fmt(volume), "hint": str(_("Completed"))},
+        {"label": str(_("Treasury USDT")), "value": _fmt(treasury_balance("USDT")), "hint": str(_("Ledger"))},
+        {"label": str(_("Pending payment")), "value": _fmt(pending), "hint": str(_("Awaiting transfer"))},
+        {
+            "label": str(_("Bot container")),
+            "value": str(_("Running") if bot_st.running else _("Not created") if not bot_st.exists else _("Stopped")),
+            "hint": str(_("Token set")) if (cfg and cfg.bot_token) else str(_("No token")),
+        },
+        {
+            "label": str(_("Maintenance")),
+            "value": str(_("ON") if (cfg and cfg.maintenance_mode) else _("OFF")),
+            "hint": str(_("Platform status")),
+        },
+    ]
+
+
+def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
+    context.update(
+        {
+            "dashboard_metric_cards": _metric_cards(),
+            "dashboard_monitoring_apps": build_monitoring_apps(),
+            "dashboard_config_apps": build_config_apps(),
+            "dashboard_settings_link": build_settings_link(),
+            "dashboard_generated_at": timezone.now(),
+        }
+    )
+    return context
+
+
+def environment_callback(request):
+    from django.conf import settings
+
+    return [_("Production") if not settings.DEBUG else _("Development"), "danger" if not settings.DEBUG else "warning"]

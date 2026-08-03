@@ -1,0 +1,42 @@
+:root {
+  --space-page-x: 12px;
+  --space-page-y: 16px;
+  --space-section: 10px;
+  --space-grid-gap-col: 8px;
+  --space-grid-gap-row: 8px;
+  --grid-cols: 2;
+  --inventory-grid-cols: 2;
+  --skin-card-min-height: 11.5rem;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --space-page-x: 14px;
+    --space-page-y: 18px;
+    --space-section: 12px;
+    --grid-cols: 3;
+    --inventory-grid-cols: 3;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --space-page-x: 16px;
+    --space-page-y: 20px;
+    --space-section: 14px;
+    --grid-cols: 4;
+    --inventory-grid-cols: 4;
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --grid-cols: 5;
+  }
+}
+
+@media (min-width: 1536px) {
+  :root {
+    --grid-cols: 6;
+  }
+}

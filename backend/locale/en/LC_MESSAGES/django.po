@@ -1,0 +1,1620 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: bitz\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Dashboard"
+msgstr "Dashboard"
+
+msgid "Metrics"
+msgstr "Metrics"
+
+msgid "Monitoring"
+msgstr "Monitoring"
+
+msgid "Configuration"
+msgstr "Configuration"
+
+msgid "Settings"
+msgstr "Settings"
+
+msgid "Operations"
+msgstr "Operations"
+
+msgid "Users"
+msgstr "Users"
+
+msgid "Cases"
+msgstr "Cases"
+
+msgid "Tasks"
+msgstr "Tasks"
+
+msgid "Inventory"
+msgstr "Inventory"
+
+msgid "Ledger"
+msgstr "Ledger"
+
+msgid "Referrals"
+msgstr "Referrals"
+
+msgid "bitz Admin"
+msgstr "bitz Admin"
+
+msgid "Cases & marketplace"
+msgstr "Cases & marketplace"
+
+msgid "Adjust balance"
+msgstr "Adjust balance"
+
+msgid "Deposits"
+msgstr "Deposits"
+
+msgid "Maintenance"
+msgstr "Maintenance"
+
+msgid "ON"
+msgstr "ON"
+
+msgid "OFF"
+msgstr "OFF"
+
+msgid "Crystals"
+msgstr "Crystals"
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Bot"
+msgstr "Bot"
+
+msgid "Economy"
+msgstr "Economy"
+
+msgid "Metrics, monitoring and configuration shortcuts."
+msgstr "Metrics, monitoring and configuration shortcuts."
+
+msgid "Security and operational logs."
+msgstr "Security and operational logs."
+
+msgid "Content and platform configuration."
+msgstr "Content and platform configuration."
+
+msgid "No metrics available."
+msgstr "No metrics available."
+
+msgid "No monitoring shortcuts available."
+msgstr "No monitoring shortcuts available."
+
+msgid "No configuration shortcuts available."
+msgstr "No configuration shortcuts available."
+
+msgid "Updated %(ts)s"
+msgstr "Updated %(ts)s"
+
+msgid "Case opens today"
+msgstr "Case opens today"
+
+msgid "Credits today"
+msgstr "Credits today"
+
+msgid "Active content"
+msgstr "Active content"
+
+msgid "Cases / tasks"
+msgstr "Cases / tasks"
+
+msgid "Enabled currencies"
+msgstr "Enabled currencies"
+
+msgid "Platform status"
+msgstr "Platform status"
+
+msgid "Analytics events"
+msgstr "Analytics events"
+
+msgid "Case opens"
+msgstr "Case opens"
+
+msgid "Trades"
+msgstr "Trades"
+
+msgid "Listings"
+msgstr "Listings"
+
+msgid "Login lockouts"
+msgstr "Login lockouts"
+
+msgid "Media"
+msgstr "Media"
+
+msgid "Referral links"
+msgstr "Referral links"
+
+msgid "Referral rewards"
+msgstr "Referral rewards"
+
+msgid "Steam accounts"
+msgstr "Steam accounts"
+
+msgid "Development"
+msgstr "Development"
+
+msgid "Production"
+msgstr "Production"
+
+msgid "+{n} today"
+msgstr "+{n} today"
+
+msgid "Current balance"
+msgstr "Current balance"
+
+msgid "crystals"
+msgstr "crystals"
+
+msgid "Apply"
+msgstr "Apply"
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "User"
+msgstr "User"
+
+msgid "Dashboard sections"
+msgstr "Dashboard sections"
+
+msgid "Events"
+msgstr "Events"
+
+msgid "Filters"
+msgstr "Filters"
+
+msgid "General"
+msgstr "General"
+
+msgid "Navigate"
+msgstr "Navigate"
+
+msgid "Run"
+msgstr "Run"
+
+msgid "Select"
+msgstr "Select"
+
+msgid "Select action"
+msgstr "Select action"
+
+msgid "Select all rows"
+msgstr "Select all rows"
+
+msgid "Skins"
+msgstr "Skins"
+
+msgid "Action"
+msgstr "Action"
+
+msgid "Top up (add crystals)"
+msgstr "Top up (add crystals)"
+
+msgid "Decrease (remove crystals)"
+msgstr "Decrease (remove crystals)"
+
+msgid "Amount (crystals)"
+msgstr "Amount (crystals)"
+
+msgid "Note"
+msgstr "Note"
+
+msgid "Optional reason stored in the ledger metadata."
+msgstr "Optional reason stored in the ledger metadata."
+
+msgid "Why is the balance being changed?"
+msgstr "Why is the balance being changed?"
+
+msgid "Back to user"
+msgstr "Back to user"
+
+msgid "The change is recorded in the ledger and cannot be edited later."
+msgstr "The change is recorded in the ledger and cannot be edited later."
+
+msgid "The form expired. Reload the page and try again."
+msgstr "The form expired. Reload the page and try again."
+
+msgid "Choose operation"
+msgstr "Choose operation"
+
+msgid "Top up balance"
+msgstr "Top up balance"
+
+msgid "Add crystals to the user"
+msgstr "Add crystals to the user"
+
+msgid "Decrease balance"
+msgstr "Decrease balance"
+
+msgid "Remove crystals from the user"
+msgstr "Remove crystals from the user"
+
+msgid "Quick amounts"
+msgstr "Quick amounts"
+
+msgid "optional"
+msgstr "optional"
+
+msgid "Balance after operation"
+msgstr "Balance after operation"
+
+msgid "Apply balance change"
+msgstr "Apply balance change"
+
+msgid "Adjust balance (top up / decrease)"
+msgstr "Adjust balance (top up / decrease)"
+
+msgid ""
+"Balance is read-only. Use “Adjust balance” to top up or decrease crystals "
+"via the ledger."
+msgstr ""
+"Balance is read-only. Use “Adjust balance” to top up or decrease crystals "
+"via the ledger."
+
+msgid "Invalid amount: %(error)s"
+msgstr "Invalid amount: %(error)s"
+
+msgid "Invalid balance adjustment."
+msgstr "Invalid balance adjustment."
+
+msgid "Not enough crystals."
+msgstr "Not enough crystals."
+
+msgid "added to"
+msgstr "added to"
+
+msgid "removed from"
+msgstr "removed from"
+
+msgid "%(amount)s crystals %(verb)s %(user)s. New balance: %(balance)s."
+msgstr "%(amount)s crystals %(verb)s %(user)s. New balance: %(balance)s."
+
+msgid "User not found."
+msgstr "User not found."
+
+msgid "Select exactly one user."
+msgstr "Select exactly one user."
+
+msgid "Analytics event"
+msgstr "Analytics event"
+
+msgid "Case"
+msgstr "Case"
+
+msgid "Case drop"
+msgstr "Case drop"
+
+msgid "Case drops"
+msgstr "Case drops"
+
+msgid "Case open"
+msgstr "Case open"
+
+msgid "Case open request"
+msgstr "Case open request"
+
+msgid "Case open requests"
+msgstr "Case open requests"
+
+msgid "Case open state"
+msgstr "Case open state"
+
+msgid "Case open states"
+msgstr "Case open states"
+
+msgid "Inventory items"
+msgstr "Inventory items"
+
+msgid "Marketplace listing"
+msgstr "Marketplace listing"
+
+msgid "Marketplace listings"
+msgstr "Marketplace listings"
+
+msgid "Media asset"
+msgstr "Media asset"
+
+msgid "Media assets"
+msgstr "Media assets"
+
+msgid "Referral link"
+msgstr "Referral link"
+
+msgid "Referral reward"
+msgstr "Referral reward"
+
+msgid "Skin"
+msgstr "Skin"
+
+msgid "Task"
+msgstr "Task"
+
+msgid "Task progress"
+msgstr "Task progress"
+
+msgid "Trade offer"
+msgstr "Trade offer"
+
+msgid "Trade offers"
+msgstr "Trade offers"
+
+msgid "Ledger entry"
+msgstr "Ledger entry"
+
+msgid "Ledger entries"
+msgstr "Ledger entries"
+
+msgid "Amount, crystals"
+msgstr "Amount, crystals"
+
+msgid "Balance, crystals"
+msgstr "Balance, crystals"
+
+msgid "Bot enabled"
+msgstr "Bot enabled"
+
+msgid "Bot token"
+msgstr "Bot token"
+
+msgid "Bot username"
+msgstr "Bot username"
+
+msgid "Case open event"
+msgstr "Case open event"
+
+msgid "Case price, USD"
+msgstr "Case price, USD"
+
+msgid "Category"
+msgstr "Category"
+
+msgid "Drop chance"
+msgstr "Drop chance"
+
+msgid "Code"
+msgstr "Code"
+
+msgid "Community URL"
+msgstr "Community URL"
+
+msgid "Completed at"
+msgstr "Completed at"
+
+msgid "Configuration version"
+msgstr "Configuration version"
+
+msgid "Connected at"
+msgstr "Connected at"
+
+msgid "Cost basis, crystals"
+msgstr "Cost basis, crystals"
+
+msgid "Created at"
+msgstr "Created at"
+
+msgid "USD per crystal"
+msgstr "USD per crystal"
+
+msgid "Default rarity"
+msgstr "Default rarity"
+
+msgid "Deposit ledger entry"
+msgstr "Deposit ledger entry"
+
+msgid "RUB deposits enabled"
+msgstr "RUB deposits enabled"
+
+msgid "UZS deposits enabled"
+msgstr "UZS deposits enabled"
+
+msgid "Drop"
+msgstr "Drop"
+
+msgid "Dropped skin"
+msgstr "Dropped skin"
+
+msgid "Entry type"
+msgstr "Entry type"
+
+msgid "Event type"
+msgstr "Event type"
+
+msgid "Expires at"
+msgstr "Expires at"
+
+msgid "External URL"
+msgstr "External URL"
+
+msgid "File"
+msgstr "File"
+
+msgid "Sender"
+msgstr "Sender"
+
+msgid "Items offered"
+msgstr "Items offered"
+
+msgid "Height"
+msgstr "Height"
+
+msgid "Idempotency key"
+msgstr "Idempotency key"
+
+msgid "Case image"
+msgstr "Case image"
+
+msgid "Image URL"
+msgstr "Image URL"
+
+msgid "Inventory item"
+msgstr "Inventory item"
+
+msgid "Active"
+msgstr "Active"
+
+msgid "Blocked"
+msgstr "Blocked"
+
+msgid "Completed"
+msgstr "Completed"
+
+msgid "Validated"
+msgstr "Validated"
+
+msgid "Media type"
+msgstr "Media type"
+
+msgid "Language"
+msgstr "Language"
+
+msgid "Maintenance mode"
+msgstr "Maintenance mode"
+
+msgid "Skin buy margin, %"
+msgstr "Skin buy margin, %"
+
+msgid "Official market price, USD"
+msgstr "Official market price, USD"
+
+msgid "Market sales volume"
+msgstr "Market sales volume"
+
+msgid "Metadata"
+msgstr "Metadata"
+
+msgid "MIME type"
+msgstr "MIME type"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Owner"
+msgstr "Owner"
+
+msgid "Path"
+msgstr "Path"
+
+msgid "Preferred currency"
+msgstr "Preferred currency"
+
+msgid "Price, crystals"
+msgstr "Price, crystals"
+
+msgid "Price synced at"
+msgstr "Price synced at"
+
+msgid "Shop price, USD"
+msgstr "Shop price, USD"
+
+msgid "Lock shop price"
+msgstr "Lock shop price"
+
+msgid "Progress"
+msgstr "Progress"
+
+msgid "Rarity"
+msgstr "Rarity"
+
+msgid "Reason"
+msgstr "Reason"
+
+msgid "Referred user"
+msgstr "Referred user"
+
+msgid "Invited by"
+msgstr "Invited by"
+
+msgid "Referral reward, %"
+msgstr "Referral reward, %"
+
+msgid "Invitee reward, crystals"
+msgstr "Invitee reward, crystals"
+
+msgid "Referrer"
+msgstr "Referrer"
+
+msgid "Reward, crystals"
+msgstr "Reward, crystals"
+
+msgid "Seller"
+msgstr "Seller"
+
+msgid "Session ID"
+msgstr "Session ID"
+
+msgid "SHA-256"
+msgstr "SHA-256"
+
+msgid "Configuration key"
+msgstr "Configuration key"
+
+msgid "File size, bytes"
+msgstr "File size, bytes"
+
+msgid "Market skin name"
+msgstr "Market skin name"
+
+msgid "Sort order"
+msgstr "Sort order"
+
+msgid "Source"
+msgstr "Source"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Support URL"
+msgstr "Support URL"
+
+msgid "Items requested"
+msgstr "Items requested"
+
+msgid "Task type"
+msgstr "Task type"
+
+msgid "Telegram ID"
+msgstr "Telegram ID"
+
+msgid "Telegram username"
+msgstr "Telegram username"
+
+msgid "Time zone"
+msgstr "Time zone"
+
+msgid "Title"
+msgstr "Title"
+
+msgid "Recipient"
+msgstr "Recipient"
+
+msgid "Trade token"
+msgstr "Trade token"
+
+msgid "Trade URL"
+msgstr "Trade URL"
+
+msgid "Updated at"
+msgstr "Updated at"
+
+msgid "Uploaded by"
+msgstr "Uploaded by"
+
+msgid "Width"
+msgstr "Width"
+
+msgid "Credit"
+msgstr "Credit"
+
+msgid "Debit"
+msgstr "Debit"
+
+msgid "Common"
+msgstr "Common"
+
+msgid "Uncommon"
+msgstr "Uncommon"
+
+msgid "Rare"
+msgstr "Rare"
+
+msgid "Legendary"
+msgstr "Legendary"
+
+msgid "Invite users"
+msgstr "Invite users"
+
+msgid "Subscribe to Telegram channel"
+msgstr "Subscribe to Telegram channel"
+
+msgid "Deposit / top-up count"
+msgstr "Deposit / top-up count"
+
+msgid "Daily login bonus"
+msgstr "Daily login bonus"
+
+msgid "Market price"
+msgstr "Market price"
+
+msgid "No market price"
+msgstr "No market price"
+
+msgid "Market $ (sell)"
+msgstr "Market $ (sell)"
+
+msgid "Shop buy $"
+msgstr "Shop buy $"
+
+msgid "Sell value"
+msgstr "Sell value"
+
+msgid "Select a skin from market.csgo"
+msgstr "Select a skin from market.csgo"
+
+msgid "Price pending sync"
+msgstr "Price pending sync"
+
+msgid "Remove image"
+msgstr "Remove image"
+
+msgid "Detach and leave the case without an image."
+msgstr "Detach and leave the case without an image."
+
+msgid "Upload or replace the case image (stored as a Media asset)."
+msgstr "Upload or replace the case image (stored as a Media asset)."
+
+msgid "Personal"
+msgstr "Personal"
+
+msgid "Email (masked)"
+msgstr "Email (masked)"
+
+msgid "Steam account"
+msgstr "Steam account"
+
+msgid "Inventory — available"
+msgstr "Inventory — available"
+
+msgid "Inventory — sold"
+msgstr "Inventory — sold"
+
+msgid "Inventory — withdrawn"
+msgstr "Inventory — withdrawn"
+
+msgid "Type"
+msgstr "Type"
+
+msgid "Target count"
+msgstr "Target count"
+
+msgid "Channel @username"
+msgstr "Channel @username"
+
+msgid "Channel ID"
+msgstr "Channel ID"
+
+msgid "Channel URL"
+msgstr "Channel URL"
+
+msgid "Links & status"
+msgstr "Links & status"
+
+msgid "Meta"
+msgstr "Meta"
+
+msgid "active"
+msgstr "active"
+
+msgid "available"
+msgstr "available"
+
+msgid "blocked"
+msgstr "blocked"
+
+msgid "cancelled"
+msgstr "cancelled"
+
+msgid "completed"
+msgstr "completed"
+
+msgid "credit"
+msgstr "credit"
+
+msgid "debit"
+msgstr "debit"
+
+msgid "failed"
+msgstr "failed"
+
+msgid "listed"
+msgstr "listed"
+
+msgid "paid"
+msgstr "paid"
+
+msgid "pending"
+msgstr "pending"
+
+msgid "processing"
+msgstr "processing"
+
+msgid "sold"
+msgstr "sold"
+
+msgid "withdrawn"
+msgstr "withdrawn"
+
+msgid "Allow RUB top-ups when payment provider is ready."
+msgstr "Allow RUB top-ups when payment provider is ready."
+
+msgid "Allow UZS top-ups when payment provider is ready."
+msgstr "Allow UZS top-ups when payment provider is ready."
+
+msgid "Bot container restarted with updated config."
+msgstr "Bot container restarted with updated config."
+
+msgid "Bot disabled/incomplete — container stopped."
+msgstr "Bot disabled/incomplete — container stopped."
+
+msgid "Bot docker control failed: %(error)s"
+msgstr "Bot docker control failed: %(error)s"
+
+msgid "Bot docker control is disabled"
+msgstr "Bot docker control is disabled"
+
+msgid "Failed to start bot: %(details)s"
+msgstr "Failed to start bot: %(details)s"
+
+msgid "Failed to stop bot: %(details)s"
+msgstr "Failed to stop bot: %(details)s"
+
+msgid "Failed to restart bot: %(details)s"
+msgstr "Failed to restart bot: %(details)s"
+
+msgid "Bot restart requested."
+msgstr "Bot restart requested."
+
+msgid "Bot start requested."
+msgstr "Bot start requested."
+
+msgid "Bot stop requested."
+msgstr "Bot stop requested."
+
+msgid ""
+"Available: %(available)s · exists: %(exists)s · running: %(running)s · "
+"details: %(details)s"
+msgstr ""
+"Available: %(available)s · exists: %(exists)s · running: %(running)s · "
+"details: %(details)s"
+
+msgid ""
+"Buy margin must be ≥ 100%. Below 100% users buy cheaper than market and sell"
+" at market — house loss."
+msgstr ""
+"Buy margin must be ≥ 100%. Below 100% users buy cheaper than market and sell"
+" at market — house loss."
+
+msgid ""
+"Buy margin ≥ 100% of market (shop). Instant sell is always official market "
+"(100%). Case drop odds auto-downweight skins worth more than the case price."
+msgstr ""
+"Buy margin ≥ 100% of market (shop). Instant sell is always official market "
+"(100%). Case drop odds auto-downweight skins worth more than the case price."
+
+msgid "Crystals credited only after verified completion."
+msgstr "Crystals credited only after verified completion."
+
+msgid "Current:"
+msgstr "Current:"
+
+msgid "Current: %(crystals)s crystals."
+msgstr "Current: %(crystals)s crystals."
+
+msgid "Daily invite/deposit target (counts only today's invites or top-ups)."
+msgstr "Daily invite/deposit target (counts only today's invites or top-ups)."
+
+msgid "Drops"
+msgstr "Drops"
+
+msgid "Drops — pick skins from market.csgo with filters and sorting."
+msgstr "Drops — pick skins from market.csgo with filters and sorting."
+
+msgid ""
+"Search market.csgo. The skin is stored in the catalog only after saving."
+msgstr ""
+"Search market.csgo. The skin is stored in the catalog only after saving."
+
+msgid "Pick a skin from market.csgo."
+msgstr "Pick a skin from market.csgo."
+
+msgid "This skin is not listed on market.csgo."
+msgstr "This skin is not listed on market.csgo."
+
+msgid "No skin selected"
+msgstr "No skin selected"
+
+msgid "Find skin"
+msgstr "Find skin"
+
+msgid "Close"
+msgstr "Close"
+
+msgid "Name, e.g. ak-47 redline"
+msgstr "Name, e.g. ak-47 redline"
+
+msgid "Any category"
+msgstr "Any category"
+
+msgid "Exterior"
+msgstr "Exterior"
+
+msgid "Any exterior"
+msgstr "Any exterior"
+
+msgid "Quality"
+msgstr "Quality"
+
+msgid "Any quality"
+msgstr "Any quality"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "StatTrak™"
+msgstr "StatTrak™"
+
+msgid "Souvenir"
+msgstr "Souvenir"
+
+msgid "Price from, $"
+msgstr "Price from, $"
+
+msgid "Price to, $"
+msgstr "Price to, $"
+
+msgid "Sort by"
+msgstr "Sort by"
+
+msgid "Price: low to high"
+msgstr "Price: low to high"
+
+msgid "Price: high to low"
+msgstr "Price: high to low"
+
+msgid "Name: A to Z"
+msgstr "Name: A to Z"
+
+msgid "Sales volume"
+msgstr "Sales volume"
+
+msgid "Enter a name or set filters to search market.csgo."
+msgstr "Enter a name or set filters to search market.csgo."
+
+msgid "Searching…"
+msgstr "Searching…"
+
+msgid "Nothing found."
+msgstr "Nothing found."
+
+msgid "market.csgo is unavailable. Try again."
+msgstr "market.csgo is unavailable. Try again."
+
+msgid "Showing %(shown)s of %(total)s"
+msgstr "Showing %(shown)s of %(total)s"
+
+msgid ""
+"Results come straight from market.csgo. A skin is added to the catalog only "
+"when you save the case."
+msgstr ""
+"Results come straight from market.csgo. A skin is added to the catalog only "
+"when you save the case."
+
+msgid "Enable currencies only after a real payment provider is wired."
+msgstr "Enable currencies only after a real payment provider is wired."
+
+msgid ""
+"Enter USD — auto-converted to crystals on save (1 crystal = ${rate} USD)."
+msgstr ""
+"Enter USD — auto-converted to crystals on save (1 crystal = ${rate} USD)."
+
+msgid "Important dates"
+msgstr "Important dates"
+
+msgid ""
+"Leave empty to keep existing token. Stored encrypted (Fernet) in the "
+"database. Username is auto-detected by bot."
+msgstr ""
+"Leave empty to keep existing token. Stored encrypted (Fernet) in the "
+"database. Username is auto-detected by bot."
+
+msgid ""
+"One-time crystals for a user who joins via a referral link. Set 0 to "
+"disable."
+msgstr ""
+"One-time crystals for a user who joins via a referral link. Set 0 to "
+"disable."
+
+msgid "One-time subscribe_channel: @bitz or channel username"
+msgstr "One-time subscribe_channel: @bitz or channel username"
+
+msgid "Only fields for the selected task type are used; others are hidden."
+msgstr "Only fields for the selected task type are used; others are hidden."
+
+msgid "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
+msgstr "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
+
+msgid "Optional open link, e.g. https://t.me/bitz"
+msgstr "Optional open link, e.g. https://t.me/bitz"
+
+msgid ""
+"Percent of each referred user's deposit credited to the referrer (idempotent"
+" per deposit)."
+msgstr ""
+"Percent of each referred user's deposit credited to the referrer (idempotent"
+" per deposit)."
+
+msgid "Permissions"
+msgstr "Permissions"
+
+msgid "Requirements"
+msgstr "Requirements"
+
+msgid "Restart bot container"
+msgstr "Restart bot container"
+
+msgid "Reward must be greater than 0."
+msgstr "Reward must be greater than 0."
+
+msgid "Set channel @username or channel id for subscribe tasks."
+msgstr "Set channel @username or channel id for subscribe tasks."
+
+msgid ""
+"Shop buy price as % of market (min 100). Sell-to-platform is always 100% "
+"market. Example: 110 → user pays 10% above market; selling back cannot put "
+"the house at a loss."
+msgstr ""
+"Shop buy price as % of market (min 100). Sell-to-platform is always 100% "
+"market. Example: 110 → user pays 10% above market; selling back cannot put "
+"the house at a loss."
+
+msgid "Show bot container status"
+msgstr "Show bot container status"
+
+msgid "Shown to users on the home tasks list."
+msgstr "Shown to users on the home tasks list."
+
+msgid "Start bot container"
+msgstr "Start bot container"
+
+msgid "Stop bot container"
+msgstr "Stop bot container"
+
+msgid ""
+"Turn on and save to start the bot container. Turn off to stop it. WebApp URL"
+" comes from PUBLIC_ORIGIN in .env."
+msgstr ""
+"Turn on and save to start the bot container. Turn off to stop it. WebApp URL"
+" comes from PUBLIC_ORIGIN in .env."
+
+msgid ""
+"USD per 1 crystal (current: 1 crystal = ${rate}). Case and skin USD prices "
+"in admin are converted using this rate."
+msgstr ""
+"USD per 1 crystal (current: 1 crystal = ${rate}). Case and skin USD prices "
+"in admin are converted using this rate."
+
+msgid ""
+"Users only receive crystals after server-side verification of the "
+"requirement."
+msgstr ""
+"Users only receive crystals after server-side verification of the "
+"requirement."
+
+msgid ""
+"daily: daily_login, invite_users, deposit_count — one-time: "
+"subscribe_channel"
+msgstr ""
+"daily: daily_login, invite_users, deposit_count — one-time: "
+"subscribe_channel"
+
+msgid "preview"
+msgstr "preview"
+
+msgid ""
+"Buy: $%(buy)s (%(buy_crystals)s 💎) · official sell: $%(sell)s "
+"(%(sell_crystals)s 💎)"
+msgstr ""
+"Buy: $%(buy)s (%(buy_crystals)s 💎) · official sell: $%(sell)s "
+"(%(sell_crystals)s 💎)"
+
+msgid "Buy: $%(buy)s → %(crystals)s 💎"
+msgstr "Buy: $%(buy)s → %(crystals)s 💎"
+
+msgid "Allow RUB top-ups when a real payment provider is wired."
+msgstr "Allow RUB top-ups when a real payment provider is wired."
+
+msgid "Allow UZS top-ups when a real payment provider is wired."
+msgstr "Allow UZS top-ups when a real payment provider is wired."
+
+msgid "Case price in USD — converted to crystals on save"
+msgstr "Case price in USD — converted to crystals on save"
+
+msgid "Latest lowest offer from market.csgo (USD)"
+msgstr "Latest lowest offer from market.csgo (USD)"
+
+msgid "Market hash name, e.g. AK-47 | Redline (Field-Tested)"
+msgstr "Market hash name, e.g. AK-47 | Redline (Field-Tested)"
+
+msgid ""
+"OFF by default (safe). When ON, Celery imports the full market.csgo catalog "
+"into DB."
+msgstr ""
+"OFF by default (safe). When ON, Celery imports the full market.csgo catalog "
+"into DB."
+
+msgid ""
+"One-time crystals credited to a user who joins via a referral link. 0 "
+"disables."
+msgstr ""
+"One-time crystals credited to a user who joins via a referral link. 0 "
+"disables."
+
+msgid ""
+"Shop buy price as % of market.csgo lowest offer. 110 = user pays 110% of "
+"market. Sell-to-platform is always 100% market. Must be ≥ 100 so the house "
+"is not at a loss on buy→sell."
+msgstr ""
+"Shop buy price as % of market.csgo lowest offer. 110 = user pays 110% of "
+"market. Sell-to-platform is always 100% market. Must be ≥ 100 so the house "
+"is not at a loss on buy→sell."
+
+msgid ""
+"Shop buy price in USD (market × buy margin). Sell uses "
+"market_csgo_price_usd."
+msgstr ""
+"Shop buy price in USD (market × buy margin). Sell uses "
+"market_csgo_price_usd."
+
+msgid "Steam withdrawals — kept off until trade bot is ready."
+msgstr "Steam withdrawals — kept off until trade bot is ready."
+
+msgid "Upload once in Media assets, then attach here"
+msgstr "Upload once in Media assets, then attach here"
+
+msgid ""
+"When enabled, market.csgo sync will not overwrite price_usd (shop buy price)"
+msgstr ""
+"When enabled, market.csgo sync will not overwrite price_usd (shop buy price)"
+
+msgid "When on, Celery refreshes market.csgo prices for skins used in cases."
+msgstr "When on, Celery refreshes market.csgo prices for skins used in cases."
+
+msgid ""
+"invite/deposit (daily): {target|count} — counts today's invites/top-ups. "
+"subscribe_channel (one-time): {channel, channel_id?, url?}. daily_login "
+"(daily): {}."
+msgstr ""
+"invite/deposit (daily): {target|count} — counts today's invites/top-ups. "
+"subscribe_channel (one-time): {channel, channel_id?, url?}. daily_login "
+"(daily): {}."
+
+msgid "Account"
+msgstr "Account"
+
+msgid "Account not found"
+msgstr "Account not found"
+
+msgid "Actions"
+msgstr "Actions"
+
+msgid "Address"
+msgstr "Address"
+
+msgid "Address must be one of the wallets derived from this mnemonic"
+msgstr "Address must be one of the wallets derived from this mnemonic"
+
+msgid "Amount"
+msgstr "Amount"
+
+msgid "API hash"
+msgstr "API hash"
+
+msgid "API hash (encrypted)"
+msgstr "API hash (encrypted)"
+
+msgid "API hash is required"
+msgstr "API hash is required"
+
+msgid "API ID"
+msgstr "API ID"
+
+msgid "API ID is required"
+msgstr "API ID is required"
+
+msgid "App config"
+msgstr "App config"
+
+msgid "Asset"
+msgstr "Asset"
+
+msgid "Assets"
+msgstr "Assets"
+
+msgid "Auth"
+msgstr "Auth"
+
+msgid "Auth failed: %(error)s"
+msgstr "Auth failed: %(error)s"
+
+msgid "Authorized"
+msgstr "Authorized"
+
+msgid "Awaiting transfer"
+msgstr "Awaiting transfer"
+
+msgid "Balance after"
+msgstr "Balance after"
+
+msgid "Bot container"
+msgstr "Bot container"
+
+msgid "Bot container restart requested."
+msgstr "Bot container restart requested."
+
+msgid "Bot container start requested."
+msgstr "Bot container start requested."
+
+msgid "Bot container status"
+msgstr "Bot container status"
+
+msgid "Bot container stop requested."
+msgstr "Bot container stop requested."
+
+msgid "Bot status"
+msgstr "Bot status"
+
+msgid "Bot token (encrypted)"
+msgstr "Bot token (encrypted)"
+
+msgid "Buy margin, %"
+msgstr "Buy margin, %"
+
+msgid "Buy order"
+msgstr "Buy order"
+
+msgid "Buy orders"
+msgstr "Buy orders"
+
+msgid "Cancelled"
+msgstr "Cancelled"
+
+msgid "Card (Telegram scrape)"
+msgstr "Card (Telegram scrape)"
+
+msgid "Card number"
+msgstr "Card number"
+
+msgid "Cardholder name"
+msgstr "Cardholder name"
+
+msgid "Chain"
+msgstr "Chain"
+
+msgid "Check"
+msgstr "Check"
+
+msgid "Completed 24h"
+msgstr "Completed 24h"
+
+msgid "Config version"
+msgstr "Config version"
+
+msgid "Confirmed"
+msgstr "Confirmed"
+
+msgid "Contract address"
+msgstr "Contract address"
+
+msgid "Could not derive addresses from this mnemonic"
+msgstr "Could not derive addresses from this mnemonic"
+
+msgid "Could not send code: %(error)s"
+msgstr "Could not send code: %(error)s"
+
+msgid "Created"
+msgstr "Created"
+
+msgid "Credentials"
+msgstr "Credentials"
+
+msgid "Crypto amount"
+msgstr "Crypto amount"
+
+msgid "Dates"
+msgstr "Dates"
+
+msgid "Decimals"
+msgstr "Decimals"
+
+msgid "Destination address"
+msgstr "Destination address"
+
+msgid "Disabled in settings"
+msgstr "Disabled in settings"
+
+msgid "Dry run"
+msgstr "Dry run"
+
+msgid "Enabled"
+msgstr "Enabled"
+
+msgid "Enter 2FA password"
+msgstr "Enter 2FA password"
+
+msgid "Enter login code"
+msgstr "Enter login code"
+
+msgid "Expired"
+msgstr "Expired"
+
+msgid "Failed"
+msgstr "Failed"
+
+msgid "Failed at"
+msgstr "Failed at"
+
+msgid "Failure reason"
+msgstr "Failure reason"
+
+msgid "Features"
+msgstr "Features"
+
+msgid "Fiat amount"
+msgstr "Fiat amount"
+
+msgid "Fiat currency"
+msgstr "Fiat currency"
+
+msgid "Fill phone, API ID and API hash first"
+msgstr "Fill phone, API ID and API hash first"
+
+msgid "Fill phone, API ID and API hash, then save"
+msgstr "Fill phone, API ID and API hash, then save"
+
+msgid "Fulfilled"
+msgstr "Fulfilled"
+
+msgid "Fulfillment"
+msgstr "Fulfillment"
+
+msgid "Full card number (spaces ok)."
+msgstr "Full card number (spaces ok)."
+
+msgid "Icon URL"
+msgstr "Icon URL"
+
+msgid "Image"
+msgstr "Image"
+
+msgid "Invalid login code"
+msgstr "Invalid login code"
+
+msgid "Invalid phone number"
+msgstr "Invalid phone number"
+
+msgid "Last 4 digits"
+msgstr "Last 4 digits"
+
+msgid "Links & maintenance"
+msgstr "Links & maintenance"
+
+msgid "Logged out"
+msgstr "Logged out"
+
+msgid "Login"
+msgstr "Login"
+
+msgid "Login code"
+msgstr "Login code"
+
+msgid "Login code expired — start Auth again"
+msgstr "Login code expired — start Auth again"
+
+msgid "Login code sent to %(phone)s"
+msgstr "Login code sent to %(phone)s"
+
+msgid "Logout"
+msgstr "Logout"
+
+msgid "Margin, %"
+msgstr "Margin, %"
+
+msgid "Max buy amount"
+msgstr "Max buy amount"
+
+msgid "Min buy amount"
+msgstr "Min buy amount"
+
+msgid "Mnemonic"
+msgstr "Mnemonic"
+
+msgid "Mnemonic (encrypted)"
+msgstr "Mnemonic (encrypted)"
+
+msgid "Mnemonic is required"
+msgstr "Mnemonic is required"
+
+msgid "Mock"
+msgstr "Mock"
+
+msgid "Native asset"
+msgstr "Native asset"
+
+msgid "Not authorized"
+msgstr "Not authorized"
+
+msgid "Only one payment card is allowed. Edit the existing card."
+msgstr "Only one payment card is allowed. Edit the existing card."
+
+msgid "Orders"
+msgstr "Orders"
+
+msgid "Orders 24h"
+msgstr "Orders 24h"
+
+msgid "Paid"
+msgstr "Paid"
+
+msgid "Paid at"
+msgstr "Paid at"
+
+msgid "Payment"
+msgstr "Payment"
+
+msgid "Payment card"
+msgstr "Payment card"
+
+msgid "Payments"
+msgstr "Payments"
+
+msgid "Payout"
+msgstr "Payout"
+
+msgid "Payout tx hash"
+msgstr "Payout tx hash"
+
+msgid "Pending"
+msgstr "Pending"
+
+msgid "Pending payment"
+msgstr "Pending payment"
+
+msgid "Phone"
+msgstr "Phone"
+
+msgid "Phone is required"
+msgstr "Phone is required"
+
+msgid "Pick one address derived from the mnemonic."
+msgstr "Pick one address derived from the mnemonic."
+
+msgid "Preferences"
+msgstr "Preferences"
+
+msgid "Pricing"
+msgstr "Pricing"
+
+msgid "Provider"
+msgstr "Provider"
+
+msgid "Provider reference"
+msgstr "Provider reference"
+
+msgid "Quote"
+msgstr "Quote"
+
+msgid "Quote expires at"
+msgstr "Quote expires at"
+
+msgid "Quote TTL, seconds"
+msgstr "Quote TTL, seconds"
+
+msgid "Referred by"
+msgstr "Referred by"
+
+msgid "Restart bot"
+msgstr "Restart bot"
+
+msgid "RUB purchases enabled"
+msgstr "RUB purchases enabled"
+
+msgid "Save credentials first"
+msgstr "Save credentials first"
+
+msgid "Sending"
+msgstr "Sending"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Session"
+msgstr "Session"
+
+msgid "Session is authorized"
+msgstr "Session is authorized"
+
+msgid "Session is not authorized — run Auth"
+msgstr "Session is not authorized — run Auth"
+
+msgid "Session path"
+msgstr "Session path"
+
+msgid "Singleton key"
+msgstr "Singleton key"
+
+msgid "Start bot"
+msgstr "Start bot"
+
+msgid "Stop bot"
+msgstr "Stop bot"
+
+msgid "STON.fi"
+msgstr "STON.fi"
+
+msgid "STON.fi ask units"
+msgstr "STON.fi ask units"
+
+msgid "STON.fi min ask units"
+msgstr "STON.fi min ask units"
+
+msgid "STON.fi offer units"
+msgstr "STON.fi offer units"
+
+msgid "STON.fi pool"
+msgstr "STON.fi pool"
+
+msgid "STON.fi raw quote"
+msgstr "STON.fi raw quote"
+
+msgid "STON.fi router"
+msgstr "STON.fi router"
+
+msgid "STON.fi slippage"
+msgstr "STON.fi slippage"
+
+msgid "Submitted"
+msgstr "Submitted"
+
+msgid "Succeeded"
+msgstr "Succeeded"
+
+msgid "Succeeded at"
+msgstr "Succeeded at"
+
+msgid "Swap"
+msgstr "Swap"
+
+msgid "Swap tx hash"
+msgstr "Swap tx hash"
+
+msgid "Swapping"
+msgstr "Swapping"
+
+msgid "Symbol"
+msgstr "Symbol"
+
+msgid "Telegram accounts"
+msgstr "Telegram accounts"
+
+msgid "Telegram bot"
+msgstr "Telegram bot"
+
+msgid "Telegram first name"
+msgstr "Telegram first name"
+
+msgid "Telegram last name"
+msgstr "Telegram last name"
+
+msgid "Telegram profile"
+msgstr "Telegram profile"
+
+msgid "Telethon authentication successful"
+msgstr "Telethon authentication successful"
+
+msgid "Timezone"
+msgstr "Timezone"
+
+msgid "Tonkeeper-compatible seed phrase. Stored encrypted."
+msgstr "Tonkeeper-compatible seed phrase. Stored encrypted."
+
+msgid "Too many attempts. Wait %(seconds)s seconds."
+msgstr "Too many attempts. Wait %(seconds)s seconds."
+
+msgid "Treasury"
+msgstr "Treasury"
+
+msgid "Treasury ledger"
+msgstr "Treasury ledger"
+
+msgid "Treasury ledger entry"
+msgstr "Treasury ledger entry"
+
+msgid "Treasury USDT"
+msgstr "Treasury USDT"
+
+msgid "Treasury wallet"
+msgstr "Treasury wallet"
+
+msgid "Access"
+msgstr "Access"
+
+msgid "2FA password"
+msgstr "2FA password"
+
+msgid "2FA password required"
+msgstr "2FA password required"
+
+msgid "USD purchases enabled"
+msgstr "USD purchases enabled"
+
+msgid "USD→RUB rate"
+msgstr "USD→RUB rate"
+
+msgid "USD→UZS rate"
+msgstr "USD→UZS rate"
+
+msgid "USDT balance"
+msgstr "USDT balance"
+
+msgid "USDT charged"
+msgstr "USDT charged"
+
+msgid "USDT cost (STON.fi)"
+msgstr "USDT cost (STON.fi)"
+
+msgid "USDT volume 24h"
+msgstr "USDT volume 24h"
+
+msgid "Username"
+msgstr "Username"
+
+msgid "UZS purchases enabled"
+msgstr "UZS purchases enabled"
+
+msgid "Video"
+msgstr "Video"
+
+msgid "Wallet"
+msgstr "Wallet"
+
+msgid "Wallet feature enabled"
+msgstr "Wallet feature enabled"
+
+msgid "Wallet ledger"
+msgstr "Wallet ledger"
+
+msgid "Wallet ledger entry"
+msgstr "Wallet ledger entry"
+
+msgid "Web"
+msgstr "Web"
+
+msgid "bitz"
+msgstr "bitz"
+
+msgid "running"
+msgstr "running"
+
+msgid "stopped"
+msgstr "stopped"

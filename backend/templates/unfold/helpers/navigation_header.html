@@ -1,0 +1,47 @@
+{% load i18n static unfold %}
+
+{# Always show icon + title — do not rely on site_logo / empty branding branches. #}
+<div class="border-b border-base-200 flex gap-3 items-center h-[65px] mb-4 dark:border-base-800 px-3 {% element_classes 'navigation_header' %}" {% if site_dropdown %}x-data="{ openDropdown: false }"{% endif %}>
+    <div class="bg-transparent flex font-semibold gap-3 grow min-w-0 h-[64px] items-center px-3 {% if site_dropdown %}cursor-pointer transition-all -mx-3 px-6 hover:bg-base-100 dark:hover:bg-white/[.06]{% endif %}"
+         {% if site_dropdown %}
+             x-on:click="openDropdown = !openDropdown"
+             x-bind:class="{'bg-base-100 dark:bg-white/[.06]': openDropdown, 'bg-transparent': !openDropdown}"
+         {% endif %}
+    >
+        <div class="shrink-0">
+            <a href="{% url 'admin:index' %}">
+                {% if site_icon.light and site_icon.dark %}
+                    <img src="{{ site_icon.dark }}" alt="{% trans 'Home' %}" class="h-[38px] hidden dark:block" />
+                    <img src="{{ site_icon.light }}" alt="{% trans 'Home' %}" class="block h-[38px] dark:hidden" />
+                {% elif site_icon %}
+                    <img src="{{ site_icon }}" class="h-[38px]" alt="{% trans 'Home' %}" />
+                {% else %}
+                    <img src="{% static 'core/brand/bitz-icon.svg' %}" class="h-[38px]" alt="{% trans 'Home' %}" />
+                {% endif %}
+            </a>
+        </div>
+
+        <div class="flex flex-col grow justify-center min-w-0">
+            <div class="text-important tracking-tight truncate {% if site_subheader %}xl:text-sm{% else %}xl:text-base{% endif %}">
+                {% if branding %}{{ branding }}{% else %}{{ site_title|default:_("Bitz") }}{% endif %}
+            </div>
+            {% if site_subheader %}
+                <div class="font-normal text-subtle text-xs truncate">
+                    {{ site_subheader }}
+                </div>
+            {% endif %}
+        </div>
+
+        {% if site_dropdown %}
+            <span class="material-symbols-outlined ml-auto select-none text-font-default-light dark:text-font-default-dark">
+                unfold_more
+            </span>
+        {% endif %}
+    </div>
+
+    <span class="material-symbols-outlined block cursor-pointer h-[18px] xl:hidden! hover:text-base-700 dark:hover:text-base-200" x-on:click="sidebarMobileOpen = !sidebarMobileOpen">
+        close
+    </span>
+
+    {% include "unfold/helpers/site_dropdown.html" %}
+</div>

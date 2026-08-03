@@ -1,0 +1,18 @@
+# Example snippet for MAIN VPS caddy-proxy (/opt/caddy-proxy) — not this app stack.
+#
+# Prerequisites:
+#   docker network create web-proxy
+#   bitz stack up with docker-compose.prod.yml + docker-compose.proxy.yml
+#   (container_name: bitz-caddy)
+#
+# In caddy-proxy .env:
+#   BITZ_DOMAIN=bitz.example.com
+#
+# In caddy-proxy Caddyfile:
+# {$BITZ_DOMAIN} {
+#     import common_proxy bitz-caddy
+# }
+#
+# Then: cd /opt/caddy-proxy && docker compose up -d
+#
+# Set PUBLIC_ORIGIN=https://<BITZ_DOMAIN> in the bitz VPS .env.

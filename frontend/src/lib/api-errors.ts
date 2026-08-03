@@ -1,0 +1,114 @@
+import { ClientApiError } from "@/lib/api";
+import { dictionaries, type Locale } from "@/lib/i18n";
+import { showToast } from "@/lib/toast-store";
+
+/** API / fulfill errors where the user should contact support. */
+const SUPPORT_ERROR_CODES = new Set([
+  "INSUFFICIENT_TREASURY",
+  "INSUFFICIENT_BALANCE",
+  "COST_EXCEEDED",
+  "SWAP_EXECUTOR_UNAVAILABLE",
+  "TREASURY_NOT_CONFIGURED",
+  "FULFILLMENT_FAILED",
+  "PAYMENT_CARD_UNAVAILABLE",
+  "PAYMENT_CAPACITY",
+  "INTERNAL_ERROR",
+  "REQUEST_FAILED",
+]);
+
+export function isNotFoundError(error: unknown): boolean {
+  if (!(error instanceof ClientApiError)) return false;
+  if (error.status === 404) return true;
+  return error.code === "NOT_FOUND" || error.code.endsWith("_NOT_FOUND");
+}
+
+/** Map API/network error codes to localized client-facing copy. Never show raw server English. */
+export function localizeApiError(error: unknown, locale: Locale): string {
+  const t = dictionaries[locale];
+  if (!(error instanceof ClientApiError)) {
+    return t.actionFailed;
+  }
+  const keyed = t[`err_${error.code}` as keyof typeof t];
+  if (typeof keyed === "string" && keyed) return keyed;
+  return t.actionFailed;
+}
+
+function withSupportHint(message: string, locale: Locale): string {
+  const t = dictionaries[locale];
+  if (message.includes(t.contactSupportHint)) return message;
+  return `${message} ${t.contactSupportHint}`;
+}
+
+export function showApiErrorToast(error: unknown, locale: Locale) {
+  // 404s redirect home — never toast / spam on polling retries.
+  if (isNotFoundError(error)) return;
+  const t = dictionaries[locale];
+  const code = error instanceof ClientApiError ? error.code : undefined;
+  let message = localizeApiError(error, locale);
+  if (!code || SUPPORT_ERROR_CODES.has(code) || message === t.actionFailed) {
+    message = withSupportHint(message, locale);
+  }
+  showToast(message, "error", 4500, `error:${code || "x"}:${message}`, false);
+}
+
+/** Toast when an order becomes `failed` (fulfill / treasury / market). */
+export function showOrderFailedToast(
+  locale: Locale,
+  opts?: { code?: string | null; orderId?: string | null },
+) {
+  const t = dictionaries[locale];
+  // Keep one generic client message — do not leak internal failure codes here.
+  void opts?.code;
+  const message = t.orderFailedToast;
+  const dedupeKey = `order-status:failed:${opts?.orderId || "x"}`;
+  showToast(message, "error", 5500, dedupeKey, false);
+}
+
+type OrderStatusToastKind = "success" | "info" | "warning" | "error";
+
+const ORDER_STATUS_TOAST: Record<
+  string,
+  { key: string; type: OrderStatusToastKind; duration: number } | null
+> = {
+  quote: null,
+  pending_payment: null,
+  paid: null,
+  swapping: null,
+  sending: null,
+  completed: { key: "orderToast_completed", type: "success", duration: 4000 },
+  cancelled: { key: "orderToast_cancelled", type: "success", duration: 3500 },
+  expired: { key: "orderToast_expired", type: "warning", duration: 3500 },
+  failed: null,
+};
+
+/**
+ * Client-side toast for an SSE `order.status_changed` payload.
+ * SSE only delivers the event — the frontend decides whether/how to toast.
+ */
+export function showOrderStatusToast(
+  locale: Locale,
+  opts: { status: string; orderId?: string | null; failureCode?: string | null },
+) {
+  const status = (opts.status || "").trim().toLowerCase();
+  if (!status) return;
+
+  if (status === "failed") {
+    showOrderFailedToast(locale, { code: opts.failureCode, orderId: opts.orderId });
+    return;
+  }
+
+  const spec = ORDER_STATUS_TOAST[status];
+  if (!spec) return;
+
+  const t = dictionaries[locale];
+  const message = t[spec.key as keyof typeof t];
+  if (typeof message !== "string" || !message) return;
+
+  showToast(
+    message,
+    spec.type,
+    spec.duration,
+    `order-status:${status}:${opts.orderId || "x"}`,
+    false,
+  );
+}

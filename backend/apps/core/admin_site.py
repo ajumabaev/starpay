@@ -1,0 +1,49 @@
+from django.http import HttpResponseBadRequest, JsonResponse
+from django.urls import path
+from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_POST
+from django.views.i18n import set_language
+from unfold.sites import UnfoldAdminSite
+
+from apps.core.utils_timezone import SESSION_TIMEZONE_KEY, is_valid_iana_timezone
+
+
+class BitzAdminSite(UnfoldAdminSite):
+    site_header = _("Bitz")
+    site_title = _("Bitz")
+    index_title = _("Dashboard")
+    index_template = "admin/dashboard.html"
+
+    def get_urls(self):
+        return [
+            path("i18n/setlang/", set_language, name="set_language"),
+            path("set-timezone/", self.admin_view(set_timezone_view), name="set_timezone"),
+        ] + super().get_urls()
+
+
+@require_POST
+def set_timezone_view(request):
+    """Persist browser timezone into session + staff profile (admin displays local time)."""
+    import json
+
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return HttpResponseBadRequest("invalid json")
+
+    tz_name = (payload.get("timezone") or "").strip()
+    if not is_valid_iana_timezone(tz_name):
+        return HttpResponseBadRequest("invalid timezone")
+
+    request.session[SESSION_TIMEZONE_KEY] = tz_name
+
+    user = request.user
+    if getattr(user, "is_authenticated", False) and getattr(user, "is_staff", False):
+        if (getattr(user, "timezone", None) or "").strip() != tz_name:
+            user.timezone = tz_name
+            user.save(update_fields=["timezone"])
+
+    return JsonResponse({"ok": True, "timezone": tz_name})
+
+
+admin_site = BitzAdminSite(name="admin")

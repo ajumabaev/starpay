@@ -1,0 +1,667 @@
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db.models import Sum
+from django.http import JsonResponse, StreamingHttpResponse
+from ninja import NinjaAPI, Router, Schema
+from ninja.errors import ValidationError as NinjaValidationError
+from pydantic import Field
+
+from .access import enforce_client_access
+from .analytics import enqueue_analytics_events
+from .crypto import issue_sse_ticket, sse_signing_secret, verify_internal_token, verify_sse_ticket
+from .exceptions import ClientError
+from .jwt_auth import (
+    REFRESH_COOKIE,
+    clear_auth_cookies,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    extract_access_token,
+    set_auth_cookies,
+)
+from .limits import clamp_page_size
+from .models import Asset, BuyOrder, TreasuryLedgerEntry, WalletLedgerEntry
+from .services import (
+    attach_referral_if_needed,
+    build_quote,
+    cancel_buy_order,
+    create_buy_order,
+    ensure_referral_code,
+    fulfill_order,
+    get_or_create_app_config,
+    mock_pay_order,
+    serialize_order,
+    serialize_quote_public,
+    treasury_balance,
+)
+from .sse import iter_user_event_stream
+from .telegram_auth import verify_telegram_webapp_init_data
+
+User = get_user_model()
+api = NinjaAPI(title="Bitz API", csrf=False)
+router = Router()
+
+
+class TGAuthIn(Schema):
+    referral_code: str | None = None
+    timezone: str | None = None
+
+
+class ProfileUpdateIn(Schema):
+    locale: str | None = None
+    preferred_currency: str | None = None
+    timezone: str | None = None
+
+
+class QuoteIn(Schema):
+    asset: str = "GRAM"
+    fiat_currency: str = "UZS"
+    amount_crypto: str | None = None
+    amount_fiat: str | None = None
+
+
+class CreateOrderIn(Schema):
+    asset: str = "GRAM"
+    fiat_currency: str = "UZS"
+    destination_address: str
+    idempotency_key: str
+    amount_crypto: str | None = None
+    amount_fiat: str | None = None
+
+
+class MockPayIn(Schema):
+    idempotency_key: str = ""
+
+
+class AnalyticsIn(Schema):
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class BotIdentityIn(Schema):
+    username: str
+
+
+class BotUserTouchIn(Schema):
+    telegram_id: int
+    first_name: str | None = None
+    last_name: str | None = None
+    telegram_username: str | None = None
+    language_code: str | None = None
+    timezone: str | None = None
+    referral_code: str | None = None
+
+
+def _no_store_json(payload: dict, *, status: int = 200) -> JsonResponse:
+    response = JsonResponse(payload, status=status)
+    response["Cache-Control"] = "no-store, no-cache, private"
+    response["Pragma"] = "no-cache"
+    return response
+
+
+def _require_internal(request) -> None:
+    token = request.headers.get("X-Internal-Token", "")
+    expected = getattr(settings, "INTERNAL_SERVICE_TOKEN", "") or ""
+    if not verify_internal_token(token, expected):
+        raise ClientError("FORBIDDEN", "Forbidden", 403)
+
+
+def _require_user(request, *, mutation: bool = False):
+    token = extract_access_token(request)
+    if not token:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    try:
+        payload = decode_token(token, expected_type="access")
+    except ValueError as exc:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401) from exc
+    user = User.objects.filter(id=payload.get("user_id")).first()
+    if not user:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    enforce_client_access(user=user, path=request.path, method=request.method)
+    if mutation and request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
+        raise ClientError("METHOD_NOT_ALLOWED", "Method not allowed", 405)
+    return user
+
+
+def _user_payload(user) -> dict:
+    """Only fields the Mini App reads (auth, locale, timezone, currency)."""
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "locale": user.locale,
+        "timezone": user.timezone,
+        "preferred_currency": user.preferred_currency,
+    }
+
+
+def _normalize_locale(language_code: str | None) -> str:
+    raw = (language_code or "").strip().lower().replace("_", "-")
+    primary = raw.split("-", 1)[0] if raw else "en"
+    return primary if primary in {"en", "ru", "uz"} else "en"
+
+
+def _normalize_telegram_username(value: str | None) -> str:
+    return (value or "").lstrip("@").strip()[:32]
+
+
+def _parse_decimal(value: str | None, field: str) -> Decimal | None:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        amount = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise ClientError("INVALID_AMOUNT", f"Invalid {field}", 400) from exc
+    if amount <= 0:
+        raise ClientError("INVALID_AMOUNT", f"Invalid {field}", 400)
+    return amount
+
+
+def _sync_telegram_profile(
+    user,
+    *,
+    first_name: str | None = None,
+    last_name: str | None = None,
+    telegram_username: str | None = None,
+    locale: str | None = None,
+    timezone_name: str | None = None,
+) -> list[str]:
+    """Update mutable Telegram profile fields only (never Django username / first_name / last_name)."""
+    updated: list[str] = []
+    if first_name is not None:
+        fn = (first_name or "")[:150]
+        if fn != (user.telegram_first_name or ""):
+            user.telegram_first_name = fn
+            updated.append("telegram_first_name")
+    if last_name is not None:
+        ln = (last_name or "")[:150]
+        if ln != (user.telegram_last_name or ""):
+            user.telegram_last_name = ln
+            updated.append("telegram_last_name")
+    if telegram_username is not None:
+        handle = _normalize_telegram_username(telegram_username)
+        if handle != (user.telegram_username or ""):
+            user.telegram_username = handle
+            updated.append("telegram_username")
+    if locale:
+        loc = _normalize_locale(locale)
+        if loc != (user.locale or ""):
+            user.locale = loc
+            updated.append("locale")
+    if timezone_name:
+        tz = timezone_name.strip()[:64]
+        if tz and tz != (user.timezone or ""):
+            user.timezone = tz
+            updated.append("timezone")
+    return updated
+
+
+def _maybe_sync_user_from_init_data(request, user) -> None:
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    if not init_data or not user.telegram_id:
+        return
+    try:
+        tg_user = verify_telegram_webapp_init_data(init_data)
+    except ClientError:
+        return
+    if int(tg_user["id"]) != int(user.telegram_id):
+        return
+    updated = _sync_telegram_profile(
+        user,
+        first_name=tg_user.get("first_name"),
+        last_name=tg_user.get("last_name"),
+        telegram_username=tg_user.get("username"),
+        locale=tg_user.get("language_code"),
+    )
+    if updated:
+        user.save(update_fields=updated)
+
+
+@router.get("/health/")
+def health(request):
+    """Liveness for Docker/Caddy: process + DB + Redis only (never wallet/celery).
+
+    Full buy-path readiness lives on ``/ready/`` and is folded into public config
+    so the frontend can show maintenance without Caddy draining the upstream.
+    """
+    from django.http import JsonResponse
+
+    from .readiness import evaluate_infra
+
+    report = evaluate_infra()
+    alive = bool(report.get("ready"))
+    payload = {
+        "status": "ok" if alive else "unhealthy",
+        "service": "Bitz",
+        "ready": alive,
+        "checks": report.get("checks") or {},
+    }
+    if not alive:
+        return JsonResponse(payload, status=503)
+    return payload
+
+
+@router.get("/ready/")
+def ready(request):
+    """Full critical readiness (mexc, celery, env, card, …)."""
+    from django.http import JsonResponse
+
+    from .readiness import evaluate_readiness
+
+    report = evaluate_readiness()
+    payload = {
+        "status": "ok" if report["ready"] else "unhealthy",
+        "service": "Bitz",
+        **report,
+    }
+    if not report["ready"]:
+        return JsonResponse(payload, status=503)
+    return payload
+
+
+@router.post("/auth/telegram")
+def auth_telegram(request, payload: TGAuthIn):
+    enforce_client_access(user=None, path=request.path, method=request.method)
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    tg_user = verify_telegram_webapp_init_data(init_data)
+    telegram_id = int(tg_user["id"])
+    locale = _normalize_locale(tg_user.get("language_code"))
+    first_name = tg_user.get("first_name")
+    last_name = tg_user.get("last_name")
+    telegram_username = tg_user.get("username")
+    timezone_name = (payload.timezone or "").strip()[:64]
+    user, created = User.objects.get_or_create(
+        telegram_id=telegram_id,
+        defaults={
+            "username": f"tg_{telegram_id}",
+            "telegram_first_name": (first_name or "")[:150],
+            "telegram_last_name": (last_name or "")[:150],
+            "telegram_username": _normalize_telegram_username(telegram_username),
+            "locale": locale,
+            "timezone": timezone_name or "UTC",
+        },
+    )
+    if user.is_blocked:
+        raise ClientError("USER_BLOCKED", "User is blocked", 403)
+
+    if not created:
+        updated = _sync_telegram_profile(
+            user,
+            first_name=first_name,
+            last_name=last_name,
+            telegram_username=telegram_username,
+            locale=locale,
+            timezone_name=timezone_name,
+        )
+        if updated:
+            user.save(update_fields=updated)
+
+    attach_referral_if_needed(user, (payload.referral_code or "").strip())
+    ensure_referral_code(user)
+    access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
+    refresh = create_refresh_token(user_id=user.id)
+    response = JsonResponse({"client_message": "Authentication successful", "user": _user_payload(user)})
+    set_auth_cookies(response, access=access, refresh=refresh)
+    return response
+
+
+@router.post("/auth/refresh")
+def auth_refresh(request):
+    raw = request.COOKIES.get(REFRESH_COOKIE)
+    if not raw:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    try:
+        payload = decode_token(raw, expected_type="refresh")
+    except ValueError as exc:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401) from exc
+    user = User.objects.filter(id=payload.get("user_id")).first()
+    if not user or user.is_blocked:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
+    refresh = create_refresh_token(user_id=user.id)
+    response = JsonResponse({"client_message": "Session refreshed", "user": _user_payload(user)})
+    set_auth_cookies(response, access=access, refresh=refresh)
+    return response
+
+
+@router.post("/auth/logout")
+def auth_logout(request):
+    response = JsonResponse({"client_message": "Logged out"})
+    clear_auth_cookies(response)
+    return response
+
+
+@router.get("/internal/bot-config")
+def internal_bot_config(request):
+    _require_internal(request)
+    cfg = get_or_create_app_config()
+    return _no_store_json(
+        {
+            "bot_enabled": cfg.bot_enabled,
+            "bot_token": cfg.bot_token,
+            "bot_username": cfg.bot_username,
+            "webapp_url": settings.PUBLIC_ORIGIN,
+            "config_version": cfg.config_version,
+            "runnable": cfg.is_runnable(),
+        }
+    )
+
+
+@router.post("/internal/bot-identity")
+def internal_bot_identity(request, payload: BotIdentityIn):
+    _require_internal(request)
+    cfg = get_or_create_app_config()
+    username = (payload.username or "").lstrip("@").strip()
+    if username and cfg.bot_username != username:
+        cfg.bot_username = username
+        cfg.save(update_fields=["bot_username", "updated_at"])
+    return {"client_message": "Bot identity saved", "bot_username": cfg.bot_username}
+
+
+@router.post("/internal/bot-user-touch")
+def internal_bot_user_touch(request, payload: BotUserTouchIn):
+    _require_internal(request)
+    telegram_id = int(payload.telegram_id)
+    locale = _normalize_locale(payload.language_code)
+    timezone_name = (payload.timezone or "").strip()[:64]
+
+    user, created = User.objects.get_or_create(
+        telegram_id=telegram_id,
+        defaults={
+            "username": f"tg_{telegram_id}",
+            "telegram_first_name": (payload.first_name or "")[:150],
+            "telegram_last_name": (payload.last_name or "")[:150],
+            "telegram_username": _normalize_telegram_username(payload.telegram_username),
+            "locale": locale,
+            "timezone": timezone_name or "UTC",
+        },
+    )
+    updated = _sync_telegram_profile(
+        user,
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+        telegram_username=payload.telegram_username,
+        locale=locale,
+        timezone_name=timezone_name,
+    )
+    if updated:
+        user.save(update_fields=updated)
+
+    attach_referral_if_needed(user, (payload.referral_code or "").strip())
+    ensure_referral_code(user)
+
+    from .ops_alerts import bind_ops_alert_recipient
+
+    bind_ops_alert_recipient(
+        telegram_id=telegram_id,
+        telegram_username=user.telegram_username or payload.telegram_username,
+    )
+
+    return _no_store_json(
+        {
+            "created": created,
+            "locale": user.locale,
+            "timezone": user.timezone,
+            "telegram_first_name": user.telegram_first_name,
+            "telegram_last_name": user.telegram_last_name,
+            "telegram_username": user.telegram_username,
+        }
+    )
+
+
+@router.get("/public/config")
+def public_config(request):
+    from .readiness import evaluate_readiness
+
+    cfg = get_or_create_app_config()
+    report = evaluate_readiness()
+    system_ready = bool(report.get("ready"))
+    # Frontend treats this as the single maintenance switch (admin OR not ready).
+    maintenance = bool(cfg.maintenance_mode) or (not system_ready)
+    return {
+        "maintenance_mode": maintenance,
+        "ready": system_ready,
+        "support_url": cfg.support_url,
+        "bot_username": cfg.bot_username or None,
+    }
+
+
+@router.get("/me")
+def me(request):
+    user = _require_user(request)
+    _maybe_sync_user_from_init_data(request, user)
+    return _user_payload(user)
+
+
+@router.patch("/me")
+def update_me(request, payload: ProfileUpdateIn):
+    user = _require_user(request, mutation=True)
+    updated: list[str] = []
+    if payload.locale:
+        loc = _normalize_locale(payload.locale)
+        if loc != user.locale:
+            user.locale = loc
+            updated.append("locale")
+    if payload.preferred_currency:
+        cur = payload.preferred_currency.strip().upper()[:3]
+        if cur in {"USD", "RUB", "UZS"} and cur != user.preferred_currency:
+            user.preferred_currency = cur
+            updated.append("preferred_currency")
+    if payload.timezone:
+        tz = payload.timezone.strip()[:64]
+        if tz and tz != user.timezone:
+            user.timezone = tz
+            updated.append("timezone")
+    if updated:
+        user.save(update_fields=updated)
+    return _user_payload(user)
+
+
+@router.get("/assets")
+def list_assets(request):
+    _require_user(request)
+    rows = Asset.objects.filter(is_enabled=True).order_by("symbol")
+    return {
+        "items": [
+            {
+                "symbol": a.symbol,
+                "name": a.name,
+                "decimals": a.decimals,
+                "icon_url": a.icon_url,
+                "min_buy_amount": str(a.min_buy_amount.normalize()),
+                "max_buy_amount": str(a.max_buy_amount.normalize()),
+            }
+            for a in rows
+        ]
+    }
+
+
+@router.post("/orders/quote")
+def orders_quote(request, payload: QuoteIn):
+    _require_user(request, mutation=True)
+    quote = build_quote(
+        asset_symbol=payload.asset,
+        fiat_currency=payload.fiat_currency,
+        amount_crypto=_parse_decimal(payload.amount_crypto, "amount_crypto"),
+        amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
+    )
+    return serialize_quote_public(quote)
+
+
+@router.post("/orders")
+def orders_create(request, payload: CreateOrderIn):
+    user = _require_user(request, mutation=True)
+    order = create_buy_order(
+        user=user,
+        asset_symbol=payload.asset,
+        fiat_currency=payload.fiat_currency,
+        destination_address=payload.destination_address,
+        idempotency_key=payload.idempotency_key,
+        amount_crypto=_parse_decimal(payload.amount_crypto, "amount_crypto"),
+        amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
+    )
+    return serialize_order(order)
+
+
+@router.get("/orders")
+def orders_list(request, page: int = 1, page_size: int = 20, status: str = ""):
+    user = _require_user(request)
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    qs = BuyOrder.objects.filter(user=user).select_related("asset").prefetch_related("payments")
+    status_filter = (status or "").strip().lower()
+    if status_filter:
+        statuses = [part.strip() for part in status_filter.split(",") if part.strip()]
+        if len(statuses) == 1:
+            qs = qs.filter(status=statuses[0])
+        elif statuses:
+            qs = qs.filter(status__in=statuses)
+    total = qs.count()
+    items = qs.order_by("-created_at")[(page - 1) * page_size : page * page_size]
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [serialize_order(o) for o in items],
+    }
+
+
+@router.get("/orders/{order_id}")
+def orders_detail(request, order_id: str):
+    user = _require_user(request)
+    order = (
+        BuyOrder.objects.filter(id=order_id, user=user)
+        .select_related("asset")
+        .prefetch_related("payments")
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    return serialize_order(order)
+
+
+@router.post("/orders/{order_id}/pay/mock")
+def orders_pay_mock(request, order_id: str, payload: MockPayIn):
+    """Dev-only. Production uses HUMO Telegram scrape → confirm_card_payment_match."""
+    user = _require_user(request, mutation=True)
+    order = mock_pay_order(user=user, order_id=order_id, idempotency_key=payload.idempotency_key)
+    from .tasks import fulfill_buy_order
+
+    fulfill_buy_order.delay(str(order.id))
+    order.refresh_from_db()
+    return serialize_order(order)
+
+
+@router.post("/orders/{order_id}/cancel")
+def orders_cancel(request, order_id: str):
+    user = _require_user(request, mutation=True)
+    order = cancel_buy_order(user=user, order_id=order_id)
+    return serialize_order(order)
+
+
+@router.get("/ledger/reconcile")
+def ledger_reconcile(request):
+    user = _require_user(request)
+    if not user.is_staff:
+        raise ClientError("FORBIDDEN", "Forbidden", 403)
+    credit = (
+        TreasuryLedgerEntry.objects.filter(asset_symbol="USDT", entry_type=TreasuryLedgerEntry.CREDIT).aggregate(
+            v=Sum("amount")
+        )["v"]
+        or Decimal("0")
+    )
+    debit = (
+        TreasuryLedgerEntry.objects.filter(asset_symbol="USDT", entry_type=TreasuryLedgerEntry.DEBIT).aggregate(
+            v=Sum("amount")
+        )["v"]
+        or Decimal("0")
+    )
+    return {
+        "asset": "USDT",
+        "credit": str(credit),
+        "debit": str(debit),
+        "balance": str(treasury_balance("USDT")),
+        "calculated": str(credit - debit),
+    }
+
+
+@router.get("/wallet/transactions")
+def wallet_transactions(request, page: int = 1, page_size: int = 20):
+    """Future user-wallet history. Empty until wallet feature is enabled."""
+    user = _require_user(request)
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    qs = WalletLedgerEntry.objects.filter(user=user)
+    total = qs.count()
+    items = qs.order_by("-created_at")[(page - 1) * page_size : page * page_size]
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [
+            {
+                "id": e.id,
+                "entry_type": e.entry_type,
+                "asset_symbol": e.asset_symbol,
+                "amount": str(e.amount),
+                "reason": e.reason,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in items
+        ],
+    }
+
+
+@router.post("/analytics/events")
+def analytics_events(request, payload: AnalyticsIn):
+    user = None
+    try:
+        user = _require_user(request)
+    except ClientError:
+        user = None
+    written = enqueue_analytics_events(
+        user_id=user.id if user is not None else None,
+        events=payload.events or [],
+    )
+    return {"accepted": written}
+
+
+@router.get("/sse/ticket")
+def sse_ticket(request):
+    user = _require_user(request)
+    ticket = issue_sse_ticket(user.id, secret=sse_signing_secret())
+    return {"ticket": ticket}
+
+
+@router.get("/sse/stream")
+def sse_stream(request, ticket: str = ""):
+    raw = (ticket or request.GET.get("ticket") or "").strip()
+    user_id = verify_sse_ticket(raw, secret=sse_signing_secret())
+    if user_id is None:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    response = StreamingHttpResponse(iter_user_event_stream(user_id), content_type="text/event-stream")
+    response["Cache-Control"] = "no-store"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
+
+api.add_router("", router)
+
+
+@api.exception_handler(ClientError)
+def client_error_handler(request, exc: ClientError):
+    return api.create_response(
+        request,
+        {"code": exc.code, "client_message": exc.client_message, "meta_safe": {}},
+        status=exc.status_code,
+    )
+
+
+@api.exception_handler(NinjaValidationError)
+def validation_error_handler(request, exc: NinjaValidationError):
+    return api.create_response(
+        request,
+        {"code": "VALIDATION_ERROR", "client_message": "Invalid request", "meta_safe": {"errors": exc.errors}},
+        status=422,
+    )

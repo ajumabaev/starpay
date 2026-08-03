@@ -1,0 +1,150 @@
+# Bitz — Deploy Runbook
+
+Single-host Docker Compose: **bitz-caddy** (HTTP) → frontend + backend + bot + Celery + Postgres + Redis + HUMO monitor.
+
+On the shared VPS, TLS terminates at **caddy-proxy**; this stack joins `web-proxy` as `bitz-caddy`.
+
+---
+
+## Prerequisites
+
+- Docker Engine + Compose v2
+- Node.js 22+ (local scripts / first-time verify)
+- Domain pointed at the VPS (production)
+- GitHub repo + Actions secrets (for CI deploy)
+
+---
+
+## First-time VPS setup
+
+```bash
+git clone <repo> ~/bitz   # or /opt/bitz
+cd ~/bitz
+cp .env.example .env
+# Edit secrets + PUBLIC_ORIGIN=https://your-domain
+# Generate strong SECRET_KEY / FERNET_KEY / INTERNAL_SERVICE_TOKEN / DB/Redis passwords
+# Set MEXC_API_KEY + MEXC_API_SECRET (spot read + trade + withdraw, IP whitelist)
+# Set DJANGO_ADMIN_URL_PATH to a non-default path (e.g. admin-x7k2m9)
+npm run verify:env:prod
+docker network create web-proxy   # once per VPS, if missing
+npm run up:proxy                  # prod + proxy overlay (no host :80)
+npm run createsuperuser
+```
+
+### Behind central caddy-proxy (required on shared VPS)
+
+| Item | Value |
+|------|--------|
+| Docker network | `web-proxy` (external) |
+| Container name | `bitz-caddy` |
+| App Caddy listen | HTTP `:80` only |
+| Compose | `docker-compose.yml` + `.prod.yml` + `.proxy.yml` |
+| TLS | Terminated by `/opt/caddy-proxy` |
+
+**Parent Caddyfile** (`/opt/caddy-proxy`):
+
+```caddyfile
+{$BITZ_DOMAIN} {
+	import common_proxy bitz-caddy
+}
+```
+
+Set `BITZ_DOMAIN` in caddy-proxy `.env`, then:
+
+```bash
+cd /opt/caddy-proxy && docker compose up -d
+```
+
+VPS `.env` for this app:
+
+```bash
+ENVIRONMENT=production
+PUBLIC_ORIGIN=https://<BITZ_DOMAIN>
+CADDY_SITE_ADDRESS=:80
+```
+
+---
+
+## CI/CD — GitHub → GHCR → VPS
+
+Push to `main` runs CI, then builds/pushes images and deploys. Manual: Actions → Deploy.
+
+### GitHub secrets (environment `production`)
+
+| Secret | Required | Purpose |
+|--------|----------|---------|
+| `VPS_HOST` | yes | VPS hostname/IP |
+| `VPS_USER` | yes | SSH user |
+| `SSH_PRIVATE_KEY` | yes | Private key for GitHub Actions → VPS (see below) |
+| `VPS_APP_PATH` | no | App dir on VPS; default `~/bitz` |
+| `PUBLIC_ORIGIN` | no | Optional override. If unset, CI reads `PUBLIC_ORIGIN` from VPS `.env` for the frontend image build (SEO/`metadataBase`). Runtime always uses VPS `.env`. |
+
+### How to create `SSH_PRIVATE_KEY`
+
+On your **local machine** (once):
+
+```bash
+# Dedicated deploy key (no passphrase — Actions cannot type one)
+ssh-keygen -t ed25519 -C "bitz-github-deploy" -f ./bitz_deploy_ed25519 -N ""
+```
+
+On the **VPS**:
+
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+# paste contents of bitz_deploy_ed25519.pub:
+echo "ssh-ed25519 AAAA… bitz-github-deploy" >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+```
+
+In **GitHub → Settings → Environments → production → Secrets**:
+
+- `SSH_PRIVATE_KEY` = full contents of `bitz_deploy_ed25519` (the **private** file, including `-----BEGIN … KEY-----` lines)
+- `VPS_HOST` = `1.2.3.4` or `vps.example.com`
+- `VPS_USER` = e.g. `root` or `ubuntu`
+
+Then delete the local private key file after uploading (or store it in a password manager). Do **not** commit it to the repo.
+
+Test from your PC:
+
+```bash
+ssh -i ./bitz_deploy_ed25519 $VPS_USER@$VPS_HOST "echo ok"
+```
+
+### Image contract
+
+Compose uses:
+
+- `${BITZ_BACKEND_IMAGE:-bitz-backend:local}`
+- `${BITZ_FRONTEND_IMAGE:-bitz-frontend:local}`
+- `${BITZ_BOT_IMAGE:-bitz-bot:local}`
+
+Deploy writes `deploy/images.env` (see `deploy/images.env.example`), including
+`STATIC_ASSET_VERSION`.
+
+Manual restart:
+
+```bash
+bash scripts/vps-deploy.sh
+# or: VPS_DEPLOY_SKIP_PULL=1 bash scripts/vps-deploy.sh
+```
+
+---
+
+## Post-deploy admin checklist
+
+1. App config → bot token, enable bot (starts `bot` profile container)
+2. Payment cards → receiving HUMO/Uzcard number(s)
+3. Account (Telethon) → authorize for `@HUMOcardbot` scrape (`humo_monitor` waits until auth)
+4. Fiat rates / buy margin
+5. Fund **USDT** on MEXC spot (same account as API keys)
+6. Keep `swap_execution_enabled` **OFF** until MEXC keys + USDT + withdraw are verified
+7. Turn kill-switch **ON** only when ready for live GRAMUSDT buy + GRAM withdraw
+8. Smoke: open WebApp → quote → create order (fulfill only after kill-switch ON)
+
+### Ops notes
+
+- Backend starts with `migrate --noinput` only — commit migrations in git; never rely on runtime `makemigrations` in prod
+- Dev overlay (`npm run up:dev`) still runs `makemigrations`
+- Media uploads are served by Django at `/media/` (Caddy proxies them)
+- Rotate MEXC keys if they ever leaked into chat/logs; whitelist VPS egress IP on MEXC

@@ -1,0 +1,472 @@
+@import "../lib/design/colors.css";
+@import "../lib/design/layout.css";
+@import "boxicons/css/boxicons.min.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+    /* Scroll ok; block pinch / double-tap zoom in WebKit & Telegram WebView. */
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-poppins), "Poppins", system-ui, sans-serif;
+    letter-spacing: 0.02em;
+    -webkit-font-smoothing: antialiased;
+    touch-action: manipulation;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Keep typing/selection working in fields. */
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* Telegram sheet: keep layout pinned; prevent rubber-band resize feel. */
+  html.tg-webapp,
+  html.tg-webapp body {
+    height: 100%;
+    overscroll-behavior: none;
+  }
+
+  /* Centered phone-width frame (phones + Telegram WebApp). */
+  .bitz-app-shell {
+    width: 100%;
+    max-width: var(--app-shell-max-width);
+    margin-inline: auto;
+    min-height: 100dvh;
+  }
+
+  /* Fixed chrome (nav / action bars) locked to the same shell width.
+     Use left/right + max-width only — never width:100% with horizontal insets
+     (that overflows past the viewport). */
+  .bitz-fixed-frame {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: var(--app-shell-max-width);
+    margin-inline: auto;
+  }
+
+  /* Soft keyboard up — nuke floating chrome (Telegram WebView ignores opacity alone). */
+  html.bitz-keyboard-open .bitz-fixed-frame {
+    display: none !important;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button {
+    font: inherit;
+    cursor: pointer;
+    /* Don't use `background: none` shorthand — it fights utility bg-* classes. */
+    background-color: transparent;
+    border: none;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 30%, transparent);
+    color: var(--foreground);
+  }
+
+  /* Telegram/WebKit often paints number/search inputs transparent; force opaque fill. */
+  .bitz-field {
+    -webkit-appearance: none;
+    appearance: none;
+    color: var(--foreground);
+    background-color: var(--nav-active) !important;
+    background-image: none !important;
+    /* Guarantees opaque fill even when WebKit ignores background-color */
+    box-shadow: inset 0 0 0 9999px var(--nav-active);
+  }
+
+  .bitz-field::placeholder {
+    color: var(--muted-foreground);
+    opacity: 1;
+  }
+
+  .bitz-field:focus,
+  .bitz-field:focus-visible {
+    outline: none;
+  }
+}
+
+.skin-card {
+  background: var(--skin-card-gradient);
+  border: none;
+  box-shadow: none;
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease,
+    outline-color 200ms ease;
+}
+
+/* Hover only on devices that can truly hover (no sticky tap state on mobile). */
+@media (hover: hover) and (pointer: fine) {
+  .skin-card:hover {
+    background: var(--skin-card-gradient-hover);
+    box-shadow: var(--card-hover-shadow);
+  }
+
+  .skin-card.skin-card--no-hover:hover {
+    background: var(--skin-card-gradient);
+    box-shadow: none;
+    outline: none;
+  }
+}
+
+.skin-card.skin-card--no-hover:focus,
+.skin-card.skin-card--no-hover:focus-visible {
+  background: var(--skin-card-gradient);
+  box-shadow: none;
+  outline: none;
+}
+
+.bitz-card-outline {
+  box-shadow: var(--card-hover-outline);
+}
+
+.bitz-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--surface-elevated);
+  border-radius: 10px;
+}
+
+@keyframes bitz-skeleton-shimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.bitz-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 34%,
+    rgba(255, 255, 255, 0.03) 44%,
+    rgba(255, 255, 255, 0.09) 50%,
+    color-mix(in srgb, var(--primary) 12%, transparent) 50.5%,
+    rgba(255, 255, 255, 0.03) 56%,
+    transparent 66%,
+    transparent 100%
+  );
+  transform: translate3d(-100%, 0, 0);
+  animation: bitz-skeleton-shimmer 1.5s linear infinite;
+}
+
+/* Spinner: outer div is rotated via rAF (see Spinner). Arc morph is CSS. */
+.bitz-splash-spinner {
+  display: block;
+  width: 56px;
+  height: 56px;
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+.bitz-splash-spinner__arc {
+  /* circumference ≈ 2π·22 ≈ 138.2 */
+  stroke-dasharray: 28 110;
+  stroke-dashoffset: 0;
+  transform-origin: 28px 28px;
+  transform-box: fill-box;
+  animation: bitz-splash-dash 1.15s ease-in-out infinite;
+}
+
+@keyframes bitz-splash-dash {
+  0% {
+    stroke-dasharray: 18 120;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 92 46;
+    stroke-dashoffset: -28;
+  }
+  100% {
+    stroke-dasharray: 18 120;
+    stroke-dashoffset: -138;
+  }
+}
+
+.games-sidebar__panel {
+  border-radius: 6px;
+  background-color: var(--surface);
+  padding: var(--games-sidebar-pad);
+}
+
+.games-sidebar__section-label {
+  margin-bottom: 0.5rem;
+  font-size: var(--games-sidebar-label-font);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.skin-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(var(--grid-cols), minmax(0, 1fr));
+  column-gap: var(--space-grid-gap-col);
+  row-gap: var(--space-grid-gap-row);
+}
+
+.inventory-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(var(--inventory-grid-cols), minmax(0, 1fr));
+  column-gap: var(--space-grid-gap-col);
+  row-gap: var(--space-grid-gap-row);
+}
+
+.bitz-toast-viewport {
+  pointer-events: none;
+  position: fixed;
+  inset-inline: 0;
+  /* Sit under the same top safe zone as page content (fullscreen TG). */
+  top: var(--mobile-top-clearance);
+  z-index: 200;
+  display: flex;
+  justify-content: center;
+  padding-inline: calc(2 * var(--space-page-x));
+  max-width: var(--app-shell-max-width);
+  margin-inline: auto;
+  width: auto;
+}
+
+/* Stack container — motion items are absolutely positioned (premium-service). */
+.bitz-toast-stack {
+  position: relative;
+  width: 100%;
+  max-width: 22rem;
+  min-height: 3.25rem;
+}
+
+.bitz-toast {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface);
+  box-shadow: var(--float-panel-shadow);
+  color: var(--foreground);
+  padding: 0.75rem 1rem 0.75rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bitz-toast__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  background-color: var(--surface-elevated);
+}
+
+.bitz-toast__message {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Case open raffle rollers */
+.bitz-case-roller {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+.bitz-case-roller--vertical {
+  height: min(58dvh, 26rem);
+  width: 100%;
+  max-width: 12.5rem;
+  margin-inline: auto;
+}
+
+/*
+ * Single-open fill: parent `.bitz-case-open-stage--fill` already owns the leftover
+ * viewport height. Roller only stretches inside it — no second 100dvh calc.
+ */
+.bitz-case-roller--vertical.bitz-case-roller--fill {
+  flex: 1 1 auto;
+  height: auto;
+  width: 100%;
+  max-width: min(100%, 18rem);
+  margin-inline: auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+/* Leftover viewport between header, toolbar, page padding, skip bar, and bottom nav. */
+.bitz-case-open-stage--fill {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: calc(
+    100dvh - var(--header-height) - var(--header-height) - var(--mobile-bottom-nav-height) -
+      env(safe-area-inset-bottom, 0px) - 4.25rem - (2 * var(--space-page-y))
+  );
+  max-height: calc(
+    100dvh - var(--header-height) - var(--header-height) - var(--mobile-bottom-nav-height) -
+      env(safe-area-inset-bottom, 0px) - 4.25rem - (2 * var(--space-page-y))
+  );
+  overflow: hidden;
+}
+
+.bitz-case-roller--horizontal {
+  height: 8.75rem;
+  width: 100%;
+  max-width: none;
+}
+
+.bitz-case-roller__marker {
+  position: absolute;
+  z-index: 2;
+  background: var(--primary);
+  pointer-events: none;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.bitz-case-roller--vertical .bitz-case-roller__marker {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+}
+
+.bitz-case-roller--horizontal .bitz-case-roller__marker {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+}
+
+.bitz-case-roller__track {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.bitz-case-roller--vertical .bitz-case-roller__track {
+  flex-direction: column;
+  width: 100%;
+  align-items: center;
+}
+
+.bitz-case-roller--horizontal .bitz-case-roller__track {
+  flex-direction: row;
+  height: 100%;
+  align-items: center;
+}
+
+.bitz-case-roller__track--spinning {
+  transition: transform 6.5s cubic-bezier(0.08, 0.6, 0, 1);
+}
+
+.bitz-case-roller__tile {
+  flex: 0 0 auto;
+  aspect-ratio: 1;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--skin-card-gradient);
+  overflow: hidden;
+}
+
+.bitz-case-roller__tile--win {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent);
+}
+
+.bitz-box-icon {
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: none;
+  background: var(--surface-elevated);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.bitz-box-icon--muted {
+  opacity: 0.55;
+}
+
+.bitz-task-icon {
+  display: inline-flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--foreground);
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.bitz-task-icon--ready {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border-subtle));
+  color: var(--primary);
+}
+
+.bitz-task-icon--done {
+  opacity: 0.55;
+}

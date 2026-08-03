@@ -1,0 +1,1614 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: bitz\n"
+"Language: uz\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Dashboard"
+msgstr "Boshqaruv paneli"
+
+msgid "Metrics"
+msgstr "Metrikalar"
+
+msgid "Monitoring"
+msgstr "Monitoring"
+
+msgid "Configuration"
+msgstr "Konfiguratsiya"
+
+msgid "Settings"
+msgstr "Sozlamalar"
+
+msgid "Operations"
+msgstr "Operatsiyalar"
+
+msgid "Users"
+msgstr "Foydalanuvchilar"
+
+msgid "Cases"
+msgstr "Keyslar"
+
+msgid "Tasks"
+msgstr "Vazifalar"
+
+msgid "Inventory"
+msgstr "Inventar"
+
+msgid "Ledger"
+msgstr "Jurnal"
+
+msgid "Referrals"
+msgstr "Referallar"
+
+msgid "bitz Admin"
+msgstr "bitz Admin"
+
+msgid "Cases & marketplace"
+msgstr "Keyslar va marketplace"
+
+msgid "Adjust balance"
+msgstr "Balansni o'zgartirish"
+
+msgid "Deposits"
+msgstr "To'ldirish"
+
+msgid "Maintenance"
+msgstr "Texnik ishlar"
+
+msgid "ON"
+msgstr "YONIQ"
+
+msgid "OFF"
+msgstr "O'CHIQ"
+
+msgid "Crystals"
+msgstr "Kristallar"
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Bot"
+msgstr "Bot"
+
+msgid "Economy"
+msgstr "Iqtisod"
+
+msgid "Metrics, monitoring and configuration shortcuts."
+msgstr "Metrikalar, monitoring va konfiguratsiya yorliqlari."
+
+msgid "Security and operational logs."
+msgstr "Xavfsizlik va operatsion loglar."
+
+msgid "Content and platform configuration."
+msgstr "Kontent va platforma konfiguratsiyasi."
+
+msgid "No metrics available."
+msgstr "Metrikalar yo'q."
+
+msgid "No monitoring shortcuts available."
+msgstr "Monitoring yorliqlari yo'q."
+
+msgid "No configuration shortcuts available."
+msgstr "Konfiguratsiya yorliqlari yo'q."
+
+msgid "Updated %(ts)s"
+msgstr "Yangilangan %(ts)s"
+
+msgid "Case opens today"
+msgstr "Bugungi keys ochilishlari"
+
+msgid "Credits today"
+msgstr "Bugungi kreditlar"
+
+msgid "Active content"
+msgstr "Faol kontent"
+
+msgid "Cases / tasks"
+msgstr "Keyslar / vazifalar"
+
+msgid "Enabled currencies"
+msgstr "Yoqilgan valyutalar"
+
+msgid "Platform status"
+msgstr "Platforma holati"
+
+msgid "Analytics events"
+msgstr "Analitika hodisalari"
+
+msgid "Case opens"
+msgstr "Keys ochilishlari"
+
+msgid "Trades"
+msgstr "Ayirboshlashlar"
+
+msgid "Listings"
+msgstr "Listinglar"
+
+msgid "Login lockouts"
+msgstr "Login bloklari"
+
+msgid "Media"
+msgstr "Media"
+
+msgid "Referral links"
+msgstr "Referal havolalar"
+
+msgid "Referral rewards"
+msgstr "Referal mukofotlar"
+
+msgid "Steam accounts"
+msgstr "Steam akkauntlar"
+
+msgid "Development"
+msgstr "Development"
+
+msgid "Production"
+msgstr "Production"
+
+msgid "+{n} today"
+msgstr "+{n} bugun"
+
+msgid "Current balance"
+msgstr "Joriy balans"
+
+msgid "crystals"
+msgstr "kristall"
+
+msgid "Apply"
+msgstr "Qo'llash"
+
+msgid "Cancel"
+msgstr "Bekor qilish"
+
+msgid "User"
+msgstr "Foydalanuvchi"
+
+msgid "Dashboard sections"
+msgstr "Panel bo'limlari"
+
+msgid "Events"
+msgstr "Hodisalar"
+
+msgid "Filters"
+msgstr "Filtrlar"
+
+msgid "General"
+msgstr "Asosiy"
+
+msgid "Navigate"
+msgstr "Navigatsiya"
+
+msgid "Run"
+msgstr "Bajarish"
+
+msgid "Select"
+msgstr "Tanlash"
+
+msgid "Select action"
+msgstr "Amalni tanlang"
+
+msgid "Select all rows"
+msgstr "Barcha qatorlarni tanlash"
+
+msgid "Skins"
+msgstr "Skinlar"
+
+msgid "Action"
+msgstr "Amal"
+
+msgid "Top up (add crystals)"
+msgstr "To'ldirish (kristall qo'shish)"
+
+msgid "Decrease (remove crystals)"
+msgstr "Kamaytirish (kristall ayirish)"
+
+msgid "Amount (crystals)"
+msgstr "Kristall miqdori"
+
+msgid "Note"
+msgstr "Izoh"
+
+msgid "Optional reason stored in the ledger metadata."
+msgstr "Jurnalga saqlanadigan ixtiyoriy sabab."
+
+msgid "Why is the balance being changed?"
+msgstr "Balans nega o'zgartirilmoqda?"
+
+msgid "Back to user"
+msgstr "Foydalanuvchiga qaytish"
+
+msgid "The change is recorded in the ledger and cannot be edited later."
+msgstr "Amal jurnalga yoziladi va keyin tahrirlab bo'lmaydi."
+
+msgid "The form expired. Reload the page and try again."
+msgstr "Forma eskirgan. Sahifani yangilab, qayta urinib ko'ring."
+
+msgid "Choose operation"
+msgstr "Amalni tanlang"
+
+msgid "Top up balance"
+msgstr "Balansni to'ldirish"
+
+msgid "Add crystals to the user"
+msgstr "Foydalanuvchiga kristall qo'shish"
+
+msgid "Decrease balance"
+msgstr "Balansni kamaytirish"
+
+msgid "Remove crystals from the user"
+msgstr "Foydalanuvchidan kristall ayirish"
+
+msgid "Quick amounts"
+msgstr "Tezkor miqdorlar"
+
+msgid "optional"
+msgstr "ixtiyoriy"
+
+msgid "Balance after operation"
+msgstr "Amaldan keyingi balans"
+
+msgid "Apply balance change"
+msgstr "Balansni o'zgartirish"
+
+msgid "Adjust balance (top up / decrease)"
+msgstr "Balansni o'zgartirish (to'ldirish / kamaytirish)"
+
+msgid ""
+"Balance is read-only. Use “Adjust balance” to top up or decrease crystals "
+"via the ledger."
+msgstr ""
+"Balans faqat o'qish uchun. To'ldirish yoki kamaytirish uchun «Balansni "
+"o'zgartirish»dan foydalaning."
+
+msgid "Analytics event"
+msgstr "Analitika hodisasi"
+
+msgid "Case"
+msgstr "Keys"
+
+msgid "Case drop"
+msgstr "Keys sovrini"
+
+msgid "Case drops"
+msgstr "Keys sovrinlari"
+
+msgid "Case open"
+msgstr "Keys ochilishi"
+
+msgid "Inventory item"
+msgstr "Inventar buyumi"
+
+msgid "Inventory items"
+msgstr "Inventar buyumlari"
+
+msgid "Referral link"
+msgstr "Referal havola"
+
+msgid "Referral reward"
+msgstr "Referal mukofot"
+
+msgid "Skin"
+msgstr "Skin"
+
+msgid "Steam account"
+msgstr "Steam akkaunt"
+
+msgid "Task"
+msgstr "Vazifa"
+
+msgid "Task progress"
+msgstr "Vazifa jarayoni"
+
+msgid "Ledger entry"
+msgstr "Balans amali"
+
+msgid "Ledger entries"
+msgstr "Balans amallari"
+
+msgid "Amount, crystals"
+msgstr "Miqdor, kristall"
+
+msgid "Balance, crystals"
+msgstr "Balans, kristall"
+
+msgid "Bot enabled"
+msgstr "Bot yoqilgan"
+
+msgid "Bot token"
+msgstr "Bot tokeni"
+
+msgid "Bot username"
+msgstr "Bot nomi"
+
+msgid "Drop chance"
+msgstr "Tushish ehtimoli"
+
+msgid "Case price, USD"
+msgstr "Keys narxi, USD"
+
+msgid "Category"
+msgstr "Kategoriya"
+
+msgid "Code"
+msgstr "Kod"
+
+msgid "Community URL"
+msgstr "Hamjamiyat havolasi"
+
+msgid "Completed at"
+msgstr "Yakunlangan vaqt"
+
+msgid "Configuration version"
+msgstr "Konfiguratsiya versiyasi"
+
+msgid "Connected at"
+msgstr "Ulangan vaqt"
+
+msgid "Cost basis, crystals"
+msgstr "Tannarx, kristall"
+
+msgid "Created at"
+msgstr "Yaratilgan vaqt"
+
+msgid "USD per crystal"
+msgstr "Bir kristall uchun USD"
+
+msgid "Default rarity"
+msgstr "Standart noyoblik"
+
+msgid "RUB deposits enabled"
+msgstr "RUB to'lovlari"
+
+msgid "UZS deposits enabled"
+msgstr "UZS to'lovlari"
+
+msgid "Drop"
+msgstr "Sovrin"
+
+msgid "Entry type"
+msgstr "Amal turi"
+
+msgid "Event type"
+msgstr "Hodisa turi"
+
+msgid "Expires at"
+msgstr "Tugash vaqti"
+
+msgid "External URL"
+msgstr "Tashqi havola"
+
+msgid "File"
+msgstr "Fayl"
+
+msgid "Sender"
+msgstr "Jo'natuvchi"
+
+msgid "Height"
+msgstr "Balandlik"
+
+msgid "Case image"
+msgstr "Keys rasmi"
+
+msgid "Image URL"
+msgstr "Rasm havolasi"
+
+msgid "Active"
+msgstr "Faol"
+
+msgid "Blocked"
+msgstr "Bloklangan"
+
+msgid "Completed"
+msgstr "Bajarilgan"
+
+msgid "Validated"
+msgstr "Tekshirilgan"
+
+msgid "Media type"
+msgstr "Media turi"
+
+msgid "Language"
+msgstr "Til"
+
+msgid "Maintenance mode"
+msgstr "Texnik ishlar rejimi"
+
+msgid "Skin buy margin, %"
+msgstr "Skin xarid ustamasi, %"
+
+msgid "Official market price, USD"
+msgstr "Rasmiy bozor narxi, USD"
+
+msgid "Market sales volume"
+msgstr "Bozor savdo hajmi"
+
+msgid "Metadata"
+msgstr "Metama'lumot"
+
+msgid "Name"
+msgstr "Nomi"
+
+msgid "Owner"
+msgstr "Egasi"
+
+msgid "Path"
+msgstr "Yo'l"
+
+msgid "Preferred currency"
+msgstr "Tanlangan valyuta"
+
+msgid "Price, crystals"
+msgstr "Narx, kristall"
+
+msgid "Price synced at"
+msgstr "Narx sinxronlangan"
+
+msgid "Shop price, USD"
+msgstr "Do'kon narxi, USD"
+
+msgid "Lock shop price"
+msgstr "Do'kon narxini qulflash"
+
+msgid "Progress"
+msgstr "Jarayon"
+
+msgid "Rarity"
+msgstr "Noyoblik"
+
+msgid "Reason"
+msgstr "Sabab"
+
+msgid "Referred user"
+msgstr "Taklif qilingan foydalanuvchi"
+
+msgid "Invited by"
+msgstr "Taklif qilgan"
+
+msgid "Referral reward, %"
+msgstr "Referal mukofot, %"
+
+msgid "Invitee reward, crystals"
+msgstr "Taklif qilingan uchun mukofot, kristall"
+
+msgid "Referrer"
+msgstr "Taklif qiluvchi"
+
+msgid "Reward, crystals"
+msgstr "Mukofot, kristall"
+
+msgid "Seller"
+msgstr "Sotuvchi"
+
+msgid "Source"
+msgstr "Manba"
+
+msgid "Status"
+msgstr "Holat"
+
+msgid "Support URL"
+msgstr "Yordam havolasi"
+
+msgid "Task type"
+msgstr "Vazifa turi"
+
+msgid "Telegram username"
+msgstr "Telegram nomi"
+
+msgid "Time zone"
+msgstr "Vaqt mintaqasi"
+
+msgid "Title"
+msgstr "Sarlavha"
+
+msgid "Recipient"
+msgstr "Qabul qiluvchi"
+
+msgid "Trade token"
+msgstr "Almashuv tokeni"
+
+msgid "Trade URL"
+msgstr "Almashuv havolasi"
+
+msgid "Updated at"
+msgstr "Yangilangan vaqt"
+
+msgid "Uploaded by"
+msgstr "Yuklagan"
+
+msgid "Width"
+msgstr "Kenglik"
+
+msgid "Credit"
+msgstr "Qo'shish"
+
+msgid "Debit"
+msgstr "Ayirish"
+
+msgid "Common"
+msgstr "Oddiy"
+
+msgid "Uncommon"
+msgstr "Noodatiy"
+
+msgid "Rare"
+msgstr "Noyob"
+
+msgid "Legendary"
+msgstr "Afsonaviy"
+
+msgid "Invite users"
+msgstr "Foydalanuvchilarni taklif qilish"
+
+msgid "Subscribe to Telegram channel"
+msgstr "Telegram kanaliga obuna bo'lish"
+
+msgid "Deposit / top-up count"
+msgstr "To'lovlar soni"
+
+msgid "Daily login bonus"
+msgstr "Kunlik kirish bonusi"
+
+msgid "Market price"
+msgstr "Bozor narxi"
+
+msgid "No market price"
+msgstr "Bozor narxi yo'q"
+
+msgid "Personal"
+msgstr "Shaxsiy ma'lumotlar"
+
+msgid "Inventory — available"
+msgstr "Inventar — mavjud"
+
+msgid "Inventory — sold"
+msgstr "Inventar — sotilgan"
+
+msgid "Inventory — withdrawn"
+msgstr "Inventar — chiqarilgan"
+
+msgid "Type"
+msgstr "Tur"
+
+msgid "Links & status"
+msgstr "Havolalar va holat"
+
+msgid "Meta"
+msgstr "Xizmat ma'lumotlari"
+
+msgid "active"
+msgstr "faol"
+
+msgid "available"
+msgstr "mavjud"
+
+msgid "blocked"
+msgstr "bloklangan"
+
+msgid "cancelled"
+msgstr "bekor qilingan"
+
+msgid "completed"
+msgstr "yakunlangan"
+
+msgid "credit"
+msgstr "qo'shish"
+
+msgid "debit"
+msgstr "ayirish"
+
+msgid "failed"
+msgstr "xato"
+
+msgid "listed"
+msgstr "sotuvga qo'yilgan"
+
+msgid "paid"
+msgstr "to'langan"
+
+msgid "pending"
+msgstr "kutilmoqda"
+
+msgid "processing"
+msgstr "qayta ishlanmoqda"
+
+msgid "sold"
+msgstr "sotilgan"
+
+msgid "withdrawn"
+msgstr "chiqarilgan"
+
+msgid "Case open event"
+msgstr "Keys ochilishi hodisasi"
+
+msgid "Case open request"
+msgstr "Keys ochish so'rovi"
+
+msgid "Case open requests"
+msgstr "Keys ochish so'rovlari"
+
+msgid "Case open state"
+msgstr "Keys ochilish holati"
+
+msgid "Case open states"
+msgstr "Keys ochilish holatlari"
+
+msgid "Configuration key"
+msgstr "Konfiguratsiya kaliti"
+
+msgid "Deposit ledger entry"
+msgstr "To'lov jurnal amali"
+
+msgid "Dropped skin"
+msgstr "Tushgan skin"
+
+msgid "File size, bytes"
+msgstr "Fayl hajmi, bayt"
+
+msgid "Idempotency key"
+msgstr "Idempotentlik kaliti"
+
+msgid "Items offered"
+msgstr "Taklif qilingan buyumlar"
+
+msgid "Items requested"
+msgstr "So'ralgan buyumlar"
+
+msgid "MIME type"
+msgstr "MIME turi"
+
+msgid "Market skin name"
+msgstr "Bozordagi skin nomi"
+
+msgid "Marketplace listing"
+msgstr "Market e'loni"
+
+msgid "Marketplace listings"
+msgstr "Market e'lonlari"
+
+msgid "Media asset"
+msgstr "Media fayl"
+
+msgid "Media assets"
+msgstr "Media fayllar"
+
+msgid "SHA-256"
+msgstr "SHA-256"
+
+msgid "Session ID"
+msgstr "Sessiya ID"
+
+msgid "Sort order"
+msgstr "Saralash tartibi"
+
+msgid "Telegram ID"
+msgstr "Telegram ID"
+
+msgid "Trade offer"
+msgstr "Almashuv taklifi"
+
+msgid "Trade offers"
+msgstr "Almashuv takliflari"
+
+msgid "%(amount)s crystals %(verb)s %(user)s. New balance: %(balance)s."
+msgstr ""
+"%(amount)s kristall %(user)s uchun %(verb)s. Yangi balans: %(balance)s."
+
+msgid "Allow RUB top-ups when payment provider is ready."
+msgstr "To'lov provayderi tayyor bo'lganda RUB to'lovlarini yoqing."
+
+msgid "Allow UZS top-ups when payment provider is ready."
+msgstr "To'lov provayderi tayyor bo'lganda UZS to'lovlarini yoqing."
+
+msgid "Bot container restarted with updated config."
+msgstr "Bot konteyneri yangi sozlamalar bilan qayta ishga tushirildi."
+
+msgid "Bot disabled/incomplete — container stopped."
+msgstr "Bot o'chirilgan yoki sozlanmagan — konteyner to'xtatildi."
+
+msgid "Bot docker control failed: %(error)s"
+msgstr "Bot konteynerini boshqarish xatosi: %(error)s"
+
+msgid "Bot docker control is disabled"
+msgstr "Bot Docker boshqaruvi o'chirilgan"
+
+msgid "Failed to start bot: %(details)s"
+msgstr "Botni ishga tushirib bo'lmadi: %(details)s"
+
+msgid "Failed to stop bot: %(details)s"
+msgstr "Botni to'xtatib bo'lmadi: %(details)s"
+
+msgid "Failed to restart bot: %(details)s"
+msgstr "Botni qayta ishga tushirib bo'lmadi: %(details)s"
+
+msgid "Bot restart requested."
+msgstr "Botni qayta ishga tushirish so'raldi."
+
+msgid "Bot start requested."
+msgstr "Botni ishga tushirish so'raldi."
+
+msgid "Bot stop requested."
+msgstr "Botni to'xtatish so'raldi."
+
+msgid ""
+"Available: %(available)s · exists: %(exists)s · running: %(running)s · "
+"details: %(details)s"
+msgstr ""
+"Mavjud: %(available)s · yaratilgan: %(exists)s · ishlamoqda: %(running)s · "
+"tafsilotlar: %(details)s"
+
+msgid ""
+"Buy margin must be ≥ 100%. Below 100% users buy cheaper than market and sell"
+" at market — house loss."
+msgstr "Ustama kamida 100% bo'lishi kerak. Aks holda platforma zarar ko'radi."
+
+msgid ""
+"Buy margin ≥ 100% of market (shop). Instant sell is always official market "
+"(100%). Case drop odds auto-downweight skins worth more than the case price."
+msgstr ""
+"Do'kon narxi bozorning kamida 100% i. Tezkor sotish rasmiy bozor narxida. "
+"Qimmat sovrinlar ehtimoli keys narxiga qarab avtomatik kamayadi."
+
+msgid "Channel @username"
+msgstr "Kanal @username"
+
+msgid "Channel ID"
+msgstr "Kanal ID"
+
+msgid "Channel URL"
+msgstr "Kanal havolasi"
+
+msgid "Crystals credited only after verified completion."
+msgstr "Kristallar bajarilish tekshirilgandan keyin beriladi."
+
+msgid "Current:"
+msgstr "Hozir:"
+
+msgid "Current: %(crystals)s crystals."
+msgstr "Hozir: %(crystals)s kristall."
+
+msgid "Daily invite/deposit target (counts only today's invites or top-ups)."
+msgstr ""
+"Kunlik taklif yoki to'lov maqsadi (faqat bugungi amallar hisoblanadi)."
+
+msgid "Detach and leave the case without an image."
+msgstr "Rasmni uzib, keysni rasmsiz qoldirish."
+
+msgid "Drops"
+msgstr "Sovrinlar"
+
+msgid "Drops — pick skins from market.csgo with filters and sorting."
+msgstr "Sovrinlar — market.csgo dan filtr va tartiblash bilan skin tanlang."
+
+msgid ""
+"Search market.csgo. The skin is stored in the catalog only after saving."
+msgstr ""
+"market.csgo dan qidirish. Skin faqat saqlangandan keyin katalogga tushadi."
+
+msgid "Pick a skin from market.csgo."
+msgstr "market.csgo dan skin tanlang."
+
+msgid "This skin is not listed on market.csgo."
+msgstr "Bu skin market.csgo da topilmadi."
+
+msgid "No skin selected"
+msgstr "Skin tanlanmagan"
+
+msgid "Find skin"
+msgstr "Skin topish"
+
+msgid "Close"
+msgstr "Yopish"
+
+msgid "Name, e.g. ak-47 redline"
+msgstr "Nomi, masalan ak-47 redline"
+
+msgid "Any category"
+msgstr "Har qanday turkum"
+
+msgid "Exterior"
+msgstr "Holati"
+
+msgid "Any exterior"
+msgstr "Har qanday holat"
+
+msgid "Quality"
+msgstr "Turi"
+
+msgid "Any quality"
+msgstr "Har qanday tur"
+
+msgid "Normal"
+msgstr "Oddiy"
+
+msgid "StatTrak™"
+msgstr "StatTrak™"
+
+msgid "Souvenir"
+msgstr "Souvenir"
+
+msgid "Price from, $"
+msgstr "Narx dan, $"
+
+msgid "Price to, $"
+msgstr "Narx gacha, $"
+
+msgid "Sort by"
+msgstr "Tartiblash"
+
+msgid "Price: low to high"
+msgstr "Narx: o'sish bo'yicha"
+
+msgid "Price: high to low"
+msgstr "Narx: kamayish bo'yicha"
+
+msgid "Name: A to Z"
+msgstr "Nomi: A–Z"
+
+msgid "Sales volume"
+msgstr "Sotuv hajmi"
+
+msgid "Enter a name or set filters to search market.csgo."
+msgstr "market.csgo dan qidirish uchun nom kiriting yoki filtr tanlang."
+
+msgid "Searching…"
+msgstr "Qidirilmoqda…"
+
+msgid "Nothing found."
+msgstr "Hech narsa topilmadi."
+
+msgid "market.csgo is unavailable. Try again."
+msgstr "market.csgo mavjud emas. Qayta urinib ko'ring."
+
+msgid "Showing %(shown)s of %(total)s"
+msgstr "%(total)s dan %(shown)s ta ko'rsatilgan"
+
+msgid ""
+"Results come straight from market.csgo. A skin is added to the catalog only "
+"when you save the case."
+msgstr ""
+"Natijalar to'g'ridan-to'g'ri market.csgo dan keladi. Skin faqat keys "
+"saqlanganda katalogga qo'shiladi."
+
+msgid "Email (masked)"
+msgstr "Email (yashirilgan)"
+
+msgid "Enable currencies only after a real payment provider is wired."
+msgstr "Valyutalarni faqat haqiqiy to'lov provayderi ulangandan keyin yoqing."
+
+msgid ""
+"Enter USD — auto-converted to crystals on save (1 crystal = ${rate} USD)."
+msgstr ""
+"USD narxini kiriting — saqlashda avtomatik kristallga aylanadi (1 kristall ="
+" ${rate} USD)."
+
+msgid "Important dates"
+msgstr "Muhim sanalar"
+
+msgid "Invalid amount: %(error)s"
+msgstr "Noto'g'ri miqdor: %(error)s"
+
+msgid "Invalid balance adjustment."
+msgstr "Balans o'zgarishi noto'g'ri."
+
+msgid "Not enough crystals."
+msgstr "Kristallar yetarli emas."
+
+msgid ""
+"Leave empty to keep existing token. Stored encrypted (Fernet) in the "
+"database. Username is auto-detected by bot."
+msgstr ""
+"Joriy tokenni saqlash uchun bo'sh qoldiring. Token bazada shifrlangan holda "
+"saqlanadi."
+
+msgid "Market $ (sell)"
+msgstr "Bozor $ (sotish)"
+
+msgid ""
+"One-time crystals for a user who joins via a referral link. Set 0 to "
+"disable."
+msgstr ""
+"Referal havola orqali kelgan foydalanuvchiga bir martalik mukofot. O'chirish"
+" uchun 0 kiriting."
+
+msgid "One-time subscribe_channel: @bitz or channel username"
+msgstr "Bir martalik obuna uchun: @bitz yoki kanal nomi"
+
+msgid "Only fields for the selected task type are used; others are hidden."
+msgstr "Faqat tanlangan vazifa turiga tegishli maydonlar ishlatiladi."
+
+msgid "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
+msgstr "Ixtiyoriy raqamli chat ID, masalan -100…"
+
+msgid "Optional open link, e.g. https://t.me/bitz"
+msgstr "Ixtiyoriy havola, masalan https://t.me/bitz"
+
+msgid ""
+"Percent of each referred user's deposit credited to the referrer (idempotent"
+" per deposit)."
+msgstr ""
+"Taklif qilingan foydalanuvchi har bir to'lovining taklif qiluvchiga "
+"beriladigan foizi."
+
+msgid "Permissions"
+msgstr "Ruxsatlar"
+
+msgid "Price pending sync"
+msgstr "Narx sinxronlanishi kutilmoqda"
+
+msgid "Remove image"
+msgstr "Rasmni olib tashlash"
+
+msgid "Requirements"
+msgstr "Shartlar"
+
+msgid "Restart bot container"
+msgstr "Bot konteynerini qayta ishga tushirish"
+
+msgid "Reward must be greater than 0."
+msgstr "Mukofot 0 dan katta bo'lishi kerak."
+
+msgid "Select a skin from market.csgo"
+msgstr "market.csgo dan skin tanlang"
+
+msgid "Select exactly one user."
+msgstr "Faqat bitta foydalanuvchini tanlang."
+
+msgid "Sell value"
+msgstr "Sotish qiymati"
+
+msgid "Set channel @username or channel id for subscribe tasks."
+msgstr "Obuna vazifasi uchun kanal @username yoki ID sini kiriting."
+
+msgid "Shop buy $"
+msgstr "Do'kondan xarid $"
+
+msgid ""
+"Shop buy price as % of market (min 100). Sell-to-platform is always 100% "
+"market. Example: 110 → user pays 10% above market; selling back cannot put "
+"the house at a loss."
+msgstr ""
+"Do'kon narxi bozor foizida (kamida 100). Platformaga sotish doim bozorning "
+"100% ida. 110 — foydalanuvchi bozordan 10% qimmat to'laydi."
+
+msgid "Show bot container status"
+msgstr "Bot konteyneri holatini ko'rsatish"
+
+msgid "Shown to users on the home tasks list."
+msgstr "Bosh sahifadagi vazifalar ro'yxatida ko'rsatiladi."
+
+msgid "Start bot container"
+msgstr "Bot konteynerini ishga tushirish"
+
+msgid "Stop bot container"
+msgstr "Bot konteynerini to'xtatish"
+
+msgid "Target count"
+msgstr "Maqsad soni"
+
+msgid ""
+"Turn on and save to start the bot container. Turn off to stop it. WebApp URL"
+" comes from PUBLIC_ORIGIN in .env."
+msgstr ""
+"Bot konteynerini ishga tushirish uchun yoqing va saqlang. WebApp manzili "
+".env dagi PUBLIC_ORIGIN dan olinadi."
+
+msgid ""
+"USD per 1 crystal (current: 1 crystal = ${rate}). Case and skin USD prices "
+"in admin are converted using this rate."
+msgstr ""
+"Bir kristall narxi USD da (hozir 1 kristall = ${rate}). Keys va skin "
+"narxlari shu kurs bo'yicha hisoblanadi."
+
+msgid "Upload or replace the case image (stored as a Media asset)."
+msgstr "Keys rasmini yuklash yoki almashtirish."
+
+msgid "User not found."
+msgstr "Foydalanuvchi topilmadi."
+
+msgid ""
+"Users only receive crystals after server-side verification of the "
+"requirement."
+msgstr "Kristallar faqat shart serverda tekshirilgandan keyin beriladi."
+
+msgid "added to"
+msgstr "qo'shildi"
+
+msgid ""
+"daily: daily_login, invite_users, deposit_count — one-time: "
+"subscribe_channel"
+msgstr "kunlik: kirish, takliflar, to'lovlar; bir martalik: kanalga obuna"
+
+msgid "preview"
+msgstr "ko'rish"
+
+msgid "removed from"
+msgstr "ayirildi"
+
+msgid ""
+"Buy: $%(buy)s (%(buy_crystals)s 💎) · official sell: $%(sell)s "
+"(%(sell_crystals)s 💎)"
+msgstr ""
+"Xarid: $%(buy)s (%(buy_crystals)s 💎) · rasmiy sotish: $%(sell)s "
+"(%(sell_crystals)s 💎)"
+
+msgid "Buy: $%(buy)s → %(crystals)s 💎"
+msgstr "Xarid: $%(buy)s → %(crystals)s 💎"
+
+msgid "Allow RUB top-ups when a real payment provider is wired."
+msgstr "Haqiqiy to'lov provayderi ulangach RUB to'lovlarini yoqing."
+
+msgid "Allow UZS top-ups when a real payment provider is wired."
+msgstr "Haqiqiy to'lov provayderi ulangach UZS to'lovlarini yoqing."
+
+msgid "Case price in USD — converted to crystals on save"
+msgstr "Keys narxi USD da — saqlashda kristallga aylantiriladi"
+
+msgid "Latest lowest offer from market.csgo (USD)"
+msgstr "market.csgo dagi so'nggi eng past narx (USD)"
+
+msgid "Market hash name, e.g. AK-47 | Redline (Field-Tested)"
+msgstr "Bozordagi skin nomi, masalan AK-47 | Redline (Field-Tested)"
+
+msgid ""
+"OFF by default (safe). When ON, Celery imports the full market.csgo catalog "
+"into DB."
+msgstr ""
+"Standart holatda o'chiq. Yoqilsa, Celery market.csgo katalogini bazaga "
+"yuklaydi."
+
+msgid ""
+"One-time crystals credited to a user who joins via a referral link. 0 "
+"disables."
+msgstr ""
+"Referal havola orqali kelgan foydalanuvchiga bir martalik mukofot. 0 "
+"o'chiradi."
+
+msgid ""
+"Shop buy price as % of market.csgo lowest offer. 110 = user pays 110% of "
+"market. Sell-to-platform is always 100% market. Must be ≥ 100 so the house "
+"is not at a loss on buy→sell."
+msgstr ""
+"Do'kon narxi market.csgo eng past narxining foizida. 110 — bozorning 110% i."
+" Platformaga sotish doim 100%. Qiymat kamida 100 bo'lishi kerak."
+
+msgid ""
+"Shop buy price in USD (market × buy margin). Sell uses "
+"market_csgo_price_usd."
+msgstr ""
+"Xarid narxi USD da (bozor × ustama). Sotishda rasmiy bozor narxi "
+"ishlatiladi."
+
+msgid "Steam withdrawals — kept off until trade bot is ready."
+msgstr "Savdo boti tayyor bo'lguncha Steam ga chiqarish o'chiq."
+
+msgid "Upload once in Media assets, then attach here"
+msgstr "Faylni mediaga yuklab, shu yerga biriktiring"
+
+msgid ""
+"When enabled, market.csgo sync will not overwrite price_usd (shop buy price)"
+msgstr ""
+"Yoqilganda market.csgo sinxronizatsiyasi do'kon narxini o'zgartirmaydi"
+
+msgid "When on, Celery refreshes market.csgo prices for skins used in cases."
+msgstr "Yoqilganda Celery keyslardagi skin narxlarini yangilaydi."
+
+msgid ""
+"invite/deposit (daily): {target|count} — counts today's invites/top-ups. "
+"subscribe_channel (one-time): {channel, channel_id?, url?}. daily_login "
+"(daily): {}."
+msgstr ""
+"Taklif/to'lov: kunlik maqsad. Kanalga obuna: bir martalik. Kirish: kunlik "
+"vazifa."
+
+msgid "Account"
+msgstr "Akkount"
+
+msgid "Account not found"
+msgstr "Akkount topilmadi"
+
+msgid "Actions"
+msgstr "Amallar"
+
+msgid "Address"
+msgstr "Manzil"
+
+msgid "Address must be one of the wallets derived from this mnemonic"
+msgstr "Manzil ushbu mnemonikadan olingan hamyonlardan biri bo'lishi kerak"
+
+msgid "Amount"
+msgstr "Miqdor"
+
+msgid "API hash"
+msgstr "API hash"
+
+msgid "API hash (encrypted)"
+msgstr "API hash (shifrlangan)"
+
+msgid "API hash is required"
+msgstr "API hash majburiy"
+
+msgid "API ID"
+msgstr "API ID"
+
+msgid "API ID is required"
+msgstr "API ID majburiy"
+
+msgid "App config"
+msgstr "Ilova sozlamasi"
+
+msgid "Asset"
+msgstr "Aktiv"
+
+msgid "Assets"
+msgstr "Aktivlar"
+
+msgid "Auth"
+msgstr "Avtorizatsiya"
+
+msgid "Auth failed: %(error)s"
+msgstr "Avtorizatsiya xatosi: %(error)s"
+
+msgid "Authorized"
+msgstr "Avtorizatsiya qilingan"
+
+msgid "Awaiting transfer"
+msgstr "O'tkazma kutilmoqda"
+
+msgid "Balance after"
+msgstr "Keyingi balans"
+
+msgid "Bot container"
+msgstr "Bot konteyneri"
+
+msgid "Bot container restart requested."
+msgstr "Bot konteynerini qayta ishga tushirish so'raldi."
+
+msgid "Bot container start requested."
+msgstr "Bot konteynerini ishga tushirish so'raldi."
+
+msgid "Bot container status"
+msgstr "Bot konteyneri holati"
+
+msgid "Bot container stop requested."
+msgstr "Bot konteynerini to'xtatish so'raldi."
+
+msgid "Bot status"
+msgstr "Bot holati"
+
+msgid "Bot token (encrypted)"
+msgstr "Bot tokeni (shifrlangan)"
+
+msgid "Buy margin, %"
+msgstr "Xarid ustamasi, %"
+
+msgid "Buy order"
+msgstr "Xarid orderi"
+
+msgid "Buy orders"
+msgstr "Xarid orderlari"
+
+msgid "Cancelled"
+msgstr "Bekor qilingan"
+
+msgid "Card (Telegram scrape)"
+msgstr "Karta (Telegram scrape)"
+
+msgid "Card number"
+msgstr "Karta raqami"
+
+msgid "Cardholder name"
+msgstr "Karta egasi"
+
+msgid "Chain"
+msgstr "Tarmoq"
+
+msgid "Check"
+msgstr "Tekshirish"
+
+msgid "Completed 24h"
+msgstr "24 soatda yakunlangan"
+
+msgid "Config version"
+msgstr "Konfig versiyasi"
+
+msgid "Confirmed"
+msgstr "Tasdiqlangan"
+
+msgid "Contract address"
+msgstr "Kontrakt manzili"
+
+msgid "Could not derive addresses from this mnemonic"
+msgstr "Ushbu mnemonikadan manzillar olinmadi"
+
+msgid "Could not send code: %(error)s"
+msgstr "Kod yuborilmadi: %(error)s"
+
+msgid "Created"
+msgstr "Yaratilgan"
+
+msgid "Credentials"
+msgstr "Hisob ma'lumotlari"
+
+msgid "Crypto amount"
+msgstr "Kripto miqdori"
+
+msgid "Dates"
+msgstr "Sanalar"
+
+msgid "Decimals"
+msgstr "O'nliklar"
+
+msgid "Destination address"
+msgstr "Qabul qiluvchi manzil"
+
+msgid "Disabled in settings"
+msgstr "Sozlamalarda o'chirilgan"
+
+msgid "Dry run"
+msgstr "Sinov rejimida"
+
+msgid "Enabled"
+msgstr "Yoqilgan"
+
+msgid "Enter 2FA password"
+msgstr "2FA parolini kiriting"
+
+msgid "Enter login code"
+msgstr "Kirish kodini kiriting"
+
+msgid "Expired"
+msgstr "Muddati tugagan"
+
+msgid "Failed"
+msgstr "Xato"
+
+msgid "Failed at"
+msgstr "Xato vaqti"
+
+msgid "Failure reason"
+msgstr "Xato sababi"
+
+msgid "Features"
+msgstr "Funksiyalar"
+
+msgid "Fiat amount"
+msgstr "Fiat miqdori"
+
+msgid "Fiat currency"
+msgstr "Fiat valyuta"
+
+msgid "Fill phone, API ID and API hash first"
+msgstr "Avval telefon, API ID va API hash ni to'ldiring"
+
+msgid "Fill phone, API ID and API hash, then save"
+msgstr "Telefon, API ID va API hash ni to'ldiring, keyin saqlang"
+
+msgid "Fulfilled"
+msgstr "Bajarilgan"
+
+msgid "Fulfillment"
+msgstr "Bajarish"
+
+msgid "Full card number (spaces ok)."
+msgstr "To'liq karta raqami (bo'sh joy mumkin)."
+
+msgid "Icon URL"
+msgstr "Ikonka URL"
+
+msgid "Image"
+msgstr "Rasm"
+
+msgid "Invalid login code"
+msgstr "Kirish kodi noto'g'ri"
+
+msgid "Invalid phone number"
+msgstr "Telefon raqami noto'g'ri"
+
+msgid "Last 4 digits"
+msgstr "Oxirgi 4 raqam"
+
+msgid "Links & maintenance"
+msgstr "Havolalar va texnik ishlar"
+
+msgid "Logged out"
+msgstr "Sessiya yakunlandi"
+
+msgid "Login"
+msgstr "Kirish"
+
+msgid "Login code"
+msgstr "Kirish kodi"
+
+msgid "Login code expired — start Auth again"
+msgstr "Kirish kodi eskirgan — Auth ni qayta boshlang"
+
+msgid "Login code sent to %(phone)s"
+msgstr "Kirish kodi %(phone)s ga yuborildi"
+
+msgid "Logout"
+msgstr "Chiqish"
+
+msgid "Margin, %"
+msgstr "Marja, %"
+
+msgid "Max buy amount"
+msgstr "Maks. xarid miqdori"
+
+msgid "Min buy amount"
+msgstr "Min. xarid miqdori"
+
+msgid "Mnemonic"
+msgstr "Mnemonika"
+
+msgid "Mnemonic (encrypted)"
+msgstr "Mnemonika (shifrlangan)"
+
+msgid "Mnemonic is required"
+msgstr "Mnemonika majburiy"
+
+msgid "Mock"
+msgstr "Mock"
+
+msgid "Native asset"
+msgstr "Native aktiv"
+
+msgid "Not authorized"
+msgstr "Avtorizatsiya qilinmagan"
+
+msgid "Only one payment card is allowed. Edit the existing card."
+msgstr "Faqat bitta to'lov kartasi ruxsat etiladi. Mavjud kartani tahrirlang."
+
+msgid "Orders"
+msgstr "Orderlar"
+
+msgid "Orders 24h"
+msgstr "24 soatdagi orderlar"
+
+msgid "Paid"
+msgstr "To'langan"
+
+msgid "Paid at"
+msgstr "To'langan vaqt"
+
+msgid "Payment"
+msgstr "To'lov"
+
+msgid "Payment card"
+msgstr "To'lov kartasi"
+
+msgid "Payments"
+msgstr "To'lovlar"
+
+msgid "Payout"
+msgstr "To'lov chiqarish"
+
+msgid "Payout tx hash"
+msgstr "To'lov tx hash"
+
+msgid "Pending"
+msgstr "Kutilmoqda"
+
+msgid "Pending payment"
+msgstr "To'lov kutilmoqda"
+
+msgid "Phone"
+msgstr "Telefon"
+
+msgid "Phone is required"
+msgstr "Telefon majburiy"
+
+msgid "Pick one address derived from the mnemonic."
+msgstr "Mnemonikadan olingan manzillardan birini tanlang."
+
+msgid "Preferences"
+msgstr "Afzalliklar"
+
+msgid "Pricing"
+msgstr "Narxlar"
+
+msgid "Provider"
+msgstr "Provayder"
+
+msgid "Provider reference"
+msgstr "Provayder referensi"
+
+msgid "Quote"
+msgstr "Kotirovka"
+
+msgid "Quote expires at"
+msgstr "Kotirovka muddati"
+
+msgid "Quote TTL, seconds"
+msgstr "Kotirovka TTL, soniya"
+
+msgid "Referred by"
+msgstr "Taklif qilgan"
+
+msgid "Restart bot"
+msgstr "Botni qayta ishga tushirish"
+
+msgid "RUB purchases enabled"
+msgstr "RUB xaridlar"
+
+msgid "Save credentials first"
+msgstr "Avval hisob ma'lumotlarini saqlang"
+
+msgid "Sending"
+msgstr "Yuborilmoqda"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Session"
+msgstr "Sessiya"
+
+msgid "Session is authorized"
+msgstr "Sessiya avtorizatsiya qilingan"
+
+msgid "Session is not authorized — run Auth"
+msgstr "Sessiya avtorizatsiya qilinmagan — Auth ni ishga tushiring"
+
+msgid "Session path"
+msgstr "Sessiya yo'li"
+
+msgid "Singleton key"
+msgstr "Singleton kaliti"
+
+msgid "Start bot"
+msgstr "Botni ishga tushirish"
+
+msgid "Stop bot"
+msgstr "Botni to'xtatish"
+
+msgid "STON.fi"
+msgstr "STON.fi"
+
+msgid "STON.fi ask units"
+msgstr "STON.fi ask units"
+
+msgid "STON.fi min ask units"
+msgstr "STON.fi min ask units"
+
+msgid "STON.fi offer units"
+msgstr "STON.fi offer units"
+
+msgid "STON.fi pool"
+msgstr "STON.fi pool"
+
+msgid "STON.fi raw quote"
+msgstr "STON.fi raw quote"
+
+msgid "STON.fi router"
+msgstr "STON.fi router"
+
+msgid "STON.fi slippage"
+msgstr "STON.fi slippage"
+
+msgid "Submitted"
+msgstr "Yuborilgan"
+
+msgid "Succeeded"
+msgstr "Muvaffaqiyatli"
+
+msgid "Succeeded at"
+msgstr "Muvaffaqiyat vaqti"
+
+msgid "Swap"
+msgstr "Swap"
+
+msgid "Swap tx hash"
+msgstr "Swap tx hash"
+
+msgid "Swapping"
+msgstr "Swap jarayoni"
+
+msgid "Symbol"
+msgstr "Belgi"
+
+msgid "Telegram accounts"
+msgstr "Telegram akkauntlar"
+
+msgid "Telegram bot"
+msgstr "Telegram bot"
+
+msgid "Telegram first name"
+msgstr "Telegram ismi"
+
+msgid "Telegram last name"
+msgstr "Telegram familiyasi"
+
+msgid "Telegram profile"
+msgstr "Telegram profili"
+
+msgid "Telethon authentication successful"
+msgstr "Telethon avtorizatsiyasi muvaffaqiyatli"
+
+msgid "Timezone"
+msgstr "Vaqt mintaqasi"
+
+msgid "Tonkeeper-compatible seed phrase. Stored encrypted."
+msgstr "Tonkeeper bilan mos seed-frazasi. Shifrlangan holda saqlanadi."
+
+msgid "Too many attempts. Wait %(seconds)s seconds."
+msgstr "Juda ko'p urinish. %(seconds)s soniya kuting."
+
+msgid "Treasury"
+msgstr "G'azna"
+
+msgid "Treasury ledger"
+msgstr "G'azna jurnali"
+
+msgid "Treasury ledger entry"
+msgstr "G'azna jurnal yozuvi"
+
+msgid "Treasury USDT"
+msgstr "G'azna USDT"
+
+msgid "Treasury wallet"
+msgstr "G'azna hamyoni"
+
+msgid "Access"
+msgstr "Kirish huquqi"
+
+msgid "2FA password"
+msgstr "2FA paroli"
+
+msgid "2FA password required"
+msgstr "2FA paroli talab qilinadi"
+
+msgid "USD purchases enabled"
+msgstr "USD xaridlar"
+
+msgid "USD→RUB rate"
+msgstr "USD→RUB kursi"
+
+msgid "USD→UZS rate"
+msgstr "USD→UZS kursi"
+
+msgid "USDT balance"
+msgstr "USDT balans"
+
+msgid "USDT charged"
+msgstr "Yechib olingan USDT"
+
+msgid "USDT cost (STON.fi)"
+msgstr "USDT narxi (STON.fi)"
+
+msgid "USDT volume 24h"
+msgstr "24 soatlik USDT hajmi"
+
+msgid "Username"
+msgstr "Foydalanuvchi nomi"
+
+msgid "UZS purchases enabled"
+msgstr "UZS xaridlar"
+
+msgid "Video"
+msgstr "Video"
+
+msgid "Wallet"
+msgstr "Hamyon"
+
+msgid "Wallet feature enabled"
+msgstr "Hamyon funksiyasi yoqilgan"
+
+msgid "Wallet ledger"
+msgstr "Hamyon jurnali"
+
+msgid "Wallet ledger entry"
+msgstr "Hamyon jurnal yozuvi"
+
+msgid "Web"
+msgstr "Web"
+
+msgid "bitz"
+msgstr "bitz"
+
+msgid "running"
+msgstr "ishlamoqda"
+
+msgid "stopped"
+msgstr "to'xtatilgan"

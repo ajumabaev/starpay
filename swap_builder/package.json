@@ -1,0 +1,15 @@
+{
+  "name": "bitz-swap-builder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@ston-fi/api": "^0.22.0",
+    "@ston-fi/sdk": "^2.7.0",
+    "@ton/core": "^0.62.0",
+    "@ton/crypto": "^3.3.0",
+    "@ton/ton": "^15.4.0"
+  }
+}

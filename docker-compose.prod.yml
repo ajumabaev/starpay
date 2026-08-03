@@ -1,0 +1,69 @@
+# Production overlay — `npm run up` (standalone / local tunnel with host :80).
+# Behind central caddy-proxy on VPS: also merge docker-compose.proxy.yml
+#   (`npm run up:proxy` or deploy workflow).
+
+services:
+  backend:
+    environment:
+      ENVIRONMENT: production
+    restart: always
+    pull_policy: always
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=2)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  celery_worker:
+    environment:
+      ENVIRONMENT: production
+    restart: always
+    pull_policy: always
+
+  celery_beat:
+    environment:
+      ENVIRONMENT: production
+    restart: always
+    pull_policy: always
+
+  humo_monitor:
+    environment:
+      ENVIRONMENT: production
+    restart: always
+    pull_policy: always
+    volumes:
+      - backend_sessions:/app/sessions
+
+  bot:
+    environment:
+      ENVIRONMENT: production
+    restart: on-failure
+    pull_policy: always
+
+  frontend:
+    environment:
+      ENVIRONMENT: production
+      NODE_ENV: production
+    restart: always
+    pull_policy: always
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  db:
+    restart: always
+
+  redis:
+    restart: always
+
+  caddy:
+    restart: always
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/.caddy-health"]
+      interval: 15s
+      timeout: 3s
+      retries: 5

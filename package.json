@@ -1,0 +1,26 @@
+{
+  "name": "bitz",
+  "private": true,
+  "description": "Bitz Telegram WebApp crypto marketplace monorepo",
+  "scripts": {
+    "setup:env": "node scripts/setup-env.mjs",
+    "verify:env": "node scripts/verify-env.mjs",
+    "verify:env:prod": "node scripts/verify-env.mjs --prod",
+    "ensure:web-proxy": "node scripts/ensure-web-proxy.mjs",
+    "dev:ui": "node scripts/dev-frontend.mjs",
+    "up": "npm run setup:env && npm run verify:env:prod && node scripts/compose.mjs prod up --build -d --wait",
+    "up:dev": "npm run setup:env && npm run verify:env && node scripts/compose.mjs dev up --build -d --wait",
+    "up:proxy": "npm run setup:env && npm run verify:env:prod && npm run ensure:web-proxy && node scripts/compose.mjs proxy up --build -d --wait",
+    "down": "node scripts/compose.mjs bare down",
+    "down:volumes": "node scripts/compose.mjs bare down -v",
+    "ps": "node scripts/compose.mjs bare ps",
+    "logs": "node scripts/compose.mjs bare logs -f --tail=200",
+    "rebuild": "node scripts/compose.mjs prod up --build -d --wait",
+    "migrate": "node scripts/compose.mjs bare exec -T backend python manage.py migrate",
+    "makemigrations": "node scripts/compose.mjs bare exec -T backend python manage.py makemigrations",
+    "createsuperuser": "node scripts/createsuperuser.mjs",
+    "smoke": "node scripts/smoke-e2e.mjs",
+    "docker:config": "node scripts/compose.mjs prod config",
+    "vps:deploy": "bash scripts/vps-deploy.sh"
+  }
+}

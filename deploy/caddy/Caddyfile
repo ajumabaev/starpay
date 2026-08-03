@@ -1,0 +1,73 @@
+# bitz reverse proxy — only public entry inside the stack.
+# Behind central VPS Caddy use docker-compose.proxy.yml (ports reset, expose :80).
+#
+# Works automatically with:
+#   - direct access (no proxy)
+#   - Cloudflare orange-cloud proxy (CF-Connecting-IP / X-Forwarded-Proto)
+#   - cloudflared trycloudflare tunnels
+#   - upstream VPS Caddy on a private/docker network
+#
+# DJANGO_ADMIN_URL_PATH — admin mount segment from .env (default: admin)
+
+{
+	admin off
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP X-Forwarded-For X-Real-IP
+	}
+}
+
+{$CADDY_SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	handle /.caddy-health {
+		respond "ok" 200
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		# SAMEORIGIN (not DENY) so Telegram WebApp iframe can load the site.
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+
+	# API + admin UI assets + obfuscated admin path + uploaded media → backend (WhiteNoise serves /static).
+	@backend path /api* /{$DJANGO_ADMIN_URL_PATH:admin}* /static* /media*
+	handle @backend {
+		reverse_proxy backend:8000 {
+			header_up Host {host}
+			header_up X-Real-IP {client_ip}
+			header_up X-Forwarded-For {client_ip}
+			# Preserve edge scheme (Cloudflare / upstream proxy). Do not force local http.
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+			# Soft active checks: one slow/busy worker must not black-hole the only upstream.
+			health_uri /api/health/
+			health_interval 20s
+			health_timeout 8s
+			health_fails 3
+			fail_duration 5s
+			max_fails 3
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 120s
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:3000 {
+			header_up Host {host}
+			header_up X-Real-IP {client_ip}
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+}

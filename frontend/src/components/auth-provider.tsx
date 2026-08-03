@@ -1,0 +1,363 @@
+"use client";
+
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+
+import { SplashScreen } from "@/components/splash-screen";
+import { StatusPage } from "@/components/status-page";
+import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
+import { localizeApiError } from "@/lib/api-errors";
+import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
+import { isDesignMode } from "@/lib/design-mode";
+import { dictionaries, Locale } from "@/lib/i18n";
+import { isKnownLanguage } from "@/lib/i18n/locale";
+import { useLocaleContext } from "@/components/locale-provider";
+import { lockTelegramViewport } from "@/lib/telegram-webapp";
+import { showToast } from "@/lib/toast-store";
+import { warmAppData } from "@/lib/warm-app-data";
+
+export type Me = {
+  id: number;
+  telegram_id: number | null;
+  locale: string;
+  timezone: string;
+  preferred_currency: string;
+};
+
+export type PublicConfig = {
+  maintenance_mode: boolean;
+  /** False when critical deps (db/celery/wallet/…) are down — folded into maintenance_mode. */
+  ready?: boolean;
+  support_url?: string;
+  bot_username?: string;
+};
+
+/** Soft recover while on maintenance — never hammer /public/config. */
+const MAINTENANCE_POLL_MS = 30_000;
+
+function isMaintenanceConfig(config: PublicConfig | null | undefined): boolean {
+  if (!config) return false;
+  if (config.maintenance_mode) return true;
+  if (config.ready === false) return true;
+  return false;
+}
+
+/**
+ * Boot gate — SplashScreen only while this is `"splash"`.
+ * After `"ready"`, never return to splash (session refresh uses silent API calls).
+ * Page/domain data loading uses skeleton UI inside routes, not splash.
+ */
+type BootState = "splash" | "denied" | "maintenance" | "blocked" | "ready";
+
+async function prepareAppData(setSplashLabel: (label: string | null) => void, preparingLabel: string) {
+  setSplashLabel(preparingLabel);
+  await warmAppData();
+}
+
+type AuthContextValue = {
+  user: Me | null;
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+  photoUrl: string | null;
+  publicConfig: PublicConfig | null;
+  refreshMe: () => Promise<void>;
+};
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
+  return ctx;
+}
+
+function readTelegramPhotoUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  return (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user?.photo_url || null;
+}
+
+async function ensureTelegramReady(timeoutMs = 2500): Promise<any | null> {
+  if (typeof window === "undefined") return null;
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const tg = (window as any)?.Telegram?.WebApp;
+    if (tg) {
+      lockTelegramViewport(tg);
+      return tg;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return (window as any)?.Telegram?.WebApp ?? null;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const { locale, setLocale, ready } = useLocaleContext();
+  const [boot, setBoot] = useState<BootState>("splash");
+  const [splashLabel, setSplashLabel] = useState<string | null>(null);
+  const [user, setUser] = useState<Me | null>(null);
+  const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const adoptedUserIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!user || adoptedUserIdRef.current === user.id) return;
+    adoptedUserIdRef.current = user.id;
+    if (isKnownLanguage(user.locale)) {
+      setLocale(user.locale);
+    }
+  }, [setLocale, user]);
+
+  const refreshMe = useCallback(async () => {
+    const me = await apiFetch<Me>("/me", { skipAuthRefresh: false });
+    setUser(me);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+
+    const run = async () => {
+      const dict = dictionaries[locale];
+      try {
+        if (isDesignMode()) {
+          setSplashLabel(dict.splashBootConfig);
+          const config = await apiFetch<PublicConfig>("/public/config");
+          if (cancelled) return;
+          setPublicConfig(config);
+          setSplashLabel(dict.splashBootSession);
+          const me = await apiFetch<Me>("/me");
+          if (cancelled) return;
+          setUser(me);
+          await prepareAppData(setSplashLabel, dict.splashBootData);
+          if (!cancelled) setBoot("ready");
+          return;
+        }
+
+        setSplashLabel(dict.splashBootTelegram);
+        const tg = await ensureTelegramReady();
+        setPhotoUrl(readTelegramPhotoUrl());
+
+        setSplashLabel(dict.splashBootConfig);
+        const config = await apiFetch<PublicConfig>("/public/config");
+        if (cancelled) return;
+        setPublicConfig(config);
+        if (isMaintenanceConfig(config)) {
+          setBoot("maintenance");
+          return;
+        }
+
+        if (!tg?.initData) {
+          setBoot("denied");
+          return;
+        }
+
+        setSplashLabel(dict.splashBootSession);
+        const referralCode = tg.initDataUnsafe?.start_param || undefined;
+        const clientTimezone =
+          typeof Intl !== "undefined"
+            ? Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+            : undefined;
+
+        try {
+          const me = await apiFetch<Me>("/me");
+          if (me.telegram_id && tg.initDataUnsafe?.user?.id && me.telegram_id !== tg.initDataUnsafe.user.id) {
+            await apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true });
+            throw new ClientApiError("SESSION_MISMATCH", "", 401);
+          }
+          if (cancelled) return;
+          setUser(me);
+          startAnalyticsSession();
+          await prepareAppData(setSplashLabel, dict.splashBootData);
+          if (!cancelled) setBoot("ready");
+          return;
+        } catch (error) {
+          const err = error as ClientApiError;
+          if (err.code === "USER_BLOCKED") {
+            if (!cancelled) setBoot("blocked");
+            return;
+          }
+          if (err.code === "MAINTENANCE_MODE") {
+            if (!cancelled) setBoot("maintenance");
+            return;
+          }
+        }
+
+        // Access/refresh dead — full Telegram login (sets new cookies).
+        try {
+          await ensureSession({ force: true });
+          const login = await apiFetch<{ user: Me }>("/auth/telegram", {
+            method: "POST",
+            body: JSON.stringify({
+              referral_code: referralCode || null,
+              timezone: clientTimezone || null,
+            }),
+            skipAuthRefresh: true,
+          });
+          if (cancelled) return;
+          setUser(login.user);
+          startAnalyticsSession();
+          await prepareAppData(setSplashLabel, dict.splashBootData);
+          if (!cancelled) setBoot("ready");
+        } catch (error) {
+          const err = error as ClientApiError;
+          if (err.code === "USER_BLOCKED") {
+            if (!cancelled) setBoot("blocked");
+            return;
+          }
+          if (err.code === "MAINTENANCE_MODE") {
+            if (!cancelled) setBoot("maintenance");
+            return;
+          }
+          // Last resort: maybe ensureSession already restored cookies — retry /me.
+          try {
+            const me = await apiFetch<Me>("/me", { skipAuthRefresh: true });
+            if (cancelled) return;
+            setUser(me);
+            startAnalyticsSession();
+            await prepareAppData(setSplashLabel, dict.splashBootData);
+            if (!cancelled) setBoot("ready");
+            return;
+          } catch {
+            // fall through
+          }
+          showToast(localizeApiError(error, locale), "error");
+          if (!cancelled) setBoot("denied");
+        }
+      } catch (error) {
+        const err = error as ClientApiError;
+        if (err?.code === "MAINTENANCE_MODE") {
+          if (!cancelled) setBoot("maintenance");
+          return;
+        }
+        // Backend unreachable / 5xx during boot → maintenance + auto-recover poll.
+        if (!cancelled) setBoot("maintenance");
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+      stopAnalytics();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  // Keep session alive: access JWT is ~30m; refresh/Telegram before it dies.
+  useEffect(() => {
+    if (boot !== "ready") return;
+
+    const softRefresh = () => {
+      void ensureSession().then((ok) => {
+        if (ok) void refreshMe().catch(() => undefined);
+      });
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") softRefresh();
+    };
+
+    // Refresh well before access TTL so pagination / SSE never hit a cold 401.
+    const intervalId = window.setInterval(softRefresh, 8 * 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    softRefresh();
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [boot, refreshMe]);
+
+  // While maintenance: rare probes only (tab visible). Retry CTA still checks immediately.
+  useEffect(() => {
+    if (boot !== "maintenance" || isDesignMode()) return;
+    let cancelled = false;
+    let intervalId: number | null = null;
+
+    const probe = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const config = await apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true });
+        if (cancelled) return;
+        setPublicConfig(config);
+        if (!isMaintenanceConfig(config)) {
+          window.location.reload();
+        }
+      } catch {
+        // Stay on maintenance; next tick retries.
+      }
+    };
+
+    const arm = () => {
+      if (intervalId !== null) window.clearInterval(intervalId);
+      intervalId = null;
+      if (document.visibilityState !== "visible") return;
+      // First check after a short delay (boot already fetched config), then every 30s.
+      intervalId = window.setInterval(() => {
+        void probe();
+      }, MAINTENANCE_POLL_MS);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void probe();
+        arm();
+      } else if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    arm();
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      cancelled = true;
+      if (intervalId !== null) window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [boot]);
+
+  const retryMaintenance = useCallback(() => {
+    void apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true })
+      .then((config) => {
+        setPublicConfig(config);
+        if (!isMaintenanceConfig(config)) {
+          window.location.reload();
+          return;
+        }
+      })
+      .catch(() => {
+        window.location.reload();
+      });
+  }, []);
+
+  const value = useMemo(
+    () => ({ user, locale, setLocale, photoUrl, publicConfig, refreshMe }),
+    [user, locale, setLocale, photoUrl, publicConfig, refreshMe],
+  );
+
+  if (boot === "splash") {
+    return <SplashScreen progressLabel={ready ? splashLabel : null} />;
+  }
+  if (boot === "maintenance") {
+    return <StatusPage kind="maintenance" locale={locale} onRetry={retryMaintenance} />;
+  }
+  if (boot === "blocked") {
+    return (
+      <StatusPage
+        kind="blocked"
+        locale={locale}
+        supportUrl={publicConfig?.support_url}
+      />
+    );
+  }
+  if (boot === "denied") {
+    return (
+      <StatusPage
+        kind="denied"
+        locale={locale}
+        botUsername={publicConfig?.bot_username}
+      />
+    );
+  }
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}

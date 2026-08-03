@@ -1,0 +1,109 @@
+from celery import shared_task
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db.models import Sum
+from django.utils import timezone
+
+from .analytics import flush_analytics_queue
+from .models import BuyOrder, OnChainTransfer, TreasuryLedgerEntry
+from .services import fulfill_order, treasury_balance
+
+# Re-queue fulfill if Celery dropped the job after payment.
+STALE_FULFILL_AFTER = timedelta(minutes=2)
+STALE_FULFILL_BATCH = 25
+
+
+@shared_task
+def reconcile_wallets() -> dict:
+    """Reconcile platform USDT treasury (credit − debit vs latest balance_after)."""
+    credit = (
+        TreasuryLedgerEntry.objects.filter(asset_symbol="USDT", entry_type=TreasuryLedgerEntry.CREDIT).aggregate(
+            v=Sum("amount")
+        )["v"]
+        or Decimal("0")
+    )
+    debit = (
+        TreasuryLedgerEntry.objects.filter(asset_symbol="USDT", entry_type=TreasuryLedgerEntry.DEBIT).aggregate(
+            v=Sum("amount")
+        )["v"]
+        or Decimal("0")
+    )
+    calculated = credit - debit
+    balance = treasury_balance("USDT")
+    mismatch = calculated != balance
+    return {
+        "asset": "USDT",
+        "credit": str(credit),
+        "debit": str(debit),
+        "calculated": str(calculated),
+        "balance": str(balance),
+        "mismatches": 1 if mismatch else 0,
+    }
+
+
+@shared_task
+def flush_analytics() -> dict:
+    written = flush_analytics_queue()
+    return {"written": written}
+
+
+@shared_task(acks_late=True)
+def fulfill_buy_order(order_id: str) -> dict:
+    """Fulfill is idempotent: swap/payout claims + committed tx hashes prevent double-sends."""
+    return fulfill_order(order_id)
+
+
+@shared_task
+def retry_stale_fulfillments() -> dict:
+    """Re-enqueue paid/swapping/sending orders that never finished (lost Celery jobs).
+
+    Skips orders that already have a payout tx_hash (fully sent). Orders with only a
+    swap hash are retried so payout can resume.
+    """
+    cutoff = timezone.now() - STALE_FULFILL_AFTER
+    sent_ids = set(
+        OnChainTransfer.objects.filter(
+            kind=OnChainTransfer.KIND_PAYOUT,
+            status__in=[
+                OnChainTransfer.STATUS_SUBMITTED,
+                OnChainTransfer.STATUS_CONFIRMED,
+                OnChainTransfer.STATUS_DRY_RUN,
+            ],
+        )
+        .exclude(tx_hash="")
+        .values_list("order_id", flat=True)
+    )
+    qs = (
+        BuyOrder.objects.filter(
+            status__in=[
+                BuyOrder.STATUS_PAID,
+                BuyOrder.STATUS_SWAPPING,
+                BuyOrder.STATUS_SENDING,
+            ],
+            updated_at__lte=cutoff,
+        )
+        .exclude(id__in=sent_ids)
+        .order_by("updated_at")
+        .values_list("id", flat=True)[:STALE_FULFILL_BATCH]
+    )
+    ids = [str(oid) for oid in qs]
+    for oid in ids:
+        fulfill_buy_order.delay(oid)
+    return {"queued": len(ids)}
+
+
+@shared_task
+def refresh_fx_rates() -> dict:
+    from .fx import refresh_usd_uzs_rate
+
+    rate = refresh_usd_uzs_rate(force=True)
+    return {"usd_uzs": str(rate) if rate is not None else None}
+
+
+@shared_task(acks_late=True)
+def send_ops_alert_task(text: str) -> dict:
+    """Send ops alert using current AppConfig recipient (resolved at send time)."""
+    from .ops_alerts import send_ops_alert
+
+    return send_ops_alert(text)

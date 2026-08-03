@@ -1,0 +1,53 @@
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp: {
+        // Absent on clients older than Bot API 6.1.
+        BackButton?: {
+          show(): void;
+          hide(): void;
+          onClick(callback: () => void): void;
+          offClick(callback: () => void): void;
+        };
+        version?: string;
+        isVersionAtLeast?(version: string): boolean;
+        ready?(): void;
+        expand?(): void;
+        isExpanded?: boolean;
+        /** Current visible height (shrinks when the soft keyboard is open). */
+        viewportHeight?: number;
+        /** Lasting visible height without the keyboard. */
+        viewportStableHeight?: number;
+        requestFullscreen?(): void;
+        exitFullscreen?(): void;
+        isFullscreen?: boolean;
+        lockOrientation?(): void;
+        unlockOrientation?(): void;
+        setHeaderColor?(color: string): void;
+        setBackgroundColor?(color: string): void;
+        setBottomBarColor?(color: string): void;
+        disableVerticalSwipes?(): void;
+        enableVerticalSwipes?(): void;
+        safeAreaInset?: { top?: number; bottom?: number; left?: number; right?: number };
+        contentSafeAreaInset?: { top?: number; bottom?: number; left?: number; right?: number };
+        onEvent?(eventType: string, callback: (...args: unknown[]) => void): void;
+        offEvent?(eventType: string, callback: (...args: unknown[]) => void): void;
+        initData?: string;
+        initDataUnsafe?: {
+          user?: {
+            id?: number;
+            username?: string;
+            first_name?: string;
+            last_name?: string;
+            photo_url?: string;
+            language_code?: string;
+          };
+          start_param?: string;
+        };
+        close?(): void;
+      };
+    };
+  }
+}
+
+export {};

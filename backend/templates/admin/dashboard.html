@@ -1,0 +1,97 @@
+{% extends "admin/base.html" %}
+{% load i18n %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_("Django site admin") }}{% endblock %}
+
+{% block content %}
+<style>[x-cloak]{display:none!important}</style>
+<div
+  class="flex flex-col gap-6"
+  x-data="{ path: (window.location.hash || '#metrics').slice(1) }"
+  x-init="window.addEventListener('hashchange', () => { path = (window.location.hash || '#metrics').slice(1) })"
+>
+  <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <h1 class="text-xl font-semibold text-font-important-light dark:text-font-important-dark">
+        {% trans "Dashboard" %}
+      </h1>
+      <p class="text-sm text-muted-foreground">
+        {% trans "Metrics, monitoring and configuration shortcuts." %}
+        {% if dashboard_generated_at %}
+          <span class="whitespace-nowrap">
+            {% blocktrans with ts=dashboard_generated_at|date:"Y-m-d H:i" %}Updated {{ ts }}{% endblocktrans %}
+          </span>
+        {% endif %}
+      </p>
+    </div>
+  </div>
+
+  <div class="border-b border-base-200 dark:border-base-800">
+    <nav class="-mb-px flex flex-wrap items-center gap-1" aria-label="{% trans 'Dashboard sections' %}">
+      <a
+        href="#metrics"
+        class="border-b-2 px-4 py-2.5 text-sm font-medium transition-colors"
+        x-bind:class="path === 'metrics'
+          ? 'border-primary-600 text-primary-600 dark:border-primary-500 dark:text-primary-500'
+          : 'border-transparent text-muted-foreground hover:text-foreground'"
+      >{% trans "Metrics" %}</a>
+      <a
+        href="#monitoring"
+        class="border-b-2 px-4 py-2.5 text-sm font-medium transition-colors"
+        x-bind:class="path === 'monitoring'
+          ? 'border-primary-600 text-primary-600 dark:border-primary-500 dark:text-primary-500'
+          : 'border-transparent text-muted-foreground hover:text-foreground'"
+      >{% trans "Monitoring" %}</a>
+      <a
+        href="#config"
+        class="border-b-2 px-4 py-2.5 text-sm font-medium transition-colors"
+        x-bind:class="path === 'config'
+          ? 'border-primary-600 text-primary-600 dark:border-primary-500 dark:text-primary-500'
+          : 'border-transparent text-muted-foreground hover:text-foreground'"
+      >{% trans "Configuration" %}</a>
+      {% if dashboard_settings_link %}
+      <a
+        href="{{ dashboard_settings_link }}"
+        class="border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >{% trans "Settings" %}</a>
+      {% endif %}
+    </nav>
+  </div>
+
+  <section x-show="path === 'metrics'" x-cloak>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {% for card in dashboard_metric_cards %}
+        {% include "admin/includes/dashboard_metric_card.html" with card=card %}
+      {% empty %}
+        <p class="text-sm text-muted-foreground">{% trans "No metrics available." %}</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section x-show="path === 'monitoring'" x-cloak>
+    <p class="mb-4 text-sm text-muted-foreground">
+      {% trans "Security and operational logs." %}
+    </p>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {% for app in dashboard_monitoring_apps %}
+        {% include "admin/includes/dashboard_launcher_card.html" with app=app %}
+      {% empty %}
+        <p class="text-sm text-muted-foreground">{% trans "No monitoring shortcuts available." %}</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section x-show="path === 'config'" x-cloak>
+    <p class="mb-4 text-sm text-muted-foreground">
+      {% trans "Content and platform configuration." %}
+    </p>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {% for app in dashboard_config_apps %}
+        {% include "admin/includes/dashboard_launcher_card.html" with app=app %}
+      {% empty %}
+        <p class="text-sm text-muted-foreground">{% trans "No configuration shortcuts available." %}</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

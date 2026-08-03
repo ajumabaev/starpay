@@ -1,0 +1,794 @@
+from decimal import Decimal
+import hashlib
+import mimetypes
+import uuid
+
+from django.conf import settings
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+from .crypto import decrypt_text, encrypt_text
+
+
+IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "gif", "avif"}
+VIDEO_EXTENSIONS = {"mp4", "webm", "mov", "mkv"}
+
+# TON-blockchain addresses (GRAM is the native coin after the rebrand).
+TON_NATIVE_ADDRESS = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
+USDT_JETTON_ADDRESS = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+
+
+class MediaKind(models.TextChoices):
+    IMAGE = "image", _("Image")
+    VIDEO = "video", _("Video")
+    FILE = "file", _("File")
+
+
+def detect_media_kind(name: str, mime: str = "") -> str:
+    ext = (name.rsplit(".", 1)[-1] if "." in name else "").lower()
+    if ext in IMAGE_EXTENSIONS or (mime or "").startswith("image/"):
+        return MediaKind.IMAGE
+    if ext in VIDEO_EXTENSIONS or (mime or "").startswith("video/"):
+        return MediaKind.VIDEO
+    return MediaKind.FILE
+
+
+class MediaAsset(models.Model):
+    """Central media library — one stored file/URL; domain models attach via FK."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=128, blank=True, default="")
+    kind = models.CharField(
+        max_length=8,
+        choices=MediaKind.choices,
+        default=MediaKind.IMAGE,
+        db_index=True,
+        editable=False,
+    )
+    file = models.FileField(upload_to="library/%Y/%m/", blank=True, null=True, max_length=512)
+    external_url = models.URLField(max_length=512, blank=True, default="")
+    sha256 = models.CharField(max_length=64, blank=True, default="", db_index=True, editable=False)
+    mime_type = models.CharField(max_length=100, blank=True, default="", editable=False)
+    size_bytes = models.PositiveBigIntegerField(default=0, editable=False)
+    width = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    height = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    is_validated = models.BooleanField(default=False, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="uploaded_media_assets",
+        editable=False,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Media asset"
+        verbose_name_plural = "Media assets"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sha256"],
+                condition=~models.Q(sha256=""),
+                name="core_mediaasset_unique_sha256",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.title or self.original_name or str(self.id)
+
+    @property
+    def original_name(self) -> str:
+        return (self.file.name or "").rsplit("/", 1)[-1] if self.file else ""
+
+    @property
+    def extension(self) -> str:
+        name = self.original_name or self.external_url
+        return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+    @property
+    def url(self) -> str:
+        if self.file:
+            try:
+                return self.file.url
+            except ValueError:
+                return ""
+        return self.external_url or ""
+
+    def compute_metadata(self) -> None:
+        if not self.file:
+            self.sha256 = ""
+            self.size_bytes = 0
+            self.mime_type = ""
+            self.width = None
+            self.height = None
+            self.kind = detect_media_kind(self.external_url)
+            self.is_validated = bool(self.external_url)
+            return
+
+        digest = hashlib.sha256()
+        self.file.open("rb")
+        try:
+            for chunk in self.file.chunks():
+                digest.update(chunk)
+        finally:
+            self.file.close()
+        self.sha256 = digest.hexdigest()
+        self.size_bytes = self.file.size or 0
+        guessed, _ = mimetypes.guess_type(self.file.name)
+        self.mime_type = guessed or ""
+        self.kind = detect_media_kind(self.file.name, self.mime_type)
+        if self.kind == MediaKind.IMAGE and self.extension != "svg":
+            try:
+                from PIL import Image
+
+                self.file.open("rb")
+                try:
+                    with Image.open(self.file) as img:
+                        self.width, self.height = img.size
+                finally:
+                    self.file.close()
+            except Exception:
+                self.is_validated = False
+                return
+        self.is_validated = self.size_bytes > 0
+
+    def find_duplicate(self) -> "MediaAsset | None":
+        if not self.sha256:
+            return None
+        return MediaAsset.objects.filter(sha256=self.sha256).exclude(pk=self.pk).first()
+
+    def save(self, *args, **kwargs):
+        skip_metadata = kwargs.pop("skip_metadata", False)
+        file_changed = True
+        if self.pk:
+            previous = MediaAsset.objects.filter(pk=self.pk).values("file", "external_url").first()
+            if previous is not None:
+                file_changed = previous["file"] != (self.file.name if self.file else "") or previous[
+                    "external_url"
+                ] != self.external_url
+        if file_changed and not skip_metadata:
+            if not self.sha256 or not self.size_bytes:
+                self.compute_metadata()
+            elif self.file and not self.mime_type:
+                guessed, _ = mimetypes.guess_type(self.file.name)
+                self.mime_type = guessed or ""
+                self.kind = detect_media_kind(self.file.name, self.mime_type)
+                self.is_validated = self.size_bytes > 0
+        if not self.title:
+            self.title = (self.original_name or self.external_url or str(self.id))[:128]
+        super().save(*args, **kwargs)
+
+
+class User(AbstractUser):
+    """App user.
+
+    ``username`` is immutable login id (``tg_<id>``), set once.
+    Telegram profile fields update whenever Telegram sends new values.
+    Django ``first_name`` / ``last_name`` are unused for Telegram identity.
+    """
+
+    telegram_id = models.BigIntegerField(unique=True, null=True, blank=True)
+    telegram_username = models.CharField(max_length=64, blank=True, default="")
+    telegram_first_name = models.CharField(max_length=150, blank=True, default="")
+    telegram_last_name = models.CharField(max_length=150, blank=True, default="")
+    locale = models.CharField(max_length=5, default="en")
+    timezone = models.CharField(max_length=64, default="UTC")
+    preferred_currency = models.CharField(max_length=3, default="UZS")
+    is_blocked = models.BooleanField(default=False)
+    # Reserved for future multi-asset wallet feature (not used in buy-flow MVP).
+    balance_usdt = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
+    referred_by = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="referrals",
+    )
+
+
+class AppConfigSingleton(models.Model):
+    singleton_key = models.CharField(max_length=32, default="default", unique=True)
+    bot_token_encrypted = models.TextField(blank=True, default="")
+    bot_username = models.CharField(max_length=64, blank=True, default="")
+    bot_enabled = models.BooleanField(default=False)
+
+    # Pricing: fiat ↔ USD, then USD≈USDT for the MEXC JIT buy.
+    usd_uzs_rate = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal("12500"),
+        help_text="How many UZS equal 1 USD.",
+    )
+    usd_rub_rate = models.DecimalField(
+        max_digits=18,
+        decimal_places=4,
+        default=Decimal("90"),
+        help_text="How many RUB equal 1 USD.",
+    )
+    buy_margin_percent = models.PositiveSmallIntegerField(
+        default=3,
+        help_text="Markup on top of MEXC USDT cost. 3 = +3%.",
+    )
+    stonfi_slippage = models.DecimalField(
+        max_digits=8,
+        decimal_places=4,
+        default=Decimal("0.01"),
+        help_text="Price pad over the live MEXC ask (0.01 = 1%).",
+    )
+    quote_ttl_seconds = models.PositiveIntegerField(default=60)
+
+    buy_uzs_enabled = models.BooleanField(default=True)
+    buy_rub_enabled = models.BooleanField(default=False)
+    buy_usd_enabled = models.BooleanField(default=False)
+
+    support_url = models.URLField(blank=True, default="")
+    community_url = models.URLField(blank=True, default="")
+    maintenance_mode = models.BooleanField(default=False)
+    # Future features (wallet / multi-asset) — flags ready, UI gated.
+    wallet_enabled = models.BooleanField(default=False)
+
+    # Ops alerts: Telegram username (no @). Chat id is cached only for the matching username.
+    ops_alert_telegram_username = models.CharField(max_length=64, blank=True, default="")
+    ops_alert_telegram_id = models.BigIntegerField(null=True, blank=True, default=None)
+    ops_alert_resolved_for = models.CharField(max_length=64, blank=True, default="")
+
+    config_version = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def bot_token(self) -> str:
+        return decrypt_text(self.bot_token_encrypted) if self.bot_token_encrypted else ""
+
+    def set_bot_token(self, value: str) -> None:
+        self.bot_token_encrypted = encrypt_text(value) if value else ""
+
+    def bump_version(self) -> None:
+        self.config_version = int(self.config_version or 0) + 1
+
+    def is_runnable(self) -> bool:
+        return bool(self.bot_enabled and self.bot_token)
+
+    def __str__(self) -> str:
+        return "Bitz"
+
+
+class Account(models.Model):
+    """Singleton Telethon account for scraping @HUMOcardbot payment notifications."""
+
+    # Recoverable secrets — Fernet encrypt (must send plaintext to Telethon). Never hash.
+    phone_encrypted = models.TextField(blank=True, default="")
+    api_id_encrypted = models.TextField(blank=True, default="")
+    api_hash_encrypted = models.TextField(blank=True, default="")
+    session_path = models.CharField(max_length=512, blank=True, default="", editable=False)
+    is_authorized = models.BooleanField(default=False, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Account"
+        verbose_name_plural = "Account"
+
+    @property
+    def phone(self) -> str:
+        return decrypt_text(self.phone_encrypted) if self.phone_encrypted else ""
+
+    @phone.setter
+    def phone(self, value: str) -> None:
+        cleaned = (value or "").strip()
+        self.phone_encrypted = encrypt_text(cleaned) if cleaned else ""
+
+    @property
+    def api_id(self) -> str:
+        return decrypt_text(self.api_id_encrypted) if self.api_id_encrypted else ""
+
+    @api_id.setter
+    def api_id(self, value: str) -> None:
+        cleaned = (value or "").strip()
+        self.api_id_encrypted = encrypt_text(cleaned) if cleaned else ""
+
+    @property
+    def api_hash(self) -> str:
+        return decrypt_text(self.api_hash_encrypted) if self.api_hash_encrypted else ""
+
+    def set_api_hash(self, value: str) -> None:
+        cleaned = (value or "").strip()
+        self.api_hash_encrypted = encrypt_text(cleaned) if cleaned else ""
+
+    def has_credentials(self) -> bool:
+        return bool(self.phone and self.api_id and self.api_hash)
+
+    def resolved_session_path(self) -> str:
+        from .telethon_auth import session_path_for_phone
+
+        phone = self.phone
+        if phone:
+            return session_path_for_phone(phone)
+        return (self.session_path or "").strip()
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        qs = Account.objects.all()
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        if qs.exists():
+            raise ValidationError("Only one Telethon account is allowed. Edit the existing account.")
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+
+        from .telethon_auth import session_path_for_phone
+
+        if not self.pk and Account.objects.exists():
+            raise ValidationError("Only one Telethon account is allowed. Edit the existing account.")
+        phone = self.phone
+        if phone:
+            self.session_path = session_path_for_phone(phone)
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        from .masking import mask_phone
+
+        return mask_phone(self.phone) or "Telethon account"
+
+
+class Wallet(models.Model):
+    """Legacy singleton treasury wallet. Fulfillment now runs via MEXC;
+    only ``swap_execution_enabled`` is still used as the live-execution kill-switch."""
+
+    address = models.CharField(max_length=128, blank=True, default="")
+    # Matches DerivedAddress.version from ton_addresses (W5, v4r2, …).
+    wallet_version = models.CharField(max_length=16, blank=True, default="")
+    mnemonic_encrypted = models.TextField(blank=True, default="")
+    # Kill-switch: off forces dry-run even with a funded wallet. Default is live.
+    swap_execution_enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Wallet"
+        verbose_name_plural = "Wallet"
+
+    @property
+    def mnemonic(self) -> str:
+        return decrypt_text(self.mnemonic_encrypted) if self.mnemonic_encrypted else ""
+
+    def set_mnemonic(self, value: str) -> None:
+        self.mnemonic_encrypted = encrypt_text(value) if value else ""
+
+    def is_live(self) -> bool:
+        return bool(self.mnemonic and (self.address or "").strip())
+
+    def can_execute_swaps(self) -> bool:
+        return self.is_live() and bool(self.swap_execution_enabled)
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        qs = Wallet.objects.all()
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        if qs.exists():
+            raise ValidationError("Only one wallet is allowed. Edit the existing wallet.")
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+
+        if not self.pk and Wallet.objects.exists():
+            raise ValidationError("Only one wallet is allowed. Edit the existing wallet.")
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        from .masking import mask_ton_address
+
+        return mask_ton_address(self.address) or "Treasury wallet"
+
+
+class Asset(models.Model):
+    """Buyable crypto instruments. MVP ships with GRAM only; schema is multi-asset ready."""
+
+    symbol = models.CharField(max_length=16, unique=True)
+    name = models.CharField(max_length=64)
+    chain = models.CharField(max_length=32, default="ton")
+    decimals = models.PositiveSmallIntegerField(default=9)
+    contract_address = models.CharField(max_length=128, blank=True, default="")
+    icon_url = models.URLField(blank=True, default="")
+    is_enabled = models.BooleanField(default=True, db_index=True)
+    is_native = models.BooleanField(default=False)
+    min_buy_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0.1"))
+    max_buy_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("1000"))
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["symbol"]
+
+    def __str__(self) -> str:
+        return self.symbol
+
+
+class WalletLedgerEntry(models.Model):
+    """Append-only multi-asset ledger (future user wallet + admin adjust)."""
+
+    CREDIT = "credit"
+    DEBIT = "debit"
+    ENTRY_TYPE_CHOICES = [(CREDIT, _("Credit")), (DEBIT, _("Debit"))]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="ledger_entries")
+    entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)
+    asset_symbol = models.CharField(max_length=16, default="USDT", db_index=True)
+    amount = models.DecimalField(max_digits=28, decimal_places=18)
+    reason = models.CharField(max_length=64)
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "asset_symbol", "created_at"], name="ledger_user_asset_idx"),
+        ]
+
+
+class TreasuryLedgerEntry(models.Model):
+    """Platform USDT treasury journal — credits (top-ups) and debits (JIT swaps)."""
+
+    CREDIT = "credit"
+    DEBIT = "debit"
+    ENTRY_TYPE_CHOICES = [(CREDIT, _("Credit")), (DEBIT, _("Debit"))]
+
+    entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)
+    asset_symbol = models.CharField(max_length=16, default="USDT", db_index=True)
+    amount = models.DecimalField(max_digits=28, decimal_places=18)
+    reason = models.CharField(max_length=64)
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    order = models.ForeignKey(
+        "BuyOrder",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="treasury_entries",
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Denormalized running balance after this entry (USDT).
+    balance_after = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0"))
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Treasury ledger entry"
+        verbose_name_plural = "Treasury ledger"
+
+
+class BuyOrder(models.Model):
+    """Fiat → crypto buy order. Platform holds USDT; JIT swaps to asset on fulfill."""
+
+    STATUS_QUOTE = "quote"
+    STATUS_PENDING_PAYMENT = "pending_payment"
+    STATUS_PAID = "paid"
+    STATUS_SWAPPING = "swapping"
+    STATUS_SENDING = "sending"
+    STATUS_COMPLETED = "completed"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_EXPIRED = "expired"
+    STATUS_CHOICES = [
+        (STATUS_QUOTE, _("Quote")),
+        (STATUS_PENDING_PAYMENT, _("Pending payment")),
+        (STATUS_PAID, _("Paid")),
+        (STATUS_SWAPPING, _("Swapping")),
+        (STATUS_SENDING, _("Sending")),
+        (STATUS_COMPLETED, _("Completed")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_CANCELLED, _("Cancelled")),
+        (STATUS_EXPIRED, _("Expired")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Public sequential number for users/admin search; UUID stays the PK / API path id.
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="buy_orders")
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="buy_orders")
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_PENDING_PAYMENT, db_index=True)
+
+    # What user receives
+    amount_crypto = models.DecimalField(max_digits=28, decimal_places=18)
+    destination_address = models.CharField(max_length=128)
+
+    # What user pays
+    fiat_currency = models.CharField(max_length=3, default="UZS")
+    amount_fiat = models.DecimalField(max_digits=18, decimal_places=2)
+    amount_usdt_cost = models.DecimalField(
+        max_digits=28,
+        decimal_places=18,
+        help_text="USDT needed on MEXC (pre-margin) to cover amount_crypto + withdraw fee.",
+    )
+    amount_usdt_charged = models.DecimalField(
+        max_digits=28,
+        decimal_places=18,
+        help_text="USDT equivalent charged to user after buy margin.",
+    )
+    margin_percent = models.PositiveSmallIntegerField(default=3)
+
+    # Exchange quote snapshot. stonfi_raw holds the MEXC snapshot for new orders;
+    # the remaining stonfi_* columns are legacy (kept for old rows, always blank now).
+    stonfi_offer_units = models.CharField(max_length=64, blank=True, default="")
+    stonfi_ask_units = models.CharField(max_length=64, blank=True, default="")
+    stonfi_min_ask_units = models.CharField(max_length=64, blank=True, default="")
+    stonfi_router_address = models.CharField(max_length=128, blank=True, default="")
+    stonfi_pool_address = models.CharField(max_length=128, blank=True, default="")
+    stonfi_raw = models.JSONField(default=dict, blank=True)
+
+    quote_expires_at = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
+    failure_reason = models.CharField(max_length=255, blank=True, default="")
+    # Machine code for client i18n (e.g. INSUFFICIENT_TREASURY).
+    failure_code = models.CharField(max_length=64, blank=True, default="")
+
+    swap_tx_hash = models.CharField(max_length=128, blank=True, default="")
+    payout_tx_hash = models.CharField(max_length=128, blank=True, default="")
+    dry_run = models.BooleanField(default=True)
+
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "created_at"], name="buyorder_user_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"№{self.number} · {self.amount_crypto} {self.asset.symbol} ({self.status})"
+
+
+class PaymentCard(models.Model):
+    """Single receiving bank card for exact-amount HUMO/Uzcard transfers."""
+
+    # Full PAN must be shown to the payer → encrypt at rest. Match scrapes via last4 (plain).
+    number_encrypted = models.TextField(blank=True, default="")
+    first_name = models.CharField(max_length=64, blank=True, default="")
+    last_name = models.CharField(max_length=64, blank=True, default="")
+    last4 = models.CharField(max_length=4, editable=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = "Payment card"
+        verbose_name_plural = "Payment card"
+
+    @property
+    def number(self) -> str:
+        return decrypt_text(self.number_encrypted) if self.number_encrypted else ""
+
+    @number.setter
+    def number(self, value: str) -> None:
+        cleaned = (value or "").strip()
+        self.number_encrypted = encrypt_text(cleaned) if cleaned else ""
+
+    @property
+    def holder_name(self) -> str:
+        return f"{(self.first_name or '').strip()} {(self.last_name or '').strip()}".strip()
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        qs = PaymentCard.objects.all()
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        if qs.exists():
+            raise ValidationError(_("Only one payment card is allowed. Edit the existing card."))
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+
+        digits = "".join(ch for ch in (self.number or "") if ch.isdigit())
+        self.last4 = digits[-4:] if len(digits) >= 4 else digits
+        if not self.pk and PaymentCard.objects.exists():
+            raise ValidationError(_("Only one payment card is allowed. Edit the existing card."))
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        from .masking import mask_card_number
+
+        if self.last4:
+            return f"•••• {self.last4}"
+        return mask_card_number(self.number) or "Payment card"
+
+
+class Payment(models.Model):
+    """Fiat payment against a buy order. Card-TG exact amount or mock."""
+
+    PROVIDER_MOCK = "mock"
+    PROVIDER_CARD_TG = "card_tg"
+    PROVIDER_CHOICES = [
+        (PROVIDER_MOCK, _("Mock")),
+        (PROVIDER_CARD_TG, _("Card (Telegram scrape)")),
+    ]
+
+    STATUS_PENDING = "pending"
+    STATUS_SUCCEEDED = "succeeded"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_EXPIRED = "expired"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_SUCCEEDED, _("Succeeded")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_CANCELLED, _("Cancelled")),
+        (STATUS_EXPIRED, _("Expired")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(BuyOrder, on_delete=models.CASCADE, related_name="payments")
+    provider = models.CharField(max_length=32, choices=PROVIDER_CHOICES, default=PROVIDER_CARD_TG)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
+    fiat_currency = models.CharField(max_length=3)
+    # Quoted fiat (before unique suffix).
+    amount_fiat = models.DecimalField(max_digits=18, decimal_places=2)
+    # Exact amount user must send (UZS integer = base + payment_id).
+    amount_to_pay = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0"))
+    payment_id = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="UZS suffix 0–99 among open payments (0 = base amount; bumped only on clash).",
+    )
+    archived_payment_id = models.PositiveSmallIntegerField(null=True, blank=True)
+    card = models.ForeignKey(
+        PaymentCard,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="payments",
+    )
+    provider_ref = models.CharField(max_length=128, blank=True, default="")
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    succeeded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "amount_to_pay", "created_at"], name="payment_match_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["amount_to_pay"],
+                condition=models.Q(
+                    status="pending",
+                    provider="card_tg",
+                    fiat_currency="UZS",
+                ),
+                name="payment_unique_pending_amount_uzs",
+            ),
+        ]
+
+
+class PaymentEvent(models.Model):
+    """Audit log of scraped bank notifications and match attempts."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    payment = models.ForeignKey(
+        Payment,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="events",
+    )
+    order = models.ForeignKey(
+        BuyOrder,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="payment_events",
+    )
+    source = models.CharField(max_length=32, default="humo_bot")
+    telegram_message_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+    raw_text = models.TextField(blank=True, default="")
+    parsed_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    parsed_card_last4 = models.CharField(max_length=4, blank=True, default="")
+    matched = models.BooleanField(default=False, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "telegram_message_id"],
+                condition=~models.Q(telegram_message_id=None),
+                name="paymentevent_unique_tg_msg",
+            ),
+        ]
+
+
+class OnChainTransfer(models.Model):
+    """On-chain step linked to an order (swap and/or payout)."""
+
+    KIND_SWAP = "swap"
+    KIND_PAYOUT = "payout"
+    KIND_CHOICES = [(KIND_SWAP, _("Swap")), (KIND_PAYOUT, _("Payout"))]
+
+    STATUS_PENDING = "pending"
+    STATUS_SUBMITTED = "submitted"
+    STATUS_CONFIRMED = "confirmed"
+    STATUS_FAILED = "failed"
+    STATUS_DRY_RUN = "dry_run"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_SUBMITTED, _("Submitted")),
+        (STATUS_CONFIRMED, _("Confirmed")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_DRY_RUN, _("Dry run")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(BuyOrder, on_delete=models.CASCADE, related_name="onchain_transfers")
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
+    asset_symbol = models.CharField(max_length=16)
+    amount = models.DecimalField(max_digits=28, decimal_places=18)
+    from_address = models.CharField(max_length=128, blank=True, default="")
+    to_address = models.CharField(max_length=128, blank=True, default="")
+    tx_hash = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    treasury_entry = models.ForeignKey(
+        TreasuryLedgerEntry,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="onchain_transfers",
+    )
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class AnalyticsEvent(models.Model):
+    SOURCE_WEB = "web"
+    SOURCE_SERVER = "server"
+    SOURCE_BOT = "bot"
+    SOURCE_CHOICES = [
+        (SOURCE_WEB, _("Web")),
+        (SOURCE_SERVER, _("Server")),
+        (SOURCE_BOT, _("Bot")),
+    ]
+
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="analytics_events")
+    event_type = models.CharField(max_length=64, db_index=True)
+    path = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    session_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    source = models.CharField(max_length=16, choices=SOURCE_CHOICES, default=SOURCE_WEB, db_index=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["event_type", "created_at"], name="analytics_evt_created_idx"),
+            models.Index(fields=["user", "created_at"], name="analytics_user_created_idx"),
+        ]
+
+
+class ReferralLink(models.Model):
+    owner = models.OneToOneField(User, on_delete=models.CASCADE, related_name="referral_link")
+    code = models.CharField(max_length=32, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)

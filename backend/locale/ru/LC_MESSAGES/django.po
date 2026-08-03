@@ -1,0 +1,1622 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: bitz\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Dashboard"
+msgstr "Панель"
+
+msgid "Metrics"
+msgstr "Метрики"
+
+msgid "Monitoring"
+msgstr "Мониторинг"
+
+msgid "Configuration"
+msgstr "Конфигурация"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Operations"
+msgstr "Операции"
+
+msgid "Users"
+msgstr "Пользователи"
+
+msgid "Cases"
+msgstr "Кейсы"
+
+msgid "Tasks"
+msgstr "Задания"
+
+msgid "Inventory"
+msgstr "Инвентарь"
+
+msgid "Ledger"
+msgstr "Леджер"
+
+msgid "Referrals"
+msgstr "Рефералы"
+
+msgid "bitz Admin"
+msgstr "bitz Админ"
+
+msgid "Cases & marketplace"
+msgstr "Кейсы и маркетплейс"
+
+msgid "Adjust balance"
+msgstr "Изменить баланс"
+
+msgid "Deposits"
+msgstr "Депозиты"
+
+msgid "Maintenance"
+msgstr "Техработы"
+
+msgid "ON"
+msgstr "ВКЛ"
+
+msgid "OFF"
+msgstr "ВЫКЛ"
+
+msgid "Crystals"
+msgstr "Кристаллы"
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Bot"
+msgstr "Бот"
+
+msgid "Economy"
+msgstr "Экономика"
+
+msgid "Metrics, monitoring and configuration shortcuts."
+msgstr "Метрики, мониторинг и ярлыки конфигурации."
+
+msgid "Security and operational logs."
+msgstr "Безопасность и операционные логи."
+
+msgid "Content and platform configuration."
+msgstr "Контент и конфигурация платформы."
+
+msgid "No metrics available."
+msgstr "Метрики недоступны."
+
+msgid "No monitoring shortcuts available."
+msgstr "Нет ярлыков мониторинга."
+
+msgid "No configuration shortcuts available."
+msgstr "Нет ярлыков конфигурации."
+
+msgid "Updated %(ts)s"
+msgstr "Обновлено %(ts)s"
+
+msgid "Case opens today"
+msgstr "Открытий кейсов сегодня"
+
+msgid "Credits today"
+msgstr "Начислений сегодня"
+
+msgid "Active content"
+msgstr "Активный контент"
+
+msgid "Cases / tasks"
+msgstr "Кейсы / задания"
+
+msgid "Enabled currencies"
+msgstr "Включённые валюты"
+
+msgid "Platform status"
+msgstr "Статус платформы"
+
+msgid "Analytics events"
+msgstr "События аналитики"
+
+msgid "Case opens"
+msgstr "Открытия кейсов"
+
+msgid "Trades"
+msgstr "Обмены"
+
+msgid "Listings"
+msgstr "Листинги"
+
+msgid "Login lockouts"
+msgstr "Блокировки входа"
+
+msgid "Media"
+msgstr "Медиа"
+
+msgid "Referral links"
+msgstr "Реферальные ссылки"
+
+msgid "Referral rewards"
+msgstr "Реферальные награды"
+
+msgid "Steam accounts"
+msgstr "Steam аккаунты"
+
+msgid "Development"
+msgstr "Разработка"
+
+msgid "Production"
+msgstr "Продакшен"
+
+msgid "+{n} today"
+msgstr "+{n} сегодня"
+
+msgid "Current balance"
+msgstr "Текущий баланс"
+
+msgid "crystals"
+msgstr "кристаллы"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "User"
+msgstr "Пользователь"
+
+msgid "Dashboard sections"
+msgstr "Разделы панели"
+
+msgid "Events"
+msgstr "События"
+
+msgid "Filters"
+msgstr "Фильтры"
+
+msgid "General"
+msgstr "Основное"
+
+msgid "Navigate"
+msgstr "Навигация"
+
+msgid "Run"
+msgstr "Выполнить"
+
+msgid "Select"
+msgstr "Выбрать"
+
+msgid "Select action"
+msgstr "Выберите действие"
+
+msgid "Select all rows"
+msgstr "Выбрать все строки"
+
+msgid "Skins"
+msgstr "Скины"
+
+msgid "Action"
+msgstr "Действие"
+
+msgid "Top up (add crystals)"
+msgstr "Пополнить (добавить кристаллы)"
+
+msgid "Decrease (remove crystals)"
+msgstr "Списать (убрать кристаллы)"
+
+msgid "Amount (crystals)"
+msgstr "Сумма в кристаллах"
+
+msgid "Note"
+msgstr "Комментарий"
+
+msgid "Optional reason stored in the ledger metadata."
+msgstr "Необязательная причина, которая сохранится в журнале операций."
+
+msgid "Why is the balance being changed?"
+msgstr "Почему изменяется баланс?"
+
+msgid "Back to user"
+msgstr "Назад к пользователю"
+
+msgid "The change is recorded in the ledger and cannot be edited later."
+msgstr "Операция записывается в журнал и позже не может быть изменена."
+
+msgid "The form expired. Reload the page and try again."
+msgstr "Форма устарела. Обновите страницу и повторите попытку."
+
+msgid "Choose operation"
+msgstr "Выберите операцию"
+
+msgid "Top up balance"
+msgstr "Пополнить баланс"
+
+msgid "Add crystals to the user"
+msgstr "Добавить кристаллы пользователю"
+
+msgid "Decrease balance"
+msgstr "Уменьшить баланс"
+
+msgid "Remove crystals from the user"
+msgstr "Списать кристаллы у пользователя"
+
+msgid "Quick amounts"
+msgstr "Быстрый выбор суммы"
+
+msgid "optional"
+msgstr "необязательно"
+
+msgid "Balance after operation"
+msgstr "Баланс после операции"
+
+msgid "Apply balance change"
+msgstr "Изменить баланс"
+
+msgid "Adjust balance (top up / decrease)"
+msgstr "Изменить баланс (пополнить / списать)"
+
+msgid ""
+"Balance is read-only. Use “Adjust balance” to top up or decrease crystals "
+"via the ledger."
+msgstr ""
+"Баланс доступен только для чтения. Используйте «Изменить баланс», чтобы "
+"провести пополнение или списание через журнал."
+
+msgid "Invalid amount: %(error)s"
+msgstr "Некорректная сумма: %(error)s"
+
+msgid "Invalid balance adjustment."
+msgstr "Некорректное изменение баланса."
+
+msgid "Not enough crystals."
+msgstr "Недостаточно кристаллов."
+
+msgid "added to"
+msgstr "добавлено пользователю"
+
+msgid "removed from"
+msgstr "списано у пользователя"
+
+msgid "%(amount)s crystals %(verb)s %(user)s. New balance: %(balance)s."
+msgstr "%(amount)s кристаллов %(verb)s %(user)s. Новый баланс: %(balance)s."
+
+msgid "User not found."
+msgstr "Пользователь не найден."
+
+msgid "Select exactly one user."
+msgstr "Выберите ровно одного пользователя."
+
+msgid "Analytics event"
+msgstr "Событие аналитики"
+
+msgid "Case"
+msgstr "Кейс"
+
+msgid "Case drop"
+msgstr "Дроп кейса"
+
+msgid "Case drops"
+msgstr "Дропы кейса"
+
+msgid "Case open"
+msgstr "Открытие кейса"
+
+msgid "Case open request"
+msgstr "Запрос открытия кейса"
+
+msgid "Case open requests"
+msgstr "Запросы открытия кейсов"
+
+msgid "Case open state"
+msgstr "Состояние открытия кейса"
+
+msgid "Case open states"
+msgstr "Состояния открытия кейсов"
+
+msgid "Inventory items"
+msgstr "Предметы инвентаря"
+
+msgid "Marketplace listing"
+msgstr "Маркетплейс-объявление"
+
+msgid "Marketplace listings"
+msgstr "Маркетплейс-объявления"
+
+msgid "Media asset"
+msgstr "Медиафайл"
+
+msgid "Media assets"
+msgstr "Медиафайлы"
+
+msgid "Referral link"
+msgstr "Реферальная ссылка"
+
+msgid "Referral reward"
+msgstr "Реферальная награда"
+
+msgid "Skin"
+msgstr "Скин"
+
+msgid "Task"
+msgstr "Задание"
+
+msgid "Task progress"
+msgstr "Прогресс заданий"
+
+msgid "Trade offer"
+msgstr "Предложение обмена"
+
+msgid "Trade offers"
+msgstr "Предложения обмена"
+
+msgid "Ledger entry"
+msgstr "Операция баланса"
+
+msgid "Ledger entries"
+msgstr "Операции баланса"
+
+msgid "Amount, crystals"
+msgstr "Сумма, кристаллы"
+
+msgid "Balance, crystals"
+msgstr "Баланс, кристаллы"
+
+msgid "Bot enabled"
+msgstr "Бот включён"
+
+msgid "Bot token"
+msgstr "Токен бота"
+
+msgid "Bot username"
+msgstr "Имя бота"
+
+msgid "Case open event"
+msgstr "Событие открытия кейса"
+
+msgid "Case price, USD"
+msgstr "Цена кейса, USD"
+
+msgid "Category"
+msgstr "Категория"
+
+msgid "Drop chance"
+msgstr "Шанс выпадения"
+
+msgid "Code"
+msgstr "Код"
+
+msgid "Community URL"
+msgstr "Ссылка на сообщество"
+
+msgid "Completed at"
+msgstr "Завершено"
+
+msgid "Configuration version"
+msgstr "Версия конфигурации"
+
+msgid "Connected at"
+msgstr "Подключён"
+
+msgid "Cost basis, crystals"
+msgstr "Себестоимость, кристаллы"
+
+msgid "Created at"
+msgstr "Создано"
+
+msgid "USD per crystal"
+msgstr "USD за 1 кристалл"
+
+msgid "Default rarity"
+msgstr "Редкость по умолчанию"
+
+msgid "Deposit ledger entry"
+msgstr "Операция пополнения"
+
+msgid "RUB deposits enabled"
+msgstr "Пополнения в RUB"
+
+msgid "UZS deposits enabled"
+msgstr "Пополнения в UZS"
+
+msgid "Drop"
+msgstr "Дроп"
+
+msgid "Dropped skin"
+msgstr "Выпавший скин"
+
+msgid "Entry type"
+msgstr "Тип операции"
+
+msgid "Event type"
+msgstr "Тип события"
+
+msgid "Expires at"
+msgstr "Истекает"
+
+msgid "External URL"
+msgstr "Внешняя ссылка"
+
+msgid "File"
+msgstr "Файл"
+
+msgid "Sender"
+msgstr "Отправитель"
+
+msgid "Items offered"
+msgstr "Предложенные предметы"
+
+msgid "Height"
+msgstr "Высота"
+
+msgid "Idempotency key"
+msgstr "Ключ идемпотентности"
+
+msgid "Case image"
+msgstr "Изображение кейса"
+
+msgid "Image URL"
+msgstr "Ссылка на изображение"
+
+msgid "Inventory item"
+msgstr "Предмет инвентаря"
+
+msgid "Active"
+msgstr "Активно"
+
+msgid "Blocked"
+msgstr "Заблокирован"
+
+msgid "Completed"
+msgstr "Выполнено"
+
+msgid "Validated"
+msgstr "Проверено"
+
+msgid "Media type"
+msgstr "Тип медиа"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Maintenance mode"
+msgstr "Режим техработ"
+
+msgid "Skin buy margin, %"
+msgstr "Наценка покупки скина, %"
+
+msgid "Official market price, USD"
+msgstr "Официальная рыночная цена, USD"
+
+msgid "Market sales volume"
+msgstr "Объём продаж на маркете"
+
+msgid "Metadata"
+msgstr "Метаданные"
+
+msgid "MIME type"
+msgstr "MIME-тип"
+
+msgid "Name"
+msgstr "Название"
+
+msgid "Owner"
+msgstr "Владелец"
+
+msgid "Path"
+msgstr "Путь"
+
+msgid "Preferred currency"
+msgstr "Предпочитаемая валюта"
+
+msgid "Price, crystals"
+msgstr "Цена, кристаллы"
+
+msgid "Price synced at"
+msgstr "Цена синхронизирована"
+
+msgid "Shop price, USD"
+msgstr "Цена покупки, USD"
+
+msgid "Lock shop price"
+msgstr "Зафиксировать цену покупки"
+
+msgid "Progress"
+msgstr "Прогресс"
+
+msgid "Rarity"
+msgstr "Редкость"
+
+msgid "Reason"
+msgstr "Причина"
+
+msgid "Referred user"
+msgstr "Приглашённый пользователь"
+
+msgid "Invited by"
+msgstr "Кем приглашён"
+
+msgid "Referral reward, %"
+msgstr "Реферальная награда, %"
+
+msgid "Invitee reward, crystals"
+msgstr "Награда приглашённому, кристаллы"
+
+msgid "Referrer"
+msgstr "Реферер"
+
+msgid "Reward, crystals"
+msgstr "Награда, кристаллы"
+
+msgid "Seller"
+msgstr "Продавец"
+
+msgid "Session ID"
+msgstr "ID сессии"
+
+msgid "SHA-256"
+msgstr "SHA-256"
+
+msgid "Configuration key"
+msgstr "Ключ конфигурации"
+
+msgid "File size, bytes"
+msgstr "Размер файла, байты"
+
+msgid "Market skin name"
+msgstr "Название скина на маркете"
+
+msgid "Sort order"
+msgstr "Порядок сортировки"
+
+msgid "Source"
+msgstr "Источник"
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Support URL"
+msgstr "Ссылка поддержки"
+
+msgid "Items requested"
+msgstr "Запрошенные предметы"
+
+msgid "Task type"
+msgstr "Тип задания"
+
+msgid "Telegram ID"
+msgstr "Telegram ID"
+
+msgid "Telegram username"
+msgstr "Имя в Telegram"
+
+msgid "Time zone"
+msgstr "Часовой пояс"
+
+msgid "Title"
+msgstr "Название"
+
+msgid "Recipient"
+msgstr "Получатель"
+
+msgid "Trade token"
+msgstr "Токен обмена"
+
+msgid "Trade URL"
+msgstr "Ссылка обмена"
+
+msgid "Updated at"
+msgstr "Обновлено"
+
+msgid "Uploaded by"
+msgstr "Загрузил"
+
+msgid "Width"
+msgstr "Ширина"
+
+msgid "Credit"
+msgstr "Начисление"
+
+msgid "Debit"
+msgstr "Списание"
+
+msgid "Common"
+msgstr "Обычный"
+
+msgid "Uncommon"
+msgstr "Необычный"
+
+msgid "Rare"
+msgstr "Редкий"
+
+msgid "Legendary"
+msgstr "Легендарный"
+
+msgid "Invite users"
+msgstr "Пригласить пользователей"
+
+msgid "Subscribe to Telegram channel"
+msgstr "Подписаться на Telegram-канал"
+
+msgid "Deposit / top-up count"
+msgstr "Количество пополнений"
+
+msgid "Daily login bonus"
+msgstr "Ежедневный бонус за вход"
+
+msgid "Market price"
+msgstr "Рыночная цена"
+
+msgid "No market price"
+msgstr "Нет рыночной цены"
+
+msgid "Market $ (sell)"
+msgstr "Рынок $ (продажа)"
+
+msgid "Shop buy $"
+msgstr "Покупка в магазине $"
+
+msgid "Sell value"
+msgstr "Стоимость продажи"
+
+msgid "Select a skin from market.csgo"
+msgstr "Выберите скин с market.csgo"
+
+msgid "Price pending sync"
+msgstr "Цена ожидает синхронизации"
+
+msgid "Remove image"
+msgstr "Удалить изображение"
+
+msgid "Detach and leave the case without an image."
+msgstr "Отвязать изображение и оставить кейс без него."
+
+msgid "Upload or replace the case image (stored as a Media asset)."
+msgstr "Загрузить или заменить изображение кейса (хранится как медиафайл)."
+
+msgid "Personal"
+msgstr "Личные данные"
+
+msgid "Email (masked)"
+msgstr "Email (скрытый)"
+
+msgid "Steam account"
+msgstr "Steam-аккаунт"
+
+msgid "Inventory — available"
+msgstr "Инвентарь — доступно"
+
+msgid "Inventory — sold"
+msgstr "Инвентарь — продано"
+
+msgid "Inventory — withdrawn"
+msgstr "Инвентарь — выведено"
+
+msgid "Type"
+msgstr "Тип"
+
+msgid "Target count"
+msgstr "Целевое количество"
+
+msgid "Channel @username"
+msgstr "@username канала"
+
+msgid "Channel ID"
+msgstr "ID канала"
+
+msgid "Channel URL"
+msgstr "Ссылка на канал"
+
+msgid "Links & status"
+msgstr "Ссылки и статус"
+
+msgid "Meta"
+msgstr "Служебное"
+
+msgid "active"
+msgstr "активно"
+
+msgid "available"
+msgstr "доступно"
+
+msgid "blocked"
+msgstr "заблокировано"
+
+msgid "cancelled"
+msgstr "отменено"
+
+msgid "completed"
+msgstr "завершено"
+
+msgid "credit"
+msgstr "начисление"
+
+msgid "debit"
+msgstr "списание"
+
+msgid "failed"
+msgstr "ошибка"
+
+msgid "listed"
+msgstr "выставлено"
+
+msgid "paid"
+msgstr "оплачено"
+
+msgid "pending"
+msgstr "ожидает"
+
+msgid "processing"
+msgstr "обрабатывается"
+
+msgid "sold"
+msgstr "продано"
+
+msgid "withdrawn"
+msgstr "выведено"
+
+msgid "Allow RUB top-ups when payment provider is ready."
+msgstr "Разрешить пополнения в RUB после подключения платёжного провайдера."
+
+msgid "Allow UZS top-ups when payment provider is ready."
+msgstr "Разрешить пополнения в UZS после подключения платёжного провайдера."
+
+msgid "Bot container restarted with updated config."
+msgstr "Контейнер бота перезапущен с обновлённой конфигурацией."
+
+msgid "Bot disabled/incomplete — container stopped."
+msgstr "Бот выключен или не настроен — контейнер остановлен."
+
+msgid "Bot docker control failed: %(error)s"
+msgstr "Ошибка управления контейнером бота: %(error)s"
+
+msgid "Bot docker control is disabled"
+msgstr "Управление Docker-контейнером бота отключено"
+
+msgid "Failed to start bot: %(details)s"
+msgstr "Не удалось запустить бота: %(details)s"
+
+msgid "Failed to stop bot: %(details)s"
+msgstr "Не удалось остановить бота: %(details)s"
+
+msgid "Failed to restart bot: %(details)s"
+msgstr "Не удалось перезапустить бота: %(details)s"
+
+msgid "Bot restart requested."
+msgstr "Запрошен перезапуск бота."
+
+msgid "Bot start requested."
+msgstr "Запрошен запуск бота."
+
+msgid "Bot stop requested."
+msgstr "Запрошена остановка бота."
+
+msgid ""
+"Available: %(available)s · exists: %(exists)s · running: %(running)s · "
+"details: %(details)s"
+msgstr ""
+"Доступно: %(available)s · создано: %(exists)s · запущено: %(running)s · "
+"детали: %(details)s"
+
+msgid ""
+"Buy margin must be ≥ 100%. Below 100% users buy cheaper than market and sell"
+" at market — house loss."
+msgstr ""
+"Наценка должна быть не ниже 100%. Иначе пользователь купит дешевле рынка и "
+"продаст по рынку — платформа получит убыток."
+
+msgid ""
+"Buy margin ≥ 100% of market (shop). Instant sell is always official market "
+"(100%). Case drop odds auto-downweight skins worth more than the case price."
+msgstr ""
+"Цена магазина — не ниже 100% рынка. Мгновенная продажа всегда идёт по "
+"официальной рыночной цене. Шанс дорогих дропов автоматически снижается "
+"относительно цены кейса."
+
+msgid "Crystals credited only after verified completion."
+msgstr "Кристаллы начисляются только после проверки выполнения."
+
+msgid "Current:"
+msgstr "Сейчас:"
+
+msgid "Current: %(crystals)s crystals."
+msgstr "Сейчас: %(crystals)s кристаллов."
+
+msgid "Daily invite/deposit target (counts only today's invites or top-ups)."
+msgstr ""
+"Дневная цель по приглашениям или пополнениям (учитываются только "
+"сегодняшние)."
+
+msgid "Drops"
+msgstr "Дропы"
+
+msgid "Drops — pick skins from market.csgo with filters and sorting."
+msgstr "Дропы — выбирайте скины с market.csgo с фильтрами и сортировкой."
+
+msgid ""
+"Search market.csgo. The skin is stored in the catalog only after saving."
+msgstr ""
+"Поиск по market.csgo. Скин попадает в каталог только после сохранения."
+
+msgid "Pick a skin from market.csgo."
+msgstr "Выберите скин с market.csgo."
+
+msgid "This skin is not listed on market.csgo."
+msgstr "Этот скин не найден на market.csgo."
+
+msgid "No skin selected"
+msgstr "Скин не выбран"
+
+msgid "Find skin"
+msgstr "Найти скин"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Name, e.g. ak-47 redline"
+msgstr "Название, например ak-47 redline"
+
+msgid "Any category"
+msgstr "Любая категория"
+
+msgid "Exterior"
+msgstr "Качество износа"
+
+msgid "Any exterior"
+msgstr "Любой износ"
+
+msgid "Quality"
+msgstr "Тип"
+
+msgid "Any quality"
+msgstr "Любой тип"
+
+msgid "Normal"
+msgstr "Обычный"
+
+msgid "StatTrak™"
+msgstr "StatTrak™"
+
+msgid "Souvenir"
+msgstr "Сувенирный"
+
+msgid "Price from, $"
+msgstr "Цена от, $"
+
+msgid "Price to, $"
+msgstr "Цена до, $"
+
+msgid "Sort by"
+msgstr "Сортировка"
+
+msgid "Price: low to high"
+msgstr "Цена: по возрастанию"
+
+msgid "Price: high to low"
+msgstr "Цена: по убыванию"
+
+msgid "Name: A to Z"
+msgstr "Название: А–Я"
+
+msgid "Sales volume"
+msgstr "Объём продаж"
+
+msgid "Enter a name or set filters to search market.csgo."
+msgstr "Введите название или задайте фильтры для поиска на market.csgo."
+
+msgid "Searching…"
+msgstr "Поиск…"
+
+msgid "Nothing found."
+msgstr "Ничего не найдено."
+
+msgid "market.csgo is unavailable. Try again."
+msgstr "market.csgo недоступен. Попробуйте снова."
+
+msgid "Showing %(shown)s of %(total)s"
+msgstr "Показано %(shown)s из %(total)s"
+
+msgid ""
+"Results come straight from market.csgo. A skin is added to the catalog only "
+"when you save the case."
+msgstr ""
+"Результаты приходят напрямую с market.csgo. Скин добавляется в каталог "
+"только при сохранении кейса."
+
+msgid "Enable currencies only after a real payment provider is wired."
+msgstr ""
+"Включайте валюты только после подключения реального платёжного провайдера."
+
+msgid ""
+"Enter USD — auto-converted to crystals on save (1 crystal = ${rate} USD)."
+msgstr ""
+"Введите цену в USD — при сохранении она автоматически пересчитается в "
+"кристаллы (1 кристалл = ${rate} USD)."
+
+msgid "Important dates"
+msgstr "Важные даты"
+
+msgid ""
+"Leave empty to keep existing token. Stored encrypted (Fernet) in the "
+"database. Username is auto-detected by bot."
+msgstr ""
+"Оставьте пустым, чтобы сохранить текущий токен. В базе он хранится "
+"зашифрованным. Имя бота определяется автоматически."
+
+msgid ""
+"One-time crystals for a user who joins via a referral link. Set 0 to "
+"disable."
+msgstr ""
+"Разовая награда пользователю, пришедшему по реферальной ссылке. Укажите 0, "
+"чтобы отключить."
+
+msgid "One-time subscribe_channel: @bitz or channel username"
+msgstr "Для разовой подписки: @bitz или имя канала"
+
+msgid "Only fields for the selected task type are used; others are hidden."
+msgstr "Используются только поля выбранного типа задания; остальные скрыты."
+
+msgid "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
+msgstr "Необязательный числовой ID чата для getChatMember, например -100…"
+
+msgid "Optional open link, e.g. https://t.me/bitz"
+msgstr "Необязательная ссылка, например https://t.me/bitz"
+
+msgid ""
+"Percent of each referred user's deposit credited to the referrer (idempotent"
+" per deposit)."
+msgstr ""
+"Процент каждого пополнения приглашённого пользователя, начисляемый рефереру."
+
+msgid "Permissions"
+msgstr "Права доступа"
+
+msgid "Requirements"
+msgstr "Условия"
+
+msgid "Restart bot container"
+msgstr "Перезапустить контейнер бота"
+
+msgid "Reward must be greater than 0."
+msgstr "Награда должна быть больше 0."
+
+msgid "Set channel @username or channel id for subscribe tasks."
+msgstr "Для задания на подписку укажите @username или ID канала."
+
+msgid ""
+"Shop buy price as % of market (min 100). Sell-to-platform is always 100% "
+"market. Example: 110 → user pays 10% above market; selling back cannot put "
+"the house at a loss."
+msgstr ""
+"Цена покупки в магазине в процентах от рынка (минимум 100). Продажа "
+"платформе всегда по 100% рынка. Пример: 110 — пользователь платит на 10% "
+"выше рынка."
+
+msgid "Show bot container status"
+msgstr "Показать статус контейнера бота"
+
+msgid "Shown to users on the home tasks list."
+msgstr "Отображается пользователям в списке заданий на главной."
+
+msgid "Start bot container"
+msgstr "Запустить контейнер бота"
+
+msgid "Stop bot container"
+msgstr "Остановить контейнер бота"
+
+msgid ""
+"Turn on and save to start the bot container. Turn off to stop it. WebApp URL"
+" comes from PUBLIC_ORIGIN in .env."
+msgstr ""
+"Включите и сохраните, чтобы запустить контейнер бота; выключите, чтобы "
+"остановить. URL WebApp берётся из PUBLIC_ORIGIN в .env."
+
+msgid ""
+"USD per 1 crystal (current: 1 crystal = ${rate}). Case and skin USD prices "
+"in admin are converted using this rate."
+msgstr ""
+"Стоимость одного кристалла в USD (сейчас 1 кристалл = ${rate}). Цены кейсов "
+"и скинов пересчитываются по этому курсу."
+
+msgid ""
+"Users only receive crystals after server-side verification of the "
+"requirement."
+msgstr "Кристаллы начисляются только после серверной проверки условия."
+
+msgid ""
+"daily: daily_login, invite_users, deposit_count — one-time: "
+"subscribe_channel"
+msgstr "ежедневные: вход, приглашения, пополнения; разовое: подписка на канал"
+
+msgid "preview"
+msgstr "предпросмотр"
+
+msgid ""
+"Buy: $%(buy)s (%(buy_crystals)s 💎) · official sell: $%(sell)s "
+"(%(sell_crystals)s 💎)"
+msgstr ""
+"Покупка: $%(buy)s (%(buy_crystals)s 💎) · официальная продажа: $%(sell)s "
+"(%(sell_crystals)s 💎)"
+
+msgid "Buy: $%(buy)s → %(crystals)s 💎"
+msgstr "Покупка: $%(buy)s → %(crystals)s 💎"
+
+msgid "Allow RUB top-ups when a real payment provider is wired."
+msgstr ""
+"Разрешить пополнения в RUB после подключения реального платёжного "
+"провайдера."
+
+msgid "Allow UZS top-ups when a real payment provider is wired."
+msgstr ""
+"Разрешить пополнения в UZS после подключения реального платёжного "
+"провайдера."
+
+msgid "Case price in USD — converted to crystals on save"
+msgstr "Цена кейса в USD — при сохранении пересчитывается в кристаллы"
+
+msgid "Latest lowest offer from market.csgo (USD)"
+msgstr "Последнее минимальное предложение market.csgo (USD)"
+
+msgid "Market hash name, e.g. AK-47 | Redline (Field-Tested)"
+msgstr "Название скина на маркете, например AK-47 | Redline (Field-Tested)"
+
+msgid ""
+"OFF by default (safe). When ON, Celery imports the full market.csgo catalog "
+"into DB."
+msgstr ""
+"По умолчанию выключено. При включении Celery импортирует полный каталог "
+"market.csgo."
+
+msgid ""
+"One-time crystals credited to a user who joins via a referral link. 0 "
+"disables."
+msgstr ""
+"Разовая награда пришедшему по реферальной ссылке. 0 отключает награду."
+
+msgid ""
+"Shop buy price as % of market.csgo lowest offer. 110 = user pays 110% of "
+"market. Sell-to-platform is always 100% market. Must be ≥ 100 so the house "
+"is not at a loss on buy→sell."
+msgstr ""
+"Цена магазина в процентах от минимальной цены market.csgo. 110 — "
+"пользователь платит 110% рынка. Продажа платформе всегда по 100% рынка. "
+"Значение должно быть не ниже 100."
+
+msgid ""
+"Shop buy price in USD (market × buy margin). Sell uses "
+"market_csgo_price_usd."
+msgstr ""
+"Цена покупки в USD (рынок × наценка). Для продажи используется официальная "
+"рыночная цена."
+
+msgid "Steam withdrawals — kept off until trade bot is ready."
+msgstr "Вывод в Steam отключён до готовности торгового бота."
+
+msgid "Upload once in Media assets, then attach here"
+msgstr "Загрузите файл в медиатеку и прикрепите его здесь"
+
+msgid ""
+"When enabled, market.csgo sync will not overwrite price_usd (shop buy price)"
+msgstr ""
+"При включении синхронизация market.csgo не изменяет цену покупки в магазине"
+
+msgid "When on, Celery refreshes market.csgo prices for skins used in cases."
+msgstr "При включении Celery обновляет цены market.csgo для скинов в кейсах."
+
+msgid ""
+"invite/deposit (daily): {target|count} — counts today's invites/top-ups. "
+"subscribe_channel (one-time): {channel, channel_id?, url?}. daily_login "
+"(daily): {}."
+msgstr ""
+"Приглашения/пополнения: дневная цель. Подписка на канал: разовое задание. "
+"Вход: ежедневное задание."
+
+msgid "Account"
+msgstr "Аккаунт"
+
+msgid "Account not found"
+msgstr "Аккаунт не найден"
+
+msgid "Actions"
+msgstr "Действия"
+
+msgid "Address"
+msgstr "Адрес"
+
+msgid "Address must be one of the wallets derived from this mnemonic"
+msgstr "Адрес должен быть одним из кошельков, полученных из этой мнемоники"
+
+msgid "Amount"
+msgstr "Сумма"
+
+msgid "API hash"
+msgstr "API hash"
+
+msgid "API hash (encrypted)"
+msgstr "API hash (зашифрован)"
+
+msgid "API hash is required"
+msgstr "API hash обязателен"
+
+msgid "API ID"
+msgstr "API ID"
+
+msgid "API ID is required"
+msgstr "API ID обязателен"
+
+msgid "App config"
+msgstr "Конфиг приложения"
+
+msgid "Asset"
+msgstr "Актив"
+
+msgid "Assets"
+msgstr "Активы"
+
+msgid "Auth"
+msgstr "Авторизация"
+
+msgid "Auth failed: %(error)s"
+msgstr "Ошибка авторизации: %(error)s"
+
+msgid "Authorized"
+msgstr "Авторизован"
+
+msgid "Awaiting transfer"
+msgstr "Ожидает перевод"
+
+msgid "Balance after"
+msgstr "Баланс после"
+
+msgid "Bot container"
+msgstr "Контейнер бота"
+
+msgid "Bot container restart requested."
+msgstr "Запрошен перезапуск контейнера бота."
+
+msgid "Bot container start requested."
+msgstr "Запрошен запуск контейнера бота."
+
+msgid "Bot container status"
+msgstr "Статус контейнера бота"
+
+msgid "Bot container stop requested."
+msgstr "Запрошена остановка контейнера бота."
+
+msgid "Bot status"
+msgstr "Статус бота"
+
+msgid "Bot token (encrypted)"
+msgstr "Токен бота (зашифрован)"
+
+msgid "Buy margin, %"
+msgstr "Наценка покупки, %"
+
+msgid "Buy order"
+msgstr "Ордер на покупку"
+
+msgid "Buy orders"
+msgstr "Ордера на покупку"
+
+msgid "Cancelled"
+msgstr "Отменён"
+
+msgid "Card (Telegram scrape)"
+msgstr "Карта (Telegram scrape)"
+
+msgid "Card number"
+msgstr "Номер карты"
+
+msgid "Cardholder name"
+msgstr "Имя держателя"
+
+msgid "Chain"
+msgstr "Сеть"
+
+msgid "Check"
+msgstr "Проверить"
+
+msgid "Completed 24h"
+msgstr "Завершено за 24ч"
+
+msgid "Config version"
+msgstr "Версия конфига"
+
+msgid "Confirmed"
+msgstr "Подтверждено"
+
+msgid "Contract address"
+msgstr "Адрес контракта"
+
+msgid "Could not derive addresses from this mnemonic"
+msgstr "Не удалось получить адреса из этой мнемоники"
+
+msgid "Could not send code: %(error)s"
+msgstr "Не удалось отправить код: %(error)s"
+
+msgid "Created"
+msgstr "Создано"
+
+msgid "Credentials"
+msgstr "Учётные данные"
+
+msgid "Crypto amount"
+msgstr "Сумма в крипте"
+
+msgid "Dates"
+msgstr "Даты"
+
+msgid "Decimals"
+msgstr "Десятичные знаки"
+
+msgid "Destination address"
+msgstr "Адрес назначения"
+
+msgid "Disabled in settings"
+msgstr "Отключено в настройках"
+
+msgid "Dry run"
+msgstr "Тестовый прогон"
+
+msgid "Enabled"
+msgstr "Включено"
+
+msgid "Enter 2FA password"
+msgstr "Введите пароль 2FA"
+
+msgid "Enter login code"
+msgstr "Введите код входа"
+
+msgid "Expired"
+msgstr "Истёк"
+
+msgid "Failed"
+msgstr "Ошибка"
+
+msgid "Failed at"
+msgstr "Ошибка в"
+
+msgid "Failure reason"
+msgstr "Причина ошибки"
+
+msgid "Features"
+msgstr "Функции"
+
+msgid "Fiat amount"
+msgstr "Сумма в фиате"
+
+msgid "Fiat currency"
+msgstr "Фиатная валюта"
+
+msgid "Fill phone, API ID and API hash first"
+msgstr "Сначала заполните телефон, API ID и API hash"
+
+msgid "Fill phone, API ID and API hash, then save"
+msgstr "Заполните телефон, API ID и API hash, затем сохраните"
+
+msgid "Fulfilled"
+msgstr "Исполнено"
+
+msgid "Fulfillment"
+msgstr "Исполнение"
+
+msgid "Full card number (spaces ok)."
+msgstr "Полный номер карты (пробелы допустимы)."
+
+msgid "Icon URL"
+msgstr "URL иконки"
+
+msgid "Image"
+msgstr "Изображение"
+
+msgid "Invalid login code"
+msgstr "Неверный код входа"
+
+msgid "Invalid phone number"
+msgstr "Неверный номер телефона"
+
+msgid "Last 4 digits"
+msgstr "Последние 4 цифры"
+
+msgid "Links & maintenance"
+msgstr "Ссылки и техработы"
+
+msgid "Logged out"
+msgstr "Сессия завершена"
+
+msgid "Login"
+msgstr "Вход"
+
+msgid "Login code"
+msgstr "Код входа"
+
+msgid "Login code expired — start Auth again"
+msgstr "Код входа истёк — запустите Auth снова"
+
+msgid "Login code sent to %(phone)s"
+msgstr "Код входа отправлен на %(phone)s"
+
+msgid "Logout"
+msgstr "Выйти"
+
+msgid "Margin, %"
+msgstr "Маржа, %"
+
+msgid "Max buy amount"
+msgstr "Макс. сумма покупки"
+
+msgid "Min buy amount"
+msgstr "Мин. сумма покупки"
+
+msgid "Mnemonic"
+msgstr "Мнемоника"
+
+msgid "Mnemonic (encrypted)"
+msgstr "Мнемоника (зашифрована)"
+
+msgid "Mnemonic is required"
+msgstr "Мнемоника обязательна"
+
+msgid "Mock"
+msgstr "Mock"
+
+msgid "Native asset"
+msgstr "Нативный актив"
+
+msgid "Not authorized"
+msgstr "Не авторизован"
+
+msgid "Only one payment card is allowed. Edit the existing card."
+msgstr "Допускается только одна платёжная карта. Измените существующую."
+
+msgid "Orders"
+msgstr "Ордера"
+
+msgid "Orders 24h"
+msgstr "Ордера за 24ч"
+
+msgid "Paid"
+msgstr "Оплачен"
+
+msgid "Paid at"
+msgstr "Оплачено"
+
+msgid "Payment"
+msgstr "Платёж"
+
+msgid "Payment card"
+msgstr "Платёжная карта"
+
+msgid "Payments"
+msgstr "Платежи"
+
+msgid "Payout"
+msgstr "Выплата"
+
+msgid "Payout tx hash"
+msgstr "Хэш выплаты"
+
+msgid "Pending"
+msgstr "Ожидает"
+
+msgid "Pending payment"
+msgstr "Ожидает оплату"
+
+msgid "Phone"
+msgstr "Телефон"
+
+msgid "Phone is required"
+msgstr "Телефон обязателен"
+
+msgid "Pick one address derived from the mnemonic."
+msgstr "Выберите один адрес, полученный из мнемоники."
+
+msgid "Preferences"
+msgstr "Предпочтения"
+
+msgid "Pricing"
+msgstr "Цены"
+
+msgid "Provider"
+msgstr "Провайдер"
+
+msgid "Provider reference"
+msgstr "Референс провайдера"
+
+msgid "Quote"
+msgstr "Котировка"
+
+msgid "Quote expires at"
+msgstr "Котировка истекает"
+
+msgid "Quote TTL, seconds"
+msgstr "TTL котировки, сек"
+
+msgid "Referred by"
+msgstr "Пригласил"
+
+msgid "Restart bot"
+msgstr "Перезапустить бота"
+
+msgid "RUB purchases enabled"
+msgstr "Покупки в RUB"
+
+msgid "Save credentials first"
+msgstr "Сначала сохраните учётные данные"
+
+msgid "Sending"
+msgstr "Отправка"
+
+msgid "Server"
+msgstr "Сервер"
+
+msgid "Session"
+msgstr "Сессия"
+
+msgid "Session is authorized"
+msgstr "Сессия авторизована"
+
+msgid "Session is not authorized — run Auth"
+msgstr "Сессия не авторизована — запустите Auth"
+
+msgid "Session path"
+msgstr "Путь сессии"
+
+msgid "Singleton key"
+msgstr "Ключ синглтона"
+
+msgid "Start bot"
+msgstr "Запустить бота"
+
+msgid "Stop bot"
+msgstr "Остановить бота"
+
+msgid "STON.fi"
+msgstr "STON.fi"
+
+msgid "STON.fi ask units"
+msgstr "STON.fi ask units"
+
+msgid "STON.fi min ask units"
+msgstr "STON.fi min ask units"
+
+msgid "STON.fi offer units"
+msgstr "STON.fi offer units"
+
+msgid "STON.fi pool"
+msgstr "STON.fi pool"
+
+msgid "STON.fi raw quote"
+msgstr "STON.fi raw quote"
+
+msgid "STON.fi router"
+msgstr "STON.fi router"
+
+msgid "STON.fi slippage"
+msgstr "STON.fi slippage"
+
+msgid "Submitted"
+msgstr "Отправлено"
+
+msgid "Succeeded"
+msgstr "Успешно"
+
+msgid "Succeeded at"
+msgstr "Успешно в"
+
+msgid "Swap"
+msgstr "Своп"
+
+msgid "Swap tx hash"
+msgstr "Хэш свопа"
+
+msgid "Swapping"
+msgstr "Своп"
+
+msgid "Symbol"
+msgstr "Символ"
+
+msgid "Telegram accounts"
+msgstr "Telegram-аккаунты"
+
+msgid "Telegram bot"
+msgstr "Telegram-бот"
+
+msgid "Telegram first name"
+msgstr "Имя в Telegram"
+
+msgid "Telegram last name"
+msgstr "Фамилия в Telegram"
+
+msgid "Telegram profile"
+msgstr "Профиль Telegram"
+
+msgid "Telethon authentication successful"
+msgstr "Авторизация Telethon успешна"
+
+msgid "Timezone"
+msgstr "Часовой пояс"
+
+msgid "Tonkeeper-compatible seed phrase. Stored encrypted."
+msgstr "Seed-фраза совместимая с Tonkeeper. Хранится в зашифрованном виде."
+
+msgid "Too many attempts. Wait %(seconds)s seconds."
+msgstr "Слишком много попыток. Подождите %(seconds)s сек."
+
+msgid "Treasury"
+msgstr "Казна"
+
+msgid "Treasury ledger"
+msgstr "Журнал казны"
+
+msgid "Treasury ledger entry"
+msgstr "Запись журнала казны"
+
+msgid "Treasury USDT"
+msgstr "Казна USDT"
+
+msgid "Treasury wallet"
+msgstr "Кошелёк казны"
+
+msgid "Access"
+msgstr "Доступ"
+
+msgid "2FA password"
+msgstr "Пароль 2FA"
+
+msgid "2FA password required"
+msgstr "Требуется пароль 2FA"
+
+msgid "USD purchases enabled"
+msgstr "Покупки в USD"
+
+msgid "USD→RUB rate"
+msgstr "Курс USD→RUB"
+
+msgid "USD→UZS rate"
+msgstr "Курс USD→UZS"
+
+msgid "USDT balance"
+msgstr "Баланс USDT"
+
+msgid "USDT charged"
+msgstr "Списано USDT"
+
+msgid "USDT cost (STON.fi)"
+msgstr "Стоимость USDT (STON.fi)"
+
+msgid "USDT volume 24h"
+msgstr "Объём USDT за 24ч"
+
+msgid "Username"
+msgstr "Имя пользователя"
+
+msgid "UZS purchases enabled"
+msgstr "Покупки в UZS"
+
+msgid "Video"
+msgstr "Видео"
+
+msgid "Wallet"
+msgstr "Кошелёк"
+
+msgid "Wallet feature enabled"
+msgstr "Функция кошелька включена"
+
+msgid "Wallet ledger"
+msgstr "Журнал кошелька"
+
+msgid "Wallet ledger entry"
+msgstr "Запись журнала кошелька"
+
+msgid "Web"
+msgstr "Web"
+
+msgid "bitz"
+msgstr "bitz"
+
+msgid "running"
+msgstr "запущен"
+
+msgid "stopped"
+msgstr "остановлен"

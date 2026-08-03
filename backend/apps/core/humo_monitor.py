@@ -1,0 +1,211 @@
+"""Telethon listener for HUMO card payment notifications (premium-service pattern)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone as dt_timezone
+
+from asgiref.sync import sync_to_async
+from django.utils import timezone
+
+from .payment_parser import PAYMENT_BOT_ID, PAYMENT_BOT_USERNAME, match_payment_to_order, parse_payment_message
+from .services import get_account
+from .telethon_auth import build_telegram_client, exclusive_session_lock
+
+logger = logging.getLogger(__name__)
+
+# Cap how far back we scan on cold start when there are no pending payments.
+BACKFILL_FALLBACK = timedelta(hours=6)
+
+
+def _oldest_pending_scan_start() -> datetime | None:
+    """Earliest pending payment / order create time — scraper starts from here."""
+    from .models import BuyOrder, Payment
+
+    pay_start = (
+        Payment.objects.filter(
+            status=Payment.STATUS_PENDING,
+            provider=Payment.PROVIDER_CARD_TG,
+            order__status=BuyOrder.STATUS_PENDING_PAYMENT,
+        )
+        .order_by("created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    order_start = (
+        BuyOrder.objects.filter(status=BuyOrder.STATUS_PENDING_PAYMENT)
+        .order_by("created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    candidates = [t for t in (pay_start, order_start) if t is not None]
+    if not candidates:
+        return timezone.now() - BACKFILL_FALLBACK
+    return min(candidates)
+
+
+def _aware(dt: datetime) -> datetime:
+    if timezone.is_aware(dt):
+        return dt
+    return timezone.make_aware(dt, dt_timezone.utc)
+
+
+async def _process_message_text(*, text: str, message_id: int) -> bool:
+    if not text:
+        return False
+    parsed = parse_payment_message(text)
+    if not parsed:
+        return False
+    matched = await sync_to_async(match_payment_to_order)(
+        parsed["amount"],
+        parsed["card_last4"],
+        raw_text=text,
+        telegram_message_id=int(message_id),
+    )
+    logger.info(
+        "humo_message amount=%s last4=%s matched=%s msg_id=%s",
+        parsed["amount"],
+        parsed["card_last4"],
+        matched,
+        message_id,
+    )
+    return bool(matched)
+
+
+async def _resolve_payment_bot(client):
+    """Resolve @HUMOcardbot (username works on cold sessions; numeric id may not)."""
+    for ref in (PAYMENT_BOT_USERNAME, PAYMENT_BOT_ID):
+        try:
+            entity = await client.get_entity(ref)
+            logger.info("humo_bot_resolved ref=%s id=%s", ref, getattr(entity, "id", None))
+            return entity
+        except Exception:  # noqa: BLE001
+            logger.debug("humo_bot_resolve_failed ref=%s", ref, exc_info=True)
+    raise RuntimeError(f"Cannot resolve HUMO bot ({PAYMENT_BOT_USERNAME!r} / {PAYMENT_BOT_ID})")
+
+
+async def _backfill_since(client, bot_entity, *, since: datetime) -> int:
+    """Scan HUMO bot history from ``since`` (order create) up to now."""
+    scanned = 0
+    matched_n = 0
+    since = _aware(since)
+    async for message in client.iter_messages(bot_entity):
+        msg_date = _aware(message.date)
+        if msg_date < since:
+            break
+        scanned += 1
+        text = message.text or ""
+        if await _process_message_text(text=text, message_id=int(message.id)):
+            matched_n += 1
+        if scanned >= 500:
+            logger.warning("humo_backfill_cap reached=500 since=%s", since.isoformat())
+            break
+    logger.info(
+        "humo_backfill done scanned=%s matched=%s since=%s",
+        scanned,
+        matched_n,
+        since.isoformat(),
+    )
+    return scanned
+
+
+async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None:
+    from telethon import events
+
+    client = build_telegram_client(
+        session_path,
+        api_id,
+        api_hash,
+        connection_retries=15,
+        retry_delay=10,
+    )
+
+    try:
+        await client.start()
+        bot_entity = await _resolve_payment_bot(client)
+
+        @client.on(events.NewMessage(from_users=bot_entity))
+        async def handle_new_message(event):  # noqa: ANN001
+            text = event.message.text or ""
+            await _process_message_text(text=text, message_id=int(event.message.id))
+
+        # Some bank bots edit the push after sending — reprocess is safe (dedup by msg id).
+        @client.on(events.MessageEdited(from_users=bot_entity))
+        async def handle_edited_message(event):  # noqa: ANN001
+            text = event.message.text or ""
+            await _process_message_text(text=text, message_id=int(event.message.id))
+
+        logger.info("HUMO payment monitor started (bot_id=%s)", getattr(bot_entity, "id", PAYMENT_BOT_ID))
+
+        since = await sync_to_async(_oldest_pending_scan_start)()
+        if since:
+            logger.info("HUMO backfill from %s (pending order create / payment)", since.isoformat())
+            try:
+                await _backfill_since(client, bot_entity, since=since)
+            except Exception:  # noqa: BLE001
+                # Live listener still useful even if history scan fails.
+                logger.exception("humo_backfill_failed — continuing with live listener")
+
+        await client.run_until_disconnected()
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:  # noqa: BLE001
+            logger.debug("humo_monitor_disconnect_failed", exc_info=True)
+
+
+def _monitor_precondition_problem() -> str | None:
+    account = get_account()
+    if not account or not account.has_credentials():
+        return "Telethon account incomplete — set phone / api_id / api_hash in admin"
+    if not account.is_authorized:
+        return "Telethon account not authorized — open Account in admin and run Auth"
+    if not account.resolved_session_path():
+        return "Telethon session path missing"
+    return None
+
+
+def run_humo_monitor(*, wait: bool = False) -> None:
+    """Run the listener. ``wait=True`` (compose service) never exits: it waits for
+    admin-side Telethon auth and restarts after crashes/disconnects."""
+    import time
+
+    while True:
+        problem = _monitor_precondition_problem()
+        if problem:
+            if not wait:
+                raise SystemExit(problem)
+            logger.warning("humo_monitor_waiting: %s", problem)
+            time.sleep(30)
+            continue
+
+        account = get_account()
+        session_path = account.resolved_session_path()
+        try:
+            # Hold exclusive lock for the whole live session so admin auth/check
+            # cannot open a second SQLite connection and crash us with "database is locked".
+            with exclusive_session_lock(session_path, timeout=60.0):
+                asyncio.run(
+                    _run_monitor(
+                        api_id=int(account.api_id.strip()),
+                        api_hash=account.api_hash.strip(),
+                        session_path=session_path,
+                    )
+                )
+            if not wait:
+                return
+            logger.warning("humo_monitor_disconnected — restarting in 10s")
+            time.sleep(10)
+        except TimeoutError:
+            if not wait:
+                raise
+            logger.warning("humo_monitor_session_busy — another process holds the session; retry in 20s")
+            time.sleep(20)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception:  # noqa: BLE001
+            if not wait:
+                raise
+            logger.exception("humo_monitor_crashed — restarting in 15s")
+            time.sleep(15)
