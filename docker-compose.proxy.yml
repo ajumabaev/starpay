@@ -1,5 +1,5 @@
-# Merged by docker-compose.prod.yml on VPS. Do not use alone.
-# Parent caddy-proxy: import common_proxy bitz-caddy
+# Merged on VPS with prod. Parent caddy-proxy: import common_proxy bitz-caddy
+# Must stay on BOTH networks: default (backend/frontend) + web-proxy (edge).
 services:
   caddy:
     container_name: bitz-caddy
@@ -10,6 +10,7 @@ services:
       CADDY_SITE_ADDRESS: ":80"
       CADDY_UPSTREAM_PROTO: "https"
     networks:
+      - default
       - web-proxy
 
 networks:

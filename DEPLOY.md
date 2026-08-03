@@ -35,11 +35,13 @@ npm run createsuperuser
 
 | Item | Value |
 |------|--------|
-| Docker network | `web-proxy` (external) |
+| Docker network | `web-proxy` (external) + project `default` (backend/frontend) |
 | Container name | `bitz-caddy` |
 | App Caddy listen | HTTP `:80` only |
 | Compose | `docker-compose.yml` + `.prod.yml` + `.proxy.yml` |
 | TLS | Terminated by `/opt/caddy-proxy` |
+
+`bitz-caddy` must be on **both** networks. If you only attach `web-proxy`, edge TLS works but you get **HTTP 502** (`lookup backend … server misbehaving`).
 
 **Parent Caddyfile** (`/opt/caddy-proxy`):
 
