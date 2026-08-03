@@ -171,6 +171,9 @@ services:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    # Explicit so proxy overlay *adds* web-proxy instead of replacing this away.
+    networks:
+      - default
     restart: unless-stopped
 
 volumes:

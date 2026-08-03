@@ -182,6 +182,11 @@ jobs:
             APP_DIR="${VPS_APP_PATH:-${HOME}/bitz}"
             cd "$APP_DIR" || { echo "App directory not found: $APP_DIR"; exit 1; }
 
+            if [ -d .git ]; then
+              echo "[deploy] git pull"
+              git pull --ff-only || echo "::warning::git pull failed — compose files may be stale"
+            fi
+
             export BITZ_BACKEND_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-backend:${IMAGE_TAG}"
             export BITZ_FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-frontend:${IMAGE_TAG}"
             export BITZ_BOT_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-bot:${IMAGE_TAG}"
@@ -208,18 +213,25 @@ jobs:
             echo "[deploy] compose up"
             docker network inspect web-proxy >/dev/null 2>&1 || docker network create web-proxy
 
-            docker compose \
-              --env-file .env \
-              --env-file deploy/images.env \
-              -f docker-compose.yml \
-              -f docker-compose.prod.yml \
-              -f docker-compose.proxy.yml \
-              up -d --no-build --pull never --wait
+            dc() {
+              docker compose --env-file .env --env-file deploy/images.env \
+                -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.yml "$@"
+            }
 
-            docker compose --env-file .env --env-file deploy/images.env \
-              -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.yml \
-              exec -T caddy wget -qO- http://127.0.0.1/.caddy-health >/dev/null
+            dc up -d --no-build --pull never --force-recreate caddy
+            dc up -d --no-build --pull never --wait
 
-            docker compose --env-file .env --env-file deploy/images.env \
-              -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.yml \
-              exec -T backend python manage.py smoke_e2e
+            BACKEND_CID="$(dc ps -q backend | head -1)"
+            if [ -n "$BACKEND_CID" ]; then
+              APP_NET="$(docker inspect "$BACKEND_CID" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | grep -v '^web-proxy$' | head -1 || true)"
+              if [ -n "$APP_NET" ]; then
+                echo "[deploy] ensure bitz-caddy on ${APP_NET}"
+                docker network connect "$APP_NET" bitz-caddy 2>/dev/null || true
+              fi
+            fi
+
+            docker exec bitz-caddy getent hosts backend frontend
+            docker exec bitz-caddy wget -qO- http://127.0.0.1/.caddy-health >/dev/null
+            docker exec bitz-caddy wget -qO- http://backend:8000/api/health/ >/dev/null
+
+            dc exec -T backend python manage.py smoke_e2e
