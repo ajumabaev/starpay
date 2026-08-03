@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from asgiref.sync import sync_to_async
+from django.db import OperationalError, ProgrammingError
 from django.utils import timezone
 
 from .payment_parser import PAYMENT_BOT_ID, PAYMENT_BOT_USERNAME, match_payment_to_order, parse_payment_message
@@ -17,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 # Cap how far back we scan on cold start when there are no pending payments.
 BACKFILL_FALLBACK = timedelta(hours=6)
+# How often to re-log the same waiting reason (avoids spam while admin is unfinished).
+WAIT_LOG_INTERVAL = 300
 
 
 def _oldest_pending_scan_start() -> datetime | None:
@@ -121,6 +125,16 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None
         retry_delay=10,
     )
 
+    async def _stop_when_disabled() -> None:
+        while True:
+            await asyncio.sleep(10)
+            if not client.is_connected():
+                return
+            if not await sync_to_async(_account_monitor_enabled)():
+                logger.info("humo_monitor_stopped_by_admin — disconnecting")
+                await client.disconnect()
+                return
+
     try:
         await client.start()
         bot_entity = await _resolve_payment_bot(client)
@@ -147,7 +161,10 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None
                 # Live listener still useful even if history scan fails.
                 logger.exception("humo_backfill_failed — continuing with live listener")
 
-        await client.run_until_disconnected()
+        await asyncio.gather(
+            client.run_until_disconnected(),
+            _stop_when_disabled(),
+        )
     finally:
         try:
             await client.disconnect()
@@ -155,9 +172,25 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None
             logger.debug("humo_monitor_disconnect_failed", exc_info=True)
 
 
+def _account_monitor_enabled() -> bool:
+    try:
+        account = get_account()
+    except (ProgrammingError, OperationalError):
+        return False
+    return bool(account and account.monitor_enabled)
+
+
 def _monitor_precondition_problem() -> str | None:
-    account = get_account()
-    if not account or not account.has_credentials():
+    """Return a wait reason, or None when the listener may start."""
+    try:
+        account = get_account()
+    except (ProgrammingError, OperationalError):
+        return "database not ready — waiting for migrations"
+    if not account:
+        return "no Telethon account — create Account in admin"
+    if not account.monitor_enabled:
+        return "monitor disabled — enable in admin (Account → Start monitor)"
+    if not account.has_credentials():
         return "Telethon account incomplete — set phone / api_id / api_hash in admin"
     if not account.is_authorized:
         return "Telethon account not authorized — open Account in admin and run Auth"
@@ -167,19 +200,28 @@ def _monitor_precondition_problem() -> str | None:
 
 
 def run_humo_monitor(*, wait: bool = False) -> None:
-    """Run the listener. ``wait=True`` (compose service) never exits: it waits for
-    admin-side Telethon auth and restarts after crashes/disconnects."""
-    import time
+    """Run the listener. ``wait=True`` (compose service) never exits: it waits until
+    admin enables the monitor + Telethon auth, and restarts after crashes/disconnects."""
+
+    last_problem: str | None = None
+    last_log_at = 0.0
 
     while True:
         problem = _monitor_precondition_problem()
         if problem:
             if not wait:
                 raise SystemExit(problem)
-            logger.warning("humo_monitor_waiting: %s", problem)
-            time.sleep(30)
+            now = time.monotonic()
+            if problem != last_problem or (now - last_log_at) >= WAIT_LOG_INTERVAL:
+                # Disabled is expected idle — info. Everything else is actionable.
+                log = logger.info if "monitor disabled" in problem else logger.warning
+                log("humo_monitor_waiting: %s", problem)
+                last_problem = problem
+                last_log_at = now
+            time.sleep(15 if "monitor disabled" in problem else 30)
             continue
 
+        last_problem = None
         account = get_account()
         session_path = account.resolved_session_path()
         try:

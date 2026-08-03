@@ -74,6 +74,7 @@ FIELD_LABELS = {
     "last_name": "Last name",
     "holder_name": "Cardholder name",
     "is_authorized": "Authorized",
+    "monitor_enabled": "HUMO monitor enabled",
     "mnemonic_encrypted": "Mnemonic (encrypted)",
     "number_encrypted": "Card number (encrypted)",
     "phone_encrypted": "Phone (encrypted)",

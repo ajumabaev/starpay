@@ -266,6 +266,11 @@ class Account(models.Model):
     api_hash_encrypted = models.TextField(blank=True, default="")
     session_path = models.CharField(max_length=512, blank=True, default="", editable=False)
     is_authorized = models.BooleanField(default=False, editable=False)
+    # When False, humo_monitor container idles (compose keeps it up with --wait).
+    monitor_enabled = models.BooleanField(
+        default=False,
+        help_text="Start HUMO payment listener (Telethon). Turn on after Auth.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

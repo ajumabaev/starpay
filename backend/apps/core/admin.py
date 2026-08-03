@@ -704,7 +704,7 @@ class AccountForm(forms.ModelForm):
 
     class Meta:
         model = Account
-        fields = ()
+        fields = ("monitor_enabled",)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -784,13 +784,28 @@ class TelethonPasswordForm(forms.Form):
 @admin.register(Account, site=admin_site)
 class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     form = AccountForm
-    list_display = ("id", "phone_masked", "api_id_masked", "is_authorized", "updated_at")
+    list_display = ("id", "phone_masked", "api_id_masked", "is_authorized", "monitor_enabled", "updated_at")
     readonly_fields = ("is_authorized", "created_at", "updated_at")
-    actions_detail = ["account_auth", "account_check", "account_logout"]
+    actions_detail = [
+        "account_auth",
+        "account_check",
+        "account_logout",
+        "monitor_start",
+        "monitor_stop",
+    ]
     fieldsets = (
         (
             _("Credentials"),
             {"fields": ("phone", "api_id", "api_hash", "is_authorized")},
+        ),
+        (
+            _("HUMO monitor"),
+            {
+                "fields": ("monitor_enabled",),
+                "description": _(
+                    "Container always runs; enable here after Telethon Auth so it starts listening to @HUMOcardbot."
+                ),
+            },
         ),
         (_("Meta"), {"fields": ("created_at", "updated_at"), "classes": ("collapse",)}),
     )
@@ -826,13 +841,15 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     def get_actions_detail(self, request, object_id):
         obj = self.get_object(request, object_id)
-        if not obj or not obj.pk or not obj.has_credentials():
+        if not obj or not obj.pk:
             return []
-        allowed = {"account_check"}
-        if obj.is_authorized:
-            allowed.add("account_logout")
-        else:
-            allowed.add("account_auth")
+        allowed = {"monitor_stop"} if obj.monitor_enabled else {"monitor_start"}
+        if obj.has_credentials():
+            allowed.add("account_check")
+            if obj.is_authorized:
+                allowed.add("account_logout")
+            else:
+                allowed.add("account_auth")
         return [
             action
             for action in super().get_actions_detail(request, object_id)
@@ -841,6 +858,11 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     def _account_change_redirect(self, obj):
         return HttpResponseRedirect(reverse("admin:core_account_change", args=[obj.pk]))
+
+    def _set_monitor_enabled(self, obj, enabled: bool) -> None:
+        if obj.monitor_enabled != enabled:
+            obj.monitor_enabled = enabled
+            obj.save(update_fields=["monitor_enabled", "updated_at"])
 
     @action(description=_("Auth"))
     def account_auth(self, request, object_id):
@@ -853,6 +875,35 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     @action(description=_("Logout"))
     def account_logout(self, request, object_id):
         return self.telethon_logout_view(request, object_id)
+
+    @action(description=_("Start monitor"))
+    def monitor_start(self, request, object_id):
+        obj = self.get_object(request, object_id)
+        if obj is None:
+            messages.error(request, _("Account not found"))
+            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
+        if not obj.has_credentials():
+            messages.error(request, _("Fill phone, API ID and API hash first"))
+            return self._account_change_redirect(obj)
+        if not obj.is_authorized:
+            messages.error(request, _("Authorize Telethon first (Auth), then start the monitor"))
+            return self._account_change_redirect(obj)
+        self._set_monitor_enabled(obj, True)
+        messages.success(request, _("HUMO monitor enabled — listener will start within ~15s"))
+        return self._account_change_redirect(obj)
+
+    @action(description=_("Stop monitor"))
+    def monitor_stop(self, request, object_id):
+        obj = self.get_object(request, object_id)
+        if obj is None:
+            messages.error(request, _("Account not found"))
+            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
+        self._set_monitor_enabled(obj, False)
+        messages.success(
+            request,
+            _("HUMO monitor disabled — reconnect may take a few seconds to release the session"),
+        )
+        return self._account_change_redirect(obj)
 
     def telethon_auth_view(self, request, object_id):
         obj = self.get_object(request, object_id)
@@ -909,6 +960,10 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         else:
             form = TelethonOTPForm()
             try:
+                # Auth needs exclusive session — stop monitor first if it was running.
+                if obj.monitor_enabled:
+                    self._set_monitor_enabled(obj, False)
+                    messages.info(request, _("Monitor stopped so Auth can use the Telethon session"))
                 send_login_code(
                     account_id=obj.pk,
                     phone=obj.phone,
@@ -983,6 +1038,8 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         if obj is None:
             messages.error(request, _("Account not found"))
             return HttpResponseRedirect(reverse("admin:core_account_changelist"))
+        if obj.monitor_enabled:
+            self._set_monitor_enabled(obj, False)
         logout_session(
             api_id=obj.api_id,
             api_hash=obj.api_hash,
@@ -990,7 +1047,7 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         )
         obj.is_authorized = False
         obj.save(update_fields=["is_authorized", "updated_at"])
-        messages.success(request, _("Logged out"))
+        messages.success(request, _("Logged out (monitor stopped)"))
         return self._account_change_redirect(obj)
 
 
