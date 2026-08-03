@@ -106,8 +106,9 @@ def status_label(st: BotContainerStatus | None = None) -> str:
 
 
 def _create_bot_container() -> None:
-    """Create the bot container from the local image when it does not exist yet."""
+    """Create the bot container from BITZ_BOT_IMAGE when it does not exist yet."""
     name = bot_container_name()
+    image = bot_image()
     env = [
         f"ENVIRONMENT={os.environ.get('ENVIRONMENT', 'development')}",
         f"PUBLIC_ORIGIN={getattr(settings, 'PUBLIC_ORIGIN', '')}",
@@ -115,7 +116,7 @@ def _create_bot_container() -> None:
         "API_INTERNAL_URL=http://backend:8000/api",
     ]
     body = {
-        "Image": bot_image(),
+        "Image": image,
         "Env": env,
         "HostConfig": {
             "RestartPolicy": {"Name": "on-failure"},
@@ -133,7 +134,13 @@ def _create_bot_container() -> None:
         return
     if code == 409:
         return
-    raise BotDockerError(_("Failed to create bot: %(details)s") % {"details": data})
+    detail = data
+    if isinstance(data, dict) and "No such image" in str(data):
+        detail = (
+            f"{data} — set BITZ_BOT_IMAGE on the backend (deploy/images.env) "
+            f"and recreate backend, or: docker pull {image}"
+        )
+    raise BotDockerError(_("Failed to create bot: %(details)s") % {"details": detail})
 
 
 def _container_env_map(name: str) -> dict[str, str]:

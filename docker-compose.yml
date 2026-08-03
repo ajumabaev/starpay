@@ -51,6 +51,9 @@ services:
       MEXC_TAKER_FEE: ${MEXC_TAKER_FEE:-0.0005}
       # Stamped into /static/ URLs so image upgrades bust browser/CDN caches.
       STATIC_ASSET_VERSION: ${STATIC_ASSET_VERSION:-}
+      # Admin Start bot creates a container from this image (must match deploy/images.env on VPS).
+      BITZ_BOT_IMAGE: ${BITZ_BOT_IMAGE:-bitz-bot:local}
+      BOT_DOCKER_NETWORK: ${BOT_DOCKER_NETWORK:-bitz_default}
     depends_on:
       db:
         condition: service_healthy
