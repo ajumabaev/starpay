@@ -14,6 +14,7 @@ import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatFiat } from "@/lib/format";
 import { dictionaries } from "@/lib/i18n";
 import { applyDecimalInput, applyIntegerInput } from "@/lib/numbers";
+import { peekQueryCache, writeQueryCache, isQueryCacheFresh } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import {
   isValidTonAddress,
@@ -28,6 +29,13 @@ import {
 type StackOrder = "receive-first" | "pay-first";
 
 const QUOTE_DEBOUNCE_MS = 400;
+const RATE_SAMPLE_STALE_MS = 90_000;
+
+function rateSampleCacheKey(symbol: string, fiat: string) {
+  return `home:rate-sample:${symbol}:${fiat}`;
+}
+
+type RateSampleCache = { rate: number };
 
 function parseAmount(display: string): string {
   return display.replace(/,/g, "").trim();
@@ -256,6 +264,11 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
   const assetSymbol = ton?.symbol || "GRAM";
   const fiatCurrency: FiatCurrency = "UZS";
 
+  const cachedSample = ton
+    ? peekQueryCache<RateSampleCache>(rateSampleCacheKey(ton.symbol, fiatCurrency))
+    : undefined;
+  const cachedRate = cachedSample && cachedSample.rate > 0 ? cachedSample.rate : null;
+
   /** Which asset the user last typed — never flipped by swap. */
   const [authority, setAuthority] = useState<AmountMode>("crypto");
   const [stackOrder, setStackOrder] = useState<StackOrder>("receive-first");
@@ -264,14 +277,14 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
   const [destination, setDestination] = useState("");
   const [liveQuote, setLiveQuote] = useState<Quote | null>(null);
   /** Frozen 1 GRAM sample — drives the rate label (empty form) + min/max forever. */
-  const [anchorRate, setAnchorRate] = useState<number | null>(null);
+  const [anchorRate, setAnchorRate] = useState<number | null>(cachedRate);
   /** Last effective rate for optimistic sibling convert (may follow live quotes). */
-  const [convertRate, setConvertRate] = useState<number | null>(null);
+  const [convertRate, setConvertRate] = useState<number | null>(cachedRate);
   const [mins, setMins] = useState<AmountBound | null>(null);
   const [maxs, setMaxs] = useState<AmountBound | null>(null);
   const [rateExpiresAt, setRateExpiresAt] = useState<string | null>(null);
-  const [rateLoading, setRateLoading] = useState(true);
-  const [rateBootstrapped, setRateBootstrapped] = useState(false);
+  const [rateLoading, setRateLoading] = useState(() => cachedRate == null);
+  const [rateBootstrapped, setRateBootstrapped] = useState(() => cachedRate != null);
   const [submitting, setSubmitting] = useState(false);
   const [touched, setTouched] = useState({ receive: false, pay: false, address: false });
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -349,7 +362,7 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
   );
 
   const refreshQuote = useCallback(
-    async (opts?: { forceSample?: boolean }) => {
+    async (opts?: { forceSample?: boolean; refreshCached?: boolean }) => {
       if (!ton) {
         setLiveQuote(null);
         setRateLoading(false);
@@ -368,8 +381,9 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
         setRateBootstrapped(true);
         return;
       }
-      // Already have a frozen empty-form rate — don't re-sample (avoids 36k→19k flicker).
-      if (opts?.forceSample && !hasPrimary && anchorRateRef.current != null) {
+      // Already have a frozen empty-form rate — don't re-sample (avoids 36k→19k flicker),
+      // unless remount soft-refresh explicitly asked for it.
+      if (opts?.forceSample && !hasPrimary && anchorRateRef.current != null && !opts.refreshCached) {
         setRateBootstrapped(true);
         setRateLoading(false);
         return;
@@ -424,7 +438,12 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
               anchorRateRef.current = rate;
               setAnchorRate(rate);
               freezeBoundsFromRate(rate);
+            } else {
+              // Silent re-sample after remount — refresh displayed rate without bouncing UI.
+              anchorRateRef.current = rate;
+              setAnchorRate(rate);
             }
+            writeQueryCache(rateSampleCacheKey(ton.symbol, fiatCurrency), { rate } satisfies RateSampleCache);
             setRateExpiresAt(quote.expires_at);
           }
         } else {
@@ -448,9 +467,32 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
     [applyQuote, fiatCurrency, freezeBoundsFromRate, locale, sampleCrypto, ton],
   );
 
-  // Bootstrap sample once per asset/currency.
+  // Bootstrap sample once per asset/currency — hydrate from cache so Home remounts skip skeleton.
   const tonSymbol = ton?.symbol ?? null;
   useEffect(() => {
+    if (!tonSymbol) return;
+
+    const cacheKey = rateSampleCacheKey(tonSymbol, fiatCurrency);
+    const cached = peekQueryCache<RateSampleCache>(cacheKey);
+
+    setLiveQuote(null);
+    setRateExpiresAt(null);
+
+    if (cached && cached.rate > 0) {
+      boundsFrozenRef.current = false;
+      anchorRateRef.current = cached.rate;
+      convertRateRef.current = cached.rate;
+      setAnchorRate(cached.rate);
+      setConvertRate(cached.rate);
+      freezeBoundsFromRate(cached.rate);
+      setRateBootstrapped(true);
+      setRateLoading(false);
+      if (!isQueryCacheFresh(cacheKey, RATE_SAMPLE_STALE_MS)) {
+        void refreshQuote({ forceSample: true, refreshCached: true });
+      }
+      return;
+    }
+
     boundsFrozenRef.current = false;
     anchorRateRef.current = null;
     convertRateRef.current = null;
@@ -458,8 +500,6 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
     setConvertRate(null);
     setMins(null);
     setMaxs(null);
-    setLiveQuote(null);
-    setRateExpiresAt(null);
     setRateBootstrapped(false);
     setRateLoading(true);
     void refreshQuote({ forceSample: true });
@@ -567,8 +607,9 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
     const raw = parseAmount(cryptoValue);
     if (!raw) return null;
     if (Number(raw) <= 0) return t.invalidAmount;
-    if (mins && Number(raw) < mins.crypto) return t.amountTooLow;
-    if (maxs && Number(raw) > maxs.crypto) return t.amountTooHigh;
+    // Epsilon: avoid float noise rejecting an amount equal to the displayed min.
+    if (mins && Number(raw) + 1e-9 < mins.crypto) return t.amountTooLow;
+    if (maxs && Number(raw) - 1e-9 > maxs.crypto) return t.amountTooHigh;
     return null;
   }, [cryptoValue, maxs, mins, t.amountTooHigh, t.amountTooLow, t.invalidAmount]);
 

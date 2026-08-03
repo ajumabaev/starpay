@@ -29,9 +29,11 @@ from .services import (
     build_quote,
     cancel_buy_order,
     create_buy_order,
+    effective_min_buy,
     ensure_referral_code,
     fulfill_order,
     get_or_create_app_config,
+    load_mexc_market,
     mock_pay_order,
     serialize_order,
     serialize_quote_public,
@@ -462,19 +464,29 @@ def update_me(request, payload: ProfileUpdateIn):
 def list_assets(request):
     _require_user(request)
     rows = Asset.objects.filter(is_enabled=True).order_by("symbol")
-    return {
-        "items": [
+    market = None
+    try:
+        market = load_mexc_market()
+    except Exception:  # noqa: BLE001
+        market = None
+
+    items = []
+    for a in rows:
+        min_buy = a.min_buy_amount
+        # UI must show the same floor the quote/order validators use (withdraw min + lot step).
+        if market is not None and a.symbol.upper() == "GRAM":
+            min_buy = effective_min_buy(a, market)
+        items.append(
             {
                 "symbol": a.symbol,
                 "name": a.name,
                 "decimals": a.decimals,
                 "icon_url": a.icon_url,
-                "min_buy_amount": str(a.min_buy_amount.normalize()),
+                "min_buy_amount": str(min_buy.normalize()),
                 "max_buy_amount": str(a.max_buy_amount.normalize()),
             }
-            for a in rows
-        ]
-    }
+        )
+    return {"items": items}
 
 
 @router.post("/orders/quote")

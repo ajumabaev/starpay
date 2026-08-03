@@ -7,13 +7,13 @@ import {
   isDomainMutationSuppressed,
   type DomainSyncScope,
 } from "@/lib/domain-sync";
-import { invalidateQueryCache } from "@/lib/query-cache";
+import { markQueryCacheStale } from "@/lib/query-cache";
 
 type Options = {
   /** Skip reload briefly after a matching local mutation (SSE still invalidates cache). */
   scope?: DomainSyncScope;
   debounceMs?: number;
-  /** Extra cache prefix to invalidate when the event fires. */
+  /** Extra cache prefix to soft-stale when the event fires (keeps data for remounts). */
   invalidatePrefix?: string;
   /** Optional filter — return false to ignore this event. */
   shouldHandle?: (event: string, data: Record<string, unknown>) => boolean;
@@ -49,7 +49,7 @@ export function useDomainEventReload(
         return;
       }
 
-      if (invalidatePrefix) invalidateQueryCache(invalidatePrefix);
+      if (invalidatePrefix) markQueryCacheStale(invalidatePrefix);
 
       // Local create briefly suppresses list refetch of the echo event
       // (pending_payment). Never suppress later fulfill statuses — payment can

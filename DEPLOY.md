@@ -83,7 +83,24 @@ Push to `main` runs CI, then builds/pushes images and deploys. Manual: Actions �
 
 Image **build** does not SSH to the VPS. Deploy SSHs in, logs into GHCR with `GITHUB_TOKEN`, **`docker pull`s on the VPS**, then `compose up`. (We do not pipe `docker save` over SSH — that often hangs with no logs.)
 
-Packages must be readable by the repo token (same-repo private packages are fine; otherwise make the three `bitz-*` packages public under Packages).
+## GHCR on the VPS
+
+Packages are private. CI logs in with `GITHUB_TOKEN` during deploy. Manual `docker pull` /
+`compose up` without `--pull never` needs a PAT:
+
+```bash
+# GitHub → Settings → Developer settings → PAT (classic) with read:packages
+echo YOUR_PAT | docker login ghcr.io -u ajumabaev --password-stdin
+```
+
+Or avoid registry entirely when the image is already on the host:
+
+```bash
+docker compose ... up -d --force-recreate --pull never backend
+docker images | grep bitz-bot
+docker tag ghcr.io/ajumabaev/bitz-bot:<sha> bitz-bot:local
+```
+
 
 ### How to create `SSH_PRIVATE_KEY`
 

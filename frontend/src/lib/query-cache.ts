@@ -34,6 +34,26 @@ export function writeQueryCache<T>(key: string, data: T): void {
   getBucket().store.set(key, { data, updatedAt: Date.now() });
 }
 
+/**
+ * Soft invalidate: keep data so remounts stay SWR (no skeleton), but force
+ * background refetch on next useCachedQuery / reload.
+ */
+export function markQueryCacheStale(prefixOrKey?: string): void {
+  const { store } = getBucket();
+  if (!prefixOrKey) {
+    for (const [key, entry] of store) {
+      store.set(key, { ...entry, updatedAt: 0 });
+    }
+    return;
+  }
+  for (const [key, entry] of store) {
+    if (key === prefixOrKey || key.startsWith(prefixOrKey)) {
+      store.set(key, { ...entry, updatedAt: 0 });
+    }
+  }
+}
+
+/** Hard delete — logout / identity change only. Prefer {@link markQueryCacheStale}. */
 export function invalidateQueryCache(prefixOrKey?: string): void {
   const { store, inflight } = getBucket();
   if (!prefixOrKey) {

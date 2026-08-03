@@ -5,7 +5,6 @@ import { useEffect } from "react";
 import {
   lockTelegramViewport,
   syncTelegramSafeArea,
-  tgDisableVerticalSwipes,
 } from "@/lib/telegram-webapp";
 
 const TELEGRAM_COLORS = {
@@ -67,9 +66,17 @@ export function TelegramThemeProvider() {
       timer = window.setTimeout(applyTheme, 250);
     }
 
-    // Re-lock if Telegram collapses / resizes the viewport sheet.
+    // viewportChanged fires when expand/fullscreen/swipes change — never re-call
+    // disableVerticalSwipes / requestFullscreen here or we loop forever in console.
     const handleViewportChanged = () => {
-      lockTelegramViewport(window.Telegram?.WebApp);
+      const webApp = window.Telegram?.WebApp;
+      if (!webApp) return;
+      try {
+        if (webApp.isExpanded === false) webApp.expand?.();
+      } catch {
+        // ignore
+      }
+      syncTelegramSafeArea(webApp);
     };
     const handleSafeAreaChanged = () => {
       syncTelegramSafeArea(window.Telegram?.WebApp);
@@ -85,16 +92,17 @@ export function TelegramThemeProvider() {
     window.Telegram?.WebApp.onEvent?.("safeAreaChanged", handleSafeAreaChanged);
     window.Telegram?.WebApp.onEvent?.("contentSafeAreaChanged", handleSafeAreaChanged);
 
-    // Periodic re-expand: some Android clients still allow sheet resize after gestures.
+    // Soft re-expand only — do not spam disableVerticalSwipes.
     keepAlive = window.setInterval(() => {
       const webApp = window.Telegram?.WebApp;
       if (!webApp) return;
-      if (webApp.isExpanded === false) webApp.expand?.();
-      tgDisableVerticalSwipes(webApp);
-    }, 1500);
+      try {
+        if (webApp.isExpanded === false) webApp.expand?.();
+      } catch {
+        // ignore
+      }
+    }, 4000);
 
-    // iOS / Telegram WebView still honor gesture* / multi-touch even with
-    // user-scalable=no — block those explicitly.
     document.addEventListener("gesturestart", preventZoomGesture, { passive: false });
     document.addEventListener("gesturechange", preventZoomGesture, { passive: false });
     document.addEventListener("gestureend", preventZoomGesture, { passive: false });
@@ -103,7 +111,6 @@ export function TelegramThemeProvider() {
     document.addEventListener("wheel", preventCtrlWheelZoom, { passive: false });
     document.addEventListener("keydown", preventKeyboardZoom);
 
-    // If visualViewport scale drifts (rare WebView bug), pin scroll back.
     const vv = window.visualViewport;
     const pinViewportScale = () => {
       if (!vv || vv.scale === 1) return;

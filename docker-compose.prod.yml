@@ -7,7 +7,9 @@ services:
     environment:
       ENVIRONMENT: production
     restart: always
-    pull_policy: always
+    # Images are pulled explicitly by CI (`docker pull`). Do not re-pull on every
+    # `compose up` — private GHCR without a local login causes unauthorized loops.
+    pull_policy: missing
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=2)\""]
       interval: 15s
@@ -19,19 +21,19 @@ services:
     environment:
       ENVIRONMENT: production
     restart: always
-    pull_policy: always
+    pull_policy: missing
 
   celery_beat:
     environment:
       ENVIRONMENT: production
     restart: always
-    pull_policy: always
+    pull_policy: missing
 
   humo_monitor:
     environment:
       ENVIRONMENT: production
     restart: always
-    pull_policy: always
+    pull_policy: missing
     volumes:
       - backend_sessions:/app/sessions
 
@@ -39,14 +41,14 @@ services:
     environment:
       ENVIRONMENT: production
     restart: on-failure
-    pull_policy: always
+    pull_policy: missing
 
   frontend:
     environment:
       ENVIRONMENT: production
       NODE_ENV: production
     restart: always
-    pull_policy: always
+    pull_policy: missing
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 >/dev/null || exit 1"]
       interval: 20s

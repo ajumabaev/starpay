@@ -13,13 +13,25 @@ type OrdersCache = {
   total: number;
 };
 
+/** Survive remounts even if a race briefly clears a key. */
+const lastOrdersByKey = new Map<string, OrdersCache>();
+
 function cacheKey(statusFilter: string) {
   return `orders:list:${statusFilter || "all"}`;
 }
 
+function readOrdersCache(key: string): OrdersCache | undefined {
+  return peekQueryCache<OrdersCache>(key) ?? lastOrdersByKey.get(key);
+}
+
+function writeOrdersCache(key: string, data: OrdersCache): void {
+  lastOrdersByKey.set(key, data);
+  writeQueryCache(key, data);
+}
+
 export function useOrdersInfiniteQuery(statusFilter = "") {
   const key = cacheKey(statusFilter);
-  const cached = peekQueryCache<OrdersCache>(key);
+  const cached = readOrdersCache(key);
 
   const [items, setItems] = useState<Order[]>(() => cached?.items ?? []);
   const [total, setTotal] = useState(() => cached?.total ?? 0);
@@ -54,7 +66,8 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
   }, []);
 
   const reload = useCallback(async () => {
-    const hasItems = itemsRef.current.length > 0 || peekQueryCache<OrdersCache>(cacheKey(statusRef.current)) != null;
+    const keyNow = cacheKey(statusRef.current);
+    const hasItems = itemsRef.current.length > 0 || readOrdersCache(keyNow) != null;
     // Keep list visible while refreshing — no skeleton flash.
     if (!hasItems) setLoading(true);
     setError(null);
@@ -63,7 +76,7 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
       setItems(data.items);
       setTotal(data.total);
       setPage(1);
-      writeQueryCache(cacheKey(statusRef.current), {
+      writeOrdersCache(keyNow, {
         items: data.items,
         total: data.total,
       });
@@ -88,7 +101,7 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
       setItems((prev) => {
         const seen = new Set(prev.map((o) => o.id));
         const merged = [...prev, ...data.items.filter((o) => !seen.has(o.id))];
-        writeQueryCache(cacheKey(statusRef.current), {
+        writeOrdersCache(cacheKey(statusRef.current), {
           items: merged,
           total: data.total,
         });
@@ -105,13 +118,12 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
   }, [buildUrl]);
 
   useEffect(() => {
-    const hit = peekQueryCache<OrdersCache>(key);
+    const hit = readOrdersCache(key);
     if (hit) {
       setItems(hit.items);
       setTotal(hit.total);
       setPage(1);
       setLoading(false);
-      // Background refresh — keep current rows on screen.
       void reload().catch(() => undefined);
       return;
     }

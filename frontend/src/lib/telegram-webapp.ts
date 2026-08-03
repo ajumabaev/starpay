@@ -14,21 +14,29 @@ export function tgVersionAtLeast(webApp: TelegramWebApp | null | undefined, vers
   }
 }
 
-/** Bot API 7.7+ — no-op (and no warn) on older clients. */
+/** Bot API 7.7+ — call at most once; repeating it retriggers viewportChanged forever. */
+let verticalSwipesDisabled = false;
+
 export function tgDisableVerticalSwipes(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
-  if (!tgVersionAtLeast(webApp, "7.7")) return;
+  if (!tgVersionAtLeast(webApp, "7.7") || verticalSwipesDisabled) return;
   try {
     webApp?.disableVerticalSwipes?.();
+    verticalSwipesDisabled = true;
   } catch {
     // ignore
   }
 }
 
 /** Bot API 8.0+ — no-op (and no warn) on older clients. */
+let fullscreenRequested = false;
+
 export function tgRequestFullscreen(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
-  if (!tgVersionAtLeast(webApp, "8.0")) return;
+  if (!tgVersionAtLeast(webApp, "8.0") || fullscreenRequested) return;
   try {
-    if (!webApp?.isFullscreen) webApp?.requestFullscreen?.();
+    if (!webApp?.isFullscreen) {
+      webApp?.requestFullscreen?.();
+      fullscreenRequested = true;
+    }
   } catch {
     // ignore
   }
