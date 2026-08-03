@@ -79,7 +79,9 @@ Push to `main` runs CI, then builds/pushes images and deploys. Manual: Actions â
 | `VPS_APP_PATH` | secret | no | App dir on VPS; default `~/bitz` |
 | `PUBLIC_ORIGIN` | **variable** (or secret) | no | Baked into frontend image for SEO only. Runtime always uses VPS `.env`. |
 
-Image **build** does not SSH to the VPS. Deploy step still needs a working SSH key.
+Image **build** does not SSH to the VPS. Deploy SSHs in, logs into GHCR with `GITHUB_TOKEN`, **`docker pull`s on the VPS**, then `compose up`. (We do not pipe `docker save` over SSH â€” that often hangs with no logs.)
+
+Packages must be readable by the repo token (same-repo private packages are fine; otherwise make the three `bitz-*` packages public under Packages).
 
 ### How to create `SSH_PRIVATE_KEY`
 

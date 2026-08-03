@@ -127,23 +127,7 @@ jobs:
           done
           exit "$missing"
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull images on runner
-        env:
-          IMAGE_OWNER: ${{ needs.build-and-push.outputs.image_owner }}
-          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          for name in bitz-backend bitz-frontend bitz-bot; do
-            docker pull "ghcr.io/${IMAGE_OWNER}/${name}:${IMAGE_TAG}"
-          done
-
-      - name: Setup SSH key
+      - name: Probe SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -178,38 +162,21 @@ jobs:
             exit 1
           fi
 
-      - name: Transfer images to VPS
-        env:
-          IMAGE_OWNER: ${{ needs.build-and-push.outputs.image_owner }}
-          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          images=(
-            "ghcr.io/${IMAGE_OWNER}/bitz-backend:${IMAGE_TAG}"
-            "ghcr.io/${IMAGE_OWNER}/bitz-frontend:${IMAGE_TAG}"
-            "ghcr.io/${IMAGE_OWNER}/bitz-bot:${IMAGE_TAG}"
-          )
-          docker save "${images[@]}" | ssh \
-            -i ~/.ssh/vps_key \
-            -o IdentitiesOnly=yes \
-            -o PreferredAuthentications=publickey \
-            -o PasswordAuthentication=no \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=accept-new \
-            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" 'docker load'
-
-      - name: Start stack on VPS
+      # Pull on the VPS from GHCR (no docker save|ssh pipe — that often stalls silently).
+      - name: Pull images and start stack on VPS
         uses: appleboy/ssh-action@v1.2.2
         env:
           IMAGE_OWNER: ${{ needs.build-and-push.outputs.image_owner }}
           IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
           VPS_APP_PATH: ${{ secrets.VPS_APP_PATH }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 15m
-          envs: IMAGE_OWNER,IMAGE_TAG,VPS_APP_PATH
+          command_timeout: 20m
+          envs: IMAGE_OWNER,IMAGE_TAG,VPS_APP_PATH,GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail
             APP_DIR="${VPS_APP_PATH:-${HOME}/bitz}"
@@ -219,6 +186,17 @@ jobs:
             export BITZ_FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-frontend:${IMAGE_TAG}"
             export BITZ_BOT_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-bot:${IMAGE_TAG}"
 
+            echo "[deploy] GHCR login as ${GHCR_USER}"
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+            echo "[deploy] Pull backend  → ${BITZ_BACKEND_IMAGE}"
+            docker pull "$BITZ_BACKEND_IMAGE"
+            echo "[deploy] Pull frontend → ${BITZ_FRONTEND_IMAGE}"
+            docker pull "$BITZ_FRONTEND_IMAGE"
+            echo "[deploy] Pull bot      → ${BITZ_BOT_IMAGE}"
+            docker pull "$BITZ_BOT_IMAGE"
+            docker logout ghcr.io >/dev/null 2>&1 || true
+
             mkdir -p deploy
             printf '%s\n' \
               "BITZ_BACKEND_IMAGE=${BITZ_BACKEND_IMAGE}" \
@@ -227,10 +205,7 @@ jobs:
               "STATIC_ASSET_VERSION=${IMAGE_TAG}" \
               > deploy/images.env
 
-            echo "[deploy] Backend  → ${BITZ_BACKEND_IMAGE}"
-            echo "[deploy] Frontend → ${BITZ_FRONTEND_IMAGE}"
-            echo "[deploy] Bot      → ${BITZ_BOT_IMAGE}"
-
+            echo "[deploy] compose up"
             docker network inspect web-proxy >/dev/null 2>&1 || docker network create web-proxy
 
             docker compose \
