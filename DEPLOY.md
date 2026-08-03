@@ -69,15 +69,17 @@ CADDY_SITE_ADDRESS=:80
 
 Push to `main` runs CI, then builds/pushes images and deploys. Manual: Actions → Deploy.
 
-### GitHub secrets (environment `production`)
+### GitHub secrets / variables (environment `production`)
 
-| Secret | Required | Purpose |
-|--------|----------|---------|
-| `VPS_HOST` | yes | VPS hostname/IP |
-| `VPS_USER` | yes | SSH user |
-| `SSH_PRIVATE_KEY` | yes | Private key for GitHub Actions → VPS (see below) |
-| `VPS_APP_PATH` | no | App dir on VPS; default `~/bitz` |
-| `PUBLIC_ORIGIN` | no | Optional override. If unset, CI reads `PUBLIC_ORIGIN` from VPS `.env` for the frontend image build (SEO/`metadataBase`). Runtime always uses VPS `.env`. |
+| Name | Type | Required | Purpose |
+|------|------|----------|---------|
+| `VPS_HOST` | secret | yes (for deploy) | VPS hostname/IP |
+| `VPS_USER` | secret | yes (for deploy) | SSH user |
+| `SSH_PRIVATE_KEY` | secret | yes (for deploy) | Private key for GitHub Actions → VPS |
+| `VPS_APP_PATH` | secret | no | App dir on VPS; default `~/bitz` |
+| `PUBLIC_ORIGIN` | **variable** (or secret) | no | Baked into frontend image for SEO only. Runtime always uses VPS `.env`. |
+
+Image **build** does not SSH to the VPS. Deploy step still needs a working SSH key.
 
 ### How to create `SSH_PRIVATE_KEY`
 
@@ -111,13 +113,14 @@ Test from your PC:
 ssh -i ./bitz_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"
 ```
 
-If that fails with `Permission denied` / `Too many authentication failures`:
+Optional: set Environment **Variable** `PUBLIC_ORIGIN=https://your-domain` so the frontend image has correct SEO metadata (not required for the app to work).
+
+If deploy later fails with `Permission denied (publickey)`:
 
 1. Secret must be the **private** file (`bitz_deploy_ed25519`), not `.pub`
 2. Matching `.pub` line must be in VPS `~/.ssh/authorized_keys` for `VPS_USER`
 3. Paste the whole key including `BEGIN`/`END` lines; no extra quotes
-
-Optional shortcut: set GitHub secret `PUBLIC_ORIGIN=https://your-domain` so the frontend build skips SSH to the VPS.
+4. Test: `ssh -i ./bitz_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"`
 
 ### Image contract
 

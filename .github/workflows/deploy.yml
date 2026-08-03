@@ -56,51 +56,21 @@ jobs:
       - name: Resolve PUBLIC_ORIGIN for frontend build
         id: site_url
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           PUBLIC_ORIGIN_SECRET: ${{ secrets.PUBLIC_ORIGIN }}
-          VPS_APP_PATH: ${{ secrets.VPS_APP_PATH }}
+          PUBLIC_ORIGIN_VAR: ${{ vars.PUBLIC_ORIGIN }}
         run: |
           set -euo pipefail
-          if [ -n "${PUBLIC_ORIGIN_SECRET:-}" ]; then
-            echo "url=${PUBLIC_ORIGIN_SECRET}" >> "$GITHUB_OUTPUT"
-            echo "[site] using GitHub secret PUBLIC_ORIGIN"
-            exit 0
-          fi
-          if [ -z "${VPS_HOST:-}" ] || [ -z "${VPS_USER:-}" ] || [ -z "${SSH_PRIVATE_KEY:-}" ]; then
-            echo "::error::Set PUBLIC_ORIGIN secret, or provide VPS_HOST + VPS_USER + SSH_PRIVATE_KEY to read it from VPS .env"
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          umask 077
-          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/vps_key
-          chmod 600 ~/.ssh/vps_key
-          if ! grep -q 'BEGIN .*PRIVATE KEY' ~/.ssh/vps_key; then
-            echo "::error::SSH_PRIVATE_KEY must be a private key (-----BEGIN … PRIVATE KEY-----), not the .pub file"
-            exit 1
-          fi
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-          SSH_OPTS=(
-            -i ~/.ssh/vps_key
-            -o IdentitiesOnly=yes
-            -o PreferredAuthentications=publickey
-            -o PasswordAuthentication=no
-            -o BatchMode=yes
-            -o StrictHostKeyChecking=accept-new
-          )
-          origin="$(
-            ssh "${SSH_OPTS[@]}" \
-              "${VPS_USER}@${VPS_HOST}" \
-              "APP_DIR='${VPS_APP_PATH}'; [ -n \"\$APP_DIR\" ] || APP_DIR=\$HOME/bitz; cd \"\$APP_DIR\" && sed -n 's/^PUBLIC_ORIGIN=//p' .env | head -1 | tr -d '\r\"' "
-          )"
-          origin="$(printf '%s' "$origin" | xargs)"
+          origin="${PUBLIC_ORIGIN_SECRET:-}"
           if [ -z "$origin" ]; then
-            echo "::error::PUBLIC_ORIGIN missing on VPS .env and not set as GitHub secret"
-            exit 1
+            origin="${PUBLIC_ORIGIN_VAR:-}"
           fi
+          if [ -z "$origin" ]; then
+            origin="http://127.0.0.1"
+            echo "::warning::PUBLIC_ORIGIN not set (secret or variable). Frontend SEO will use ${origin}. Set Environment variable PUBLIC_ORIGIN=https://your-domain (optional)."
+          fi
+          origin="$(printf '%s' "$origin" | tr -d '\r' | xargs)"
           echo "url=${origin}" >> "$GITHUB_OUTPUT"
-          echo "[site] using VPS .env PUBLIC_ORIGIN=${origin}"
+          echo "[site] NEXT_PUBLIC_SITE_URL=${origin}"
 
       - name: Build and push frontend
         uses: docker/build-push-action@v6
