@@ -127,7 +127,7 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None
 
     async def _stop_when_disabled() -> None:
         while True:
-            await asyncio.sleep(10)
+            await asyncio.sleep(3)
             if not client.is_connected():
                 return
             if not await sync_to_async(_account_monitor_enabled)():

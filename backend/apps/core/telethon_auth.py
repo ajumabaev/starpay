@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 # SQLite session files cannot be safely shared by two live TelegramClients.
 # humo_monitor holds an exclusive flock; admin auth/check wait briefly or fail soft.
-_SESSION_LOCK_TIMEOUT_SEC = 30.0
+_SESSION_LOCK_TIMEOUT_SEC = 45.0
 _SQLITE_BUSY_TIMEOUT_MS = 30_000
 
 
@@ -82,22 +82,26 @@ def exclusive_session_lock(session_path: str, *, blocking: bool = True, timeout:
     Path(lock_file).parent.mkdir(parents=True, exist_ok=True)
     fh = open(lock_file, "a+", encoding="utf-8")
     deadline = time.monotonic() + max(0.0, timeout)
+    locked = False
     try:
         while True:
             try:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
                 break
             except BlockingIOError:
                 if not blocking or time.monotonic() >= deadline:
-                    fh.close()
                     raise TimeoutError(f"Telethon session locked: {session_path}")
                 time.sleep(0.5)
         yield fh
     finally:
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
+        # Never flock/unlock a file we already closed (that caused ValueError and
+        # made Check falsely mark the session as unauthorized while monitor runs).
+        if locked:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except (OSError, ValueError):
+                pass
         try:
             fh.close()
         except OSError:
@@ -111,6 +115,8 @@ async def _client(api_id: int, api_hash: str, session_path: str):
 
 
 def send_login_code(*, account_id: int, phone: str, api_id: str, api_hash: str, session_path: str) -> None:
+    from telethon.errors import AuthRestartError
+
     phone = (phone or "").strip()
     api_id_int = int(str(api_id).strip())
     api_hash = (api_hash or "").strip()
@@ -118,8 +124,18 @@ def send_login_code(*, account_id: int, phone: str, api_id: str, api_hash: str, 
     async def _send():
         client = await _client(api_id_int, api_hash, session_path)
         try:
-            sent = await client.send_code_request(phone)
-            cache.set(_cache_key(account_id), sent.phone_code_hash, 600)
+            last_exc: Exception | None = None
+            for attempt in range(3):
+                try:
+                    sent = await client.send_code_request(phone)
+                    cache.set(_cache_key(account_id), sent.phone_code_hash, 600)
+                    return
+                except AuthRestartError as exc:
+                    last_exc = exc
+                    logger.warning("telethon AuthRestartError on send_code (attempt %s)", attempt + 1)
+                    await asyncio.sleep(1.5 * (attempt + 1))
+            if last_exc:
+                raise last_exc
         finally:
             await client.disconnect()
 
@@ -178,12 +194,16 @@ def confirm_login_password(
         _run(_sign())
 
 
-def is_session_authorized(*, api_id: str, api_hash: str, session_path: str) -> bool:
+def is_session_authorized(*, api_id: str, api_hash: str, session_path: str) -> bool | None:
+    """Live Telethon check.
+
+    Returns:
+      True — authorized
+      False — definitively not authorized
+      None — could not check (monitor holds lock / transient error); keep DB flag
+    """
     if not api_id or not api_hash or not session_path:
         return False
-    if not Path(f"{session_path}.session").exists() and not Path(session_path).exists():
-        # Telethon may use session_path or session_path.session
-        pass
 
     async def _check() -> bool:
         client = await _client(int(str(api_id).strip()), (api_hash or "").strip(), session_path)
@@ -193,15 +213,15 @@ def is_session_authorized(*, api_id: str, api_hash: str, session_path: str) -> b
             await client.disconnect()
 
     try:
-        with exclusive_session_lock(session_path, timeout=5.0):
+        with exclusive_session_lock(session_path, timeout=8.0):
             return bool(_run(_check()))
     except TimeoutError:
-        # Monitor owns the session — treat DB flag as source of truth instead of fighting it.
+        # Monitor owns the session — do not fight it or flip the DB flag.
         logger.warning("telethon session busy (monitor running); skipping live check")
-        return True
+        return None
     except Exception:  # noqa: BLE001
         logger.exception("telethon session check failed")
-        return False
+        return None
 
 
 def logout_session(*, api_id: str, api_hash: str, session_path: str) -> None:
@@ -214,11 +234,11 @@ def logout_session(*, api_id: str, api_hash: str, session_path: str) -> None:
             await client.disconnect()
 
     try:
-        with exclusive_session_lock(session_path, timeout=10.0):
+        with exclusive_session_lock(session_path, timeout=15.0):
             _run(_logout())
     except TimeoutError as exc:
         raise RuntimeError(
-            "HUMO monitor is using this session — stop humo_monitor, then logout"
+            "HUMO monitor is using this session — Stop monitor, wait ~15s, then Logout"
         ) from exc
     except Exception:  # noqa: BLE001
         logger.exception("telethon logout API failed; removing session files")

@@ -889,7 +889,10 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Authorize Telethon first (Auth), then start the monitor"))
             return self._account_change_redirect(obj)
         self._set_monitor_enabled(obj, True)
-        messages.success(request, _("HUMO monitor enabled — listener will start within ~15s"))
+        messages.success(
+            request,
+            _("HUMO monitor enabled — listener starts within ~15s. Do not press Check while it runs."),
+        )
         return self._account_change_redirect(obj)
 
     @action(description=_("Stop monitor"))
@@ -1020,17 +1023,32 @@ class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         if obj is None:
             messages.error(request, _("Account not found"))
             return HttpResponseRedirect(reverse("admin:core_account_changelist"))
+        if obj.monitor_enabled:
+            messages.info(
+                request,
+                _("Monitor is running — live Check skipped (Stop monitor to re-verify). "
+                  "Authorized flag left unchanged."),
+            )
+            return self._account_change_redirect(obj)
         ok = is_session_authorized(
             api_id=obj.api_id,
             api_hash=obj.api_hash,
             session_path=obj.resolved_session_path(),
         )
-        obj.is_authorized = ok
-        obj.save(update_fields=["is_authorized", "updated_at"])
-        if ok:
+        if ok is True:
+            obj.is_authorized = True
+            obj.save(update_fields=["is_authorized", "updated_at"])
             messages.success(request, _("Session is authorized"))
-        else:
+        elif ok is False:
+            obj.is_authorized = False
+            obj.save(update_fields=["is_authorized", "updated_at"])
             messages.warning(request, _("Session is not authorized — run Auth"))
+        else:
+            messages.warning(
+                request,
+                _("Could not verify session right now (busy or temporary error). "
+                  "Authorized flag left unchanged."),
+            )
         return self._account_change_redirect(obj)
 
     def telethon_logout_view(self, request, object_id):
