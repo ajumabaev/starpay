@@ -198,11 +198,24 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/vps_key
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/vps_key
           chmod 600 ~/.ssh/vps_key
+          if ! grep -q 'BEGIN .*PRIVATE KEY' ~/.ssh/vps_key; then
+            echo "::error::SSH_PRIVATE_KEY must be a private key (-----BEGIN … PRIVATE KEY-----), not the .pub file"
+            exit 1
+          fi
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          SSH_OPTS=(
+            -i ~/.ssh/vps_key
+            -o IdentitiesOnly=yes
+            -o PreferredAuthentications=publickey
+            -o PasswordAuthentication=no
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=accept-new
+          )
           origin="$(
-            ssh -i ~/.ssh/vps_key -o StrictHostKeyChecking=accept-new \
+            ssh "${SSH_OPTS[@]}" \
               "${VPS_USER}@${VPS_HOST}" \
               "APP_DIR='${VPS_APP_PATH}'; [ -n \"\$APP_DIR\" ] || APP_DIR=\$HOME/bitz; cd \"\$APP_DIR\" && sed -n 's/^PUBLIC_ORIGIN=//p' .env | head -1 | tr -d '\r\"' "
           )"
@@ -290,8 +303,13 @@ jobs:
       - name: Setup SSH key
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/vps_key
+          umask 077
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" | tr -d '\r' > ~/.ssh/vps_key
           chmod 600 ~/.ssh/vps_key
+          if ! grep -q 'BEGIN .*PRIVATE KEY' ~/.ssh/vps_key; then
+            echo "::error::SSH_PRIVATE_KEY must be a private key (-----BEGIN … PRIVATE KEY-----), not the .pub file"
+            exit 1
+          fi
           ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
 
       - name: Transfer images to VPS
@@ -305,7 +323,14 @@ jobs:
             "ghcr.io/${IMAGE_OWNER}/bitz-frontend:${IMAGE_TAG}"
             "ghcr.io/${IMAGE_OWNER}/bitz-bot:${IMAGE_TAG}"
           )
-          docker save "${images[@]}" | ssh -i ~/.ssh/vps_key -o StrictHostKeyChecking=accept-new "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" 'docker load'
+          docker save "${images[@]}" | ssh \
+            -i ~/.ssh/vps_key \
+            -o IdentitiesOnly=yes \
+            -o PreferredAuthentications=publickey \
+            -o PasswordAuthentication=no \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" 'docker load'
 
       - name: Start stack on VPS
         uses: appleboy/ssh-action@v1.2.2

@@ -108,8 +108,16 @@ Then delete the local private key file after uploading (or store it in a passwor
 Test from your PC:
 
 ```bash
-ssh -i ./bitz_deploy_ed25519 $VPS_USER@$VPS_HOST "echo ok"
+ssh -i ./bitz_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"
 ```
+
+If that fails with `Permission denied` / `Too many authentication failures`:
+
+1. Secret must be the **private** file (`bitz_deploy_ed25519`), not `.pub`
+2. Matching `.pub` line must be in VPS `~/.ssh/authorized_keys` for `VPS_USER`
+3. Paste the whole key including `BEGIN`/`END` lines; no extra quotes
+
+Optional shortcut: set GitHub secret `PUBLIC_ORIGIN=https://your-domain` so the frontend build skips SSH to the VPS.
 
 ### Image contract
 
