@@ -272,16 +272,40 @@ jobs:
           done
 
       - name: Setup SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
         run: |
+          set -euo pipefail
           mkdir -p ~/.ssh
           umask 077
-          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" | tr -d '\r' > ~/.ssh/vps_key
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/vps_key
           chmod 600 ~/.ssh/vps_key
           if ! grep -q 'BEGIN .*PRIVATE KEY' ~/.ssh/vps_key; then
             echo "::error::SSH_PRIVATE_KEY must be a private key (-----BEGIN … PRIVATE KEY-----), not the .pub file"
             exit 1
           fi
-          ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          # Safe diagnostics — fingerprint only, never the key material.
+          echo "[ssh] local key fingerprint:"
+          ssh-keygen -lf ~/.ssh/vps_key || true
+          echo "[ssh] target: ${VPS_USER}@${VPS_HOST}"
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          if ! ssh \
+            -i ~/.ssh/vps_key \
+            -o IdentitiesOnly=yes \
+            -o PreferredAuthentications=publickey \
+            -o PasswordAuthentication=no \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=15 \
+            "${VPS_USER}@${VPS_HOST}" 'echo ok; whoami; echo AUTH_KEYS=$(wc -l < ~/.ssh/authorized_keys)'; then
+            echo "::error::SSH auth failed for ${VPS_USER}@${VPS_HOST}."
+            echo "::error::Compare fingerprint above with: ssh-keygen -lf ./bitz_deploy_ed25519"
+            echo "::error::Ensure that matching .pub is in ~${VPS_USER}/.ssh/authorized_keys on the VPS"
+            echo "::error::And that SSH_PRIVATE_KEY is set on Environment 'production' (not only repo secrets)"
+            exit 1
+          fi
 
       - name: Transfer images to VPS
         env:
