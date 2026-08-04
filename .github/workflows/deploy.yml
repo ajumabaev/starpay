@@ -23,7 +23,7 @@ jobs:
       image_owner: ${{ steps.owner.outputs.owner }}
       image_tag: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Lowercase image owner
         id: owner
