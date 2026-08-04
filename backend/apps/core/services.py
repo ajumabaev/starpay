@@ -711,6 +711,22 @@ def _mark_order_paid(
             "user_id": order.user_id,
         },
     )
+    # USD-cost cover so fulfill can debit USDT treasury (Fragment spend is separate).
+    usdt_cover = Decimal(order.amount_usdt_charged or 0)
+    if usdt_cover > 0:
+        apply_treasury_entry(
+            entry_type=TreasuryLedgerEntry.CREDIT,
+            amount=usdt_cover,
+            reason="order_usdt_cover",
+            idempotency_key=f"order_usdt_cover:{order.id}",
+            asset_symbol="USDT",
+            order=order,
+            metadata={
+                "order_id": str(order.id),
+                "payment_id": str(payment.id),
+                "from_fiat": payment.fiat_currency.upper(),
+            },
+        )
     publish_user_event(
         order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
     )
@@ -1151,6 +1167,19 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
             if not username:
                 raise ClientError("INVALID_RECIPIENT", "Order is missing recipient username", 400)
             quantity = order.quantity
+
+            # Paid orders must have USDT cover even if payment matched before this fix.
+            usdt_cover = Decimal(order.amount_usdt_charged or 0)
+            if usdt_cover > 0:
+                apply_treasury_entry(
+                    entry_type=TreasuryLedgerEntry.CREDIT,
+                    amount=usdt_cover,
+                    reason="order_usdt_cover",
+                    idempotency_key=f"order_usdt_cover:{order.id}",
+                    asset_symbol="USDT",
+                    order=order,
+                    metadata={"order_id": str(order.id), "source": "fulfill_prepare"},
+                )
 
             treasury_row = apply_treasury_entry(
                 entry_type=TreasuryLedgerEntry.DEBIT,

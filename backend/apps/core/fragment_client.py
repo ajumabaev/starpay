@@ -302,11 +302,20 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
 
 
 def get_wallet_balances() -> dict[str, Decimal]:
+    """Live Fragment wallet balances.
+
+    ``balance_ton`` / ``balance_gram`` are the same native coin (TON rebranded to GRAM).
+    ``balance_usdt`` is the USDT jetton on that wallet.
+    """
+
     async def _fn(client):
         info = await client.get_wallet()
+        native = Decimal(str(getattr(info, "balance_ton", 0) or 0))
+        usdt = Decimal(str(getattr(info, "balance_usdt", 0) or 0))
         return {
-            "balance_ton": Decimal(str(getattr(info, "balance_ton", 0) or 0)),
-            "balance_usdt": Decimal(str(getattr(info, "balance_usdt", 0) or 0)),
+            "balance_ton": native,
+            "balance_gram": native,  # alias after TON→GRAM rebrand
+            "balance_usdt": usdt,
         }
 
     try:
@@ -318,7 +327,7 @@ def get_wallet_balances() -> dict[str, Decimal]:
 
 
 def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
-    """USD + TON price for a Stars quantity (Fragment Full Mode)."""
+    """USD + native (TON/GRAM) price for a Stars quantity (Fragment Full Mode)."""
     qty = int(quantity)
     if qty < STARS_MIN or qty > STARS_MAX:
         raise ClientError(
@@ -329,9 +338,11 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
 
     async def _fn(client):
         price = await client.get_stars_price(qty)
+        # Fragment HTML historically used icon-ton; after GRAM rebrand may be icon-gram.
+        ton_raw = getattr(price, "ton_price", None) or getattr(price, "gram_price", None)
         return {
             "usd": _parse_usd(getattr(price, "usd_price", None)),
-            "ton": _parse_ton(getattr(price, "ton_price", None)),
+            "ton": _parse_ton(ton_raw),
         }
 
     try:
@@ -361,53 +372,69 @@ def payment_methods_to_try(
 ) -> list[str]:
     """Ordered Fragment payment methods based on live wallet balances.
 
-    Prefer ``usdt_ton`` when USDT covers the Stars USD quote (and a little TON
-    remains for gas). Fall back to native ``ton`` when the wallet has enough TON
-    (Fragment's GRAM/TON balance) — same wallet, different spend asset.
+    Prefer ``usdt_ton`` when USDT covers the Stars USD quote (and a little native
+    GRAM/TON remains for gas). Otherwise spend native ``ton`` (same coin wallets
+    show as GRAM after the rebrand).
     """
     bal = balances if balances is not None else get_wallet_balances()
     usdt = Decimal(str(bal.get("balance_usdt") or 0))
-    ton = Decimal(str(bal.get("balance_ton") or 0))
+    # Native coin: FragmentAPI still exposes balance_ton; UI may label it GRAM.
+    ton = Decimal(str(bal.get("balance_ton") or bal.get("balance_gram") or 0))
     need_u = Decimal(need_usdt or 0)
     need_t = Decimal(need_ton or 0)
 
     methods: list[str] = []
     can_usdt = need_u > 0 and usdt >= need_u and ton >= TON_GAS_RESERVE
-    can_ton = need_t > 0 and ton >= need_t
+    # If Fragment quote omitted native price (HTML rebrand), still allow ton when
+    # the wallet clearly holds native GRAM/TON and USDT cannot cover.
+    can_ton = ton >= TON_GAS_RESERVE and (
+        (need_t > 0 and ton >= need_t) or (need_t <= 0 and usdt < need_u)
+    )
 
     if can_usdt:
         methods.append(FRAGMENT_PAYMENT_USDT)
     if can_ton and FRAGMENT_PAYMENT_TON not in methods:
         methods.append(FRAGMENT_PAYMENT_TON)
 
-    # Soft fallbacks when quotes/balances are borderline (race / dust).
+    # Soft fallbacks when quotes/balances are borderline (race / dust / rebrand).
     if not methods:
-        if usdt > 0:
+        if usdt > 0 and ton >= TON_GAS_RESERVE:
             methods.append(FRAGMENT_PAYMENT_USDT)
         if ton >= TON_GAS_RESERVE:
             methods.append(FRAGMENT_PAYMENT_TON)
+        elif usdt > 0:
+            # Last resort: try USDT even with low gas — Fragment will error clearly.
+            methods.append(FRAGMENT_PAYMENT_USDT)
 
     if not methods:
         raise ClientError(
             "TREASURY_NOT_FUNDED",
             (
                 "Fragment wallet underfunded: "
-                f"USDT={usdt} (need {need_u}), TON={ton}"
+                f"USDT={usdt} (need {need_u}), GRAM/TON={ton}"
                 + (f" (need {need_t})" if need_t > 0 else "")
             ),
             503,
         )
 
-    # If USDT path is first, keep TON as retry when clearly funded.
+    # Prefer native when USDT on-chain cannot cover the quote.
+    if (
+        usdt < need_u
+        and FRAGMENT_PAYMENT_TON in methods
+        and methods[0] != FRAGMENT_PAYMENT_TON
+    ):
+        methods = [FRAGMENT_PAYMENT_TON] + [m for m in methods if m != FRAGMENT_PAYMENT_TON]
+
+    # If USDT path is first, keep TON as retry when native is present.
     if (
         methods[0] == FRAGMENT_PAYMENT_USDT
-        and can_ton
+        and ton >= TON_GAS_RESERVE
         and FRAGMENT_PAYMENT_TON not in methods
     ):
         methods.append(FRAGMENT_PAYMENT_TON)
 
     logger.info(
-        "fragment_payment_methods usdt=%s need_usdt=%s ton=%s need_ton=%s -> %s",
+        "fragment_payment_methods usdt=%s need_usdt=%s gram_ton=%s need_ton=%s -> %s",
         usdt,
         need_u,
         ton,

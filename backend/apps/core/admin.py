@@ -1219,9 +1219,9 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         try:
             balances = fragment_client.get_wallet_balances()
             return format_html(
-                "Session: <b>ok</b><br>USDT: <b>{}</b> · TON: {}",
+                "Session: <b>ok</b><br>USDT: <b>{}</b> · GRAM/TON: <b>{}</b>",
                 balances.get("balance_usdt"),
-                balances.get("balance_ton"),
+                balances.get("balance_gram") or balances.get("balance_ton"),
             )
         except Exception as exc:  # noqa: BLE001
             return format_html(
