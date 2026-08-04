@@ -17,7 +17,13 @@ from .exceptions import ClientError
 
 logger = logging.getLogger(__name__)
 
-FRAGMENT_PAYMENT_METHOD = "usdt_ton"
+# Fragment TON-chain payment methods (library: TON_PAYMENT_METHODS).
+FRAGMENT_PAYMENT_USDT = "usdt_ton"
+FRAGMENT_PAYMENT_TON = "ton"
+# Preferred when wallet has enough USDT (+ dust TON for gas).
+FRAGMENT_PAYMENT_METHOD = FRAGMENT_PAYMENT_USDT
+# Leave a little native TON so USDT jetton transfers can still pay gas.
+TON_GAS_RESERVE = Decimal("0.05")
 STARS_MIN = 50
 STARS_MAX = 10_000_000
 
@@ -62,6 +68,16 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
 
 def _parse_usd(value: str | float | int | None) -> Decimal:
     raw = str(value or "0").replace("$", "").replace(",", "").strip()
+    if not raw:
+        return Decimal("0")
+    try:
+        return Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+
+
+def _parse_ton(value: str | float | int | None) -> Decimal:
+    raw = str(value or "0").replace(",", "").replace("TON", "").replace("ton", "").strip()
     if not raw:
         return Decimal("0")
     try:
@@ -301,8 +317,8 @@ def get_wallet_balances() -> dict[str, Decimal]:
         raise _map_fragment_error(exc) from exc
 
 
-def get_stars_usd_price(quantity: int) -> Decimal:
-    """USD price for a Stars quantity (Fragment Full Mode)."""
+def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
+    """USD + TON price for a Stars quantity (Fragment Full Mode)."""
     qty = int(quantity)
     if qty < STARS_MIN or qty > STARS_MAX:
         raise ClientError(
@@ -313,18 +329,92 @@ def get_stars_usd_price(quantity: int) -> Decimal:
 
     async def _fn(client):
         price = await client.get_stars_price(qty)
-        return _parse_usd(getattr(price, "usd_price", None))
+        return {
+            "usd": _parse_usd(getattr(price, "usd_price", None)),
+            "ton": _parse_ton(getattr(price, "ton_price", None)),
+        }
 
     try:
-        usd = _run_with_client(_fn, require_cookies=True)
+        quote = _run_with_client(_fn, require_cookies=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
 
+    usd = Decimal(quote["usd"]).quantize(Decimal("0.000001"))
+    ton = Decimal(quote["ton"]).quantize(Decimal("0.000001"))
     if usd <= 0:
         raise ClientError("QUOTE_UNAVAILABLE", "Fragment returned an empty Stars price", 503)
-    return usd.quantize(Decimal("0.000001"))
+    return {"usd": usd, "ton": ton}
+
+
+def get_stars_usd_price(quantity: int) -> Decimal:
+    """USD price for a Stars quantity (Fragment Full Mode)."""
+    return get_stars_price_quote(quantity)["usd"]
+
+
+def payment_methods_to_try(
+    *,
+    need_usdt: Decimal,
+    need_ton: Decimal | None = None,
+    balances: dict[str, Decimal] | None = None,
+) -> list[str]:
+    """Ordered Fragment payment methods based on live wallet balances.
+
+    Prefer ``usdt_ton`` when USDT covers the Stars USD quote (and a little TON
+    remains for gas). Fall back to native ``ton`` when the wallet has enough TON
+    (Fragment's GRAM/TON balance) — same wallet, different spend asset.
+    """
+    bal = balances if balances is not None else get_wallet_balances()
+    usdt = Decimal(str(bal.get("balance_usdt") or 0))
+    ton = Decimal(str(bal.get("balance_ton") or 0))
+    need_u = Decimal(need_usdt or 0)
+    need_t = Decimal(need_ton or 0)
+
+    methods: list[str] = []
+    can_usdt = need_u > 0 and usdt >= need_u and ton >= TON_GAS_RESERVE
+    can_ton = need_t > 0 and ton >= need_t
+
+    if can_usdt:
+        methods.append(FRAGMENT_PAYMENT_USDT)
+    if can_ton and FRAGMENT_PAYMENT_TON not in methods:
+        methods.append(FRAGMENT_PAYMENT_TON)
+
+    # Soft fallbacks when quotes/balances are borderline (race / dust).
+    if not methods:
+        if usdt > 0:
+            methods.append(FRAGMENT_PAYMENT_USDT)
+        if ton >= TON_GAS_RESERVE:
+            methods.append(FRAGMENT_PAYMENT_TON)
+
+    if not methods:
+        raise ClientError(
+            "TREASURY_NOT_FUNDED",
+            (
+                "Fragment wallet underfunded: "
+                f"USDT={usdt} (need {need_u}), TON={ton}"
+                + (f" (need {need_t})" if need_t > 0 else "")
+            ),
+            503,
+        )
+
+    # If USDT path is first, keep TON as retry when clearly funded.
+    if (
+        methods[0] == FRAGMENT_PAYMENT_USDT
+        and can_ton
+        and FRAGMENT_PAYMENT_TON not in methods
+    ):
+        methods.append(FRAGMENT_PAYMENT_TON)
+
+    logger.info(
+        "fragment_payment_methods usdt=%s need_usdt=%s ton=%s need_ton=%s -> %s",
+        usdt,
+        need_u,
+        ton,
+        need_t,
+        methods,
+    )
+    return methods
 
 
 def validate_stars_recipient(username: str) -> dict[str, Any]:
@@ -436,24 +526,38 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
     return found
 
 
-def purchase_stars(*, username: str, quantity: int) -> dict[str, Any]:
-    handle = normalize_username(username)
-    qty = int(quantity)
-    # Fragment purchase path is more reliable with the @ prefix (premium-service).
-    fragment_username = f"@{handle}"
+_NO_FALLBACK_CODES = frozenset(
+    {
+        "INVALID_RECIPIENT",
+        "FRAGMENT_AUTH_REQUIRED",
+        "FRAGMENT_NOT_CONFIGURED",
+        "FRAGMENT_CONFIG",
+        "AMOUNT_OUT_OF_RANGE",
+        "QUOTE_UNAVAILABLE",
+        "TREASURY_NOT_FUNDED",
+    }
+)
 
+
+def _purchase_stars_once(
+    *,
+    fragment_username: str,
+    handle: str,
+    qty: int,
+    payment_method: str,
+) -> dict[str, Any]:
     async def _fn(client):
         result = await client.purchase_stars(
             fragment_username,
             qty,
             show_sender=True,
-            payment_method=FRAGMENT_PAYMENT_METHOD,
+            payment_method=payment_method,
         )
         return {
             "transaction_id": getattr(result, "transaction_id", "") or "",
             "username": getattr(result, "username", handle) or handle,
             "amount": int(getattr(result, "amount", qty) or qty),
-            "payment_method": getattr(result, "payment_method", FRAGMENT_PAYMENT_METHOD),
+            "payment_method": getattr(result, "payment_method", payment_method) or payment_method,
             "raw_type": result.__class__.__name__,
         }
 
@@ -463,6 +567,63 @@ def purchase_stars(*, username: str, quantity: int) -> dict[str, Any]:
         raise
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
+
+
+def purchase_stars(
+    *,
+    username: str,
+    quantity: int,
+    payment_method: str | None = None,
+    need_usdt: Decimal | None = None,
+) -> dict[str, Any]:
+    """Buy Stars on Fragment, spending USDT and/or native TON from the wallet.
+
+    When ``payment_method`` is omitted, picks ``usdt_ton`` if the wallet has
+    enough USDT, otherwise ``ton`` (native TON / GRAM balance). If the first
+    method fails with a wallet/fulfill error, retries the other funded method.
+    """
+    handle = normalize_username(username)
+    qty = int(quantity)
+    # Fragment purchase path is more reliable with the @ prefix (premium-service).
+    fragment_username = f"@{handle}"
+
+    if payment_method:
+        methods = [payment_method]
+    else:
+        quote = get_stars_price_quote(qty)
+        methods = payment_methods_to_try(
+            need_usdt=Decimal(need_usdt if need_usdt is not None else quote["usd"]),
+            need_ton=quote["ton"],
+        )
+
+    last_exc: ClientError | None = None
+    for method in methods:
+        try:
+            result = _purchase_stars_once(
+                fragment_username=fragment_username,
+                handle=handle,
+                qty=qty,
+                payment_method=method,
+            )
+            result["payment_method"] = method
+            result["attempted_methods"] = list(methods)
+            return result
+        except ClientError as exc:
+            last_exc = exc
+            if exc.code in _NO_FALLBACK_CODES:
+                raise
+            if method == methods[-1]:
+                raise
+            logger.warning(
+                "purchase_stars method=%s failed (%s): %s — trying next %s",
+                method,
+                exc.code,
+                exc.client_message,
+                methods[methods.index(method) + 1 :],
+            )
+
+    assert last_exc is not None
+    raise last_exc
 
 
 def normalize_username(value: str) -> str:

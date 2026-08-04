@@ -168,7 +168,7 @@ def enqueue_ops_alert(text: str) -> None:
 
 
 _FAILURE_HEADLINES: dict[str, str] = {
-    "TREASURY_NOT_FUNDED": "❌ Insufficient USDT on Fragment wallet",
+    "TREASURY_NOT_FUNDED": "❌ Insufficient USDT/TON on Fragment wallet",
     "INSUFFICIENT_TREASURY": "❌ Insufficient treasury USDT balance (internal ledger)",
     "FRAGMENT_NOT_CONFIGURED": "❌ Fragment wallet is not configured",
     "FRAGMENT_AUTH_REQUIRED": "❌ Fragment session expired — re-authenticate in admin",
@@ -218,6 +218,6 @@ def enqueue_order_failed_alert(order) -> None:
     ]
 
     if code == "TREASURY_NOT_FUNDED":
-        lines.append("Fund USDT on the Fragment TON wallet, then retry the order.")
+        lines.append("Fund USDT and/or native TON on the Fragment wallet, then retry the order.")
 
     enqueue_ops_alert("\n".join(lines))

@@ -398,7 +398,11 @@ def build_quote(
         "expires_at": expires_at.isoformat(),
         "fragment": {
             "provider": "fragment",
-            "payment_method": fragment_client.FRAGMENT_PAYMENT_METHOD,
+            "payment_method": "auto",
+            "payment_methods": [
+                fragment_client.FRAGMENT_PAYMENT_USDT,
+                fragment_client.FRAGMENT_PAYMENT_TON,
+            ],
             "quantity": qty,
             "usd_price": str(usdt_cost),
         },
@@ -951,9 +955,10 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
 
 
 def fulfill_order(order_id: str) -> dict[str, Any]:
-    """Buy Telegram Stars on Fragment with USDT (TON) after fiat payment.
+    """Buy Telegram Stars on Fragment after fiat payment.
 
-    Money-safety:
+    Spends USDT on TON when funded; falls back to native TON (wallet GRAM/TON)
+    when USDT is short. Money-safety:
     - prepare claims + treasury debit before calling Fragment
     - payout claim tx_hash = Fragment transaction id (idempotent resume)
     - COMPLETED only after a successful purchase_stars result
@@ -967,9 +972,14 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     order_id_str = str(prepared["order_id"])
     username = prepared["username"]
     quantity = int(prepared["quantity"])
+    need_usdt = prepared.get("need_usdt")
 
     try:
-        result = fragment_client.purchase_stars(username=username, quantity=quantity)
+        result = fragment_client.purchase_stars(
+            username=username,
+            quantity=quantity,
+            need_usdt=need_usdt,
+        )
         tx_id = (result.get("transaction_id") or "").strip()
         if not tx_id:
             raise ClientError("FRAGMENT_FULFILL_FAILED", "Fragment returned no transaction id", 502)
@@ -1010,6 +1020,9 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         logger.exception("fulfill_crashed order=%s", order_id_str)
         return {"ok": False, "error": "internal"}
 
+    paid_with = (result.get("payment_method") or fragment_client.FRAGMENT_PAYMENT_METHOD).strip()
+    spend_symbol = "TON" if paid_with == fragment_client.FRAGMENT_PAYMENT_TON else "USDT"
+
     with transaction.atomic():
         order = (
             BuyOrder.objects.select_for_update()
@@ -1022,10 +1035,24 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         if order.status == BuyOrder.STATUS_COMPLETED:
             return {"ok": True, "status": order.status, "dry_run": order.dry_run}
 
+        raw = dict(order.stonfi_raw or {})
+        raw.update(
+            {
+                "provider": "fragment",
+                "payment_method": paid_with,
+                "attempted_methods": result.get("attempted_methods") or [paid_with],
+                "spend_asset": spend_symbol,
+                "quantity": quantity,
+            }
+        )
+        order.stonfi_raw = raw
+        order.save(update_fields=["stonfi_raw", "updated_at"])
+
         payout_tx = (order.payout_tx_hash or tx_id).strip()
         OnChainTransfer.objects.filter(idempotency_key=f"swap:{order.id}").update(
             tx_hash=payout_tx,
             status=OnChainTransfer.STATUS_CONFIRMED,
+            asset_symbol=spend_symbol,
             metadata=result,
             updated_at=timezone.now(),
         )
@@ -1110,7 +1137,11 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 order.amount_usdt_cost = need_usdt
                 order.stonfi_raw = {
                     "provider": "fragment",
-                    "payment_method": fragment_client.FRAGMENT_PAYMENT_METHOD,
+                    "payment_method": "auto",  # resolved at purchase: usdt_ton | ton
+                    "payment_methods": [
+                        fragment_client.FRAGMENT_PAYMENT_USDT,
+                        fragment_client.FRAGMENT_PAYMENT_TON,
+                    ],
                     "quantity": order.quantity,
                     "usd_price": str(need_usdt),
                 }
@@ -1131,7 +1162,11 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "asset": order.asset.symbol,
                     "quantity": quantity,
                     "recipient": username,
-                    "payment_method": fragment_client.FRAGMENT_PAYMENT_METHOD,
+                    "payment_method": "auto",
+                    "payment_methods": [
+                        fragment_client.FRAGMENT_PAYMENT_USDT,
+                        fragment_client.FRAGMENT_PAYMENT_TON,
+                    ],
                 },
             )
 

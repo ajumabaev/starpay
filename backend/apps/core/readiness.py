@@ -79,7 +79,8 @@ def _check_env() -> dict[str, Any]:
 def _check_fragment() -> dict[str, Any]:
     """Live fulfill provider: Fragment wallet seed + session + kill-switch.
 
-    Zero/low USDT must NOT fail readiness (unfunded is handled at fulfill time).
+    Zero/low balances must NOT fail readiness (unfunded is handled at fulfill time).
+    Fulfill tries USDT first, then native TON on the same Fragment wallet.
     """
     try:
         from . import fragment_client
@@ -96,8 +97,14 @@ def _check_fragment() -> dict[str, Any]:
             usdt = balances.get("balance_usdt")
             ton = balances.get("balance_ton")
             detail = f"usdt={usdt} ton={ton}"
-            if usdt is not None and usdt <= 0:
+            usdt_empty = usdt is not None and usdt <= 0
+            ton_empty = ton is not None and ton <= 0
+            if usdt_empty and ton_empty:
                 detail += " unfunded"
+            elif usdt_empty:
+                detail += " usdt_empty(ton_ok)"
+            elif ton_empty:
+                detail += " ton_empty(usdt_ok)"
             return _ok(detail)
         except Exception as exc:  # noqa: BLE001
             # Seed present + cookies present is enough for readiness; balance is best-effort.

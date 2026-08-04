@@ -1177,7 +1177,8 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             {
                 "description": _(
                     "TON seed + Telegram phone authenticate against Fragment. "
-                    "Purchases always pay with USDT on TON (usdt_ton)."
+                    "Purchases spend USDT on TON when funded, otherwise native TON "
+                    "(same wallet balance shown as TON / GRAM)."
                 ),
                 "fields": (
                     "swap_execution_enabled",
