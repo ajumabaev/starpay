@@ -23,7 +23,7 @@ cd ~/starpay
 cp .env.example .env
 # Edit secrets + PUBLIC_ORIGIN=https://your-domain
 # Generate strong SECRET_KEY / FERNET_KEY / INTERNAL_SERVICE_TOKEN / DB/Redis passwords
-# Set MEXC_API_KEY + MEXC_API_SECRET (spot read + trade + withdraw, IP whitelist)
+# Set TONAPI_KEY from https://tonconsole.com (required for GRAM/TON wallet balances)
 # Set DJANGO_ADMIN_URL_PATH to a non-default path (e.g. admin-x7k2m9)
 npm run verify:env:prod
 docker network create web-proxy   # once per VPS, if missing

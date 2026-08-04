@@ -86,6 +86,8 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 STATIC_ASSET_VERSION = envcfg.env("STATIC_ASSET_VERSION", "")
 # Fragment Stars fulfillment uses Wallet mnemonic + cookies from admin (no MEXC).
+# TonAPI key from https://tonconsole.com — without it wallet balances often read as 0.
+TONAPI_KEY = envcfg.env("TONAPI_KEY", "")
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "apps.core.staticfiles.VersionedStaticFilesStorage"},

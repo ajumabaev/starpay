@@ -1178,7 +1178,8 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "description": _(
                     "TON seed + Telegram phone authenticate against Fragment. "
                     "Purchases spend USDT on TON when funded, otherwise native TON "
-                    "(same wallet balance shown as TON / GRAM)."
+                    "(same wallet balance shown as TON / GRAM). "
+                    "Set env TONAPI_KEY (tonconsole.com) or balances often show as 0."
                 ),
                 "fields": (
                     "swap_execution_enabled",
@@ -1217,11 +1218,16 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 _("Not authenticated — use Authenticate action"),
             )
         try:
+            from django.conf import settings as dj_settings
+
             balances = fragment_client.get_wallet_balances()
+            tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
             return format_html(
-                "Session: <b>ok</b><br>USDT: <b>{}</b> · GRAM/TON: <b>{}</b>",
+                "Session: <b>ok</b><br>USDT: <b>{}</b> · GRAM/TON: <b>{}</b>"
+                "<br>TonAPI key: <b>{}</b>",
                 balances.get("balance_usdt"),
                 balances.get("balance_gram") or balances.get("balance_ton"),
+                tonapi,
             )
         except Exception as exc:  # noqa: BLE001
             return format_html(

@@ -48,6 +48,8 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
       DJANGO_ADMIN_URL_PATH: ${DJANGO_ADMIN_URL_PATH:-admin}
       FRAGMENT_DISABLE_STATS: "1"
+      # TonAPI / tonconsole — required for reliable GRAM+USDT wallet balance reads.
+      TONAPI_KEY: ${TONAPI_KEY:-}
       # Stamped into /static/ URLs so image upgrades bust browser/CDN caches.
       STATIC_ASSET_VERSION: ${STATIC_ASSET_VERSION:-}
       # Admin Start bot creates a container from this image (must match deploy/images.env on VPS).

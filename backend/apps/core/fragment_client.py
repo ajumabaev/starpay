@@ -131,6 +131,14 @@ def _client_kwargs(*, require_cookies: bool = False) -> dict[str, Any]:
         "wallet_version": version,
         "stats_enabled": False,
     }
+    api_key = (getattr(settings, "TONAPI_KEY", None) or "").strip()
+    if api_key:
+        kwargs["api_key"] = api_key
+    else:
+        logger.warning(
+            "TONAPI_KEY is not set — Fragment uses a default TonAPI proxy; "
+            "GRAM/TON balances often show as 0. Get a key at https://tonconsole.com"
+        )
     if cookies:
         kwargs["cookies"] = cookies
     return kwargs
