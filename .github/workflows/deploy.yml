@@ -40,7 +40,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push backend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./backend
           file: ./backend/Dockerfile
@@ -73,7 +73,7 @@ jobs:
           echo "[site] NEXT_PUBLIC_SITE_URL=${origin}"
 
       - name: Build and push frontend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./frontend
           file: ./frontend/Dockerfile
@@ -89,7 +89,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Build and push bot
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./bot
           file: ./bot/Dockerfile
