@@ -44,7 +44,7 @@ export function isPlaceholder(value) {
     v === "secret" ||
     v === "password" ||
     v === "admin123" ||
-    v === "bitz"
+    v === "starpay"
   );
 }
 

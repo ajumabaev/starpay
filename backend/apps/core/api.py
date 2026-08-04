@@ -29,21 +29,23 @@ from .services import (
     build_quote,
     cancel_buy_order,
     create_buy_order,
-    effective_min_buy,
     ensure_referral_code,
     fulfill_order,
     get_or_create_app_config,
-    load_mexc_market,
+    list_stars_packages,
+    lookup_stars_recipient,
     mock_pay_order,
     serialize_order,
     serialize_quote_public,
+    stars_bounds,
     treasury_balance,
+    validate_recipient_username,
 )
 from .sse import iter_user_event_stream
 from .telegram_auth import verify_telegram_webapp_init_data
 
 User = get_user_model()
-api = NinjaAPI(title="Bitz API", csrf=False)
+api = NinjaAPI(title="StarPay API", csrf=False)
 router = Router()
 
 
@@ -59,19 +61,25 @@ class ProfileUpdateIn(Schema):
 
 
 class QuoteIn(Schema):
-    asset: str = "GRAM"
+    asset: str = "STARS"
     fiat_currency: str = "UZS"
+    quantity: int | None = None
     amount_crypto: str | None = None
     amount_fiat: str | None = None
 
 
 class CreateOrderIn(Schema):
-    asset: str = "GRAM"
+    asset: str = "STARS"
     fiat_currency: str = "UZS"
-    destination_address: str
+    recipient: str
     idempotency_key: str
+    quantity: int | None = None
     amount_crypto: str | None = None
     amount_fiat: str | None = None
+
+
+class ValidateRecipientIn(Schema):
+    username: str
 
 
 class MockPayIn(Schema):
@@ -128,10 +136,13 @@ def _require_user(request, *, mutation: bool = False):
 
 
 def _user_payload(user) -> dict:
-    """Only fields the Mini App reads (auth, locale, timezone, currency)."""
+    """Only fields the Mini App reads (auth, locale, timezone, currency, username)."""
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
+        "telegram_username": user.telegram_username or "",
+        "telegram_first_name": user.telegram_first_name or "",
+        "telegram_last_name": user.telegram_last_name or "",
         "locale": user.locale,
         "timezone": user.timezone,
         "preferred_currency": user.preferred_currency,
@@ -235,7 +246,7 @@ def health(request):
     alive = bool(report.get("ready"))
     payload = {
         "status": "ok" if alive else "unhealthy",
-        "service": "Bitz",
+        "service": "StarPay",
         "ready": alive,
         "checks": report.get("checks") or {},
     }
@@ -246,7 +257,7 @@ def health(request):
 
 @router.get("/ready/")
 def ready(request):
-    """Full critical readiness (mexc, celery, env, card, …)."""
+    """Full critical readiness (fragment, celery, env, card, …)."""
     from django.http import JsonResponse
 
     from .readiness import evaluate_readiness
@@ -254,7 +265,7 @@ def ready(request):
     report = evaluate_readiness()
     payload = {
         "status": "ok" if report["ready"] else "unhealthy",
-        "service": "Bitz",
+        "service": "StarPay",
         **report,
     }
     if not report["ready"]:
@@ -464,29 +475,39 @@ def update_me(request, payload: ProfileUpdateIn):
 def list_assets(request):
     _require_user(request)
     rows = Asset.objects.filter(is_enabled=True).order_by("symbol")
-    market = None
-    try:
-        market = load_mexc_market()
-    except Exception:  # noqa: BLE001
-        market = None
-
     items = []
     for a in rows:
-        min_buy = a.min_buy_amount
-        # UI must show the same floor the quote/order validators use (withdraw min + lot step).
-        if market is not None and a.symbol.upper() == "GRAM":
-            min_buy = effective_min_buy(a, market)
+        lo, hi = stars_bounds(a) if a.symbol.upper() == "STARS" else (int(a.min_buy_amount), int(a.max_buy_amount))
         items.append(
             {
                 "symbol": a.symbol,
                 "name": a.name,
                 "decimals": a.decimals,
                 "icon_url": a.icon_url,
-                "min_buy_amount": str(min_buy.normalize()),
-                "max_buy_amount": str(a.max_buy_amount.normalize()),
+                "min_buy_amount": str(lo),
+                "max_buy_amount": str(hi),
+                "product_type": a.product_type,
             }
         )
     return {"items": items}
+
+
+@router.get("/packages")
+def list_packages(request):
+    _require_user(request)
+    return {"items": list_stars_packages()}
+
+
+@router.post("/recipients/validate")
+def recipients_validate(request, payload: ValidateRecipientIn):
+    _require_user(request, mutation=True)
+    info = lookup_stars_recipient(payload.username)
+    return {
+        "ok": True,
+        "username": str(info.get("username") or "").lstrip("@") or payload.username,
+        "name": info.get("name") or "",
+        "photo_url": info.get("photo_url") or None,
+    }
 
 
 @router.post("/orders/quote")
@@ -495,6 +516,7 @@ def orders_quote(request, payload: QuoteIn):
     quote = build_quote(
         asset_symbol=payload.asset,
         fiat_currency=payload.fiat_currency,
+        quantity=payload.quantity,
         amount_crypto=_parse_decimal(payload.amount_crypto, "amount_crypto"),
         amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
     )
@@ -504,13 +526,17 @@ def orders_quote(request, payload: QuoteIn):
 @router.post("/orders")
 def orders_create(request, payload: CreateOrderIn):
     user = _require_user(request, mutation=True)
+    qty = payload.quantity
+    if qty is None and payload.amount_crypto:
+        parsed = _parse_decimal(payload.amount_crypto, "amount_crypto")
+        qty = int(parsed) if parsed is not None else None
     order = create_buy_order(
         user=user,
         asset_symbol=payload.asset,
         fiat_currency=payload.fiat_currency,
-        destination_address=payload.destination_address,
+        recipient=payload.recipient,
         idempotency_key=payload.idempotency_key,
-        amount_crypto=_parse_decimal(payload.amount_crypto, "amount_crypto"),
+        quantity=qty,
         amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
     )
     return serialize_order(order)

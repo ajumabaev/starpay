@@ -17,7 +17,7 @@ export function AppShell({
   initialLanguage: Locale;
 }) {
   return (
-    <div className="bitz-app-shell flex flex-col bg-background">
+    <div className="starpay-app-shell flex flex-col bg-background">
       <RouteWarmup />
       <TelegramBackButton />
       <div

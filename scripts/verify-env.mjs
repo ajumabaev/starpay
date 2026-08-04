@@ -70,20 +70,17 @@ checkSecret("INTERNAL_SERVICE_TOKEN");
 checkSecret("POSTGRES_PASSWORD");
 checkSecret("REDIS_PASSWORD");
 
-if (prod || environment === "production") {
-  if ((env.POSTGRES_PASSWORD || "").length < 12) fail("POSTGRES_PASSWORD is too weak for production");
-  if ((env.REDIS_PASSWORD || "").length < 12) fail("REDIS_PASSWORD is too weak for production");
-  if (!(env.MEXC_API_KEY || "").trim() || !(env.MEXC_API_SECRET || "").trim()) {
-    fail("MEXC_API_KEY and MEXC_API_SECRET are required for production (spot read + trade + withdraw)");
-  }
-  if (adminPath === "admin") {
-    warn("DJANGO_ADMIN_URL_PATH is still 'admin' — use a non-guessable path in production");
-  }
-}
-
 const adminPath = (env.DJANGO_ADMIN_URL_PATH || "admin").trim().replace(/^\/+|\/+$/g, "");
 if (!adminPath || adminPath.includes("/") || adminPath.startsWith(".")) {
   fail("DJANGO_ADMIN_URL_PATH must be a single URL path segment (e.g. admin or admin-x7k2)");
+}
+
+if (prod || environment === "production") {
+  if ((env.POSTGRES_PASSWORD || "").length < 12) fail("POSTGRES_PASSWORD is too weak for production");
+  if ((env.REDIS_PASSWORD || "").length < 12) fail("REDIS_PASSWORD is too weak for production");
+  if (adminPath === "admin") {
+    warn("DJANGO_ADMIN_URL_PATH is still 'admin' — use a non-guessable path in production");
+  }
 }
 
 console.log("[env] ok");
@@ -97,10 +94,9 @@ console.log(`  REDIS_URL            redis://:***@redis:6379/0`);
 console.log(`  DEBUG                ${environment !== "production"}`);
 console.log(`  Bot token            admin panel (Fernet-encrypted at rest)`);
 console.log(`  WebApp URL           PUBLIC_ORIGIN (.env)`);
-console.log(`  MEXC_API_KEY         ${(env.MEXC_API_KEY || "").trim() ? "set" : "(empty — fulfillment disabled)"}`);
-console.log(`  MEXC_API_SECRET      ${(env.MEXC_API_SECRET || "").trim() ? "set" : "(empty — fulfillment disabled)"}`);
+console.log(`  Fragment wallet      admin panel (mnemonic + session cookies)`);
 
 // Expose derived values for compose wrapper if needed later.
-process.env.BITZ_DERIVED_REDIS_URL = redisUrl;
-process.env.BITZ_DERIVED_DATABASE_URL = databaseUrl;
-process.env.BITZ_DERIVED_ALLOWED_HOSTS = derived.allowedHosts.join(",");
+process.env.STARPAY_DERIVED_REDIS_URL = redisUrl;
+process.env.STARPAY_DERIVED_DATABASE_URL = databaseUrl;
+process.env.STARPAY_DERIVED_ALLOWED_HOSTS = derived.allowedHosts.join(",");

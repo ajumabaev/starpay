@@ -46,8 +46,8 @@ jobs:
           file: ./backend/Dockerfile
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/bitz-backend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/bitz-backend:main
+            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/starpay-backend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/starpay-backend:main
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
@@ -79,8 +79,8 @@ jobs:
           file: ./frontend/Dockerfile
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/bitz-frontend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/bitz-frontend:main
+            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/starpay-frontend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/starpay-frontend:main
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           build-args: |
@@ -95,8 +95,8 @@ jobs:
           file: ./bot/Dockerfile
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/bitz-bot:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/bitz-bot:main
+            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/starpay-bot:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/starpay-bot:main
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
@@ -156,7 +156,7 @@ jobs:
             -o ConnectTimeout=15 \
             "${VPS_USER}@${VPS_HOST}" 'echo ok; whoami; echo AUTH_KEYS=$(wc -l < ~/.ssh/authorized_keys)'; then
             echo "::error::SSH auth failed for ${VPS_USER}@${VPS_HOST}."
-            echo "::error::Compare fingerprint above with: ssh-keygen -lf ./bitz_deploy_ed25519"
+            echo "::error::Compare fingerprint above with: ssh-keygen -lf ./starpay_deploy_ed25519"
             echo "::error::Ensure matching .pub is in ~${VPS_USER}/.ssh/authorized_keys"
             echo "::error::And SSH_PRIVATE_KEY is on Environment 'production' (workflow uses environment: production)"
             exit 1
@@ -179,7 +179,7 @@ jobs:
           envs: IMAGE_OWNER,IMAGE_TAG,VPS_APP_PATH,GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail
-            APP_DIR="${VPS_APP_PATH:-${HOME}/bitz}"
+            APP_DIR="${VPS_APP_PATH:-${HOME}/starpay}"
             cd "$APP_DIR" || { echo "App directory not found: $APP_DIR"; exit 1; }
 
             if [ -d .git ]; then
@@ -187,26 +187,26 @@ jobs:
               git pull --ff-only || echo "::warning::git pull failed — compose files may be stale"
             fi
 
-            export BITZ_BACKEND_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-backend:${IMAGE_TAG}"
-            export BITZ_FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-frontend:${IMAGE_TAG}"
-            export BITZ_BOT_IMAGE="ghcr.io/${IMAGE_OWNER}/bitz-bot:${IMAGE_TAG}"
+            export STARPAY_BACKEND_IMAGE="ghcr.io/${IMAGE_OWNER}/starpay-backend:${IMAGE_TAG}"
+            export STARPAY_FRONTEND_IMAGE="ghcr.io/${IMAGE_OWNER}/starpay-frontend:${IMAGE_TAG}"
+            export STARPAY_BOT_IMAGE="ghcr.io/${IMAGE_OWNER}/starpay-bot:${IMAGE_TAG}"
 
             echo "[deploy] GHCR login as ${GHCR_USER}"
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
 
-            echo "[deploy] Pull backend  → ${BITZ_BACKEND_IMAGE}"
-            docker pull "$BITZ_BACKEND_IMAGE"
-            echo "[deploy] Pull frontend → ${BITZ_FRONTEND_IMAGE}"
-            docker pull "$BITZ_FRONTEND_IMAGE"
-            echo "[deploy] Pull bot      → ${BITZ_BOT_IMAGE}"
-            docker pull "$BITZ_BOT_IMAGE"
+            echo "[deploy] Pull backend  → ${STARPAY_BACKEND_IMAGE}"
+            docker pull "$STARPAY_BACKEND_IMAGE"
+            echo "[deploy] Pull frontend → ${STARPAY_FRONTEND_IMAGE}"
+            docker pull "$STARPAY_FRONTEND_IMAGE"
+            echo "[deploy] Pull bot      → ${STARPAY_BOT_IMAGE}"
+            docker pull "$STARPAY_BOT_IMAGE"
             docker logout ghcr.io >/dev/null 2>&1 || true
 
             mkdir -p deploy
             printf '%s\n' \
-              "BITZ_BACKEND_IMAGE=${BITZ_BACKEND_IMAGE}" \
-              "BITZ_FRONTEND_IMAGE=${BITZ_FRONTEND_IMAGE}" \
-              "BITZ_BOT_IMAGE=${BITZ_BOT_IMAGE}" \
+              "STARPAY_BACKEND_IMAGE=${STARPAY_BACKEND_IMAGE}" \
+              "STARPAY_FRONTEND_IMAGE=${STARPAY_FRONTEND_IMAGE}" \
+              "STARPAY_BOT_IMAGE=${STARPAY_BOT_IMAGE}" \
               "STATIC_ASSET_VERSION=${IMAGE_TAG}" \
               > deploy/images.env
 
@@ -225,13 +225,13 @@ jobs:
             if [ -n "$BACKEND_CID" ]; then
               APP_NET="$(docker inspect "$BACKEND_CID" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | grep -v '^web-proxy$' | head -1 || true)"
               if [ -n "$APP_NET" ]; then
-                echo "[deploy] ensure bitz-caddy on ${APP_NET}"
-                docker network connect "$APP_NET" bitz-caddy 2>/dev/null || true
+                echo "[deploy] ensure starpay-caddy on ${APP_NET}"
+                docker network connect "$APP_NET" starpay-caddy 2>/dev/null || true
               fi
             fi
 
-            docker exec bitz-caddy getent hosts backend frontend
-            docker exec bitz-caddy wget -qO- http://127.0.0.1/.caddy-health >/dev/null
-            docker exec bitz-caddy wget -qO- http://backend:8000/api/health/ >/dev/null
+            docker exec starpay-caddy getent hosts backend frontend
+            docker exec starpay-caddy wget -qO- http://127.0.0.1/.caddy-health >/dev/null
+            docker exec starpay-caddy wget -qO- http://backend:8000/api/health/ >/dev/null
 
             dc exec -T backend python manage.py smoke_e2e

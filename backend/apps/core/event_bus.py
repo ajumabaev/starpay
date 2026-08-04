@@ -27,7 +27,7 @@ def get_redis() -> redis.Redis:
 
 
 def user_events_channel(user_id: int) -> str:
-    return f"bitz:events:user:{user_id}"
+    return f"starpay:events:user:{user_id}"
 
 
 def publish_user_event(user_id: int, event: str, *, data: dict | None = None) -> None:

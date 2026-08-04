@@ -85,12 +85,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 STATIC_ASSET_VERSION = envcfg.env("STATIC_ASSET_VERSION", "")
-# MEXC Spot: USDT custody + JIT market buy TONUSDT + TON withdraw to user.
-MEXC_BASE_URL = envcfg.env("MEXC_BASE_URL", "https://api.mexc.com")
-MEXC_API_KEY = envcfg.env("MEXC_API_KEY", "")
-MEXC_API_SECRET = envcfg.env("MEXC_API_SECRET", "")
-# Spot taker fee rate (JIT always crosses the book), e.g. 0.0005 = 0.05%.
-MEXC_TAKER_FEE = envcfg.env("MEXC_TAKER_FEE", "0.0005")
+# Fragment Stars fulfillment uses Wallet mnemonic + cookies from admin (no MEXC).
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "apps.core.staticfiles.VersionedStaticFilesStorage"},
@@ -105,7 +100,7 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_URL,
-        "KEY_PREFIX": "bitz",
+        "KEY_PREFIX": "starpay",
     }
 }
 CELERY_BROKER_URL = REDIS_URL
@@ -147,10 +142,10 @@ AXES_CLIENT_IP_CALLABLE = "apps.core.client_ip.client_ip"
 
 # Hardcoded Docker bot control (not configurable via .env).
 BOT_DOCKER_CONTROL = True
-BOT_DOCKER_CONTAINER = "bitz-bot-1"
+BOT_DOCKER_CONTAINER = "starpay-bot-1"
 BOT_DOCKER_SOCK = "/var/run/docker.sock"
-BOT_DOCKER_IMAGE = envcfg.env("BITZ_BOT_IMAGE", default="bitz-bot:local")
-BOT_DOCKER_NETWORK = envcfg.env("BOT_DOCKER_NETWORK", default="bitz_default")
+BOT_DOCKER_IMAGE = envcfg.env("STARPAY_BOT_IMAGE", default="starpay-bot:local")
+BOT_DOCKER_NETWORK = envcfg.env("BOT_DOCKER_NETWORK", default="")
 TELETHON_SESSION_DIR = envcfg.env("TELETHON_SESSION_DIR", default="/app/sessions")
 INTERNAL_SERVICE_TOKEN = envcfg.env("INTERNAL_SERVICE_TOKEN")
 

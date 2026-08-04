@@ -1,8 +1,8 @@
-# Merged on VPS with prod. Parent caddy-proxy: import common_proxy bitz-caddy
+# Merged on VPS with prod. Parent caddy-proxy: import common_proxy starpay-caddy
 # Base compose keeps caddy on `default` (backend/frontend). This file ADDS web-proxy.
 services:
   caddy:
-    container_name: bitz-caddy
+    container_name: starpay-caddy
     ports: !reset []
     expose:
       - "80"

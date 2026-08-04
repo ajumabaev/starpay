@@ -1,6 +1,6 @@
 {
-  "name": "OnyxCS",
-  "short_name": "OnyxCS",
+  "name": "StarPay",
+  "short_name": "StarPay",
   "icons": [
     {
       "src": "/web-app-manifest-192x192.png",
@@ -15,7 +15,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#050505",
-  "background_color": "#050505",
+  "theme_color": "#0e101b",
+  "background_color": "#0e101b",
   "display": "standalone"
 }

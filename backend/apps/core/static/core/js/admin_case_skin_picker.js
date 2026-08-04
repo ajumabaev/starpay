@@ -33,8 +33,8 @@
   }
 
   function initPicker(root) {
-    if (root.dataset.BitzReady === "1" || isTemplateRow(root)) return;
-    root.dataset.BitzReady = "1";
+    if (root.dataset.StarPayReady === "1" || isTemplateRow(root)) return;
+    root.dataset.StarPayReady = "1";
 
     const searchUrl = root.dataset.searchUrl;
     const categoriesUrl = root.dataset.categoriesUrl;
@@ -77,7 +77,7 @@
     function select(row) {
       valueInput.value = row.skin_ref;
       selectedName.textContent = row.skin_ref;
-      selectedName.classList.remove("bitz-skin-picker__placeholder");
+      selectedName.classList.remove("starpay-skin-picker__placeholder");
       valueInput.dispatchEvent(new Event("change", { bubbles: true }));
       closePanel();
     }
@@ -92,23 +92,23 @@
       data.rows.forEach((row) => {
         const view = formatRow(row);
         const item = document.createElement("li");
-        item.className = "bitz-skin-picker__result";
+        item.className = "starpay-skin-picker__result";
 
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "bitz-skin-picker__result-button";
+        button.className = "starpay-skin-picker__result-button";
         button.addEventListener("click", () => select(row));
 
         const title = document.createElement("span");
-        title.className = "bitz-skin-picker__result-title";
+        title.className = "starpay-skin-picker__result-title";
         title.textContent = view.title;
 
         const meta = document.createElement("span");
-        meta.className = "bitz-skin-picker__result-meta";
+        meta.className = "starpay-skin-picker__result-meta";
         meta.textContent = view.meta;
 
         const price = document.createElement("span");
-        price.className = "bitz-skin-picker__result-price";
+        price.className = "starpay-skin-picker__result-price";
         price.textContent = view.price;
 
         button.append(title, meta, price);
@@ -163,7 +163,7 @@
   }
 
   function initAll(scope) {
-    (scope || document).querySelectorAll(".bitz-skin-picker").forEach(initPicker);
+    (scope || document).querySelectorAll(".starpay-skin-picker").forEach(initPicker);
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -174,7 +174,7 @@
       records.forEach((record) => {
         record.addedNodes.forEach((node) => {
           if (node.nodeType !== 1) return;
-          if (node.classList.contains("bitz-skin-picker")) initPicker(node);
+          if (node.classList.contains("starpay-skin-picker")) initPicker(node);
           else initAll(node);
         });
       });

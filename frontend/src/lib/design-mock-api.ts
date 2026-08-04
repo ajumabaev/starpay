@@ -1,4 +1,4 @@
-import type { Asset, Order, OrderPayment, OrdersPage, Quote } from "@/lib/orders";
+import type { Asset, Order, OrderPayment, OrdersPage, Quote, StarsPackage } from "@/lib/orders";
 
 class MockApiError extends Error {
   constructor(
@@ -10,12 +10,16 @@ class MockApiError extends Error {
   }
 }
 
-const UZS_PER_TON = 12_500;
-const MOCK_ADDRESS = "UQD2NmD_lH5f5u1Kj3KfGyTvhZSX0Eg6qp2a5IQUKXxOL67t";
+/** ~ UZS per star (design-mode only). */
+const UZS_PER_STAR = 180;
+const MOCK_RECIPIENT = "durov";
 
 const MOCK_ME = {
   id: 1,
   telegram_id: 100001,
+  telegram_username: "starpay_user",
+  telegram_first_name: "Star",
+  telegram_last_name: "Pay",
   locale: "ru",
   timezone: "Asia/Tashkent",
   preferred_currency: "UZS",
@@ -24,19 +28,32 @@ const MOCK_ME = {
 const MOCK_CONFIG = {
   maintenance_mode: false,
   ready: true,
-  support_url: "https://t.me/bitz_support",
-  bot_username: "bitz_bot",
+  support_url: "https://t.me/starpay_support",
+  bot_username: "starpay_bot",
 };
 
 const MOCK_ASSETS: Asset[] = [
   {
-    symbol: "GRAM",
-    name: "Gram",
-    decimals: 9,
+    symbol: "STARS",
+    name: "Telegram Stars",
+    decimals: 0,
     icon_url: "",
-    min_buy_amount: "1.5",
-    max_buy_amount: "500",
+    min_buy_amount: "50",
+    max_buy_amount: "3000",
+    product_type: "stars",
   },
+];
+
+const MOCK_PACKAGES: StarsPackage[] = [
+  { quantity: 50, is_default: true, sort_order: 0 },
+  { quantity: 100, is_default: false, sort_order: 1 },
+  { quantity: 250, is_default: false, sort_order: 2 },
+  { quantity: 500, is_default: false, sort_order: 3 },
+  { quantity: 1000, is_default: false, sort_order: 4 },
+  { quantity: 1500, is_default: false, sort_order: 5 },
+  { quantity: 2000, is_default: false, sort_order: 6 },
+  { quantity: 2500, is_default: false, sort_order: 7 },
+  { quantity: 3000, is_default: false, sort_order: 8 },
 ];
 
 function iso(offsetMs = 0): string {
@@ -69,7 +86,7 @@ function makePayment(amountFiat: string, overrides: Partial<OrderPayment> = {}):
     fiat_currency: "UZS",
     card: {
       number: "8600123456789012",
-      holder_name: "BITZ DESIGN",
+      holder_name: "STARPAY DESIGN",
       last4: "9012",
     },
     ...overrides,
@@ -77,17 +94,20 @@ function makePayment(amountFiat: string, overrides: Partial<OrderPayment> = {}):
 }
 
 function makeOrder(partial: Partial<Order> & Pick<Order, "id" | "status">): Order {
-  const amountCrypto = partial.amount_crypto ?? "1";
-  const amountFiat = partial.amount_fiat ?? String(Math.round(Number(amountCrypto) * UZS_PER_TON));
+  const quantity = Number(partial.quantity ?? partial.amount_crypto ?? 50);
+  const amountFiat = partial.amount_fiat ?? String(Math.round(quantity * UZS_PER_STAR));
   const canPay = partial.status === "pending_payment";
   const number = partial.number ?? nextMockNumber++;
+  const recipient = partial.recipient || partial.destination_address || MOCK_RECIPIENT;
   return {
     id: partial.id,
     number,
     status: partial.status,
-    asset: "GRAM",
-    amount_crypto: amountCrypto,
-    destination_address: partial.destination_address ?? MOCK_ADDRESS,
+    asset: "STARS",
+    quantity,
+    amount_crypto: String(quantity),
+    recipient,
+    destination_address: recipient,
     fiat_currency: "UZS",
     amount_fiat: amountFiat,
     failure_reason: partial.failure_reason ?? "",
@@ -104,7 +124,6 @@ function makeOrder(partial: Partial<Order> & Pick<Order, "id" | "status">): Orde
   };
 }
 
-/** In-memory catalog seeded for Orders tabs + detail/success/pay routes. */
 function seedOrder(id: string, partial: Partial<Order> & Pick<Order, "status">) {
   const order = makeOrder({ id, ...partial });
   orders.set(id, order);
@@ -113,35 +132,39 @@ function seedOrder(id: string, partial: Partial<Order> & Pick<Order, "status">) 
 seedOrder("design-pending", {
   number: 391,
   status: "pending_payment",
-  amount_crypto: "2.5",
+  quantity: 100,
+  amount_crypto: "100",
+  recipient: "starpay_user",
   created_at: iso(-15 * 60_000),
 });
 seedOrder("design-paid", {
   number: 390,
   status: "paid",
-  amount_crypto: "1",
+  quantity: 50,
+  amount_crypto: "50",
   can_pay: false,
-  payment: makePayment("12500"),
+  payment: makePayment("9000"),
   created_at: iso(-2 * 3_600_000),
 });
 seedOrder("design-completed", {
   number: 389,
   status: "completed",
-  amount_crypto: "5",
+  quantity: 500,
+  amount_crypto: "500",
   can_pay: false,
-  payment: makePayment("62500"),
+  payment: makePayment("90000"),
   created_at: iso(-90_000_000),
 });
 seedOrder("design-cancelled", {
   number: 388,
   status: "cancelled",
-  amount_crypto: "0.5",
+  quantity: 50,
+  amount_crypto: "50",
   can_pay: false,
   payment: null,
   created_at: iso(-172_800_000),
 });
 
-// Keep mock sequence above seeded numbers.
 nextMockNumber = 392;
 
 function parseBody(init?: RequestInit): Record<string, unknown> {
@@ -163,23 +186,16 @@ function queryOf(path: string): URLSearchParams {
 }
 
 function buildQuote(body: Record<string, unknown>): Quote {
-  const modeCrypto = body.amount_crypto != null && String(body.amount_crypto) !== "";
-  let amountCrypto: number;
-  let amountFiat: number;
-  if (modeCrypto) {
-    amountCrypto = Number(body.amount_crypto);
-    amountFiat = Math.round(amountCrypto * UZS_PER_TON);
-  } else {
-    amountFiat = Number(body.amount_fiat);
-    amountCrypto = amountFiat / UZS_PER_TON;
+  const qty = Number(body.quantity ?? body.amount_crypto ?? 0);
+  if (!Number.isFinite(qty) || qty < 50 || qty > 3000) {
+    throw new MockApiError("AMOUNT_OUT_OF_RANGE", "", 400);
   }
-  if (!Number.isFinite(amountCrypto) || amountCrypto <= 0 || !Number.isFinite(amountFiat)) {
-    throw new MockApiError("INVALID_AMOUNT", "", 400);
-  }
+  const amountFiat = Math.round(qty * UZS_PER_STAR);
   return {
-    amount_crypto: amountCrypto.toFixed(9).replace(/\.?0+$/, ""),
+    quantity: qty,
+    amount_crypto: String(qty),
     fiat_currency: "UZS",
-    amount_fiat: String(Math.round(amountFiat)),
+    amount_fiat: String(amountFiat),
     expires_at: iso(60_000),
   };
 }
@@ -210,14 +226,12 @@ function listOrders(statusCsv: string, page: number, pageSize: number): OrdersPa
  * Returns `undefined` when the path is unknown (caller should fail).
  */
 export async function designMockFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  // Only delay cold fetches — cached revisits should feel instant (no skeleton flash).
-  // Skip delay when the same path was served recently in this session.
-  const g = globalThis as typeof globalThis & { __bitzMockSeen?: Set<string> };
-  if (!g.__bitzMockSeen) g.__bitzMockSeen = new Set();
+  const g = globalThis as typeof globalThis & { __starpayMockSeen?: Set<string> };
+  if (!g.__starpayMockSeen) g.__starpayMockSeen = new Set();
   const method = (init.method || "GET").toUpperCase();
   const seenKey = `${method}:${path.split("?")[0]}`;
-  if (!g.__bitzMockSeen.has(seenKey)) {
-    g.__bitzMockSeen.add(seenKey);
+  if (!g.__starpayMockSeen.has(seenKey)) {
+    g.__starpayMockSeen.add(seenKey);
     await new Promise((r) => setTimeout(r, 120));
   }
 
@@ -240,12 +254,19 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   if (pathname === "/assets" && method === "GET") {
     return { items: MOCK_ASSETS } as T;
   }
+  if (pathname === "/packages" && method === "GET") {
+    return { items: MOCK_PACKAGES } as T;
+  }
+  if (pathname === "/recipients/validate" && method === "POST") {
+    const username = String(body.username || "").replace(/^@/, "").trim();
+    if (username.length < 5) throw new MockApiError("INVALID_RECIPIENT", "", 400);
+    return { ok: true, username, name: "Pavel Durov", photo_url: null } as T;
+  }
   if (pathname === "/orders/quote" && method === "POST") {
     return buildQuote(body) as T;
   }
   if (pathname === "/orders" && method === "POST") {
     const quote = buildQuote(body);
-    // Mirror backend: only one pending_payment order at a time.
     for (const [oid, existing] of orders) {
       if (existing.status === "pending_payment") {
         orders.set(
@@ -264,12 +285,15 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       typeof crypto !== "undefined" && crypto.randomUUID
         ? crypto.randomUUID()
         : `design-${Date.now()}`;
+    const recipient = String(body.recipient || MOCK_RECIPIENT).replace(/^@/, "");
     const order = makeOrder({
       id,
       status: "pending_payment",
+      quantity: quote.quantity,
       amount_crypto: quote.amount_crypto,
       amount_fiat: quote.amount_fiat,
-      destination_address: String(body.destination_address || MOCK_ADDRESS),
+      recipient,
+      destination_address: recipient,
       created_at: iso(),
     });
     orders.set(id, order);
@@ -319,12 +343,6 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     orders.set(id, next);
     return next as T;
   }
-  if (pathname === "/sse/ticket" && method === "GET") {
-    return { ticket: "design-mock-ticket" } as T;
-  }
-  if (pathname === "/analytics/events" && method === "POST") {
-    return undefined as T;
-  }
 
-  throw new MockApiError("NOT_FOUND", `No design mock for ${method} ${pathname}`, 404);
+  return undefined as T;
 }

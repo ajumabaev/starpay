@@ -4,7 +4,7 @@ import { Package } from "@phosphor-icons/react";
 import { usePathname } from "next/navigation";
 import { useCallback, useSyncExternalStore, type ReactNode } from "react";
 
-import { BitzLogo } from "@/components/icons/bitz-logo";
+import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
@@ -68,7 +68,7 @@ function NavCtaFrame({
   return (
     <nav
       className={cn(
-        "bitz-fixed-frame fixed z-40 shrink-0 overflow-hidden p-1",
+        "starpay-fixed-frame fixed z-40 shrink-0 overflow-hidden p-1",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
         "rounded-full border-t border-border-subtle bg-header shadow-[var(--nav-float-shadow)]",
       )}
@@ -89,7 +89,7 @@ function DefaultNav({ pathname }: { pathname: string }) {
   return (
     <nav
       className={cn(
-        "bitz-fixed-frame fixed z-40 shrink-0",
+        "starpay-fixed-frame fixed z-40 shrink-0",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
         "rounded-full border-t border-border-subtle bg-header shadow-[var(--nav-float-shadow)]",
       )}
@@ -112,7 +112,7 @@ function DefaultNav({ pathname }: { pathname: string }) {
             <li key={item.id} className="min-w-0">
               <LocalizedLink href={item.href} prefetch className={itemClassName} aria-current={isActive ? "page" : undefined}>
                 {item.brand ? (
-                  <BitzLogo className="h-[22px] w-auto" />
+                  <StarPayLogo className="h-[22px] w-[22px]" />
                 ) : item.Icon ? (
                   <item.Icon size={22} weight={isActive ? "fill" : "regular"} aria-hidden />
                 ) : null}

@@ -4,11 +4,11 @@ export const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://127.0.0.1"
 ).replace(/\/$/, "");
 
-export const SITE_NAME = "Bitz";
+export const SITE_NAME = "StarPay";
 
-export const DEFAULT_TITLE = "Bitz — Buy GRAM";
+export const DEFAULT_TITLE = "StarPay — Buy Stars";
 export const DEFAULT_DESCRIPTION =
-  "Bitz Telegram WebApp — buy GRAM with fiat safely and instantly.";
+  "StarPay Telegram WebApp — buy Telegram Stars with fiat safely and instantly.";
 
 export function languageAlternates(path: string): Record<string, string> {
   const suffix = path === "/" ? "" : path;

@@ -78,6 +78,7 @@ def retry_stale_fulfillments() -> dict:
         BuyOrder.objects.filter(
             status__in=[
                 BuyOrder.STATUS_PAID,
+                BuyOrder.STATUS_FULFILLING,
                 BuyOrder.STATUS_SWAPPING,
                 BuyOrder.STATUS_SENDING,
             ],

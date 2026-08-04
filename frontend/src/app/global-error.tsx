@@ -25,7 +25,7 @@ export default function GlobalError({
         style={{
           margin: 0,
           minHeight: "100dvh",
-          background: "#0e101b",
+          background: "#080808",
           color: "#fff",
           fontFamily: "Poppins, system-ui, sans-serif",
         }}

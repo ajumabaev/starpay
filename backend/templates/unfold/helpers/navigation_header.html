@@ -16,14 +16,14 @@
                 {% elif site_icon %}
                     <img src="{{ site_icon }}" class="h-[38px]" alt="{% trans 'Home' %}" />
                 {% else %}
-                    <img src="{% static 'core/brand/bitz-icon.svg' %}" class="h-[38px]" alt="{% trans 'Home' %}" />
+                    <img src="{% static 'core/brand/starpay-icon.svg' %}" class="h-[38px]" alt="{% trans 'Home' %}" />
                 {% endif %}
             </a>
         </div>
 
         <div class="flex flex-col grow justify-center min-w-0">
             <div class="text-important tracking-tight truncate {% if site_subheader %}xl:text-sm{% else %}xl:text-base{% endif %}">
-                {% if branding %}{{ branding }}{% else %}{{ site_title|default:_("Bitz") }}{% endif %}
+                {% if branding %}{{ branding }}{% else %}{{ site_title|default:_("StarPay") }}{% endif %}
             </div>
             {% if site_subheader %}
                 <div class="font-normal text-subtle text-xs truncate">

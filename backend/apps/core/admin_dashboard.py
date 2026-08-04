@@ -1,4 +1,4 @@
-"""Unfold admin dashboard callbacks for bitz."""
+"""Unfold admin dashboard callbacks for starpay."""
 
 from __future__ import annotations
 

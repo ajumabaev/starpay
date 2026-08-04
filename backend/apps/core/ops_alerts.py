@@ -168,16 +168,17 @@ def enqueue_ops_alert(text: str) -> None:
 
 
 _FAILURE_HEADLINES: dict[str, str] = {
-    "TREASURY_NOT_FUNDED": "❌ Insufficient USDT on MEXC spot account",
+    "TREASURY_NOT_FUNDED": "❌ Insufficient USDT on Fragment wallet",
     "INSUFFICIENT_TREASURY": "❌ Insufficient treasury USDT balance (internal ledger)",
-    "MEXC_NOT_CONFIGURED": "❌ MEXC API keys are not configured",
-    "MEXC_UNAVAILABLE": "❌ MEXC API unavailable",
-    "MEXC_TRADE_FAILED": "❌ MEXC market buy failed",
-    "MEXC_WITHDRAW_FAILED": "❌ MEXC GRAM withdrawal failed / disabled",
-    "CONFIRM_TIMEOUT": "⏳ Exchange confirmation timed out (safe to retry)",
+    "FRAGMENT_NOT_CONFIGURED": "❌ Fragment wallet is not configured",
+    "FRAGMENT_AUTH_REQUIRED": "❌ Fragment session expired — re-authenticate in admin",
+    "FRAGMENT_FULFILL_FAILED": "❌ Fragment Stars purchase failed",
+    "FRAGMENT_ERROR": "❌ Fragment API error",
+    "INVALID_RECIPIENT": "❌ Invalid Telegram recipient",
+    "CONFIRM_TIMEOUT": "⏳ Provider confirmation timed out (safe to retry)",
     "COST_EXCEEDED": "📉 Market moved — fill would lose money",
     "FULFILLMENT_FAILED": "❌ Fulfillment failed",
-    "LIVE_EXECUTION_REQUIRED": "⛔ Live execution disabled / keys missing",
+    "LIVE_EXECUTION_REQUIRED": "⛔ Live execution disabled / Fragment wallet missing",
 }
 
 
@@ -217,6 +218,6 @@ def enqueue_order_failed_alert(order) -> None:
     ]
 
     if code == "TREASURY_NOT_FUNDED":
-        lines.append("Fund USDT on the MEXC spot account, then retry the order.")
+        lines.append("Fund USDT on the Fragment TON wallet, then retry the order.")
 
     enqueue_ops_alert("\n".join(lines))

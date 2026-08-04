@@ -14,7 +14,7 @@ export const LOCALES: readonly Locale[] = APP_LANGUAGES.map((language) => langua
 
 export const DEFAULT_LOCALE: Locale = APP_LANGUAGES[0].id;
 
-export const LOCALE_COOKIE = "bitz-locale";
+export const LOCALE_COOKIE = "starpay-locale";
 
 export function isKnownLanguage(value: string | null | undefined): value is Locale {
   return value === "en" || value === "ru" || value === "uz";

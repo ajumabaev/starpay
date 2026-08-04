@@ -19,7 +19,7 @@ export function PaymentCard({
     <div
       className="w-full overflow-hidden rounded-[16px]"
       style={{
-        background: "linear-gradient(145deg, #121840 0%, #1c2560 45%, #0e101b 100%)",
+        background: "linear-gradient(145deg, #1a1814 0%, #262520 45%, #080808 100%)",
         boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
       }}
     >
@@ -27,7 +27,7 @@ export function PaymentCard({
         className="relative flex aspect-[374/148] w-full flex-col justify-between"
         style={{
           background:
-            "radial-gradient(80% 70% at 90% 10%, color-mix(in srgb, var(--primary) 40%, transparent) 0%, transparent 60%), linear-gradient(135deg, #1c2560 0%, #283687 50%, #121840 100%)",
+            "radial-gradient(80% 70% at 90% 10%, color-mix(in srgb, var(--primary) 40%, transparent) 0%, transparent 60%), linear-gradient(135deg, #2a2720 0%, #3d3420 50%, #1a1814 100%)",
         }}
       >
         <div className="relative z-10 flex justify-end px-5 pt-5">
@@ -48,7 +48,7 @@ export function PaymentCard({
       <div
         className="flex aspect-[374/88] w-full items-center px-5"
         style={{
-          background: "linear-gradient(180deg, #0e3348 0%, #0a2436 100%)",
+          background: "linear-gradient(180deg, #2a2218 0%, #1a1610 100%)",
         }}
       >
         <span className="text-lg font-semibold tracking-wide text-white">{holderName}</span>

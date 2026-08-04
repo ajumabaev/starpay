@@ -1,3 +1,5 @@
+name: starpay
+
 services:
   db:
     image: postgres:16-alpine
@@ -27,7 +29,7 @@ services:
     restart: unless-stopped
 
   backend:
-    image: ${BITZ_BACKEND_IMAGE:-bitz-backend:local}
+    image: ${STARPAY_BACKEND_IMAGE:-starpay-backend:local}
     build:
       context: ./backend
     environment: &backend_env
@@ -45,15 +47,12 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       SENTRY_DSN: ${SENTRY_DSN:-}
       DJANGO_ADMIN_URL_PATH: ${DJANGO_ADMIN_URL_PATH:-admin}
-      MEXC_BASE_URL: ${MEXC_BASE_URL:-https://api.mexc.com}
-      MEXC_API_KEY: ${MEXC_API_KEY:-}
-      MEXC_API_SECRET: ${MEXC_API_SECRET:-}
-      MEXC_TAKER_FEE: ${MEXC_TAKER_FEE:-0.0005}
+      FRAGMENT_DISABLE_STATS: "1"
       # Stamped into /static/ URLs so image upgrades bust browser/CDN caches.
       STATIC_ASSET_VERSION: ${STATIC_ASSET_VERSION:-}
       # Admin Start bot creates a container from this image (must match deploy/images.env on VPS).
-      BITZ_BOT_IMAGE: ${BITZ_BOT_IMAGE:-bitz-bot:local}
-      BOT_DOCKER_NETWORK: ${BOT_DOCKER_NETWORK:-bitz_default}
+      STARPAY_BOT_IMAGE: ${STARPAY_BOT_IMAGE:-starpay-bot:local}
+      BOT_DOCKER_NETWORK: ${BOT_DOCKER_NETWORK:-}
     depends_on:
       db:
         condition: service_healthy
@@ -75,7 +74,7 @@ services:
     restart: unless-stopped
 
   celery_worker:
-    image: ${BITZ_BACKEND_IMAGE:-bitz-backend:local}
+    image: ${STARPAY_BACKEND_IMAGE:-starpay-backend:local}
     build:
       context: ./backend
     environment:
@@ -89,7 +88,7 @@ services:
     restart: unless-stopped
 
   celery_beat:
-    image: ${BITZ_BACKEND_IMAGE:-bitz-backend:local}
+    image: ${STARPAY_BACKEND_IMAGE:-starpay-backend:local}
     build:
       context: ./backend
     environment:
@@ -105,7 +104,7 @@ services:
   humo_monitor:
     # HUMO payment listener — waits for Telethon auth (done in admin) and then
     # matches "🎉 Пополнение" pushes to pending card payments.
-    image: ${BITZ_BACKEND_IMAGE:-bitz-backend:local}
+    image: ${STARPAY_BACKEND_IMAGE:-starpay-backend:local}
     build:
       context: ./backend
     environment:
@@ -123,8 +122,8 @@ services:
   bot:
     # Only created when enabled from admin (Docker API) or: compose --profile bot up
     profiles: ["bot"]
-    container_name: bitz-bot-1
-    image: ${BITZ_BOT_IMAGE:-bitz-bot:local}
+    container_name: starpay-bot-1
+    image: ${STARPAY_BOT_IMAGE:-starpay-bot:local}
     build:
       context: ./bot
     environment:
@@ -143,7 +142,7 @@ services:
     restart: on-failure
 
   frontend:
-    image: ${BITZ_FRONTEND_IMAGE:-bitz-frontend:local}
+    image: ${STARPAY_FRONTEND_IMAGE:-starpay-frontend:local}
     build:
       context: ./frontend
       args:

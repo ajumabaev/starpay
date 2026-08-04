@@ -1,4 +1,4 @@
-# bitz reverse proxy — only public entry inside the stack.
+# starpay reverse proxy — only public entry inside the stack.
 # Behind central VPS Caddy use docker-compose.proxy.yml (ports reset, expose :80).
 #
 # Works automatically with:

@@ -84,7 +84,7 @@ function setOpen(next: boolean) {
   if (next === keyboardOpen) return;
   keyboardOpen = next;
   if (typeof document !== "undefined") {
-    document.documentElement.classList.toggle("bitz-keyboard-open", next);
+    document.documentElement.classList.toggle("starpay-keyboard-open", next);
   }
   listeners.forEach((l) => l());
 }
@@ -143,7 +143,7 @@ function subscribe(listener: () => void): () => void {
         window.clearTimeout(focusOutTimer);
         focusOutTimer = null;
       }
-      document.documentElement.classList.remove("bitz-keyboard-open");
+      document.documentElement.classList.remove("starpay-keyboard-open");
     }
   };
 }

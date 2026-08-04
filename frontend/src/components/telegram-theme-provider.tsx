@@ -8,9 +8,9 @@ import {
 } from "@/lib/telegram-webapp";
 
 const TELEGRAM_COLORS = {
-  header: "#151825",
-  background: "#0e101b",
-  bottomBar: "#121524",
+  header: "#080808",
+  background: "#080808",
+  bottomBar: "#080808",
 } as const;
 
 /** Block pinch / gesture zoom without killing vertical scroll. */

@@ -13,7 +13,7 @@ from .event_bus import get_redis
 
 logger = logging.getLogger(__name__)
 
-ANALYTICS_QUEUE = "bitz:analytics:queue"
+ANALYTICS_QUEUE = "starpay:analytics:queue"
 MAX_BATCH = 25
 MAX_EVENT_TYPE_LEN = 64
 MAX_PATH_LEN = 255

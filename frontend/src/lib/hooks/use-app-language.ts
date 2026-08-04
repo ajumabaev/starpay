@@ -27,7 +27,7 @@ export function useAppLanguage() {
         await apiFetch("/me", { method: "PATCH", body: JSON.stringify({ locale: nextId }) });
         if (requestId !== requestIdRef.current) return;
         await refreshMe();
-        showToast(dictionaries[nextId].languageUpdated, "success");
+        showToast(dictionaries[nextId].languageUpdated, "success", 2200, "prefs:language");
       } catch (error) {
         if (requestId !== requestIdRef.current) return;
         showApiErrorToast(error, getCurrentLocale());

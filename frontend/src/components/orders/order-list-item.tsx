@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -9,12 +9,20 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
-import { formatCrypto, formatFiat, shortAddress } from "@/lib/format";
+import { formatFiat, shortUsername } from "@/lib/format";
 import { dictionaries, type Locale } from "@/lib/i18n";
-import { formatOrderNumber, type Order } from "@/lib/orders";
+import { formatOrderNumber, orderQuantity, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
 
-function DetailRow({ label, value, valueClassName }: { label: string; value: string; valueClassName?: string }) {
+function DetailRow({
+  label,
+  value,
+  valueClassName,
+}: {
+  label: string;
+  value: ReactNode;
+  valueClassName?: string;
+}) {
   return (
     <div className="flex items-start justify-between gap-3 py-2.5">
       <span className="shrink-0 text-[11px] font-medium tracking-wide text-muted-foreground">{label}</span>
@@ -62,8 +70,10 @@ export function OrderListItem({
     }
   };
 
-  const copyAddress = () => {
-    copyWithFeedback(order.destination_address, t.copied, t.actionFailed);
+  const recipientFull = (order.recipient || order.destination_address || "").replace(/^@/, "");
+  const recipientDisplay = shortUsername(recipientFull);
+  const copyRecipient = () => {
+    copyWithFeedback(recipientFull, t.copied, t.actionFailed);
   };
 
   return (
@@ -135,16 +145,17 @@ export function OrderListItem({
             <span className="shrink-0 text-[11px] font-medium tracking-wide text-muted-foreground">{t.recipient}</span>
             <button
               type="button"
-              onClick={copyAddress}
-              className="min-w-0 break-all text-right font-mono text-xs font-medium text-primary hover:underline sm:text-sm"
-              aria-label={t.copyAddress}
+              onClick={copyRecipient}
+              className="min-w-0 break-all text-right text-xs font-medium text-primary hover:underline"
+              aria-label={t.recipient}
+              title={recipientFull}
             >
-              {shortAddress(order.destination_address, 6, 4)}
+              {recipientDisplay}
             </button>
           </div>
           <DetailRow
             label={t.quantity}
-            value={`${formatCrypto(order.amount_crypto)} ${order.asset}`}
+            value={`${Math.floor(orderQuantity(order))} ${t.starsUnit}`}
           />
           <DetailRow
             label={t.total}

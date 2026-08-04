@@ -1,7 +1,7 @@
 (function () {
     "use strict";
 
-    const detectUrl = document.body?.dataset?.BitzTimezoneDetectUrl;
+    const detectUrl = document.body?.dataset?.StarPayTimezoneDetectUrl;
     if (!detectUrl) {
         return;
     }
@@ -16,7 +16,7 @@
         return;
     }
 
-    const profileTz = (document.body.dataset.BitzProfileTimezone || "").trim();
+    const profileTz = (document.body.dataset.StarPayProfileTimezone || "").trim();
     if (profileTz && profileTz === browserTimezone) {
         return;
     }

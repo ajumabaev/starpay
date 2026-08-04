@@ -14,7 +14,7 @@ def allow_request(*, key: str, max_requests: int, window_seconds: int) -> bool:
     if max_requests <= 0:
         return True
     now = time.time()
-    bucket_key = f"bitz:rl:{key}"
+    bucket_key = f"starpay:rl:{key}"
     try:
         client = get_redis()
         pipe = client.pipeline()

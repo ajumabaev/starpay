@@ -41,7 +41,7 @@ def fetch_cbu_usd_uzs_rate() -> Decimal | None:
     try:
         req = urllib.request.Request(
             CBU_USD_URL,
-            headers={"User-Agent": "bitz-fx/1.0", "Accept": "application/json"},
+            headers={"User-Agent": "starpay-fx/1.0", "Accept": "application/json"},
         )
         with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SECONDS) as resp:
             raw = resp.read().decode("utf-8", errors="replace")

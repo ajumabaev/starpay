@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import { BitzLogo } from "@/components/icons/bitz-logo";
+import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
@@ -119,7 +119,7 @@ export function StatusPage({
       />
 
       <div className="relative z-10 flex w-full max-w-[22rem] flex-col items-center gap-4">
-        <BitzLogo className="mb-1 h-10 w-auto" />
+        <StarPayLogo className="mb-1 h-10 w-10" />
         <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">{title}</h1>
         <p className="text-sm leading-relaxed text-muted-foreground">{text}</p>
         {actions}

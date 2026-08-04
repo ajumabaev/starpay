@@ -10,8 +10,8 @@ import jwt
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 
-ACCESS_COOKIE = "bitz_access"
-REFRESH_COOKIE = "bitz_refresh"
+ACCESS_COOKIE = "starpay_access"
+REFRESH_COOKIE = "starpay_refresh"
 ACCESS_TTL_MINUTES = 30
 REFRESH_TTL_DAYS = 7
 

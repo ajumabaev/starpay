@@ -15,14 +15,14 @@ type CacheBucket = {
  * wipes the Map and pages flash skeletons even with data already known.
  */
 function getBucket(): CacheBucket {
-  const g = globalThis as typeof globalThis & { __bitzQueryCache?: CacheBucket };
-  if (!g.__bitzQueryCache) {
-    g.__bitzQueryCache = {
+  const g = globalThis as typeof globalThis & { __starpayQueryCache?: CacheBucket };
+  if (!g.__starpayQueryCache) {
+    g.__starpayQueryCache = {
       store: new Map(),
       inflight: new Map(),
     };
   }
-  return g.__bitzQueryCache;
+  return g.__starpayQueryCache;
 }
 
 export function peekQueryCache<T>(key: string): T | undefined {

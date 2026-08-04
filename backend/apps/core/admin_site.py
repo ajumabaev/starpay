@@ -8,9 +8,9 @@ from unfold.sites import UnfoldAdminSite
 from apps.core.utils_timezone import SESSION_TIMEZONE_KEY, is_valid_iana_timezone
 
 
-class BitzAdminSite(UnfoldAdminSite):
-    site_header = _("Bitz")
-    site_title = _("Bitz")
+class StarPayAdminSite(UnfoldAdminSite):
+    site_header = _("StarPay")
+    site_title = _("StarPay")
     index_title = _("Dashboard")
     index_template = "admin/dashboard.html"
 
@@ -46,4 +46,4 @@ def set_timezone_view(request):
     return JsonResponse({"ok": True, "timezone": tz_name})
 
 
-admin_site = BitzAdminSite(name="admin")
+admin_site = StarPayAdminSite(name="admin")

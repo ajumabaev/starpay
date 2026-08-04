@@ -42,7 +42,7 @@ def docker_control_enabled() -> bool:
 
 
 def bot_container_name() -> str:
-    return str(getattr(settings, "BOT_DOCKER_CONTAINER", "bitz-bot-1") or "bitz-bot-1")
+    return str(getattr(settings, "BOT_DOCKER_CONTAINER", "starpay-bot-1") or "starpay-bot-1")
 
 
 def docker_socket_path() -> str:
@@ -50,36 +50,107 @@ def docker_socket_path() -> str:
 
 
 def bot_image() -> str:
-    """Resolve bot image: env → existing local tag → any pulled bitz-bot on the host."""
+    """Resolve bot image: env → existing local tag → any pulled starpay-bot on the host."""
     configured = str(
-        os.environ.get("BITZ_BOT_IMAGE")
+        os.environ.get("STARPAY_BOT_IMAGE")
         or getattr(settings, "BOT_DOCKER_IMAGE", "")
         or ""
     ).strip()
 
-    if configured and configured != "bitz-bot:local":
+    if configured and configured != "starpay-bot:local":
         if _image_exists(configured):
             return configured
         discovered = _discover_bot_image()
         return discovered or configured
 
-    if _image_exists("bitz-bot:local"):
-        return "bitz-bot:local"
+    for candidate in ("starpay-bot:local", "bitz-bot:local"):
+        if _image_exists(candidate):
+            return candidate
 
     discovered = _discover_bot_image()
-    return discovered or configured or "bitz-bot:local"
+    return discovered or configured or "starpay-bot:local"
 
 
 def bot_network() -> str:
+    """Compose network shared with backend so DNS name ``backend`` resolves."""
     configured = str(
         os.environ.get("BOT_DOCKER_NETWORK")
         or getattr(settings, "BOT_DOCKER_NETWORK", "")
         or ""
     ).strip()
+    # Legacy hard-coded defaults from older project names — never prefer over discovery.
+    if configured in {"bitz_default", "bitz", "pay-star_default", "pay-star", "starpay_default", "starpay"}:
+        configured = ""
     discovered = _discover_app_network()
-    if discovered and (not configured or configured == "bitz_default"):
+    if discovered:
         return discovered
-    return configured or discovered or "bitz_default"
+    return configured or "starpay_default"
+
+
+def _self_container_id() -> str:
+    """Short/full container id of this process when running inside Docker."""
+    host = (os.environ.get("HOSTNAME") or "").strip()
+    if host:
+        return host
+    try:
+        with open("/etc/hostname", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _discover_app_network() -> str | None:
+    """Network of the running backend (so bot can resolve ``backend``).
+
+    Prefer this container's own network when we are the backend; otherwise any
+    compose ``backend`` service (starpay, legacy pay-star, …).
+    """
+    try:
+        code, data = _request("GET", "/containers/json")
+    except Exception:  # noqa: BLE001
+        return None
+    if code != 200 or not isinstance(data, list):
+        return None
+
+    self_id = _self_container_id()
+    self_networks: list[str] = []
+    backend_networks: list[str] = []
+
+    for c in data:
+        if not isinstance(c, dict):
+            continue
+        names = " ".join(c.get("Names") or [])
+        labels = c.get("Labels") or {}
+        cid = str(c.get("Id") or "")
+        networks = ((c.get("NetworkSettings") or {}).get("Networks")) or {}
+        net_names = [str(n) for n in networks if n and n != "web-proxy"]
+
+        is_self = bool(self_id) and (
+            cid.startswith(self_id) or self_id.startswith(cid[:12]) or self_id in names
+        )
+        if is_self:
+            self_networks.extend(net_names)
+
+        is_backend = labels.get("com.docker.compose.service") == "backend" or (
+            "backend" in names
+            and ("starpay" in names or "pay-star" in names or "bitz" in names)
+        )
+        if is_backend:
+            backend_networks.extend(net_names)
+
+    # Prefer this backend's network, then any discovered backend network.
+    for net_name in self_networks + backend_networks:
+        if net_name:
+            return net_name
+    return None
+
+
+def _container_network_names(name: str) -> set[str]:
+    code, data = _request("GET", f"/containers/{name}/json")
+    if code != 200 or not isinstance(data, dict):
+        return set()
+    networks = ((data.get("NetworkSettings") or {}).get("Networks")) or {}
+    return {str(n) for n in networks if n}
 
 
 def _request(method: str, path: str, body: dict | None = None) -> tuple[int, dict | list | str]:
@@ -116,7 +187,7 @@ def _image_exists(ref: str) -> bool:
 
 
 def _discover_bot_image() -> str | None:
-    """Pick the newest local image whose tag contains bitz-bot (GHCR or local)."""
+    """Pick the newest local image whose tag contains starpay-bot (or legacy bitz-bot)."""
     try:
         code, data = _request("GET", "/images/json")
     except Exception:  # noqa: BLE001
@@ -129,50 +200,36 @@ def _discover_bot_image() -> str | None:
             continue
         created = int(img.get("Created") or 0)
         for tag in img.get("RepoTags") or []:
-            if not isinstance(tag, str) or "bitz-bot" not in tag:
+            if not isinstance(tag, str):
+                continue
+            if "starpay-bot" in tag:
+                family = "starpay"
+            elif "bitz-bot" in tag:
+                family = "legacy"
+            else:
                 continue
             if tag.endswith(":main"):
                 score = 3
             elif tag.startswith("ghcr.io/"):
                 score = 2
-            elif tag == "bitz-bot:local":
+            elif tag in {"starpay-bot:local", "bitz-bot:local"}:
                 score = 1
             else:
                 score = 2
-            candidates.append((score, created, tag))
+            # Prefer renamed starpay tags over legacy bitz tags.
+            family_bonus = 10 if family == "starpay" else 0
+            candidates.append((family_bonus + score, created, tag))
     if not candidates:
         return None
     candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
     return candidates[0][2]
 
 
-def _discover_app_network() -> str | None:
-    """Network of a running bitz backend container (so bot can reach API)."""
-    try:
-        code, data = _request("GET", "/containers/json")
-    except Exception:  # noqa: BLE001
-        return None
-    if code != 200 or not isinstance(data, list):
-        return None
-    for c in data:
-        if not isinstance(c, dict):
-            continue
-        names = " ".join(c.get("Names") or [])
-        labels = c.get("Labels") or {}
-        is_backend = (
-            ("backend" in names and "bitz" in names)
-            or (
-                labels.get("com.docker.compose.service") == "backend"
-                and "bitz" in str(labels.get("com.docker.compose.project", ""))
-            )
-        )
-        if not is_backend:
-            continue
-        networks = ((c.get("NetworkSettings") or {}).get("Networks")) or {}
-        for net_name in networks:
-            if net_name and net_name != "web-proxy":
-                return str(net_name)
-    return None
+def _compose_project_label() -> str:
+    net = bot_network()
+    if net.endswith("_default"):
+        return net[: -len("_default")]
+    return net or "starpay"
 
 
 def status() -> BotContainerStatus:
@@ -203,7 +260,7 @@ def status_label(st: BotContainerStatus | None = None) -> str:
 
 
 def _create_bot_container() -> None:
-    """Create the bot container from BITZ_BOT_IMAGE when it does not exist yet."""
+    """Create the bot container from STARPAY_BOT_IMAGE when it does not exist yet."""
     name = bot_container_name()
     image = bot_image()
     env = [
@@ -221,9 +278,9 @@ def _create_bot_container() -> None:
             "NetworkMode": bot_network(),
         },
         "Labels": {
-            "com.docker.compose.project": "bitz",
+            "com.docker.compose.project": _compose_project_label(),
             "com.docker.compose.service": "bot",
-            "bitz.managed": "true",
+            "starpay.managed": "true",
         },
     }
     code, data = _request("POST", f"/containers/create?name={name}", body)
@@ -235,9 +292,9 @@ def _create_bot_container() -> None:
     if isinstance(data, dict) and "No such image" in str(data):
         detail = (
             f"{data} — resolved image={image!r}. "
-            "On VPS: source deploy/images.env && docker pull \"$BITZ_BOT_IMAGE\" "
-            "&& docker tag \"$BITZ_BOT_IMAGE\" bitz-bot:local "
-            "then recreate backend with BITZ_BOT_IMAGE from images.env"
+            "On VPS: source deploy/images.env && docker pull \"$STARPAY_BOT_IMAGE\" "
+            "&& docker tag \"$STARPAY_BOT_IMAGE\" starpay-bot:local "
+            "then recreate backend with STARPAY_BOT_IMAGE from images.env"
         )
     raise BotDockerError(_("Failed to create bot: %(details)s") % {"details": detail})
 
@@ -270,6 +327,17 @@ def bot_env_stale() -> bool:
     return actual_origin != expected_origin or actual_token != expected_token
 
 
+def bot_network_stale() -> bool:
+    """True when bot is not on the same compose network as backend."""
+    name = bot_container_name()
+    st = status()
+    if not st.exists:
+        return False
+    expected = bot_network()
+    actual = _container_network_names(name)
+    return expected not in actual
+
+
 def ensure_bot_container() -> BotContainerStatus:
     st = status()
     if st.exists:
@@ -280,8 +348,8 @@ def ensure_bot_container() -> BotContainerStatus:
 
 def start_bot() -> BotContainerStatus:
     name = bot_container_name()
-    if bot_env_stale():
-        # Recreate so .env PUBLIC_ORIGIN / INTERNAL_SERVICE_TOKEN actually apply.
+    if bot_env_stale() or bot_network_stale():
+        # Recreate so env / network match the current stack.
         remove_bot()
     ensure_bot_container()
     code, data = _request("POST", f"/containers/{name}/start")

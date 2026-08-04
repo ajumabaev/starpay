@@ -16,10 +16,12 @@ export type ToastItem = {
 
 type Listener = () => void;
 
-const ERROR_DEDUPE_MS = 1500;
+const DEFAULT_DEDUPE_MS = 2_000;
+const ORDER_DEDUPE_MS = 8_000;
 const recentKeys = new Map<string, number>();
 let activeToasts: ToastItem[] = [];
 const listeners = new Set<Listener>();
+let toastSeq = 0;
 
 function emit() {
   listeners.forEach((l) => l());
@@ -69,7 +71,9 @@ export function dismissToast(id?: string) {
 
 /**
  * Show toast (premium-service semantics).
- * Pass `skipDedupe: true` for spam-friendly copy feedback.
+ * Pass `skipDedupe: true` only for intentional spam (e.g. copy feedback).
+ * Dedupe always runs on type+message (and optional dedupeKey) unless skipped —
+ * previously it only ran when dedupeKey was set, which caused double toasts.
  */
 export function showToast(
   message: string,
@@ -78,16 +82,26 @@ export function showToast(
   dedupeKey?: string,
   skipDedupe = false,
 ) {
-  const key = dedupeKey ?? `${type}:${message}`;
-  const windowMs =
-    dedupeKey?.startsWith("order-status:") || dedupeKey?.startsWith("order-failed:")
-      ? 8_000
-      : ERROR_DEDUPE_MS;
-  if (!skipDedupe && dedupeKey && shouldSkip(key, windowMs)) return;
-  // Success/info copy spam: skipDedupe true. Errors may pass dedupeKey.
+  const text = (message || "").trim();
+  if (!text) return;
 
-  const id = Math.random().toString(36).slice(2);
-  activeToasts = [{ id, message, type, duration }, ...activeToasts];
+  const fingerprint = `${type}:${text}`;
+  const key = (dedupeKey || "").trim() || fingerprint;
+  const windowMs =
+    key.startsWith("order-status:") || key.startsWith("order-failed:") || key.startsWith("order-created:")
+      ? ORDER_DEDUPE_MS
+      : DEFAULT_DEDUPE_MS;
+
+  if (!skipDedupe) {
+    // Primary key (caller id or fingerprint).
+    if (shouldSkip(key, windowMs)) return;
+    // Same visible message under a different key (e.g. SSE with/without order_id).
+    if (key !== fingerprint && shouldSkip(fingerprint, windowMs)) return;
+  }
+
+  toastSeq += 1;
+  const id = `t${toastSeq}-${Math.random().toString(36).slice(2, 8)}`;
+  activeToasts = [{ id, message: text, type, duration }, ...activeToasts];
   emit();
 
   // Keep stack short like premium-service (trim after paint).

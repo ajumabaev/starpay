@@ -1,7 +1,7 @@
 {
-  "name": "bitz",
+  "name": "starpay",
   "private": true,
-  "description": "Bitz Telegram WebApp crypto marketplace monorepo",
+  "description": "StarPay Telegram WebApp — buy Telegram Stars with fiat",
   "scripts": {
     "setup:env": "node scripts/setup-env.mjs",
     "verify:env": "node scripts/verify-env.mjs",

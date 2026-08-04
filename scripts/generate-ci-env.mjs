@@ -21,8 +21,8 @@ PUBLIC_ORIGIN=http://127.0.0.1
 SECRET_KEY=${secret()}
 FERNET_KEY=${fernetKey}
 INTERNAL_SERVICE_TOKEN=${secret(24)}
-POSTGRES_DB=bitz
-POSTGRES_USER=bitz
+POSTGRES_DB=starpay
+POSTGRES_USER=starpay
 POSTGRES_PASSWORD=${secret(24)}
 REDIS_PASSWORD=${secret(24)}
 SENTRY_DSN=
@@ -30,9 +30,9 @@ DJANGO_ADMIN_URL_PATH=admin
 CADDY_SITE_ADDRESS=:80
 MEXC_API_KEY=
 MEXC_API_SECRET=
-BITZ_BACKEND_IMAGE=bitz-backend:ci
-BITZ_FRONTEND_IMAGE=bitz-frontend:ci
-BITZ_BOT_IMAGE=bitz-bot:ci
+STARPAY_BACKEND_IMAGE=starpay-backend:ci
+STARPAY_FRONTEND_IMAGE=starpay-frontend:ci
+STARPAY_BOT_IMAGE=starpay-bot:ci
 `;
 
 writeFileSync(join(root, ".env"), env, "utf8");

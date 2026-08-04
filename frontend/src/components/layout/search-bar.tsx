@@ -115,7 +115,7 @@ export function SearchBar({
           onBlur={handleBlur}
           placeholder={placeholder}
           className={cn(
-            "bitz-field h-full w-full min-w-0 rounded-[6px]",
+            "starpay-field h-full w-full min-w-0 rounded-[6px]",
             "border border-border pl-10 pr-10 text-sm",
             "outline-none focus-visible:ring-2 focus-visible:ring-ring",
             "[&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden",

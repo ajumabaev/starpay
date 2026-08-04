@@ -30,7 +30,7 @@ FIELD_LABELS = {
     "amount_crypto": "Crypto amount",
     "amount_fiat": "Fiat amount",
     "amount_usdt_charged": "USDT charged",
-    "amount_usdt_cost": "USDT cost (MEXC)",
+    "amount_usdt_cost": "USDT cost (Fragment)",
     "asset": "Asset",
     "asset_symbol": "Asset",
     "balance_after": "Balance after",

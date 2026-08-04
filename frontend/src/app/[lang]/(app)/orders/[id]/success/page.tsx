@@ -12,7 +12,7 @@ import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
 import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
-import { formatCrypto, formatFiat, shortAddress } from "@/lib/format";
+import { formatFiat, shortUsername } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
@@ -73,6 +73,10 @@ export default function OrderSuccessPage() {
   const awaiting = isOrderAwaitingPayment(order);
   const amountToPay = order?.payment?.amount_to_pay || order?.amount_fiat;
   const payCurrency = order?.payment?.fiat_currency || order?.fiat_currency;
+  const recipientFull = String(order?.recipient || order?.destination_address || "").replace(
+    /^@/,
+    "",
+  );
 
   const copy = (value: string) => {
     copyWithFeedback(value, t.copied, t.actionFailed);
@@ -114,21 +118,22 @@ export default function OrderSuccessPage() {
               value={formatDateTimeNoSeconds(order.created_at, locale, user?.timezone)}
             />
             <DetailRow
-              label={t.destination}
+              label={t.recipient}
               value={
                 <button
                   type="button"
-                  className="text-right font-mono text-xs text-primary hover:underline"
-                  onClick={() => copy(order.destination_address)}
-                  aria-label={t.copyAddress}
+                  className="text-right text-xs text-primary hover:underline"
+                  onClick={() => copy(recipientFull)}
+                  aria-label={t.recipient}
+                  title={recipientFull}
                 >
-                  {shortAddress(order.destination_address)}
+                  {shortUsername(recipientFull)}
                 </button>
               }
             />
             <DetailRow
               label={t.amount}
-              value={`${formatCrypto(order.amount_crypto)} ${order.asset}`}
+              value={`${Math.floor(Number(order.quantity ?? order.amount_crypto))} ${t.starsUnit}`}
             />
             <DetailRow
               label={t.total}

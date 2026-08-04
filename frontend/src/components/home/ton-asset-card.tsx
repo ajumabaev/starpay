@@ -19,7 +19,7 @@ export function TonAssetCard({
     <div
       className={cn(
         "flex items-center gap-3 rounded-[10px] bg-surface px-3 py-3",
-        "bitz-card-outline",
+        "starpay-card-outline",
         className,
       )}
     >

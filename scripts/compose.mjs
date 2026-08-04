@@ -31,7 +31,7 @@ if (mode === "prod") {
 }
 
 // `bot` uses profiles: ["bot"] — without the profile, compose ignores it on down/ps/logs
-// (container stays up and holds bitz_default → "Network … still in use").
+// (container stays up and holds starpay_default → "Network … still in use").
 const composeVerb = passthrough.find((arg) => !arg.startsWith("-"));
 const needsBotProfile = ["down", "stop", "rm", "kill", "ps", "logs"].includes(composeVerb || "");
 const alreadyHasBotProfile = passthrough.some(

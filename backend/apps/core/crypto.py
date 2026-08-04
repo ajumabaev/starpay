@@ -64,7 +64,7 @@ def sse_signing_secret() -> str:
     material = getattr(settings, "SECRET_KEY", "")
     if not material:
         raise ImproperlyConfigured("SECRET_KEY is required")
-    return hmac.new(b"bitz-sse-v1", material.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(b"starpay-sse-v1", material.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def sign_sse_ticket(payload: str, secret: str | None = None) -> str:

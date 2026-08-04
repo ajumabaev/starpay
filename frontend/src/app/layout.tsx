@@ -54,7 +54,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   colorScheme: "dark",
-  themeColor: "#151825",
+  themeColor: "#080808",
   viewportFit: "cover",
 };
 
@@ -63,8 +63,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" className={`dark ${poppins.variable}`} suppressHydrationWarning>
       <body className={poppins.className} suppressHydrationWarning>
         <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
-        <Script id="bitz-tg-shell" strategy="beforeInteractive">
-          {`(function(){var swipeDone=false,fsDone=false;function atLeast(t,v){try{return t.isVersionAtLeast&&t.isVersionAtLeast(v)}catch(e){return false}}function m(){try{var t=window.Telegram&&window.Telegram.WebApp;if(!t)return;document.documentElement.classList.add("tg-webapp");t.setHeaderColor&&t.setHeaderColor("#151825");t.setBackgroundColor&&t.setBackgroundColor("#0e101b");t.setBottomBarColor&&t.setBottomBarColor("#121524");t.ready&&t.ready();t.expand&&t.expand();if(!swipeDone&&atLeast(t,"7.7")&&t.disableVerticalSwipes){t.disableVerticalSwipes();swipeDone=true}if(!fsDone&&atLeast(t,"8.0")&&!t.isFullscreen&&t.requestFullscreen){try{t.requestFullscreen();fsDone=true}catch(_e){}}}catch(e){}}m();setTimeout(m,0);setTimeout(m,250);setTimeout(m,1000);})();`}
+        <Script id="starpay-tg-shell" strategy="beforeInteractive">
+          {`(function(){var swipeDone=false,fsDone=false;function atLeast(t,v){try{return t.isVersionAtLeast&&t.isVersionAtLeast(v)}catch(e){return false}}function m(){try{var t=window.Telegram&&window.Telegram.WebApp;if(!t)return;document.documentElement.classList.add("tg-webapp");t.setHeaderColor&&t.setHeaderColor("#080808");t.setBackgroundColor&&t.setBackgroundColor("#080808");t.setBottomBarColor&&t.setBottomBarColor("#080808");t.ready&&t.ready();t.expand&&t.expand();if(!swipeDone&&atLeast(t,"7.7")&&t.disableVerticalSwipes){t.disableVerticalSwipes();swipeDone=true}if(!fsDone&&atLeast(t,"8.0")&&!t.isFullscreen&&t.requestFullscreen){try{t.requestFullscreen();fsDone=true}catch(_e){}}}catch(e){}}m();setTimeout(m,0);setTimeout(m,250);setTimeout(m,1000);})();`}
         </Script>
         <TelegramThemeProvider />
         <LocaleProvider>

@@ -18,6 +18,9 @@ import { warmAppData } from "@/lib/warm-app-data";
 export type Me = {
   id: number;
   telegram_id: number | null;
+  telegram_username?: string;
+  telegram_first_name?: string;
+  telegram_last_name?: string;
   locale: string;
   timezone: string;
   preferred_currency: string;

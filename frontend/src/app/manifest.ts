@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Bitz",
-    short_name: "Bitz",
+    name: "StarPay",
+    short_name: "StarPay",
     icons: [
       {
         src: "/web-app-manifest-192x192.png",
@@ -18,8 +18,8 @@ export default function manifest(): MetadataRoute.Manifest {
         purpose: "maskable",
       },
     ],
-    theme_color: "#0e101b",
-    background_color: "#0e101b",
+    theme_color: "#080808",
+    background_color: "#080808",
     display: "standalone",
   };
 }

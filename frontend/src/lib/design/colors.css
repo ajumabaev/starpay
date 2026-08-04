@@ -1,45 +1,45 @@
 :root {
-  /* Cyber Shoke–inspired dark navy + electric blue */
-  --background: #0e101b;
+  /* Premium-service palette: near-black + warm surface + gold accent */
+  --background: #080808;
   --foreground: #ffffff;
-  --sidebar: #121524;
-  --surface: #1b1e2e;
-  --surface-elevated: #22263a;
-  --surface-hover: #282d45;
-  --toolbar: #121524;
-  --nav-active: #252a40;
-  --header: #151825;
-  --balance: #181c2e;
-  --avatar-bg: #2c3148;
-  --avatar-figure: #a0a6cc;
-  --muted: #a0a6cc;
-  --muted-foreground: #a0a6cc;
-  --primary: #5a77f3;
-  --primary-hover: #6b86f5;
-  --primary-foreground: #ffffff;
-  --price: #7b94f7;
-  --border: #2a2f45;
-  --border-subtle: #1f2335;
-  --ring: rgba(90, 119, 243, 0.45);
-  --destructive: #ef5350;
-  --ping-good: #2ecc71;
-  --ping-warn: #f59e0b;
+  --sidebar: #080808;
+  --surface: #262520;
+  --surface-elevated: #2a2a2c;
+  --surface-hover: #33312c;
+  --toolbar: #080808;
+  --nav-active: #2a2a2c;
+  --header: #080808;
+  --balance: #1a1916;
+  --avatar-bg: #2a2a2c;
+  --avatar-figure: #a0a0a0;
+  --muted: #7a7a7a;
+  --muted-foreground: #7a7a7a;
+  --primary: #f9a42f;
+  --primary-hover: #ffa800;
+  --primary-foreground: #080808;
+  --price: #ffa800;
+  --border: #3a3833;
+  --border-subtle: #1f1e1b;
+  --ring: rgba(249, 164, 47, 0.45);
+  --destructive: #f54927;
+  --ping-good: #22c55e;
+  --ping-warn: #fbbf24;
   --float-panel-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
   --nav-float-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
   --card-hover-shadow:
     0 0 0 1px color-mix(in srgb, var(--border) 55%, var(--primary)),
     0 8px 24px rgba(0, 0, 0, 0.28);
   --card-hover-outline: 0 0 0 1px color-mix(in srgb, var(--border) 55%, var(--primary));
-  --skin-card-bg-start: #121524;
-  --skin-card-bg-mid: #181c2e;
-  --skin-card-bg-end: #1b1e2e;
+  --skin-card-bg-start: #080808;
+  --skin-card-bg-mid: #1a1916;
+  --skin-card-bg-end: #262520;
   --skin-card-gradient:
-    radial-gradient(130% 62% at 50% 100%, rgba(90, 119, 243, 0.28) 0%, rgba(90, 119, 243, 0.15) 24%, rgba(90, 119, 243, 0.07) 42%, rgba(90, 119, 243, 0.02) 58%, rgba(90, 119, 243, 0) 74%),
-    radial-gradient(70% 48% at 50% 92%, rgba(90, 119, 243, 0.06) 0%, rgba(90, 119, 243, 0) 68%),
+    radial-gradient(130% 62% at 50% 100%, rgba(249, 164, 47, 0.28) 0%, rgba(249, 164, 47, 0.15) 24%, rgba(249, 164, 47, 0.07) 42%, rgba(249, 164, 47, 0.02) 58%, rgba(249, 164, 47, 0) 74%),
+    radial-gradient(70% 48% at 50% 92%, rgba(249, 164, 47, 0.06) 0%, rgba(249, 164, 47, 0) 68%),
     linear-gradient(180deg, var(--skin-card-bg-start) 0%, var(--skin-card-bg-mid) 55%, var(--skin-card-bg-end) 100%);
   --skin-card-gradient-hover:
-    radial-gradient(130% 62% at 50% 100%, rgba(107, 134, 245, 0.36) 0%, rgba(107, 134, 245, 0.2) 24%, rgba(107, 134, 245, 0.1) 42%, rgba(107, 134, 245, 0.03) 58%, rgba(107, 134, 245, 0) 76%),
-    radial-gradient(72% 50% at 50% 92%, rgba(107, 134, 245, 0.1) 0%, rgba(107, 134, 245, 0) 70%),
+    radial-gradient(130% 62% at 50% 100%, rgba(255, 168, 0, 0.36) 0%, rgba(255, 168, 0, 0.2) 24%, rgba(255, 168, 0, 0.1) 42%, rgba(255, 168, 0, 0.03) 58%, rgba(255, 168, 0, 0) 76%),
+    radial-gradient(72% 50% at 50% 92%, rgba(255, 168, 0, 0.1) 0%, rgba(255, 168, 0, 0) 70%),
     linear-gradient(180deg, color-mix(in srgb, var(--skin-card-bg-start) 96%, var(--surface-hover)) 0%, color-mix(in srgb, var(--skin-card-bg-mid) 94%, var(--surface-hover)) 55%, color-mix(in srgb, var(--skin-card-bg-end) 92%, var(--surface-hover)) 100%);
   --header-height: 4rem;
   --content-max-width: 90rem;

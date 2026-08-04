@@ -18,7 +18,7 @@ from django.db import connection
 logger = logging.getLogger(__name__)
 
 # Short TTL: recovers quickly, avoids per-request fan-out.
-CACHE_KEY = "core:readiness:v4"
+CACHE_KEY = "core:readiness:v5"
 CACHE_TTL_SECONDS = 5
 CELERY_TIMEOUT_SECONDS = 0.8
 
@@ -76,37 +76,32 @@ def _check_env() -> dict[str, Any]:
     return _ok()
 
 
-def _check_mexc() -> dict[str, Any]:
-    """Live fulfill provider: keys + kill-switch + GRAM withdraw + API reachability.
+def _check_fragment() -> dict[str, Any]:
+    """Live fulfill provider: Fragment wallet seed + session + kill-switch.
 
-    Zero/low USDT must NOT fail readiness (that would put the whole site into
-    maintenance). Unfunded treasury is handled at fulfill time as TREASURY_NOT_FUNDED.
+    Zero/low USDT must NOT fail readiness (unfunded is handled at fulfill time).
     """
     try:
-        from . import mexc
-        from .exceptions import ClientError
+        from . import fragment_client
         from .services import execution_enabled
 
-        if not mexc.is_configured():
-            return _fail("not_configured")
-        # Kill-switch off = not ready for paid traffic (no fake dry-run completes).
+        if not fragment_client.is_configured():
+            return _fail("wallet_not_configured")
         if not execution_enabled():
             return _fail("execution_disabled")
+        if not fragment_client.has_session():
+            return _fail("session_missing")
         try:
-            withdraw_config = mexc.get_gram_withdraw_config()
-        except ClientError as exc:
-            return _fail(exc.code)
-        if not withdraw_config.enabled:
-            return _fail("gram_withdraw_disabled")
-        try:
-            usdt_free = mexc.get_free_balance("USDT")
-        except ClientError as exc:
-            # Balance read is the signed connectivity probe — API/key/IP failures only.
-            return _fail(exc.code)
-        detail = f"usdt={usdt_free} withdraw_fee={withdraw_config.fee}"
-        if usdt_free <= 0:
-            detail += " unfunded"
-        return _ok(detail)
+            balances = fragment_client.get_wallet_balances()
+            usdt = balances.get("balance_usdt")
+            ton = balances.get("balance_ton")
+            detail = f"usdt={usdt} ton={ton}"
+            if usdt is not None and usdt <= 0:
+                detail += " unfunded"
+            return _ok(detail)
+        except Exception as exc:  # noqa: BLE001
+            # Seed present + cookies present is enough for readiness; balance is best-effort.
+            return _ok(f"session_ok balance_probe={exc.__class__.__name__}")
     except Exception as exc:  # noqa: BLE001
         return _fail(str(exc.__class__.__name__))
 
@@ -129,8 +124,8 @@ def _check_asset() -> dict[str, Any]:
     try:
         from .models import Asset
 
-        if not Asset.objects.filter(symbol="GRAM", is_enabled=True).exists():
-            return _fail("gram_disabled")
+        if not Asset.objects.filter(symbol="STARS", is_enabled=True).exists():
+            return _fail("stars_disabled")
         return _ok()
     except Exception as exc:  # noqa: BLE001
         return _fail(str(exc.__class__.__name__))
@@ -148,12 +143,11 @@ def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
         "redis": _check_redis,
         "celery": _check_celery,
         "env": _check_env,
-        "mexc": _check_mexc,
+        "fragment": _check_fragment,
         "payment_card": _check_payment_card,
         "asset": _check_asset,
     }
     checks: dict[str, dict[str, Any]] = {}
-    # Parallelize independent I/O; keep pool small.
     with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(fn): name for name, fn in checkers.items()}
         for future in as_completed(futures):
@@ -168,7 +162,7 @@ def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
         "ready": ready,
         "checks": checks,
         "checked_at": time.time(),
-        "duration_ms": int((time.monotonic() - started) * 1000),
+        "duration_ms": int((time.monotonic() * 1000) - (started * 1000)),
     }
     try:
         cache.set(CACHE_KEY, report, timeout=CACHE_TTL_SECONDS)

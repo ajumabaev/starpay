@@ -1,7 +1,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: bitz\n"
+"Project-Id-Version: starpay\n"
 "Language: uz\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -43,8 +43,8 @@ msgstr "Jurnal"
 msgid "Referrals"
 msgstr "Referallar"
 
-msgid "bitz Admin"
-msgstr "bitz Admin"
+msgid "StarPay Admin"
+msgstr "StarPay Admin"
 
 msgid "Cases & marketplace"
 msgstr "Keyslar va marketplace"
@@ -913,8 +913,8 @@ msgstr ""
 "Referal havola orqali kelgan foydalanuvchiga bir martalik mukofot. O'chirish"
 " uchun 0 kiriting."
 
-msgid "One-time subscribe_channel: @bitz or channel username"
-msgstr "Bir martalik obuna uchun: @bitz yoki kanal nomi"
+msgid "One-time subscribe_channel: @starpay or channel username"
+msgstr "Bir martalik obuna uchun: @starpay yoki kanal nomi"
 
 msgid "Only fields for the selected task type are used; others are hidden."
 msgstr "Faqat tanlangan vazifa turiga tegishli maydonlar ishlatiladi."
@@ -922,8 +922,8 @@ msgstr "Faqat tanlangan vazifa turiga tegishli maydonlar ishlatiladi."
 msgid "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
 msgstr "Ixtiyoriy raqamli chat ID, masalan -100…"
 
-msgid "Optional open link, e.g. https://t.me/bitz"
-msgstr "Ixtiyoriy havola, masalan https://t.me/bitz"
+msgid "Optional open link, e.g. https://t.me/starpay"
+msgstr "Ixtiyoriy havola, masalan https://t.me/starpay"
 
 msgid ""
 "Percent of each referred user's deposit credited to the referrer (idempotent"
@@ -1604,8 +1604,8 @@ msgstr "Hamyon jurnal yozuvi"
 msgid "Web"
 msgstr "Web"
 
-msgid "bitz"
-msgstr "bitz"
+msgid "starpay"
+msgstr "StarPay"
 
 msgid "running"
 msgstr "ishlamoqda"

@@ -6,7 +6,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from config import env as envcfg
 
-_INSECURE_MARKERS = ("change-me", "unsafe-dev", "password", "secret", "bitz")
+_INSECURE_MARKERS = ("change-me", "unsafe-dev", "password", "secret", "starpay")
 
 
 def _looks_insecure(value: str) -> bool:

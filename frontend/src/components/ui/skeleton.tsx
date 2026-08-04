@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 
 /** Base shimmer bone — radius/size via className. */
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn("bitz-skeleton", className)} aria-hidden />;
+  return <div className={cn("starpay-skeleton", className)} aria-hidden />;
 }
 
 function AmountFieldSkeleton() {

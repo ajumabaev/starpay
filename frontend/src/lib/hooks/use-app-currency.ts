@@ -25,7 +25,7 @@ export function useAppCurrency() {
         await apiFetch("/me", { method: "PATCH", body: JSON.stringify({ preferred_currency: nextId }) });
         if (requestId !== requestIdRef.current) return;
         await refreshMe();
-        showToast(dictionaries[getCurrentLocale()].currencyUpdated, "success");
+        showToast(dictionaries[getCurrentLocale()].currencyUpdated, "success", 2200, "prefs:currency");
       } catch (error) {
         if (requestId !== requestIdRef.current) return;
         showApiErrorToast(error, getCurrentLocale());

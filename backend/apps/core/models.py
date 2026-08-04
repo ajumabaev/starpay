@@ -212,7 +212,7 @@ class AppConfigSingleton(models.Model):
     )
     buy_margin_percent = models.PositiveSmallIntegerField(
         default=3,
-        help_text="Markup on top of MEXC USDT cost. 3 = +3%.",
+        help_text="Markup on top of Fragment USDT cost. 3 = +3%.",
     )
     stonfi_slippage = models.DecimalField(
         max_digits=8,
@@ -254,7 +254,7 @@ class AppConfigSingleton(models.Model):
         return bool(self.bot_enabled and self.bot_token)
 
     def __str__(self) -> str:
-        return "Bitz"
+        return "StarPay"
 
 
 class Account(models.Model):
@@ -343,14 +343,20 @@ class Account(models.Model):
 
 
 class Wallet(models.Model):
-    """Legacy singleton treasury wallet. Fulfillment now runs via MEXC;
-    only ``swap_execution_enabled`` is still used as the live-execution kill-switch."""
+    """Singleton Fragment treasury wallet (TON seed + session cookies).
+
+    Live fulfillment buys Stars via fragment-api-py using USDT on TON.
+    ``swap_execution_enabled`` remains the live-execution kill-switch.
+    """
 
     address = models.CharField(max_length=128, blank=True, default="")
-    # Matches DerivedAddress.version from ton_addresses (W5, v4r2, …).
-    wallet_version = models.CharField(max_length=16, blank=True, default="")
+    # FragmentAPI wallet_version: V5R1 / V4R2 (admin may store W5).
+    wallet_version = models.CharField(max_length=16, blank=True, default="V5R1")
     mnemonic_encrypted = models.TextField(blank=True, default="")
-    # Kill-switch: off forces dry-run even with a funded wallet. Default is live.
+    fragment_cookies_encrypted = models.TextField(blank=True, default="")
+    fragment_phone = models.CharField(max_length=32, blank=True, default="")
+    fragment_authenticated_at = models.DateTimeField(null=True, blank=True)
+    # Kill-switch: off blocks live Fragment purchases.
     swap_execution_enabled = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -366,8 +372,30 @@ class Wallet(models.Model):
     def set_mnemonic(self, value: str) -> None:
         self.mnemonic_encrypted = encrypt_text(value) if value else ""
 
+    @property
+    def fragment_cookies(self) -> dict:
+        import json
+
+        raw = decrypt_text(self.fragment_cookies_encrypted) if self.fragment_cookies_encrypted else ""
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def set_fragment_cookies(self, cookies: dict | None) -> None:
+        import json
+
+        if not cookies:
+            self.fragment_cookies_encrypted = ""
+            return
+        payload = json.dumps(cookies, separators=(",", ":"), sort_keys=True)
+        self.fragment_cookies_encrypted = encrypt_text(payload)
+
     def is_live(self) -> bool:
-        return bool(self.mnemonic and (self.address or "").strip())
+        return bool(self.mnemonic)
 
     def can_execute_swaps(self) -> bool:
         return self.is_live() and bool(self.swap_execution_enabled)
@@ -395,18 +423,18 @@ class Wallet(models.Model):
 
 
 class Asset(models.Model):
-    """Buyable crypto instruments. MVP ships with GRAM only; schema is multi-asset ready."""
+    """Buyable catalog entries. MVP: STARS. metadata.product_type enables future Premium/NFT/etc."""
 
     symbol = models.CharField(max_length=16, unique=True)
     name = models.CharField(max_length=64)
-    chain = models.CharField(max_length=32, default="ton")
-    decimals = models.PositiveSmallIntegerField(default=9)
+    chain = models.CharField(max_length=32, default="telegram")
+    decimals = models.PositiveSmallIntegerField(default=0)
     contract_address = models.CharField(max_length=128, blank=True, default="")
     icon_url = models.URLField(blank=True, default="")
     is_enabled = models.BooleanField(default=True, db_index=True)
     is_native = models.BooleanField(default=False)
-    min_buy_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0.1"))
-    max_buy_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("1000"))
+    min_buy_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("50"))
+    max_buy_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("3000"))
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -416,6 +444,38 @@ class Asset(models.Model):
 
     def __str__(self) -> str:
         return self.symbol
+
+    @property
+    def product_type(self) -> str:
+        meta = self.metadata if isinstance(self.metadata, dict) else {}
+        return str(meta.get("product_type") or self.symbol.lower())
+
+
+class StarsPackage(models.Model):
+    """Admin-configured Stars package chips shown on the home buy form."""
+
+    quantity = models.PositiveIntegerField(unique=True)
+    sort_order = models.PositiveSmallIntegerField(default=0, db_index=True)
+    is_enabled = models.BooleanField(default=True, db_index=True)
+    is_default = models.BooleanField(
+        default=False,
+        help_text="Exactly one enabled package should be default (auto-selected on home).",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "quantity"]
+        verbose_name = "Stars package"
+        verbose_name_plural = "Stars packages"
+
+    def __str__(self) -> str:
+        return f"{self.quantity} Stars"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.is_default and self.is_enabled:
+            StarsPackage.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
 
 
 class WalletLedgerEntry(models.Model):
@@ -472,11 +532,13 @@ class TreasuryLedgerEntry(models.Model):
 
 
 class BuyOrder(models.Model):
-    """Fiat → crypto buy order. Platform holds USDT; JIT swaps to asset on fulfill."""
+    """Fiat → digital-goods order. MVP: Telegram Stars via Fragment (USDT on TON)."""
 
     STATUS_QUOTE = "quote"
     STATUS_PENDING_PAYMENT = "pending_payment"
     STATUS_PAID = "paid"
+    STATUS_FULFILLING = "fulfilling"
+    # Legacy aliases kept so old rows / clients never explode mid-deploy.
     STATUS_SWAPPING = "swapping"
     STATUS_SENDING = "sending"
     STATUS_COMPLETED = "completed"
@@ -487,6 +549,7 @@ class BuyOrder(models.Model):
         (STATUS_QUOTE, _("Quote")),
         (STATUS_PENDING_PAYMENT, _("Pending payment")),
         (STATUS_PAID, _("Paid")),
+        (STATUS_FULFILLING, _("Fulfilling")),
         (STATUS_SWAPPING, _("Swapping")),
         (STATUS_SENDING, _("Sending")),
         (STATUS_COMPLETED, _("Completed")),
@@ -494,6 +557,7 @@ class BuyOrder(models.Model):
         (STATUS_CANCELLED, _("Cancelled")),
         (STATUS_EXPIRED, _("Expired")),
     ]
+    ACTIVE_FULFILL_STATUSES = (STATUS_PAID, STATUS_FULFILLING, STATUS_SWAPPING, STATUS_SENDING)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # Public sequential number for users/admin search; UUID stays the PK / API path id.
@@ -502,9 +566,12 @@ class BuyOrder(models.Model):
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="buy_orders")
     status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_PENDING_PAYMENT, db_index=True)
 
-    # What user receives
+    # What user receives (Stars quantity stored in amount_crypto for schema continuity).
     amount_crypto = models.DecimalField(max_digits=28, decimal_places=18)
-    destination_address = models.CharField(max_length=128)
+    # Telegram username without leading @.
+    recipient = models.CharField(max_length=64, blank=True, default="")
+    # Legacy column — mirrored from recipient until dropped in a later cleanup.
+    destination_address = models.CharField(max_length=128, blank=True, default="")
 
     # What user pays
     fiat_currency = models.CharField(max_length=3, default="UZS")
@@ -512,7 +579,7 @@ class BuyOrder(models.Model):
     amount_usdt_cost = models.DecimalField(
         max_digits=28,
         decimal_places=18,
-        help_text="USDT needed on MEXC (pre-margin) to cover amount_crypto + withdraw fee.",
+        help_text="USDT cost on Fragment (pre-margin) for this Stars quantity.",
     )
     amount_usdt_charged = models.DecimalField(
         max_digits=28,
@@ -521,8 +588,7 @@ class BuyOrder(models.Model):
     )
     margin_percent = models.PositiveSmallIntegerField(default=3)
 
-    # Exchange quote snapshot. stonfi_raw holds the MEXC snapshot for new orders;
-    # the remaining stonfi_* columns are legacy (kept for old rows, always blank now).
+    # Provider quote snapshot (Fragment). Legacy stonfi_* columns kept empty.
     stonfi_offer_units = models.CharField(max_length=64, blank=True, default="")
     stonfi_ask_units = models.CharField(max_length=64, blank=True, default="")
     stonfi_min_ask_units = models.CharField(max_length=64, blank=True, default="")
@@ -553,8 +619,12 @@ class BuyOrder(models.Model):
             models.Index(fields=["user", "status", "created_at"], name="buyorder_user_status_idx"),
         ]
 
+    @property
+    def quantity(self) -> int:
+        return int(Decimal(self.amount_crypto))
+
     def __str__(self) -> str:
-        return f"№{self.number} · {self.amount_crypto} {self.asset.symbol} ({self.status})"
+        return f"№{self.number} · {self.quantity} {self.asset.symbol} → @{self.recipient or self.destination_address} ({self.status})"
 
 
 class PaymentCard(models.Model):

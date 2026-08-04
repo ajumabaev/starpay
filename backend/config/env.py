@@ -84,9 +84,9 @@ def redis_url() -> str:
 def database_settings() -> dict:
     return {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": env("POSTGRES_DB", "bitz"),
-        "USER": env("POSTGRES_USER", "bitz"),
-        "PASSWORD": env("POSTGRES_PASSWORD", "bitz"),
+        "NAME": env("POSTGRES_DB", "starpay"),
+        "USER": env("POSTGRES_USER", "starpay"),
+        "PASSWORD": env("POSTGRES_PASSWORD", "starpay"),
         "HOST": env("POSTGRES_HOST", "db"),
         "PORT": env("POSTGRES_PORT", "5432"),
     }

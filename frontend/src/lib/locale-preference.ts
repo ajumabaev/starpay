@@ -2,7 +2,7 @@ import type { Locale } from "@/lib/i18n";
 import { localeFromTelegramOrBrowser } from "@/lib/i18n";
 import { isKnownLanguage, LOCALE_COOKIE } from "@/lib/i18n/locale";
 
-const STORAGE_KEY = "bitz-locale";
+const STORAGE_KEY = "starpay-locale";
 
 let currentLocale: Locale = "en";
 

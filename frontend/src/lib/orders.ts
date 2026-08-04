@@ -6,6 +6,7 @@ export type OrderStatus =
   | "quote"
   | "pending_payment"
   | "paid"
+  | "fulfilling"
   | "swapping"
   | "sending"
   | "completed"
@@ -20,10 +21,18 @@ export type Asset = {
   icon_url: string;
   min_buy_amount: string;
   max_buy_amount: string;
+  product_type?: string;
+};
+
+export type StarsPackage = {
+  quantity: number;
+  is_default: boolean;
+  sort_order: number;
 };
 
 /** Public quote from POST /orders/quote — amounts + expiry only. */
 export type Quote = {
+  quantity?: number;
   amount_crypto: string;
   amount_fiat: string;
   fiat_currency: FiatCurrency | string;
@@ -43,7 +52,9 @@ export type Order = {
   number: number;
   status: OrderStatus | string;
   asset: string;
+  quantity?: number;
   amount_crypto: string;
+  recipient?: string;
   destination_address: string;
   fiat_currency: string;
   amount_fiat: string;
@@ -63,11 +74,19 @@ export type OrdersPage = {
   items: Order[];
 };
 
-/** Friendly TON-blockchain (GRAM) bounceable / non-bounceable addresses. */
-const TON_ADDRESS_RE = /^(EQ|UQ)[A-Za-z0-9_-]{46}$/;
+const TG_USERNAME_RE = /^[a-zA-Z][a-zA-Z0-9_]{4,31}$/;
 
-export function isValidTonAddress(value: string): boolean {
-  return TON_ADDRESS_RE.test(value.trim());
+export function normalizeTelegramUsername(value: string): string {
+  return (value || "").trim().replace(/^@+/, "");
+}
+
+export function isValidTelegramUsername(value: string): boolean {
+  return TG_USERNAME_RE.test(normalizeTelegramUsername(value));
+}
+
+/** @deprecated kept for any leftover callers */
+export function isValidTonAddress(_value: string): boolean {
+  return false;
 }
 
 export function newIdempotencyKey(): string {
@@ -86,6 +105,15 @@ export function formatOrderNumber(order: Pick<Order, "number"> | { number?: numb
 
 export function orderStatusLabelKey(status: string): string {
   return `orderStatus_${status}`;
+}
+
+export function orderRecipient(order: Pick<Order, "recipient" | "destination_address">): string {
+  return normalizeTelegramUsername(order.recipient || order.destination_address || "");
+}
+
+export function orderQuantity(order: Pick<Order, "quantity" | "amount_crypto">): number {
+  if (order.quantity != null) return Number(order.quantity);
+  return Math.floor(Number(order.amount_crypto) || 0);
 }
 
 /** Pay / success screens are only valid while the order still awaits card payment. */

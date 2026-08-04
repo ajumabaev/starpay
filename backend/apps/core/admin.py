@@ -52,6 +52,7 @@ from .models import (
     PaymentCard,
     PaymentEvent,
     ReferralLink,
+    StarsPackage,
     TreasuryLedgerEntry,
     User,
     Wallet,
@@ -69,6 +70,7 @@ apply_admin_model_labels(
         AnalyticsEvent,
         AppConfigSingleton,
         Asset,
+        StarsPackage,
         BuyOrder,
         MediaAsset,
         OnChainTransfer,
@@ -130,7 +132,7 @@ class AppConfigForm(forms.ModelForm):
             "Username is auto-detected by bot."
         )
         self.fields["buy_margin_percent"].help_text = _(
-            "Markup on top of the full MEXC USDT cost. 3 means +3%."
+            "Markup on top of the full Fragment USDT cost. 3 means +3%."
         )
         self.fields["ops_alert_telegram_username"].help_text = _(
             "Without @. This person receives bot alerts (order failures, etc.). "
@@ -487,6 +489,14 @@ class AssetAdmin(UnfoldModelAdmin):
     list_editable = ("is_enabled",)
 
 
+@admin.register(StarsPackage, site=admin_site)
+class StarsPackageAdmin(UnfoldModelAdmin):
+    list_display = ("quantity", "sort_order", "is_enabled", "is_default", "updated_at")
+    list_editable = ("sort_order", "is_enabled", "is_default")
+    list_filter = ("is_enabled", "is_default")
+    ordering = ("sort_order", "quantity")
+
+
 @admin.register(BuyOrder, site=admin_site)
 class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = (
@@ -494,6 +504,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user",
         "asset",
         "amount_crypto",
+        "recipient",
         "amount_fiat",
         "fiat_currency",
         "colored_status",
@@ -504,6 +515,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     search_fields = (
         "number",
         "id",
+        "recipient",
         "destination_address",
         "user__telegram_id",
         "user__username",
@@ -516,6 +528,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user",
         "asset",
         "amount_crypto",
+        "recipient",
         "destination_address",
         "fiat_currency",
         "amount_fiat",
@@ -550,6 +563,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "asset",
                     "colored_status",
                     "amount_crypto",
+                    "recipient",
                     "destination_address",
                     "fiat_currency",
                     "amount_fiat",
@@ -561,28 +575,29 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             },
         ),
         (
-            _("Fulfillment"),
+            _("Fragment quote snapshot"),
+            {"fields": ("stonfi_raw",), "classes": ("collapse",)},
+        ),
+        (
+            _("Timestamps / tx"),
             {
                 "fields": (
                     "quote_expires_at",
                     "paid_at",
                     "completed_at",
                     "failed_at",
-                    "failure_reason",
                     "failure_code",
+                    "failure_reason",
                     "swap_tx_hash",
                     "payout_tx_hash",
-                )
-            },
-        ),
-        (
-            _("Exchange quote snapshot (MEXC)"),
-            {
+                    "idempotency_key",
+                    "metadata",
+                    "created_at",
+                    "updated_at",
+                ),
                 "classes": ("collapse",),
-                "fields": ("stonfi_raw",),
             },
         ),
-        (_("Meta"), {"classes": ("collapse",), "fields": ("idempotency_key", "metadata", "created_at", "updated_at")}),
     )
 
     @admin.display(description=_("Status"))
@@ -1086,7 +1101,7 @@ class WalletForm(forms.ModelForm):
 
     class Meta:
         model = Wallet
-        fields = ("address", "swap_execution_enabled")
+        fields = ("address", "swap_execution_enabled", "fragment_phone")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1097,9 +1112,9 @@ class WalletForm(forms.ModelForm):
             self.fields["mnemonic"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
             self.fields["mnemonic"].help_text = _("Leave empty to keep the current value.")
         self.fields["swap_execution_enabled"].help_text = _(
-            "Kill-switch for live fulfillment via MEXC (market buy GRAM + withdraw). "
+            "Kill-switch for live Fragment Stars purchases (USDT on TON). "
             "Turn off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; "
-            "app enters maintenance). Requires MEXC_API_KEY/SECRET and funded USDT on MEXC spot."
+            "app enters maintenance). Requires wallet mnemonic + Fragment session cookies."
         )
         choices = address_choices(mnemonic_for_choices) if mnemonic_for_choices else []
         self.fields["address"].choices = choices
@@ -1148,22 +1163,33 @@ class WalletForm(forms.ModelForm):
 class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     form = WalletForm
     list_display = ("id", "address_masked", "wallet_version", "swap_execution_enabled", "updated_at")
-    readonly_fields = ("wallet_version", "mexc_status", "created_at", "updated_at")
+    readonly_fields = (
+        "wallet_version",
+        "fragment_status",
+        "fragment_authenticated_at",
+        "created_at",
+        "updated_at",
+    )
+    actions_detail = ["authenticate_fragment"]
     fieldsets = (
         (
-            _("MEXC (fulfill provider)"),
+            _("Fragment (fulfill provider)"),
             {
                 "description": _(
-                    "Live status from the MEXC API (reload the page to refresh). "
-                    "USDT on the MEXC spot account is the source of funds for fulfillment."
+                    "TON seed + Telegram phone authenticate against Fragment. "
+                    "Purchases always pay with USDT on TON (usdt_ton)."
                 ),
-                "fields": ("swap_execution_enabled", "mexc_status"),
+                "fields": (
+                    "swap_execution_enabled",
+                    "fragment_phone",
+                    "fragment_status",
+                    "fragment_authenticated_at",
+                ),
             },
         ),
         (
-            _("Treasury wallet (legacy, not used for fulfillment)"),
+            _("TON wallet"),
             {
-                "classes": ("collapse",),
                 "fields": ("mnemonic", "address", "wallet_version"),
             },
         ),
@@ -1174,38 +1200,59 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     def address_masked(self, obj=None):
         return mask_ton_address(obj.address) if obj else ""
 
-    @admin.display(description=_("MEXC status"))
-    def mexc_status(self, obj=None):
-        from . import mexc
+    @admin.display(description=_("Fragment status"))
+    def fragment_status(self, obj=None):
+        from . import fragment_client
 
-        if not mexc.is_configured():
+        if obj is None or not obj.mnemonic:
             return format_html(
                 '<span style="color:#dc2626;">{}</span>',
-                _("MEXC_API_KEY / MEXC_API_SECRET are not set"),
+                _("Wallet mnemonic is not set"),
             )
-        key = (settings.MEXC_API_KEY or "").strip()
-        masked_key = f"{key[:4]}…{key[-4:]}" if len(key) > 8 else "set"
+        cookies = obj.fragment_cookies
+        if not cookies:
+            return format_html(
+                '<span style="color:#dc2626;">{}</span>',
+                _("Not authenticated — use Authenticate action"),
+            )
         try:
-            balances = mexc.get_balances()
-            withdraw_config = mexc.get_gram_withdraw_config()
+            balances = fragment_client.get_wallet_balances()
+            return format_html(
+                "Session: <b>ok</b><br>USDT: <b>{}</b> · TON: {}",
+                balances.get("balance_usdt"),
+                balances.get("balance_ton"),
+            )
         except Exception as exc:  # noqa: BLE001
             return format_html(
-                '<span style="color:#dc2626;">API key {}: {}</span>', masked_key, str(exc)[:200]
+                "Session cookies present<br><span style=\"color:#dc2626;\">{}</span>",
+                str(exc)[:200],
             )
-        usdt = balances.get("USDT", Decimal("0"))
-        gram = balances.get("GRAM", Decimal("0"))
-        withdraw_state = _("enabled") if withdraw_config.enabled else _("DISABLED")
-        return format_html(
-            "API key: {}<br>USDT free: <b>{}</b> · GRAM free: {}<br>"
-            "GRAM withdraw ({}): {} · fee {} GRAM · min {} GRAM",
-            masked_key,
-            usdt,
-            gram,
-            withdraw_config.network,
-            withdraw_state,
-            withdraw_config.fee,
-            withdraw_config.min_amount,
-        )
+
+    @action(description=_("Authenticate Fragment"))
+    def authenticate_fragment(self, request, object_id):
+        from . import fragment_client
+
+        wallet = Wallet.objects.filter(pk=object_id).first()
+        phone = (wallet.fragment_phone if wallet else "") or ""
+        if not phone.strip():
+            messages.error(
+                request,
+                _("Set Fragment phone on the wallet first (Telegram confirmation flow)."),
+            )
+            return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+
+        try:
+            fragment_client.authenticate(phone=phone.strip())
+            from .readiness import invalidate_readiness_cache
+
+            invalidate_readiness_cache()
+            messages.success(request, _("Fragment session authenticated."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("fragment_authenticate failed")
+            messages.error(request, _("Authenticate failed: %(error)s") % {"error": exc})
+        return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
 
 @admin.register(Payment, site=admin_site)

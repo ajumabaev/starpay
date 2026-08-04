@@ -61,9 +61,9 @@ function ToastItemUI({
       }}
       className="absolute left-0 right-0 pointer-events-auto"
     >
-      <div className="bitz-toast">
+      <div className="starpay-toast">
         <span
-          className="bitz-toast__icon"
+          className="starpay-toast__icon"
           style={{
             backgroundColor: `color-mix(in srgb, ${tint} 16%, var(--surface-elevated))`,
             color: tint,
@@ -72,7 +72,7 @@ function ToastItemUI({
         >
           <Icon size={18} weight="bold" />
         </span>
-        <span className="bitz-toast__message">{toast.message}</span>
+        <span className="starpay-toast__message">{toast.message}</span>
       </div>
     </motion.div>
   );
@@ -91,8 +91,8 @@ export function AppToaster() {
   if (!mounted) return null;
 
   return createPortal(
-    <div className="bitz-toast-viewport" aria-live="polite" aria-atomic="true">
-      <div className="bitz-toast-stack">
+    <div className="starpay-toast-viewport" aria-live="polite" aria-atomic="true">
+      <div className="starpay-toast-stack">
         <AnimatePresence mode="popLayout">
           {toasts.slice(0, 3).map((toast, index) => (
             <ToastItemUI key={toast.id} toast={toast} index={index} />

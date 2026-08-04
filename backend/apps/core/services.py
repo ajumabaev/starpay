@@ -1,5 +1,4 @@
 import logging
-import re
 import secrets
 from datetime import timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
@@ -25,27 +24,25 @@ from .models import (
     PaymentCard,
     PaymentEvent,
     ReferralLink,
+    StarsPackage,
     TreasuryLedgerEntry,
     User,
     Wallet,
     WalletLedgerEntry,
 )
-from . import mexc
+from . import fragment_client
 
 logger = logging.getLogger(__name__)
 
 FIAT_DECIMALS = Decimal("0.01")
 USDT_DECIMALS = Decimal("0.000001")
-GRAM_DECIMALS = Decimal("0.000000001")
-TON_ADDRESS_RE = re.compile(r"^(EQ|UQ)[A-Za-z0-9_-]{46}$")
 # 0 = use base fiat amount as-is; 1..99 only when that amount is already taken
 # by another pending payment (must stay unique among active card payments).
 PAYMENT_SUFFIX_MIN = 0
 PAYMENT_SUFFIX_MAX = 99
 PAYMENT_TTL_SECONDS = 3600
-# Defaults when AppConfig fields are empty / invalid.
-DEFAULT_PRICE_PAD = Decimal("0.01")
 DEFAULT_QUOTE_TTL_SECONDS = 60
+DEFAULT_STARS_ASSET = "STARS"
 
 
 def normalize_buy_margin_percent(value: int | None) -> int:
@@ -75,19 +72,6 @@ def usdt_budget_for_swap(usdt_charged: Decimal, margin_percent: int) -> Decimal:
     return (budget * Decimal(100) / Decimal(100 + margin)).quantize(USDT_DECIMALS, rounding=ROUND_HALF_UP)
 
 
-def resolve_price_pad(config: AppConfigSingleton | None = None) -> Decimal:
-    """Slippage pad over the live ask so a small market move cannot make a fill lossy."""
-    cfg = config or get_or_create_app_config()
-    raw = getattr(cfg, "stonfi_slippage", None)
-    try:
-        value = Decimal(str(raw if raw is not None else DEFAULT_PRICE_PAD))
-    except Exception:  # noqa: BLE001
-        value = DEFAULT_PRICE_PAD
-    if value <= 0 or value > Decimal("0.5"):
-        return DEFAULT_PRICE_PAD
-    return value
-
-
 def resolve_quote_ttl_seconds(config: AppConfigSingleton | None = None) -> int:
     cfg = config or get_or_create_app_config()
     try:
@@ -97,70 +81,33 @@ def resolve_quote_ttl_seconds(config: AppConfigSingleton | None = None) -> int:
     return max(15, min(value, 600))
 
 
-class MexcMarket:
-    """Live MEXC snapshot for quoting/fulfilling one GRAM buy."""
+def stars_bounds(asset: Asset | None = None) -> tuple[int, int]:
+    row = asset or get_enabled_asset(DEFAULT_STARS_ASSET)
+    lo = max(fragment_client.STARS_MIN, int(Decimal(row.min_buy_amount)))
+    hi = min(fragment_client.STARS_MAX, int(Decimal(row.max_buy_amount)))
+    if hi < lo:
+        hi = lo
+    return lo, hi
 
-    def __init__(
-        self,
-        *,
-        ask: Decimal,
-        price_pad: Decimal,
-        taker_fee: Decimal,
-        withdraw: "mexc.WithdrawConfig",
-        base_step: Decimal,
-    ) -> None:
-        self.ask = ask
-        self.price_pad = price_pad
-        self.taker_fee = taker_fee
-        self.withdraw = withdraw
-        self.base_step = base_step
 
-    @property
-    def usdt_per_ton(self) -> Decimal:
-        """All-in USDT per GRAM: live ask + slippage pad + taker fee."""
-        return self.ask * (Decimal(1) + self.price_pad) * (Decimal(1) + self.taker_fee)
-
-    def cost_usdt(self, ton_amount: Decimal) -> Decimal:
-        return (Decimal(ton_amount) * self.usdt_per_ton).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
-
-    def gas_usdt(self) -> Decimal:
-        """House-paid GRAM withdraw fee expressed in USDT (analog of on-chain gas)."""
-        return (self.withdraw.fee * self.usdt_per_ton).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "provider": "mexc",
-            "symbol": mexc.GRAM_SYMBOL,
-            "price_ask": str(self.ask),
-            "price_pad": str(self.price_pad),
-            "taker_fee": str(self.taker_fee),
-            "withdraw_fee_ton": str(self.withdraw.fee),
-            "withdraw_min_ton": str(self.withdraw.min_amount),
-            "withdraw_network": self.withdraw.network,
-            "base_step": str(self.base_step),
+def list_stars_packages() -> list[dict[str, Any]]:
+    lo, hi = stars_bounds()
+    rows = StarsPackage.objects.filter(is_enabled=True).order_by("sort_order", "quantity")
+    items = [
+        {
+            "quantity": int(row.quantity),
+            "is_default": bool(row.is_default),
+            "sort_order": int(row.sort_order),
         }
-
-
-def load_mexc_market(config: AppConfigSingleton | None = None) -> MexcMarket:
-    withdraw_config = mexc.get_gram_withdraw_config()
-    if not withdraw_config.enabled:
-        raise ClientError("QUOTE_UNAVAILABLE", "GRAM withdrawals are temporarily unavailable", 503)
-    _, ask = mexc.get_book_ticker(mexc.GRAM_SYMBOL)
-    info = mexc.get_symbol_info(mexc.GRAM_SYMBOL)
-    return MexcMarket(
-        ask=ask,
-        price_pad=resolve_price_pad(config),
-        taker_fee=mexc.taker_fee_rate(),
-        withdraw=withdraw_config,
-        base_step=Decimal(str(info.get("base_step") or "0.000000001")),
-    )
-
-
-def effective_min_buy(asset: Asset, market: MexcMarket) -> Decimal:
-    """Product min, but never below what MEXC allows to withdraw."""
-    raw = max(Decimal(asset.min_buy_amount), market.withdraw.min_amount)
-    # Snap to base step so quotes/UI never show float-looking dust.
-    return mexc.quantize_up(raw, market.base_step)
+        for row in rows
+        if lo <= int(row.quantity) <= hi
+    ]
+    if not items:
+        # Fallback if admin cleared packages — still show a usable default chip.
+        items = [{"quantity": lo, "is_default": True, "sort_order": 0}]
+    if not any(item["is_default"] for item in items):
+        items[0]["is_default"] = True
+    return items
 
 
 def get_or_create_app_config() -> AppConfigSingleton:
@@ -193,11 +140,29 @@ def attach_referral_if_needed(user: User, referral_code: str | None) -> bool:
     return True
 
 
-def validate_ton_address(address: str) -> str:
-    value = (address or "").strip()
-    if not TON_ADDRESS_RE.match(value):
-        raise ClientError("INVALID_ADDRESS", "Enter a valid GRAM wallet address", 400)
-    return value
+def validate_recipient_username(username: str, *, live: bool = False) -> str:
+    handle = fragment_client.normalize_username(username)
+    if live:
+        fragment_client.validate_stars_recipient(handle)
+    return handle
+
+
+def lookup_stars_recipient(username: str) -> dict:
+    """Live Fragment lookup — returns username / name / recipient fields."""
+    handle = fragment_client.normalize_username(username)
+    return fragment_client.validate_stars_recipient(handle)
+
+
+def validate_stars_quantity(quantity: int, asset: Asset | None = None) -> int:
+    qty = int(quantity)
+    lo, hi = stars_bounds(asset)
+    if qty < lo or qty > hi:
+        raise ClientError(
+            "AMOUNT_OUT_OF_RANGE",
+            f"Stars amount must be between {lo} and {hi}",
+            400,
+        )
+    return qty
 
 
 def fiat_to_usdt(amount_fiat: Decimal, fiat_currency: str, config: AppConfigSingleton) -> Decimal:
@@ -369,71 +334,57 @@ def build_quote(
     fiat_currency: str,
     amount_crypto: Decimal | None = None,
     amount_fiat: Decimal | None = None,
+    quantity: int | None = None,
 ) -> dict[str, Any]:
     config = get_or_create_app_config()
     fiat = assert_fiat_enabled(fiat_currency, config)
-    asset = get_enabled_asset(asset_symbol)
-    if asset.symbol.upper() != "GRAM":
-        raise ClientError("ASSET_UNAVAILABLE", "Only GRAM purchases are available right now", 400)
+    asset = get_enabled_asset(asset_symbol or DEFAULT_STARS_ASSET)
+    if asset.symbol.upper() != DEFAULT_STARS_ASSET:
+        raise ClientError("ASSET_UNAVAILABLE", "Only Telegram Stars purchases are available right now", 400)
 
     margin = normalize_buy_margin_percent(config.buy_margin_percent)
     ttl = resolve_quote_ttl_seconds(config)
-    market = load_mexc_market(config)
-    min_buy = effective_min_buy(asset, market)
-    max_buy = Decimal(asset.max_buy_amount)
+    lo, hi = stars_bounds(asset)
 
-    if amount_crypto is not None and amount_crypto > 0:
-        crypto = Decimal(amount_crypto)
-        if crypto < min_buy or crypto > max_buy:
-            raise ClientError(
-                "AMOUNT_OUT_OF_RANGE",
-                f"Amount must be between {min_buy.normalize()} and {max_buy.normalize()} {asset.symbol}",
-                400,
-            )
-        usdt_cost = market.cost_usdt(crypto)
-        usdt_gas = market.gas_usdt()
-        usdt_charged = apply_buy_margin(usdt_cost + usdt_gas, margin)
-        fiat_amount = usdt_to_fiat(usdt_charged, fiat, config)
+    qty: int | None = None
+    if quantity is not None:
+        qty = validate_stars_quantity(quantity, asset)
+    elif amount_crypto is not None and amount_crypto > 0:
+        if amount_crypto != amount_crypto.to_integral_value():
+            raise ClientError("INVALID_AMOUNT", "Stars amount must be a whole number", 400)
+        qty = validate_stars_quantity(int(amount_crypto), asset)
     elif amount_fiat is not None and amount_fiat > 0:
+        # Reverse quote: estimate qty from fiat using live price-per-star of the min package.
+        sample_usd = fragment_client.get_stars_usd_price(lo)
+        sample_charged = apply_buy_margin(sample_usd, margin)
+        sample_fiat = usdt_to_fiat(sample_charged, fiat, config)
+        per_star = (sample_fiat / Decimal(lo)) if sample_fiat > 0 else Decimal("0")
+        if per_star <= 0:
+            raise ClientError("QUOTE_UNAVAILABLE", "Unable to price Stars right now", 503)
         fiat_amount = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
-        usdt_charged = fiat_to_usdt(fiat_amount, fiat, config)
-        # Keep markup intact: residual after margin covers trade + withdraw fee.
-        usdt_budget = usdt_budget_for_swap(usdt_charged, margin)
-        if usdt_budget <= 0:
-            raise ClientError("INVALID_AMOUNT", "Amount too small", 400)
-        usdt_gas = market.gas_usdt()
-        usdt_for_ton = (usdt_budget - usdt_gas).quantize(USDT_DECIMALS, rounding=ROUND_HALF_UP)
-        if usdt_for_ton <= 0:
-            raise ClientError("INVALID_AMOUNT", "Amount too small after fee reserve", 400)
-        crypto = mexc.quantize_down(usdt_for_ton / market.usdt_per_ton, market.base_step)
-        crypto = crypto.quantize(GRAM_DECIMALS, rounding=ROUND_HALF_UP)
-        if crypto < min_buy or crypto > max_buy:
-            raise ClientError(
-                "AMOUNT_OUT_OF_RANGE",
-                f"Amount must be between {min_buy.normalize()} and {max_buy.normalize()} {asset.symbol}",
-                400,
-            )
-        usdt_cost = market.cost_usdt(crypto)
-        if usdt_cost + usdt_gas > usdt_charged:
-            raise ClientError("INVALID_AMOUNT", "Amount too small after fee reserve", 400)
+        qty = int((fiat_amount / per_star).to_integral_value(rounding=ROUND_HALF_UP))
+        qty = max(lo, min(hi, qty))
     else:
-        raise ClientError("INVALID_AMOUNT", "Provide amount_crypto or amount_fiat", 400)
+        raise ClientError("INVALID_AMOUNT", "Provide quantity (Stars)", 400)
 
-    usdt_margin = (usdt_charged - usdt_cost - usdt_gas).quantize(USDT_DECIMALS, rounding=ROUND_HALF_UP)
+    usdt_cost = fragment_client.get_stars_usd_price(qty)
+    usdt_gas = Decimal("0")
+    usdt_charged = apply_buy_margin(usdt_cost, margin)
+    fiat_amount = usdt_to_fiat(usdt_charged, fiat, config)
+    usdt_margin = (usdt_charged - usdt_cost).quantize(USDT_DECIMALS, rounding=ROUND_HALF_UP)
     if usdt_margin < 0:
         usdt_margin = Decimal("0")
-
-    # Fiat breakdown proportional to USDT components (ceil so house never under-quotes).
     fiat_cost = usdt_to_fiat(usdt_cost, fiat, config)
-    fiat_gas = usdt_to_fiat(usdt_gas, fiat, config)
-    fiat_margin = (fiat_amount - fiat_cost - fiat_gas).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+    fiat_gas = Decimal("0.00")
+    fiat_margin = (fiat_amount - fiat_cost).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
     if fiat_margin < 0:
         fiat_margin = Decimal("0")
 
     expires_at = timezone.now() + timedelta(seconds=ttl)
     return {
         "asset": asset.symbol,
-        "amount_crypto": str(crypto),
+        "quantity": qty,
+        "amount_crypto": str(qty),
         "fiat_currency": fiat,
         "amount_fiat": str(fiat_amount),
         "amount_usdt_cost": str(usdt_cost),
@@ -445,13 +396,19 @@ def build_quote(
         "amount_fiat_margin": str(fiat_margin),
         "margin_percent": margin,
         "expires_at": expires_at.isoformat(),
-        "mexc": market.snapshot(),
+        "fragment": {
+            "provider": "fragment",
+            "payment_method": fragment_client.FRAGMENT_PAYMENT_METHOD,
+            "quantity": qty,
+            "usd_price": str(usdt_cost),
+        },
     }
 
 
 def serialize_quote_public(quote: dict[str, Any]) -> dict[str, Any]:
-    """Frontend-facing quote: amounts + expiry only (no exchange / margin internals)."""
+    """Frontend-facing quote: amounts + expiry only (no provider / margin internals)."""
     return {
+        "quantity": int(quote.get("quantity") or quote["amount_crypto"]),
         "amount_crypto": quote["amount_crypto"],
         "amount_fiat": quote["amount_fiat"],
         "fiat_currency": quote["fiat_currency"],
@@ -494,10 +451,12 @@ def create_buy_order(
     user: User,
     asset_symbol: str,
     fiat_currency: str,
-    destination_address: str,
+    recipient: str,
     idempotency_key: str,
+    quantity: int | None = None,
     amount_crypto: Decimal | None = None,
     amount_fiat: Decimal | None = None,
+    validate_recipient_live: bool = True,
 ) -> BuyOrder:
     key = (idempotency_key or "").strip()
     if not key or len(key) > 128:
@@ -509,36 +468,38 @@ def create_buy_order(
             raise ClientError("IDEMPOTENCY_CONFLICT", "Idempotency key already used", 409)
         return existing
 
-    dest = validate_ton_address(destination_address)
+    handle = validate_recipient_username(recipient, live=validate_recipient_live)
     quote = build_quote(
-        asset_symbol=asset_symbol,
+        asset_symbol=asset_symbol or DEFAULT_STARS_ASSET,
         fiat_currency=fiat_currency,
-        amount_crypto=amount_crypto,
+        amount_crypto=amount_crypto if quantity is None else Decimal(int(quantity)),
         amount_fiat=amount_fiat,
+        quantity=quantity,
     )
     asset = get_enabled_asset(quote["asset"])
     config = get_or_create_app_config()
-    # Quote TTL only gates creation freshness; payment window is longer.
     quote_expires_at = timezone.now() + timedelta(seconds=resolve_quote_ttl_seconds(config))
 
-    # Only one unpaid order at a time — supersede any previous pending ones.
     cancel_user_pending_orders(user=user)
 
+    qty = int(quote["quantity"])
     order = BuyOrder.objects.create(
         user=user,
         asset=asset,
         number=next_order_number(),
         status=BuyOrder.STATUS_PENDING_PAYMENT,
-        amount_crypto=Decimal(quote["amount_crypto"]),
-        destination_address=dest,
+        amount_crypto=Decimal(qty),
+        recipient=handle,
+        destination_address=handle,
         fiat_currency=quote["fiat_currency"],
         amount_fiat=Decimal(quote["amount_fiat"]),
         amount_usdt_cost=Decimal(quote["amount_usdt_cost"]),
         amount_usdt_charged=Decimal(quote["amount_usdt_charged"]),
         margin_percent=int(quote["margin_percent"]),
-        stonfi_raw=quote.get("mexc") or {},
+        stonfi_raw=quote.get("fragment") or {},
         quote_expires_at=quote_expires_at,
         idempotency_key=key,
+        metadata={"product_type": "stars", "recipient": handle, "quantity": qty},
     )
     _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
     publish_user_event(user.id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status})
@@ -631,15 +592,18 @@ def serialize_payment(payment: Payment | None) -> dict[str, Any] | None:
 
 
 def serialize_order(order: BuyOrder) -> dict[str, Any]:
-    """Fields the Mini App actually renders — no treasury / chain / margin internals."""
+    """Fields the Mini App actually renders — no treasury / provider / margin internals."""
     payment = order.payments.select_related("card").order_by("-created_at").first()
+    recipient = (order.recipient or order.destination_address or "").lstrip("@")
     return {
         "id": str(order.id),
         "number": order.number,
         "status": order.status,
         "asset": order.asset.symbol,
+        "quantity": order.quantity,
         "amount_crypto": str(order.amount_crypto),
-        "destination_address": order.destination_address,
+        "recipient": recipient,
+        "destination_address": recipient,
         "fiat_currency": order.fiat_currency,
         "amount_fiat": str(order.amount_fiat),
         "failure_reason": order.failure_reason,
@@ -681,7 +645,7 @@ def mock_pay_order(*, user: User, order_id: str, idempotency_key: str = "") -> B
 
     if order.status == BuyOrder.STATUS_COMPLETED:
         return order
-    if order.status in {BuyOrder.STATUS_PAID, BuyOrder.STATUS_SWAPPING, BuyOrder.STATUS_SENDING}:
+    if order.status in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         return order
     if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be paid in its current state", 400)
@@ -977,11 +941,7 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         publish_user_event(
             order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
         )
-    elif order.status not in {
-        BuyOrder.STATUS_PAID,
-        BuyOrder.STATUS_SWAPPING,
-        BuyOrder.STATUS_SENDING,
-    }:
+    elif order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be processed in its current state", 400)
 
     from .tasks import fulfill_buy_order
@@ -991,14 +951,12 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
 
 
 def fulfill_order(order_id: str) -> dict[str, Any]:
-    """JIT via MEXC: market buy GRAMUSDT, withdraw GRAM to the user.
+    """Buy Telegram Stars on Fragment with USDT (TON) after fiat payment.
 
     Money-safety:
-    - prepare phase commits trade/withdraw claims before anything hits MEXC
-    - each MEXC id (trade order id / withdraw id) is committed immediately
-      (own transaction) so retries never re-buy or re-withdraw
-    - dry-run is not allowed to mark paid orders COMPLETED
-    - COMPLETED only after MEXC withdraw history reports SUCCESS
+    - prepare claims + treasury debit before calling Fragment
+    - payout claim tx_hash = Fragment transaction id (idempotent resume)
+    - COMPLETED only after a successful purchase_stars result
     """
     prepared = _fulfill_prepare(order_id)
     if prepared.get("done"):
@@ -1006,35 +964,32 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     if not prepared.get("ok"):
         return {"ok": False, "error": prepared.get("error", "prepare_failed")}
 
-    from . import mexc_executor
-
     order_id_str = str(prepared["order_id"])
+    username = prepared["username"]
+    quantity = int(prepared["quantity"])
+
     try:
-        result = mexc_executor.execute_buy_and_withdraw(
-            order=prepared["order"],
-            plan=prepared["plan"],
-            need_usdt=prepared["need_usdt"],
-            existing_trade_id=prepared.get("existing_trade_id") or "",
-            existing_withdraw_id=prepared.get("existing_withdraw_id") or "",
-            on_trade_submitted=lambda h: _record_broadcast_hash(
-                order_id=order_id_str,
-                kind=OnChainTransfer.KIND_SWAP,
-                tx_hash=h,
-                order_field="swap_tx_hash",
-            ),
-            on_withdraw_submitted=lambda h: _record_broadcast_hash(
-                order_id=order_id_str,
-                kind=OnChainTransfer.KIND_PAYOUT,
-                tx_hash=h,
-                order_field="payout_tx_hash",
-            ),
+        result = fragment_client.purchase_stars(username=username, quantity=quantity)
+        tx_id = (result.get("transaction_id") or "").strip()
+        if not tx_id:
+            raise ClientError("FRAGMENT_FULFILL_FAILED", "Fragment returned no transaction id", 502)
+        _record_broadcast_hash(
+            order_id=order_id_str,
+            kind=OnChainTransfer.KIND_PAYOUT,
+            tx_hash=tx_id,
+            order_field="payout_tx_hash",
+        )
+        _record_broadcast_hash(
+            order_id=order_id_str,
+            kind=OnChainTransfer.KIND_SWAP,
+            tx_hash=tx_id,
+            order_field="swap_tx_hash",
         )
     except ClientError as exc:
         with transaction.atomic():
             order = BuyOrder.objects.select_for_update().filter(id=order_id_str).first()
             if order and order.status != BuyOrder.STATUS_COMPLETED:
-                # Keep recoverable if a broadcast hash was already persisted.
-                if _swap_already_sent(order) or _payout_already_sent(order):
+                if _payout_already_sent(order):
                     logger.warning(
                         "fulfill_partial order=%s code=%s — hash saved, not marking failed",
                         order.id,
@@ -1048,7 +1003,7 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         with transaction.atomic():
             order = BuyOrder.objects.select_for_update().filter(id=order_id_str).first()
             if order and order.status != BuyOrder.STATUS_COMPLETED:
-                if _swap_already_sent(order) or _payout_already_sent(order):
+                if _payout_already_sent(order):
                     logger.exception("fulfill_partial_crash order=%s", order.id)
                     return {"ok": False, "error": "internal", "partial": True}
                 _mark_order_failed(order, code="FULFILLMENT_FAILED", reason="Fulfillment failed")
@@ -1067,10 +1022,9 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         if order.status == BuyOrder.STATUS_COMPLETED:
             return {"ok": True, "status": order.status, "dry_run": order.dry_run}
 
-        swap_tx = (result.get("swap_tx_hash") or order.swap_tx_hash or "").strip()
-        payout_tx = (result.get("payout_tx_hash") or order.payout_tx_hash or "").strip()
+        payout_tx = (order.payout_tx_hash or tx_id).strip()
         OnChainTransfer.objects.filter(idempotency_key=f"swap:{order.id}").update(
-            tx_hash=swap_tx,
+            tx_hash=payout_tx,
             status=OnChainTransfer.STATUS_CONFIRMED,
             metadata=result,
             updated_at=timezone.now(),
@@ -1084,7 +1038,7 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         return _complete_order_from_transfers(
             order,
             dry_run=False,
-            swap_tx=swap_tx,
+            swap_tx=payout_tx,
             payout_tx=payout_tx,
         )
 
@@ -1093,43 +1047,12 @@ def execution_enabled() -> bool:
     """Kill-switch: admin can block live fulfillment via the wallet toggle."""
     wallet = get_wallet()
     if wallet is None:
-        return True
+        return False
     return bool(wallet.swap_execution_enabled)
 
 
-def _mexc_plan_for_order(order: BuyOrder) -> dict[str, Any]:
-    """Deterministic execution plan (buy qty / withdraw amount) for one order.
-
-    Uses the persisted quote snapshot when present so a resumed order keeps the
-    exact same amounts; falls back to live MEXC config for legacy orders.
-    """
-    snapshot = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
-    if snapshot.get("provider") == "mexc":
-        fee = Decimal(str(snapshot.get("withdraw_fee_ton") or "0"))
-        network = str(snapshot.get("withdraw_network") or "")
-        step = Decimal(str(snapshot.get("base_step") or "0.000000001"))
-    else:
-        withdraw_config = mexc.get_gram_withdraw_config()
-        info = mexc.get_symbol_info(mexc.GRAM_SYMBOL)
-        fee = withdraw_config.fee
-        network = withdraw_config.network
-        step = Decimal(str(info.get("base_step") or "0.000000001"))
-    # User receives exactly amount_crypto: MEXC deducts the fee from the
-    # withdrawal amount, so we withdraw (and buy) amount + fee.
-    withdraw_amount = (Decimal(order.amount_crypto) + fee).quantize(GRAM_DECIMALS, rounding=ROUND_CEILING)
-    buy_qty = mexc.quantize_up(withdraw_amount, step)
-    return {
-        "symbol": mexc.GRAM_SYMBOL,
-        "coin": mexc.GRAM_COIN,
-        "network": network,
-        "withdraw_fee_ton": str(fee),
-        "withdraw_amount": str(withdraw_amount),
-        "buy_qty": str(buy_qty),
-    }
-
-
 def _fulfill_prepare(order_id: str) -> dict[str, Any]:
-    """Commit cost, treasury debit, and empty trade/withdraw claims before touching MEXC."""
+    """Commit cost, treasury debit, and empty payout claim before touching Fragment."""
     with transaction.atomic():
         order = (
             BuyOrder.objects.select_for_update()
@@ -1151,79 +1074,68 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
             result = _complete_order_from_transfers(
                 order,
                 dry_run=False,
-                swap_tx=order.swap_tx_hash,
+                swap_tx=order.swap_tx_hash or already_payout.tx_hash,
                 payout_tx=already_payout.tx_hash,
             )
             return {"ok": True, "done": True, "result": result}
 
-        if order.status not in {
-            BuyOrder.STATUS_PAID,
-            BuyOrder.STATUS_SWAPPING,
-            BuyOrder.STATUS_SENDING,
-        }:
+        if order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
             return {"ok": False, "error": f"bad_status:{order.status}"}
 
-        if not mexc.is_configured() or not execution_enabled():
+        if not fragment_client.is_configured() or not execution_enabled():
             _mark_order_failed(
                 order,
                 code="LIVE_EXECUTION_REQUIRED",
-                reason="Live execution is disabled or MEXC API keys are not configured",
+                reason="Live execution is disabled or Fragment wallet is not configured",
             )
             return {"ok": False, "error": "LIVE_EXECUTION_REQUIRED"}
 
         order.dry_run = False
-        order.status = BuyOrder.STATUS_SWAPPING
+        order.status = BuyOrder.STATUS_FULFILLING
         order.save(update_fields=["status", "dry_run", "updated_at"])
         publish_user_event(
             order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
         )
 
         try:
-            # Resume path: trade already submitted — keep stored cost, never re-price.
-            existing_trade = _swap_already_sent(order)
-            existing_withdraw = _payout_already_sent(order)
-            if existing_trade:
-                need_usdt = Decimal(order.amount_usdt_cost or 0)
-            else:
-                market = load_mexc_market()
-                # Full exchange spend: user's GRAM + house-paid withdraw fee.
-                need_usdt = market.cost_usdt(order.amount_crypto) + market.gas_usdt()
+            need_usdt = Decimal(order.amount_usdt_cost or 0)
+            if need_usdt <= 0:
+                need_usdt = fragment_client.get_stars_usd_price(order.quantity)
                 if need_usdt > Decimal(order.amount_usdt_charged):
                     raise ClientError(
                         "COST_EXCEEDED",
                         "Market moved — order cannot be filled without a loss",
                         409,
                     )
-                order.stonfi_raw = market.snapshot()
                 order.amount_usdt_cost = need_usdt
-                order.save(update_fields=["stonfi_raw", "amount_usdt_cost", "updated_at"])
+                order.stonfi_raw = {
+                    "provider": "fragment",
+                    "payment_method": fragment_client.FRAGMENT_PAYMENT_METHOD,
+                    "quantity": order.quantity,
+                    "usd_price": str(need_usdt),
+                }
+                order.save(update_fields=["amount_usdt_cost", "stonfi_raw", "updated_at"])
 
-            if need_usdt <= 0:
-                raise ClientError("INVALID_AMOUNT", "Missing exchange cost for fulfillment", 400)
-
-            plan = _mexc_plan_for_order(order)
+            username = (order.recipient or order.destination_address or "").lstrip("@")
+            if not username:
+                raise ClientError("INVALID_RECIPIENT", "Order is missing recipient username", 400)
+            quantity = order.quantity
 
             treasury_row = apply_treasury_entry(
                 entry_type=TreasuryLedgerEntry.DEBIT,
                 amount=need_usdt,
-                reason="mexc_jit_buy",
-                idempotency_key=f"mexc_swap:{order.id}",
+                reason="fragment_stars_buy",
+                idempotency_key=f"fragment_stars:{order.id}",
                 order=order,
                 metadata={
                     "asset": order.asset.symbol,
-                    "amount_crypto": str(order.amount_crypto),
-                    "buy_qty": plan["buy_qty"],
-                    "withdraw_amount": plan["withdraw_amount"],
+                    "quantity": quantity,
+                    "recipient": username,
+                    "payment_method": fragment_client.FRAGMENT_PAYMENT_METHOD,
                 },
             )
 
-            order.status = BuyOrder.STATUS_SENDING
-            order.save(update_fields=["status", "updated_at"])
-            publish_user_event(
-                order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
-            )
-
-            swap_claim, _ = OnChainTransfer.objects.get_or_create(
+            OnChainTransfer.objects.get_or_create(
                 idempotency_key=f"swap:{order.id}",
                 defaults={
                     "order": order,
@@ -1231,11 +1143,11 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "status": OnChainTransfer.STATUS_SUBMITTED,
                     "asset_symbol": "USDT",
                     "amount": need_usdt,
-                    "from_address": "mexc:spot",
-                    "to_address": f"mexc:{plan['symbol']}",
+                    "from_address": "fragment:wallet",
+                    "to_address": f"stars:@{username}",
                     "tx_hash": (order.swap_tx_hash or ""),
                     "treasury_entry": treasury_row,
-                    "metadata": {"claim": True, "provider": "mexc"},
+                    "metadata": {"claim": True, "provider": "fragment"},
                 },
             )
             payout_claim, _ = OnChainTransfer.objects.get_or_create(
@@ -1246,32 +1158,29 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "status": OnChainTransfer.STATUS_SUBMITTED,
                     "asset_symbol": order.asset.symbol,
                     "amount": order.amount_crypto,
-                    "from_address": "mexc:spot",
-                    "to_address": order.destination_address,
+                    "from_address": "fragment:wallet",
+                    "to_address": username,
                     "tx_hash": "",
                     "treasury_entry": treasury_row,
-                    "metadata": {"claim": True, "provider": "mexc"},
+                    "metadata": {"claim": True, "provider": "fragment"},
                 },
             )
             if payout_claim.tx_hash:
                 result = _complete_order_from_transfers(
                     order,
                     dry_run=False,
-                    swap_tx=order.swap_tx_hash or swap_claim.tx_hash,
+                    swap_tx=order.swap_tx_hash or payout_claim.tx_hash,
                     payout_tx=payout_claim.tx_hash,
                 )
                 return {"ok": True, "done": True, "result": result}
 
-            # Detach model instances for use after this atomic block commits.
             return {
                 "ok": True,
                 "done": False,
                 "order_id": order.id,
-                "order": order,
-                "plan": plan,
+                "username": username,
+                "quantity": quantity,
                 "need_usdt": need_usdt,
-                "existing_trade_id": (swap_claim.tx_hash or order.swap_tx_hash or ""),
-                "existing_withdraw_id": (payout_claim.tx_hash or order.payout_tx_hash or ""),
             }
         except ClientError as exc:
             _mark_order_failed(order, code=exc.code, reason=exc.client_message)

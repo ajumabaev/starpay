@@ -23,3 +23,10 @@ export function shortAddress(address: string, head = 6, tail = 4): string {
   if (value.length <= head + tail + 1) return value;
   return `${value.slice(0, head)}…${value.slice(-tail)}`;
 }
+
+/** Middle-ellipsis for long Telegram usernames (copy still uses the full handle). */
+export function shortUsername(username: string, head = 6, tail = 4): string {
+  const value = username.trim().replace(/^@/, "");
+  if (value.length <= head + tail) return value;
+  return `${value.slice(0, head)}…${value.slice(-tail)}`;
+}

@@ -218,7 +218,7 @@ function AmountField({
             <Skeleton className="h-9 min-w-0 flex-1 rounded-[8px]" />
           ) : (
             <input
-              id={`bitz-${fieldId}`}
+              id={`starpay-${fieldId}`}
               type="text"
               inputMode={inputMode}
               autoComplete="off"
@@ -801,7 +801,7 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
       <div className="mt-4">
         <div className="relative">
           <input
-            id="bitz-wallet"
+            id="starpay-wallet"
             autoComplete="off"
             spellCheck={false}
             value={destination}
@@ -811,13 +811,13 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
             aria-label={t.walletAddress}
             aria-invalid={!!addressError}
             className={cn(
-              "peer bitz-field h-14 w-full rounded-full px-4 pt-5 pb-1.5 font-mono text-sm",
+              "peer starpay-field h-14 w-full rounded-full px-4 pt-5 pb-1.5 font-mono text-sm",
               "outline-none focus-visible:ring-2 focus-visible:ring-ring",
               addressError && "ring-2 ring-destructive/70",
             )}
           />
           <label
-            htmlFor="bitz-wallet"
+            htmlFor="starpay-wallet"
             className={cn(
               "pointer-events-none absolute left-4 z-10 origin-left text-muted-foreground transition-all duration-150",
               "top-1/2 -translate-y-1/2 text-xs",

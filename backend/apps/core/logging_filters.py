@@ -10,7 +10,7 @@ class RedactSensitiveFilter(logging.Filter):
         (re.compile(r"(?i)\bbearer\s+[a-z0-9._\-+/=]+"), "Bearer [REDACTED]"),
         (re.compile(r"(?i)x-internal-token\s*:\s*[^\s,]+"), "X-Internal-Token: [REDACTED]"),
         (re.compile(r"(?i)x-telegram-init-data\s*:\s*[^\s,]+"), "X-Telegram-Init-Data: [REDACTED]"),
-        (re.compile(r"(?i)(bitz_access|bitz_refresh)=[^;\s]+"), "[REDACTED_COOKIE]"),
+        (re.compile(r"(?i)(starpay_access|starpay_refresh)=[^;\s]+"), "[REDACTED_COOKIE]"),
         (re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b"), "[REDACTED_BOT_TOKEN]"),
         (re.compile(r"\bgAAAA[A-Za-z0-9_\-+/=]{20,}\b"), "[REDACTED_FERNET]"),
         (re.compile(r"\beyJ[A-Za-z0-9_\-+/=]+\.[A-Za-z0-9_\-+/=]+\.[A-Za-z0-9_\-+/=]+\b"), "[REDACTED_JWT]"),

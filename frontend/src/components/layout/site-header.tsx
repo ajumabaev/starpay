@@ -1,6 +1,6 @@
 "use client";
 
-import { BitzLogo } from "@/components/icons/bitz-logo";
+import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { useAuth } from "@/components/auth-provider";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
@@ -15,7 +15,7 @@ export function SiteHeader() {
   return (
     <header
       className={cn(
-        "bitz-fixed-frame fixed top-0 z-40 flex h-[var(--header-height)] w-full shrink-0 items-center",
+        "starpay-fixed-frame fixed top-0 z-40 flex h-[var(--header-height)] w-full shrink-0 items-center",
         "bg-header px-[var(--space-page-x)]",
       )}
     >
@@ -27,10 +27,10 @@ export function SiteHeader() {
             "flex shrink-0 items-center gap-2.5 rounded-[6px] pl-1 pr-3",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
-          aria-label="Bitz home"
+          aria-label="StarPay home"
         >
-          <BitzLogo className="h-8 w-auto" />
-          <span className="truncate text-xl font-bold tracking-tight text-foreground">Bitz</span>
+          <StarPayLogo className="h-8 w-8" />
+          <span className="truncate text-xl font-bold tracking-tight text-foreground">StarPay</span>
         </LocalizedLink>
 
         {supportUrl ? (

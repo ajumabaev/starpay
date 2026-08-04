@@ -11,7 +11,7 @@ from aiogram.types import ErrorEvent, InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import normalize_locale, t, welcome_text
 
-logger = logging.getLogger("bitz.bot")
+logger = logging.getLogger("starpay.bot")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 API_BASE = os.getenv("API_INTERNAL_URL", "http://backend:8000/api").rstrip("/")
@@ -94,19 +94,63 @@ async def touch_user(
 
 @dp.errors()
 async def on_error(event: ErrorEvent) -> bool:
+    """Swallow handler failures so one bad update does not kill polling."""
     exc = event.exception
     update = event.update
     update_id = getattr(update, "update_id", None)
+    chat_id = None
+    try:
+        msg = getattr(update, "message", None) or getattr(update, "callback_query", None)
+        if msg is not None:
+            chat = getattr(msg, "chat", None) or getattr(getattr(msg, "message", None), "chat", None)
+            chat_id = getattr(chat, "id", None)
+    except Exception:  # noqa: BLE001
+        chat_id = None
 
     if isinstance(exc, TelegramNetworkError):
-        logger.warning("Telegram network error on update %s: %s", update_id, exc)
+        logger.warning(
+            "Telegram network error update=%s chat=%s: %s",
+            update_id,
+            chat_id,
+            exc,
+        )
         return True
 
     if isinstance(exc, TelegramAPIError):
-        logger.error("Telegram API error on update %s: %s", update_id, exc)
+        logger.error(
+            "Telegram API error update=%s chat=%s: %s",
+            update_id,
+            chat_id,
+            exc,
+        )
         return True
 
-    logger.exception("Unhandled bot error on update %s", update_id, exc_info=exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        logger.error(
+            "Backend HTTP %s on update=%s chat=%s: %s",
+            exc.response.status_code,
+            update_id,
+            chat_id,
+            exc,
+        )
+        return True
+
+    if isinstance(exc, httpx.RequestError):
+        logger.warning(
+            "Backend unreachable on update=%s chat=%s (%s): %s",
+            update_id,
+            chat_id,
+            exc.__class__.__name__,
+            exc,
+        )
+        return True
+
+    logger.exception(
+        "Unhandled bot error update=%s chat=%s",
+        update_id,
+        chat_id,
+        exc_info=exc,
+    )
     return True
 
 
@@ -142,6 +186,16 @@ async def cmd_start(message: Message) -> None:
             )
             first_name = profile.get("first_name") or first_name
             last_name = profile.get("last_name") or last_name
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "bot-user-touch HTTP %s, using Telegram payload only",
+                exc.response.status_code,
+            )
+        except httpx.RequestError as exc:
+            logger.warning(
+                "bot-user-touch backend unreachable (%s), using Telegram payload only",
+                exc.__class__.__name__,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("bot-user-touch failed, using Telegram payload only: %s", exc)
 
@@ -174,16 +228,19 @@ async def load_config(client: httpx.AsyncClient) -> dict:
             return await fetch_config(client)
         except httpx.HTTPStatusError as exc:
             logger.error(
-                "Config fetch HTTP %s — check INTERNAL_SERVICE_TOKEN matches backend .env",
+                "Config fetch HTTP %s from %s — check INTERNAL_SERVICE_TOKEN matches backend .env",
                 exc.response.status_code,
+                API_BASE,
             )
             raise
         except httpx.RequestError as exc:
             last_error = exc
             if attempt < BACKEND_MAX_ATTEMPTS:
                 logger.warning(
-                    "Backend not reachable yet (%s) — retry %s/%s",
+                    "Backend not reachable at %s (%s: %s) — retry %s/%s",
+                    API_BASE,
                     exc.__class__.__name__,
+                    exc,
                     attempt,
                     BACKEND_MAX_ATTEMPTS,
                 )
@@ -191,6 +248,12 @@ async def load_config(client: httpx.AsyncClient) -> dict:
             else:
                 break
     assert last_error is not None
+    logger.error(
+        "Backend still unreachable at %s after %s attempts. "
+        "Bot must share Docker network with backend (expected starpay_default).",
+        API_BASE,
+        BACKEND_MAX_ATTEMPTS,
+    )
     raise last_error
 
 

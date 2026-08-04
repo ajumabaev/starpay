@@ -8,6 +8,7 @@ import { orderStatusLabelKey } from "@/lib/orders";
 const TONE: Record<string, string> = {
   pending_payment: "bg-ping-warn/20 text-ping-warn",
   paid: "bg-primary/20 text-primary",
+  fulfilling: "bg-price/20 text-price",
   swapping: "bg-price/20 text-price",
   sending: "bg-price/20 text-price",
   completed: "bg-ping-good/20 text-ping-good",

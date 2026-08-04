@@ -1,8 +1,8 @@
-# Bitz — Deploy Runbook
+# StarPay — Deploy Runbook
 
-Single-host Docker Compose: **bitz-caddy** (HTTP) → frontend + backend + bot + Celery + Postgres + Redis + HUMO monitor.
+Single-host Docker Compose: **starpay-caddy** (HTTP) → frontend + backend + bot + Celery + Postgres + Redis + HUMO monitor.
 
-On the shared VPS, TLS terminates at **caddy-proxy**; this stack joins `web-proxy` as `bitz-caddy`.
+On the shared VPS, TLS terminates at **caddy-proxy**; this stack joins `web-proxy` as `starpay-caddy`.
 
 ---
 
@@ -18,8 +18,8 @@ On the shared VPS, TLS terminates at **caddy-proxy**; this stack joins `web-prox
 ## First-time VPS setup
 
 ```bash
-git clone <repo> ~/bitz   # or /opt/bitz
-cd ~/bitz
+git clone <repo> ~/starpay   # or /opt/starpay
+cd ~/starpay
 cp .env.example .env
 # Edit secrets + PUBLIC_ORIGIN=https://your-domain
 # Generate strong SECRET_KEY / FERNET_KEY / INTERNAL_SERVICE_TOKEN / DB/Redis passwords
@@ -36,22 +36,22 @@ npm run createsuperuser
 | Item | Value |
 |------|--------|
 | Docker network | `web-proxy` (external) + project `default` (backend/frontend) |
-| Container name | `bitz-caddy` |
+| Container name | `starpay-caddy` |
 | App Caddy listen | HTTP `:80` only |
 | Compose | `docker-compose.yml` + `.prod.yml` + `.proxy.yml` |
 | TLS | Terminated by `/opt/caddy-proxy` |
 
-`bitz-caddy` must be on **both** networks. If you only attach `web-proxy`, edge TLS works but you get **HTTP 502** (`lookup backend … server misbehaving`).
+`starpay-caddy` must be on **both** networks. If you only attach `web-proxy`, edge TLS works but you get **HTTP 502** (`lookup backend … server misbehaving`).
 
 **Parent Caddyfile** (`/opt/caddy-proxy`):
 
 ```caddyfile
-{$BITZ_DOMAIN} {
-	import common_proxy bitz-caddy
+{$STARPAY_DOMAIN} {
+	import common_proxy starpay-caddy
 }
 ```
 
-Set `BITZ_DOMAIN` in caddy-proxy `.env`, then:
+Set `STARPAY_DOMAIN` in caddy-proxy `.env`, then:
 
 ```bash
 cd /opt/caddy-proxy && docker compose up -d
@@ -61,7 +61,7 @@ VPS `.env` for this app:
 
 ```bash
 ENVIRONMENT=production
-PUBLIC_ORIGIN=https://<BITZ_DOMAIN>
+PUBLIC_ORIGIN=https://<STARPAY_DOMAIN>
 CADDY_SITE_ADDRESS=:80
 ```
 
@@ -78,7 +78,7 @@ Push to `main` runs CI, then builds/pushes images and deploys. Manual: Actions �
 | `VPS_HOST` | secret | yes (for deploy) | VPS hostname/IP |
 | `VPS_USER` | secret | yes (for deploy) | SSH user |
 | `SSH_PRIVATE_KEY` | secret | yes (for deploy) | Private key for GitHub Actions → VPS |
-| `VPS_APP_PATH` | secret | no | App dir on VPS; default `~/bitz` |
+| `VPS_APP_PATH` | secret | no | App dir on VPS; default `~/starpay` |
 | `PUBLIC_ORIGIN` | **variable** (or secret) | no | Baked into frontend image for SEO only. Runtime always uses VPS `.env`. |
 
 Image **build** does not SSH to the VPS. Deploy SSHs in, logs into GHCR with `GITHUB_TOKEN`, **`docker pull`s on the VPS**, then `compose up`. (We do not pipe `docker save` over SSH — that often hangs with no logs.)
@@ -97,8 +97,8 @@ Or avoid registry entirely when the image is already on the host:
 
 ```bash
 docker compose ... up -d --force-recreate --pull never backend
-docker images | grep bitz-bot
-docker tag ghcr.io/ajumabaev/bitz-bot:<sha> bitz-bot:local
+docker images | grep starpay-bot
+docker tag ghcr.io/ajumabaev/starpay-bot:<sha> starpay-bot:local
 ```
 
 
@@ -108,21 +108,21 @@ On your **local machine** (once):
 
 ```bash
 # Dedicated deploy key (no passphrase — Actions cannot type one)
-ssh-keygen -t ed25519 -C "bitz-github-deploy" -f ./bitz_deploy_ed25519 -N ""
+ssh-keygen -t ed25519 -C "starpay-github-deploy" -f ./starpay_deploy_ed25519 -N ""
 ```
 
 On the **VPS**:
 
 ```bash
 mkdir -p ~/.ssh && chmod 700 ~/.ssh
-# paste contents of bitz_deploy_ed25519.pub:
-echo "ssh-ed25519 AAAA… bitz-github-deploy" >> ~/.ssh/authorized_keys
+# paste contents of starpay_deploy_ed25519.pub:
+echo "ssh-ed25519 AAAA… starpay-github-deploy" >> ~/.ssh/authorized_keys
 chmod 600 ~/.ssh/authorized_keys
 ```
 
 In **GitHub → Settings → Environments → production → Secrets**:
 
-- `SSH_PRIVATE_KEY` = full contents of `bitz_deploy_ed25519` (the **private** file, including `-----BEGIN … KEY-----` lines)
+- `SSH_PRIVATE_KEY` = full contents of `starpay_deploy_ed25519` (the **private** file, including `-----BEGIN … KEY-----` lines)
 - `VPS_HOST` = `1.2.3.4` or `vps.example.com`
 - `VPS_USER` = e.g. `root` or `ubuntu`
 
@@ -131,25 +131,25 @@ Then delete the local private key file after uploading (or store it in a passwor
 Test from your PC:
 
 ```bash
-ssh -i ./bitz_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"
+ssh -i ./starpay_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"
 ```
 
 Optional: set Environment **Variable** `PUBLIC_ORIGIN=https://your-domain` so the frontend image has correct SEO metadata (not required for the app to work).
 
 If deploy later fails with `Permission denied (publickey)`:
 
-1. Secret must be the **private** file (`bitz_deploy_ed25519`), not `.pub`
+1. Secret must be the **private** file (`starpay_deploy_ed25519`), not `.pub`
 2. Matching `.pub` line must be in VPS `~/.ssh/authorized_keys` for `VPS_USER`
 3. Paste the whole key including `BEGIN`/`END` lines; no extra quotes
-4. Test: `ssh -i ./bitz_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"`
+4. Test: `ssh -i ./starpay_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"`
 
 ### Image contract
 
 Compose uses:
 
-- `${BITZ_BACKEND_IMAGE:-bitz-backend:local}`
-- `${BITZ_FRONTEND_IMAGE:-bitz-frontend:local}`
-- `${BITZ_BOT_IMAGE:-bitz-bot:local}`
+- `${STARPAY_BACKEND_IMAGE:-starpay-backend:local}`
+- `${STARPAY_FRONTEND_IMAGE:-starpay-frontend:local}`
+- `${STARPAY_BOT_IMAGE:-starpay-bot:local}`
 
 Deploy writes `deploy/images.env` (see `deploy/images.env.example`), including
 `STATIC_ASSET_VERSION`.

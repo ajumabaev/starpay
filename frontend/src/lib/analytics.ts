@@ -7,7 +7,7 @@ type PendingEvent = {
   metadata?: Record<string, unknown>;
 };
 
-const SESSION_KEY = "bitz_analytics_session";
+const SESSION_KEY = "starpay_analytics_session";
 const queue: PendingEvent[] = [];
 let flushTimer: number | null = null;
 let sessionId = "";

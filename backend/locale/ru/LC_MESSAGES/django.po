@@ -1,7 +1,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: bitz\n"
+"Project-Id-Version: starpay\n"
 "Language: ru\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -43,8 +43,8 @@ msgstr "Леджер"
 msgid "Referrals"
 msgstr "Рефералы"
 
-msgid "bitz Admin"
-msgstr "bitz Админ"
+msgid "StarPay Admin"
+msgstr "StarPay Админ"
 
 msgid "Cases & marketplace"
 msgstr "Кейсы и маркетплейс"
@@ -950,8 +950,8 @@ msgstr ""
 "Разовая награда пользователю, пришедшему по реферальной ссылке. Укажите 0, "
 "чтобы отключить."
 
-msgid "One-time subscribe_channel: @bitz or channel username"
-msgstr "Для разовой подписки: @bitz или имя канала"
+msgid "One-time subscribe_channel: @starpay or channel username"
+msgstr "Для разовой подписки: @starpay или имя канала"
 
 msgid "Only fields for the selected task type are used; others are hidden."
 msgstr "Используются только поля выбранного типа задания; остальные скрыты."
@@ -959,8 +959,8 @@ msgstr "Используются только поля выбранного ти
 msgid "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
 msgstr "Необязательный числовой ID чата для getChatMember, например -100…"
 
-msgid "Optional open link, e.g. https://t.me/bitz"
-msgstr "Необязательная ссылка, например https://t.me/bitz"
+msgid "Optional open link, e.g. https://t.me/starpay"
+msgstr "Необязательная ссылка, например https://t.me/starpay"
 
 msgid ""
 "Percent of each referred user's deposit credited to the referrer (idempotent"
@@ -1612,8 +1612,8 @@ msgstr "Запись журнала кошелька"
 msgid "Web"
 msgstr "Web"
 
-msgid "bitz"
-msgstr "bitz"
+msgid "starpay"
+msgstr "StarPay"
 
 msgid "running"
 msgstr "запущен"

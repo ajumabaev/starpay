@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pull pre-built images and restart the stack on VPS (no docker build on server).
-# Always merges proxy overlay (container_name bitz-caddy → web-proxy).
+# Always merges proxy overlay (container_name starpay-caddy → web-proxy).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,13 +26,13 @@ require_var() {
   fi
 }
 
-require_var BITZ_BACKEND_IMAGE
-require_var BITZ_FRONTEND_IMAGE
-require_var BITZ_BOT_IMAGE
+require_var STARPAY_BACKEND_IMAGE
+require_var STARPAY_FRONTEND_IMAGE
+require_var STARPAY_BOT_IMAGE
 
-echo "[vps-deploy] Backend  → ${BITZ_BACKEND_IMAGE}"
-echo "[vps-deploy] Frontend → ${BITZ_FRONTEND_IMAGE}"
-echo "[vps-deploy] Bot      → ${BITZ_BOT_IMAGE}"
+echo "[vps-deploy] Backend  → ${STARPAY_BACKEND_IMAGE}"
+echo "[vps-deploy] Frontend → ${STARPAY_FRONTEND_IMAGE}"
+echo "[vps-deploy] Bot      → ${STARPAY_BOT_IMAGE}"
 
 if [[ -n "${GHCR_TOKEN:-}" && -n "${GHCR_USER:-}" ]]; then
   echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin

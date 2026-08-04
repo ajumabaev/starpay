@@ -2,17 +2,17 @@
 #
 # Prerequisites:
 #   docker network create web-proxy
-#   bitz stack up with docker-compose.prod.yml + docker-compose.proxy.yml
-#   (container_name: bitz-caddy)
+#   starpay stack up with docker-compose.prod.yml + docker-compose.proxy.yml
+#   (container_name: starpay-caddy)
 #
 # In caddy-proxy .env:
-#   BITZ_DOMAIN=bitz.example.com
+#   STARPAY_DOMAIN=starpay.example.com
 #
 # In caddy-proxy Caddyfile:
-# {$BITZ_DOMAIN} {
-#     import common_proxy bitz-caddy
+# {$STARPAY_DOMAIN} {
+#     import common_proxy starpay-caddy
 # }
 #
 # Then: cd /opt/caddy-proxy && docker compose up -d
 #
-# Set PUBLIC_ORIGIN=https://<BITZ_DOMAIN> in the bitz VPS .env.
+# Set PUBLIC_ORIGIN=https://<STARPAY_DOMAIN> in the starpay VPS .env.

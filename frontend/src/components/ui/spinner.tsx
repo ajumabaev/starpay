@@ -39,14 +39,14 @@ export function Spinner({
   return (
     <div
       ref={spinRef}
-      className={cn("bitz-splash-spinner", className)}
+      className={cn("starpay-splash-spinner", className)}
       style={{ width: size, height: size }}
       aria-label={label}
       role="status"
     >
       <svg width={size} height={size} viewBox="0 0 56 56" fill="none" aria-hidden>
         <circle
-          className="bitz-splash-spinner__track"
+          className="starpay-splash-spinner__track"
           cx="28"
           cy="28"
           r="22"
@@ -55,7 +55,7 @@ export function Spinner({
           strokeOpacity="0.18"
         />
         <circle
-          className="bitz-splash-spinner__arc"
+          className="starpay-splash-spinner__arc"
           cx="28"
           cy="28"
           r="22"

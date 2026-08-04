@@ -1,7 +1,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: bitz\n"
+"Project-Id-Version: starpay\n"
 "Language: en\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -43,8 +43,8 @@ msgstr "Ledger"
 msgid "Referrals"
 msgstr "Referrals"
 
-msgid "bitz Admin"
-msgstr "bitz Admin"
+msgid "StarPay Admin"
+msgstr "StarPay Admin"
 
 msgid "Cases & marketplace"
 msgstr "Cases & marketplace"
@@ -945,8 +945,8 @@ msgstr ""
 "One-time crystals for a user who joins via a referral link. Set 0 to "
 "disable."
 
-msgid "One-time subscribe_channel: @bitz or channel username"
-msgstr "One-time subscribe_channel: @bitz or channel username"
+msgid "One-time subscribe_channel: @starpay or channel username"
+msgstr "One-time subscribe_channel: @starpay or channel username"
 
 msgid "Only fields for the selected task type are used; others are hidden."
 msgstr "Only fields for the selected task type are used; others are hidden."
@@ -954,8 +954,8 @@ msgstr "Only fields for the selected task type are used; others are hidden."
 msgid "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
 msgstr "Optional numeric chat id (preferred for getChatMember), e.g. -100…"
 
-msgid "Optional open link, e.g. https://t.me/bitz"
-msgstr "Optional open link, e.g. https://t.me/bitz"
+msgid "Optional open link, e.g. https://t.me/starpay"
+msgstr "Optional open link, e.g. https://t.me/starpay"
 
 msgid ""
 "Percent of each referred user's deposit credited to the referrer (idempotent"
@@ -1610,8 +1610,8 @@ msgstr "Wallet ledger entry"
 msgid "Web"
 msgstr "Web"
 
-msgid "bitz"
-msgstr "bitz"
+msgid "starpay"
+msgstr "StarPay"
 
 msgid "running"
 msgstr "running"

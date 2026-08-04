@@ -1,6 +1,6 @@
-# Bitz
+# StarPay
 
-Telegram WebApp crypto marketplace — buy crypto (GRAM, ex-Toncoin) for fiat. Platform holds USDT on [MEXC](https://www.mexc.com) spot; on fulfillment it market-buys GRAMUSDT and withdraws GRAM to the user's address.
+Telegram WebApp — buy Telegram Stars with fiat (HUMO). Fulfillment via Fragment (`usdt_ton`).
 
 ## Stack
 
@@ -34,7 +34,7 @@ No Docker / backend / Telegram — mock API + hot reload:
 
 ```bash
 cd frontend && npm install   # once
-npm run dev:ui               # from repo root → http://localhost:3000
+npm run dev:ui               # from repo root → http://localhost:3001 (mocks)
 ```
 
 Seeded mock routes: home, orders tabs, `/orders/design-pending/success`, `/orders/design-pending/pay`.

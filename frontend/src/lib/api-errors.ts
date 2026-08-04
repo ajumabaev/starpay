@@ -73,6 +73,7 @@ const ORDER_STATUS_TOAST: Record<
   quote: null,
   pending_payment: null,
   paid: null,
+  fulfilling: null,
   swapping: null,
   sending: null,
   completed: { key: "orderToast_completed", type: "success", duration: 4000 },
