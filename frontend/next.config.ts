@@ -17,8 +17,14 @@ const nextConfig: NextConfig = {
   // Isolate caches: `npm run dev:ui` must not poison `up:dev` (shared ./frontend volume).
   distDir: designMode ? ".next-design" : ".next",
   allowedDevOrigins: devAllowedOrigins(),
+  // CI `frontend` job already runs a full `next build` (incl. tsc). Skipping typecheck
+  // inside the image build avoids Docker/buildx hangs on "Running TypeScript ...".
+  typescript: {
+    ignoreBuildErrors: process.env.DOCKER_BUILD === "1",
+  },
   // Client router cache — keep navigated segments so Home ↔ Orders feels like an SPA.
   experimental: {
+    optimizePackageImports: ["@phosphor-icons/react"],
     staleTimes: {
       dynamic: 60,
       static: 300,
