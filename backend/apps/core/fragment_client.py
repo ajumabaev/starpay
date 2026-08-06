@@ -334,6 +334,80 @@ def get_wallet_balances() -> dict[str, Decimal]:
         raise _map_fragment_error(exc) from exc
 
 
+# Fragment HTML historically used icon-ton; after GRAM rebrand it may be icon-gram.
+_NATIVE_PRICE_RE = re.compile(
+    r"icon-before\s+icon-(?:ton|gram)[^>]*>\s*([0-9][^<]*?)"
+    r'(?:<span class="mini-frac">([^<]*)</span>)?',
+    re.DOTALL | re.IGNORECASE,
+)
+_USD_PRICE_RE = re.compile(
+    r"(?:&#036;|\$)\s*([0-9][0-9.,]*)",
+    re.IGNORECASE,
+)
+_STARS_PACKAGE_RE = re.compile(
+    r'<input[^>]*name="stars"[^>]*value="(\d+)"[^>]*>.*?'
+    r"icon-before\s+icon-(?:ton|gram)[^>]*>\s*([^<]+?)\s*<.*?"
+    r"(?:&#036;|\$)\s*([^<]+?)\s*<",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _parse_stars_cur_price(html: str) -> tuple[Decimal, Decimal]:
+    """Parse native (TON/GRAM) + USD from Fragment ``cur_price`` HTML."""
+    raw = html or ""
+    ton = Decimal("0")
+    usd = Decimal("0")
+
+    native_m = _NATIVE_PRICE_RE.search(raw)
+    if native_m:
+        integer_part = native_m.group(1).strip().replace(",", "")
+        frac_part = (native_m.group(2) or "").strip()
+        ton = _parse_ton(f"{integer_part}{frac_part}")
+
+    usd_m = _USD_PRICE_RE.search(raw)
+    if usd_m:
+        usd = _parse_usd(usd_m.group(1))
+
+    # Some payloads put a bare USD amount without $ (rare).
+    if usd <= 0:
+        bare = re.search(
+            r"(?:usd_price|usd|price)[\"'\s:=]+([0-9]+(?:\.[0-9]+)?)",
+            raw,
+            re.IGNORECASE,
+        )
+        if bare:
+            usd = _parse_usd(bare.group(1))
+
+    return usd, ton
+
+
+def _price_from_packages_html(html: str, quantity: int) -> tuple[Decimal, Decimal] | None:
+    packages: list[tuple[int, Decimal, Decimal]] = []
+    for m in _STARS_PACKAGE_RE.finditer(html or ""):
+        stars = int(m.group(1))
+        ton_raw = re.sub(r"<[^>]+>", ".", m.group(2)).replace(",", "").replace(" ", "")
+        usd_raw = m.group(3).strip().replace(",", "")
+        usd = _parse_usd(usd_raw)
+        ton = _parse_ton(ton_raw)
+        if stars > 0 and usd > 0:
+            packages.append((stars, usd, ton))
+    if not packages:
+        return None
+
+    exact = next((p for p in packages if p[0] == quantity), None)
+    if exact:
+        return exact[1], exact[2]
+
+    # Nearest package → scale per-star (Fragment packages are linear-ish).
+    packages.sort(key=lambda p: abs(p[0] - quantity))
+    base_stars, base_usd, base_ton = packages[0]
+    scale = Decimal(quantity) / Decimal(base_stars)
+    return (
+        (base_usd * scale).quantize(Decimal("0.000001")),
+        (base_ton * scale).quantize(Decimal("0.000001")) if base_ton > 0 else Decimal("0"),
+    )
+
+
 def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
     """USD + native (TON/GRAM) price for a Stars quantity (Fragment Full Mode)."""
     qty = int(quantity)
@@ -345,12 +419,85 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
         )
 
     async def _fn(client):
-        price = await client.get_stars_price(qty)
-        # Fragment HTML historically used icon-ton; after GRAM rebrand may be icon-gram.
-        ton_raw = getattr(price, "ton_price", None) or getattr(price, "gram_price", None)
+        import httpx
+        from FragmentAPI.types.constants import STARS_PAGE
+        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, fetch_page_ajax, post_FragmentAPI
+
+        cookies = client._require_cookies()
+        headers = build_headers(STARS_PAGE)
+        fragment_hash = await fetch_fragment_hash(
+            cookies,
+            headers,
+            STARS_PAGE,
+            client.timeout,
+        )
+        async with httpx.AsyncClient(cookies=cookies, timeout=client.timeout) as session:
+            result = await post_FragmentAPI(
+                session,
+                fragment_hash,
+                headers,
+                {
+                    "stars": "0",
+                    "quantity": str(qty),
+                    "method": "updateStarsPrices",
+                },
+            )
+
+        if not isinstance(result, dict):
+            raise ClientError("QUOTE_UNAVAILABLE", "Fragment returned an invalid Stars price payload", 503)
+
+        cur = result.get("cur_price")
+        usd = Decimal("0")
+        ton = Decimal("0")
+
+        if isinstance(cur, dict):
+            usd = _parse_usd(
+                cur.get("usd")
+                or cur.get("usd_price")
+                or cur.get("price_usd")
+                or cur.get("dollar_price")
+            )
+            ton = _parse_ton(
+                cur.get("ton")
+                or cur.get("gram")
+                or cur.get("ton_price")
+                or cur.get("gram_price")
+                or cur.get("price_ton")
+            )
+        elif isinstance(cur, (int, float, Decimal)):
+            usd = _parse_usd(cur)
+        elif isinstance(cur, str) and cur.strip():
+            usd, ton = _parse_stars_cur_price(cur)
+
+        if usd <= 0:
+            # Fallback: stars package list on the page (also broken in upstream
+            # fragment-api-py after icon-ton → icon-gram).
+            try:
+                page = await fetch_page_ajax(cookies, headers, STARS_PAGE, client.timeout)
+                page_html = (page or {}).get("h") or ""
+                packed = _price_from_packages_html(page_html, qty)
+                if packed:
+                    usd, ton = packed
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("stars_package_fallback_failed qty=%s: %s", qty, exc)
+
+        if usd <= 0:
+            snippet = ""
+            if isinstance(cur, str):
+                snippet = cur[:400]
+            elif cur is not None:
+                snippet = str(cur)[:400]
+            logger.warning(
+                "stars_price_empty qty=%s keys=%s cur_price=%r",
+                qty,
+                sorted(result.keys()),
+                snippet,
+            )
+            raise ClientError("QUOTE_UNAVAILABLE", "Fragment returned an empty Stars price", 503)
+
         return {
-            "usd": _parse_usd(getattr(price, "usd_price", None)),
-            "ton": _parse_ton(ton_raw),
+            "usd": usd.quantize(Decimal("0.000001")),
+            "ton": ton.quantize(Decimal("0.000001")),
         }
 
     try:
@@ -360,11 +507,7 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
 
-    usd = Decimal(quote["usd"]).quantize(Decimal("0.000001"))
-    ton = Decimal(quote["ton"]).quantize(Decimal("0.000001"))
-    if usd <= 0:
-        raise ClientError("QUOTE_UNAVAILABLE", "Fragment returned an empty Stars price", 503)
-    return {"usd": usd, "ton": ton}
+    return {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
 
 
 def get_stars_usd_price(quantity: int) -> Decimal:
