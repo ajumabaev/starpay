@@ -334,11 +334,15 @@ def get_wallet_balances() -> dict[str, Decimal]:
         raise _map_fragment_error(exc) from exc
 
 
-# Fragment HTML historically used icon-ton; after GRAM rebrand it may be icon-gram.
+# Fragment HTML historically used icon-ton + $; now often icon-usd + icon-ton/gram.
 _NATIVE_PRICE_RE = re.compile(
     r"icon-before\s+icon-(?:ton|gram)[^>]*>\s*([0-9][^<]*?)"
     r'(?:<span class="mini-frac">([^<]*)</span>)?',
     re.DOTALL | re.IGNORECASE,
+)
+_USD_ICON_RE = re.compile(
+    r"icon-before\s+icon-usd[^>]*>\s*([0-9][0-9.,]*)",
+    re.IGNORECASE,
 )
 _USD_PRICE_RE = re.compile(
     r"(?:&#036;|\$)\s*([0-9][0-9.,]*)",
@@ -346,8 +350,10 @@ _USD_PRICE_RE = re.compile(
 )
 _STARS_PACKAGE_RE = re.compile(
     r'<input[^>]*name="stars"[^>]*value="(\d+)"[^>]*>.*?'
-    r"icon-before\s+icon-(?:ton|gram)[^>]*>\s*([^<]+?)\s*<.*?"
-    r"(?:&#036;|\$)\s*([^<]+?)\s*<",
+    r"(?:icon-before\s+icon-usd[^>]*>\s*([0-9][0-9.,]*)|"
+    r"(?:&#036;|\$)\s*([0-9][0-9.,]*))"
+    r".*?"
+    r"icon-before\s+icon-(?:ton|gram)[^>]*>\s*([^<]+?)\s*<",
     re.DOTALL | re.IGNORECASE,
 )
 
@@ -358,17 +364,21 @@ def _parse_stars_cur_price(html: str) -> tuple[Decimal, Decimal]:
     ton = Decimal("0")
     usd = Decimal("0")
 
+    usd_icon = _USD_ICON_RE.search(raw)
+    if usd_icon:
+        usd = _parse_usd(usd_icon.group(1))
+    else:
+        usd_m = _USD_PRICE_RE.search(raw)
+        if usd_m:
+            usd = _parse_usd(usd_m.group(1))
+
     native_m = _NATIVE_PRICE_RE.search(raw)
     if native_m:
         integer_part = native_m.group(1).strip().replace(",", "")
         frac_part = (native_m.group(2) or "").strip()
         ton = _parse_ton(f"{integer_part}{frac_part}")
 
-    usd_m = _USD_PRICE_RE.search(raw)
-    if usd_m:
-        usd = _parse_usd(usd_m.group(1))
-
-    # Some payloads put a bare USD amount without $ (rare).
+    # Some payloads put a bare USD amount without $ / icon-usd (rare).
     if usd <= 0:
         bare = re.search(
             r"(?:usd_price|usd|price)[\"'\s:=]+([0-9]+(?:\.[0-9]+)?)",
@@ -385,8 +395,8 @@ def _price_from_packages_html(html: str, quantity: int) -> tuple[Decimal, Decima
     packages: list[tuple[int, Decimal, Decimal]] = []
     for m in _STARS_PACKAGE_RE.finditer(html or ""):
         stars = int(m.group(1))
-        ton_raw = re.sub(r"<[^>]+>", ".", m.group(2)).replace(",", "").replace(" ", "")
-        usd_raw = m.group(3).strip().replace(",", "")
+        usd_raw = (m.group(2) or m.group(3) or "").strip().replace(",", "")
+        ton_raw = re.sub(r"<[^>]+>", ".", m.group(4) or "").replace(",", "").replace(" ", "")
         usd = _parse_usd(usd_raw)
         ton = _parse_ton(ton_raw)
         if stars > 0 and usd > 0:
@@ -470,8 +480,20 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
             usd, ton = _parse_stars_cur_price(cur)
 
         if usd <= 0:
-            # Fallback: stars package list on the page (also broken in upstream
-            # fragment-api-py after icon-ton → icon-gram).
+            # Same response often includes options_html with package prices.
+            options_html = result.get("options_html") or ""
+            if isinstance(options_html, str) and options_html.strip():
+                packed = _price_from_packages_html(options_html, qty)
+                if packed:
+                    usd, ton = packed
+                elif not ton:
+                    # options may still expose icon-usd somewhere.
+                    usd2, ton2 = _parse_stars_cur_price(options_html)
+                    if usd2 > 0:
+                        usd, ton = usd2, ton2
+
+        if usd <= 0:
+            # Fallback: stars package list on the page.
             try:
                 page = await fetch_page_ajax(cookies, headers, STARS_PAGE, client.timeout)
                 page_html = (page or {}).get("h") or ""
