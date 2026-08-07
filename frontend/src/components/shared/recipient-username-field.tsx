@@ -292,7 +292,9 @@ export const RecipientUsernameField = forwardRef<
       <img
         src={recipientInfo.photoUrl}
         alt=""
-        className="h-7 w-7 rounded-full object-cover"
+        width={28}
+        height={28}
+        className="h-7 w-7 min-h-7 min-w-7 shrink-0 rounded-full object-cover"
       />
     ) : (
       <User size={18} weight="regular" className="text-muted" aria-hidden />
@@ -301,12 +303,13 @@ export const RecipientUsernameField = forwardRef<
     <MagnifyingGlass size={18} className="text-muted" weight="regular" aria-hidden />
   );
 
-  // Photo is larger (28px) than the 22px icon slot — nudge left so its visual center matches Stars.
+  // Photo is 28×28; icons sit in a 22×22 slot at left-5. Nudge photo left so centers match Stars.
+  const hasPhoto = recipientLocked && !!recipientInfo?.photoUrl;
   const leftIconSlot = (
     <span
       className={cn(
-        "pointer-events-none absolute top-1/2 flex h-[22px] w-[22px] -translate-y-1/2 items-center justify-center",
-        recipientLocked && recipientInfo?.photoUrl ? "left-[1.05rem]" : "left-5",
+        "pointer-events-none absolute top-1/2 flex shrink-0 -translate-y-1/2 items-center justify-center",
+        hasPhoto ? "left-[17px] h-7 w-7" : "left-5 h-[22px] w-[22px]",
       )}
     >
       {usernameLeftIcon}
