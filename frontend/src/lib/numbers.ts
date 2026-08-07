@@ -1,9 +1,15 @@
-/** International (en-US) number formatting — consistent across the app regardless of UI locale. */
+/** Fixed number formatting across locales: space thousands, dot decimal (`1 000.05`). */
 export const NUMBER_LOCALE = "en-US";
+
+/** Strip grouping separators (spaces / commas) before parsing a numeric string. */
+export function stripGrouping(value: string): string {
+  return value.replace(/[\s,]/g, "");
+}
 
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   if (!Number.isFinite(value)) return "0";
-  return new Intl.NumberFormat(NUMBER_LOCALE, options).format(value);
+  // en-US gives comma grouping + dot decimal; swap commas for spaces.
+  return new Intl.NumberFormat(NUMBER_LOCALE, options).format(value).replace(/,/g, " ");
 }
 
 export function formatDecimal(value: number, maximumFractionDigits = 2): string {
@@ -27,7 +33,7 @@ function formatIntegerDigits(digits: string): string {
   return formatNumber(Number(trimLeadingZeros(digits)), { maximumFractionDigits: 0 });
 }
 
-/** Integer-only input with thousands separators (UZS). */
+/** Integer-only input with thousands separators (Stars / UZS). */
 export function applyIntegerInput(raw: string): string {
   const digits = raw.replace(/\D/g, "");
   if (!digits) return "";
@@ -36,7 +42,7 @@ export function applyIntegerInput(raw: string): string {
 
 /** Decimal input with thousands separators and a fixed fraction limit. */
 export function applyDecimalInput(raw: string, maxDecimals: number): string {
-  const normalized = raw.replace(/,/g, "");
+  const normalized = stripGrouping(raw);
   let filtered = "";
   let hasSeparator = false;
 

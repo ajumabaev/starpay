@@ -1,0 +1,111 @@
+"use client";
+
+import { Gift } from "@phosphor-icons/react";
+import { useEffect } from "react";
+
+import { useAuth } from "@/components/auth-provider";
+import { PageContainer } from "@/components/layout/page-section";
+import { TaskCard } from "@/components/tasks/task-card";
+import { SegmentedTabNav } from "@/components/ui/segmented-tab-nav";
+import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
+import { Skeleton } from "@/components/ui/skeleton";
+import { apiFetch } from "@/lib/api";
+import { showApiErrorToast } from "@/lib/api-errors";
+import { useTasksInfiniteQuery } from "@/lib/hooks/use-tasks";
+import { dictionaries } from "@/lib/i18n";
+import { markQueryCacheStale } from "@/lib/query-cache";
+import type { TasksTab } from "@/lib/tasks";
+
+const TABS: {
+  id: TasksTab;
+  href: string;
+  labelKey: "tasksTabSpecial" | "tasksTabReferrals" | "tasksTabBuys";
+  emptyKey: "tasksEmptySpecial" | "tasksEmptyReferrals" | "tasksEmptyBuys";
+}[] = [
+  { id: "special", href: "/tasks/special", labelKey: "tasksTabSpecial", emptyKey: "tasksEmptySpecial" },
+  {
+    id: "referrals",
+    href: "/tasks/referrals",
+    labelKey: "tasksTabReferrals",
+    emptyKey: "tasksEmptyReferrals",
+  },
+  { id: "buys", href: "/tasks/buys", labelKey: "tasksTabBuys", emptyKey: "tasksEmptyBuys" },
+];
+
+function TaskListSkeleton() {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {Array.from({ length: 10 }).map((_, i) => (
+        <Skeleton key={i} className="h-[72px] w-full rounded-[12px]" />
+      ))}
+    </div>
+  );
+}
+
+export function TasksTabPage({ tab }: { tab: TasksTab }) {
+  const { locale, user } = useAuth();
+  const t = dictionaries[locale];
+  const active = TABS.find((row) => row.id === tab) || TABS[0];
+
+  const {
+    items,
+    loading,
+    loadingMore,
+    hasMore,
+    error,
+    sentinelRef,
+    reload,
+  } = useTasksInfiniteQuery(tab, Boolean(user));
+
+  useEffect(() => {
+    if (!user || tab !== "special") return;
+    void apiFetch("/tasks/bot-open", { method: "POST" })
+      .then(() => {
+        markQueryCacheStale("tasks:");
+      })
+      .catch(() => undefined);
+  }, [user?.id, tab]);
+
+  useEffect(() => {
+    if (error) showApiErrorToast(error, locale);
+  }, [error, locale]);
+
+  return (
+    <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
+      <SegmentedTabNav
+        ariaLabel={t.navTasks}
+        activeId={tab}
+        items={TABS.map((row) => ({
+          id: row.id,
+          href: row.href,
+          label: t[row.labelKey],
+        }))}
+      />
+
+      {loading && items.length === 0 ? (
+        <TaskListSkeleton />
+      ) : items.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-16">
+          <span
+            className="inline-flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-primary"
+            style={{ backgroundColor: "color-mix(in srgb, var(--primary) 18%, transparent)" }}
+            aria-hidden
+          >
+            <Gift size={34} weight="fill" />
+          </span>
+          <p className="text-center text-sm text-muted-foreground">
+            {t[active.emptyKey] || t.tasksEmpty}
+          </p>
+        </div>
+      ) : (
+        <div className="relative flex flex-col gap-1.5">
+          {items.map((task) => (
+            <TaskCard key={task.code} task={task} onChanged={reload} />
+          ))}
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+          {loadingMore ? <Skeleton className="h-[72px] w-full rounded-[12px]" /> : null}
+        </div>
+      )}
+    </PageContainer>
+  );
+}

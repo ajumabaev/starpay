@@ -8,7 +8,7 @@
  * - {@link SSE_CONNECTED} covers missed pub/sub events after a reconnect.
  */
 
-export type DomainSyncScope = "wallet" | "orders" | "home";
+export type DomainSyncScope = "wallet" | "orders" | "home" | "rewards" | "subscriptions";
 
 const DEFAULT_SUPPRESS_MS = 2_000;
 const suppressedUntil = new Map<DomainSyncScope, number>();
@@ -29,11 +29,29 @@ export function isDomainMutationSuppressed(scope: DomainSyncScope): boolean {
 }
 
 export const ORDER_STATUS_CHANGED = "order.status_changed";
+export const REWARD_BALANCE_CHANGED = "reward.balance_changed";
+export const REWARD_CLAIMED = "reward.claimed";
+export const SUBSCRIPTION_STATUS_CHANGED = "subscription.status_changed";
+export const CRYPTO_OPERATION_STATUS_CHANGED = "crypto.operation_status_changed";
 /** Client-side: stream (re)opened — safe to soft-resync (no Redis backlog). */
 export const SSE_CONNECTED = "sse.connected";
 
 /** Events that mean order lists/details may be stale. */
 export const ORDERS_DOMAIN_EVENTS = [ORDER_STATUS_CHANGED, SSE_CONNECTED] as const;
+
+/** Events that mean rewards / tasks / referral may be stale. */
+export const REWARDS_DOMAIN_EVENTS = [
+  REWARD_BALANCE_CHANGED,
+  REWARD_CLAIMED,
+  CRYPTO_OPERATION_STATUS_CHANGED,
+  SSE_CONNECTED,
+] as const;
+
+/** Events that mean subscription me / pay may be stale. */
+export const SUBSCRIPTIONS_DOMAIN_EVENTS = [
+  SUBSCRIPTION_STATUS_CHANGED,
+  SSE_CONNECTED,
+] as const;
 
 /** Events that mean the home buy flow may want a soft refresh. */
 export const HOME_DOMAIN_EVENTS = [ORDER_STATUS_CHANGED] as const;

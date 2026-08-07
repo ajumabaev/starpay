@@ -22,6 +22,18 @@ function emit(event: DomainEvent) {
   listeners.forEach((listener) => listener(event));
 }
 
+/** Local-only publish (e.g. claim success before SSE echo, design-mode). */
+export function publishLocalDomainEvent(
+  event: string,
+  data: Record<string, unknown> = {},
+): void {
+  emit({
+    event,
+    data,
+    created_at: new Date().toISOString(),
+  });
+}
+
 let source: EventSource | null = null;
 let reconnectTimer: number | null = null;
 /**

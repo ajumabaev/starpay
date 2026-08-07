@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Toast UI — motion copied from premium-service (framer-motion spring stack).
- * Newest on top; previous slides down/scales; exit flies up.
+ * Toast UI — motion copied from premium-service / bitz (framer-motion spring stack).
+ * Newest on top; previous slides down/scales; exit flies up; swipe to dismiss.
  */
 
 import { CheckCircle, Info, Warning, XCircle } from "@phosphor-icons/react";
@@ -23,6 +23,9 @@ const TOAST_ICON = {
   info: { Icon: Info, tint: "var(--primary)" },
 } as const;
 
+const SWIPE_OFFSET = 72;
+const SWIPE_VELOCITY = 620;
+
 function ToastItemUI({
   toast,
   index,
@@ -40,6 +43,28 @@ function ToastItemUI({
   return (
     <motion.div
       layout="position"
+      drag
+      dragListener={index === 0}
+      dragDirectionLock
+      dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+      dragElastic={{ left: 0.28, right: 0.28, top: 0.24, bottom: 0.04 }}
+      dragMomentum={false}
+      dragSnapToOrigin
+      dragTransition={{
+        bounceStiffness: 720,
+        bounceDamping: 42,
+      }}
+      whileDrag={{
+        scale: 0.985,
+        cursor: "grabbing",
+      }}
+      onDragEnd={(_event, info) => {
+        const { offset, velocity } = info;
+        const swipeLeft = offset.x < -SWIPE_OFFSET || velocity.x < -SWIPE_VELOCITY;
+        const swipeRight = offset.x > SWIPE_OFFSET || velocity.x > SWIPE_VELOCITY;
+        const swipeUp = offset.y < -SWIPE_OFFSET || velocity.y < -SWIPE_VELOCITY;
+        if (swipeLeft || swipeRight || swipeUp) dismissToast(toast.id);
+      }}
       initial={{ opacity: 0, y: -48, scale: 0.9 }}
       animate={{
         opacity: index === 2 ? 0 : 1,
@@ -59,7 +84,8 @@ function ToastItemUI({
         damping: 25,
         mass: 1,
       }}
-      className="absolute left-0 right-0 pointer-events-auto"
+      className="absolute left-0 right-0 touch-none pointer-events-auto"
+      style={{ cursor: index === 0 ? "grab" : undefined }}
     >
       <div className="starpay-toast">
         <span

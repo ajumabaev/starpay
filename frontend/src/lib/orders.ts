@@ -37,7 +37,33 @@ export type Quote = {
   amount_fiat: string;
   fiat_currency: FiatCurrency | string;
   expires_at: string;
+  subscription_discount_percent?: string;
+  /** Pre-discount fiat — use for the displayed market rate only. */
+  amount_fiat_before_discount?: string;
+  subscription_plan_code?: string;
 };
+
+/** Real (pre-discount) rate vs pay (post-discount) rate from a quote. */
+export function quoteRates(quote: Quote): { displayRate: number; payRate: number } | null {
+  const crypto = Number(quote.amount_crypto);
+  const payFiat = Number(quote.amount_fiat);
+  if (!Number.isFinite(crypto) || crypto <= 0 || !Number.isFinite(payFiat) || payFiat <= 0) {
+    return null;
+  }
+  const beforeRaw = quote.amount_fiat_before_discount;
+  const before = beforeRaw != null && beforeRaw !== "" ? Number(beforeRaw) : NaN;
+  const displayFiat = Number.isFinite(before) && before > 0 ? before : payFiat;
+  return { displayRate: displayFiat / crypto, payRate: payFiat / crypto };
+}
+
+/** Badge text like `-5%` from quote percent string; empty if none. */
+export function formatDiscountBadge(percent: string | number | null | undefined): string {
+  const n = typeof percent === "number" ? percent : Number(percent);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const rounded = Math.round(n * 100) / 100;
+  const label = Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  return `-${label}%`;
+}
 
 export type OrderPayment = {
   amount_to_pay: string;

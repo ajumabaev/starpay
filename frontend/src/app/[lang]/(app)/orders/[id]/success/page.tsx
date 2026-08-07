@@ -12,7 +12,7 @@ import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
 import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
-import { formatFiat, shortUsername } from "@/lib/format";
+import { formatCrypto, formatFiat, shortUsername } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
@@ -66,7 +66,7 @@ export default function OrderSuccessPage() {
   useEffect(() => {
     if (!order || !orderId) return;
     if (!isOrderAwaitingPayment(order)) {
-      router.replace("/orders");
+      router.replace("/orders/all");
     }
   }, [order, orderId, router]);
 
@@ -133,7 +133,7 @@ export default function OrderSuccessPage() {
             />
             <DetailRow
               label={t.amount}
-              value={`${Math.floor(Number(order.quantity ?? order.amount_crypto))} ${t.starsUnit}`}
+              value={`${formatCrypto(order.quantity ?? order.amount_crypto)} ${t.starsUnit}`}
             />
             <DetailRow
               label={t.total}

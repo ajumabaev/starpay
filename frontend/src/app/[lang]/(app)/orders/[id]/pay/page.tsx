@@ -17,6 +17,7 @@ import { formatFiat } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
+import { stripGrouping } from "@/lib/numbers";
 import { isOrderAwaitingPayment, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
 
@@ -59,7 +60,7 @@ export default function OrderPayPage() {
   useEffect(() => {
     if (!order || !orderId) return;
     if (!isOrderAwaitingPayment(order)) {
-      router.replace("/orders");
+      router.replace("/orders/all");
     }
   }, [order, orderId, router]);
 
@@ -86,7 +87,7 @@ export default function OrderPayPage() {
   const card = payment?.card;
 
   const copyAmount = () => {
-    copyWithFeedback(String(amountToPay).replace(/,/g, ""), t.amountCopied, t.actionFailed);
+    copyWithFeedback(stripGrouping(String(amountToPay)), t.amountCopied, t.actionFailed);
   };
 
   return (

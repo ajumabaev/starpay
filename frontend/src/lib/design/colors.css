@@ -6,9 +6,10 @@
   --surface: #262520;
   --surface-elevated: #2a2a2c;
   --surface-hover: #33312c;
-  --toolbar: #080808;
+  --toolbar: #141412;
   --nav-active: #2a2a2c;
-  --header: #080808;
+  /* Elevated vs --background so floating chrome (header / bottom nav) stays visible — same idea as bitz. */
+  --header: #141412;
   --balance: #1a1916;
   --avatar-bg: #2a2a2c;
   --avatar-figure: #a0a0a0;
@@ -42,6 +43,7 @@
     radial-gradient(72% 50% at 50% 92%, rgba(255, 168, 0, 0.1) 0%, rgba(255, 168, 0, 0) 70%),
     linear-gradient(180deg, color-mix(in srgb, var(--skin-card-bg-start) 96%, var(--surface-hover)) 0%, color-mix(in srgb, var(--skin-card-bg-mid) 94%, var(--surface-hover)) 55%, color-mix(in srgb, var(--skin-card-bg-end) 92%, var(--surface-hover)) 100%);
   --header-height: 4rem;
+  --header-control-size: 2.25rem;
   --content-max-width: 90rem;
   --layout-min-width: 360px;
   /* Phone-width shell: active on phones + Telegram WebApp (incl. desktop TG). */
@@ -53,19 +55,34 @@
     var(--mobile-bottom-nav-height) + var(--mobile-bottom-nav-offset) + env(safe-area-inset-bottom, 0px) +
       var(--tg-safe-bottom, 0px) + var(--tg-content-safe-bottom, 0px) + 0.5rem
   );
-  /* Telegram fullscreen / notch — CSS env + TG safe-area vars (synced in JS). */
-  --tg-safe-top: 0px;
+  /* Compact Telegram still needs bottom inset; its native header owns the top inset. */
   --tg-safe-bottom: 0px;
-  --tg-content-safe-top: 0px;
   --tg-content-safe-bottom: 0px;
-  --mobile-top-clearance: calc(
-    env(safe-area-inset-top, 0px) + var(--tg-safe-top, 0px) + var(--tg-content-safe-top, 0px) +
-      var(--space-page-y)
-  );
+  /* Only the fixed header — page containers already add --space-page-y on top. */
+  --mobile-top-clearance: var(--header-height);
   --games-sidebar-pad: 12px;
   --games-sidebar-gap: 14px;
   --games-sidebar-font: 0.8125rem;
   --games-sidebar-label-font: 0.6875rem;
+}
+
+@keyframes starpay-header-bg-scroll {
+  0% {
+    background-color: transparent;
+    border-bottom-color: transparent;
+  }
+  100% {
+    background-color: color-mix(in srgb, var(--header) 98%, transparent);
+    border-bottom-color: var(--border-subtle);
+  }
+}
+
+.starpay-header-scroll-bg {
+  border-bottom: 1px solid transparent;
+  animation: starpay-header-bg-scroll linear both;
+  animation-timeline: scroll();
+  animation-range: 0 150px;
+  will-change: background-color, border-color;
 }
 
 @media (max-width: 767.98px) {

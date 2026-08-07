@@ -75,8 +75,8 @@
     margin-inline: auto;
   }
 
-  /* Soft keyboard up — nuke floating chrome (Telegram WebView ignores opacity alone). */
-  html.starpay-keyboard-open .starpay-fixed-frame {
+  /* Soft keyboard up — hide bottom floating chrome only (keep AppHeader). */
+  html.starpay-keyboard-open .starpay-keyboard-hide {
     display: none !important;
   }
 
@@ -259,8 +259,8 @@
   pointer-events: none;
   position: fixed;
   inset-inline: 0;
-  /* Sit under the same top safe zone as page content (fullscreen TG). */
-  top: var(--mobile-top-clearance);
+  /* Just under the compact Telegram chrome — keep clear of the header center title. */
+  top: 1rem;
   z-index: 200;
   display: flex;
   justify-content: center;

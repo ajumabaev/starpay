@@ -232,6 +232,34 @@ class AppConfigSingleton(models.Model):
     # Future features (wallet / multi-asset) — flags ready, UI gated.
     wallet_enabled = models.BooleanField(default=False)
 
+    # Referral rewards (% of purchased Stars → STARS reward balance).
+    referral_enabled = models.BooleanField(default=True)
+    referral_referrer_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("5"),
+        help_text="Referrer reward %% of invitee's purchased Stars. Default 5.",
+    )
+    referral_invitee_percent_1 = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("1"),
+        help_text="Invitee bonus %% on their 1st completed buy.",
+    )
+    referral_invitee_percent_2 = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("2"),
+        help_text="Invitee bonus %% on their 2nd completed buy.",
+    )
+    referral_invitee_percent_3 = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("3"),
+        help_text="Invitee bonus %% on their 3rd completed buy.",
+    )
+    reward_withdraw_enabled = models.BooleanField(default=True)
+
     # Ops alerts: Telegram username (no @). Chat id is cached only for the matching username.
     ops_alert_telegram_username = models.CharField(max_length=64, blank=True, default="")
     ops_alert_telegram_id = models.BigIntegerField(null=True, blank=True, default=None)
@@ -588,6 +616,24 @@ class BuyOrder(models.Model):
     )
     margin_percent = models.PositiveSmallIntegerField(default=3)
 
+    subscription_discount_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal("0")
+    )
+    subscription_plan = models.ForeignKey(
+        "SubscriptionPlan",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="buy_orders",
+    )
+    amount_fiat_before_discount = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Fiat before subscription discount (null = no discount applied).",
+    )
+
     # Provider quote snapshot (Fragment). Legacy stonfi_* columns kept empty.
     stonfi_offer_units = models.CharField(max_length=64, blank=True, default="")
     stonfi_ask_units = models.CharField(max_length=64, blank=True, default="")
@@ -706,7 +752,20 @@ class Payment(models.Model):
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    order = models.ForeignKey(BuyOrder, on_delete=models.CASCADE, related_name="payments")
+    order = models.ForeignKey(
+        BuyOrder,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="payments",
+    )
+    subscription_order = models.ForeignKey(
+        "SubscriptionOrder",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="payments",
+    )
     provider = models.CharField(max_length=32, choices=PROVIDER_CHOICES, default=PROVIDER_CARD_TG)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
     fiat_currency = models.CharField(max_length=3)
@@ -750,6 +809,13 @@ class Payment(models.Model):
                     fiat_currency="UZS",
                 ),
                 name="payment_unique_pending_amount_uzs",
+            ),
+            models.CheckConstraint(
+                check=(
+                    models.Q(order__isnull=False, subscription_order__isnull=True)
+                    | models.Q(order__isnull=True, subscription_order__isnull=False)
+                ),
+                name="payment_exactly_one_target",
             ),
         ]
 
@@ -867,3 +933,402 @@ class ReferralLink(models.Model):
     owner = models.OneToOneField(User, on_delete=models.CASCADE, related_name="referral_link")
     code = models.CharField(max_length=32, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class RewardBalance(models.Model):
+    """Per-user reward wallet balance (STARS; asset_symbol for future assets)."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reward_balances")
+    asset_symbol = models.CharField(max_length=16, default="STARS", db_index=True)
+    available = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0"))
+    lifetime_earned = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0"))
+    lifetime_withdrawn = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0"))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "asset_symbol"],
+                name="reward_balance_user_asset_uniq",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "asset_symbol"], name="reward_bal_user_asset_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} {self.asset_symbol}={self.available}"
+
+
+class CryptoOperation(models.Model):
+    """Non-order ops (reward withdraw via Fragment). Not a BuyOrder."""
+
+    OP_REWARD_WITHDRAW = "reward_withdraw"
+    OP_TYPE_CHOICES = [(OP_REWARD_WITHDRAW, _("Reward withdraw"))]
+
+    STATUS_PENDING = "pending"
+    STATUS_SUBMITTING = "submitting"
+    STATUS_COMPLETED = "completed"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_SUBMITTING, _("Submitting")),
+        (STATUS_COMPLETED, _("Completed")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_CANCELLED, _("Cancelled")),
+    ]
+
+    PROVIDER_FRAGMENT = "fragment"
+    PROVIDER_CHOICES = [
+        (PROVIDER_FRAGMENT, _("Fragment")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="crypto_operations")
+    op_type = models.CharField(max_length=32, choices=OP_TYPE_CHOICES, db_index=True)
+    status = models.CharField(
+        max_length=24, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True
+    )
+    provider = models.CharField(
+        max_length=16, choices=PROVIDER_CHOICES, blank=True, default="", db_index=True
+    )
+    asset_symbol = models.CharField(max_length=16, default="STARS", db_index=True)
+    amount = models.DecimalField(max_digits=28, decimal_places=18)
+    # Telegram username without @ (Fragment recipient).
+    destination_address = models.CharField(max_length=128, blank=True, default="")
+    external_id = models.CharField(max_length=128, blank=True, default="")
+    failure_code = models.CharField(max_length=64, blank=True, default="")
+    failure_reason = models.CharField(max_length=255, blank=True, default="")
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "created_at"], name="crypto_op_user_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Op №{self.number} · {self.op_type} · {self.amount} {self.asset_symbol} ({self.status})"
+
+
+class ReferralReward(models.Model):
+    """One accrual event: referrer commission or invitee stage bonus for a completed buy."""
+
+    KIND_REFERRER = "referrer"
+    KIND_INVITEE_STAGE = "invitee_stage"
+    KIND_CHOICES = [
+        (KIND_REFERRER, _("Referrer")),
+        (KIND_INVITEE_STAGE, _("Invitee stage")),
+    ]
+
+    beneficiary = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="referral_rewards_received"
+    )
+    source_user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="referral_rewards_generated"
+    )
+    order = models.ForeignKey(BuyOrder, on_delete=models.CASCADE, related_name="referral_rewards")
+    kind = models.CharField(max_length=32, choices=KIND_CHOICES, db_index=True)
+    stage = models.PositiveSmallIntegerField(null=True, blank=True)
+    percent = models.DecimalField(max_digits=5, decimal_places=2)
+    base_amount_stars = models.DecimalField(max_digits=28, decimal_places=18)
+    amount_stars = models.DecimalField(max_digits=28, decimal_places=18)
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["order", "kind"], name="referral_reward_order_kind_uniq"),
+        ]
+        indexes = [
+            models.Index(
+                fields=["beneficiary", "kind", "created_at"],
+                name="ref_reward_benef_kind_idx",
+            ),
+            models.Index(
+                fields=["source_user", "kind"],
+                name="ref_reward_source_kind_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.amount_stars} STARS → user {self.beneficiary_id}"
+
+
+class RewardLedgerEntry(models.Model):
+    """Append-only reward wallet journal. Balance changes only via this ledger."""
+
+    CREDIT = "credit"
+    DEBIT = "debit"
+    ENTRY_TYPE_CHOICES = [(CREDIT, _("Credit")), (DEBIT, _("Debit"))]
+
+    REASON_REFERRER = "referral_referrer"
+    REASON_INVITEE_STAGE = "referral_invitee_stage"
+    REASON_WITHDRAW = "reward_withdraw"
+    REASON_WITHDRAW_REFUND = "reward_withdraw_refund"
+    REASON_ADMIN_ADJUST = "admin_adjust"
+    REASON_CLAIM = "claim"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reward_ledger_entries")
+    entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)
+    asset_symbol = models.CharField(max_length=16, default="STARS", db_index=True)
+    amount = models.DecimalField(max_digits=28, decimal_places=18)
+    reason = models.CharField(max_length=64, db_index=True)
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    referral_reward = models.ForeignKey(
+        ReferralReward,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ledger_entries",
+    )
+    crypto_operation = models.ForeignKey(
+        CryptoOperation,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ledger_entries",
+    )
+    claimable_reward = models.ForeignKey(
+        "ClaimableReward",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="ledger_entries",
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "asset_symbol", "created_at"],
+                name="reward_ledger_user_asset_idx",
+            ),
+        ]
+
+
+class ClaimableReward(models.Model):
+    """Pending reward inbox — moves to RewardBalance only after user claims."""
+
+    STATUS_PENDING = "pending"
+    STATUS_CLAIMED = "claimed"
+    STATUS_VOID = "void"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_CLAIMED, _("Claimed")),
+        (STATUS_VOID, _("Void")),
+    ]
+
+    SOURCE_REFERRER = "referral_referrer"
+    SOURCE_INVITEE = "referral_invitee"
+    SOURCE_TASK = "task"
+    SOURCE_CHOICES = [
+        (SOURCE_REFERRER, _("Referral referrer")),
+        (SOURCE_INVITEE, _("Referral invitee")),
+        (SOURCE_TASK, _("Task")),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="claimable_rewards")
+    asset_symbol = models.CharField(max_length=16, default="STARS", db_index=True)
+    amount = models.DecimalField(max_digits=28, decimal_places=18)
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True
+    )
+    source_type = models.CharField(max_length=32, choices=SOURCE_CHOICES, db_index=True)
+    source_id = models.CharField(max_length=128, blank=True, default="")
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    title = models.CharField(max_length=128, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "created_at"], name="claimable_user_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.source_type} {self.amount} {self.asset_symbol} ({self.status})"
+
+
+class SubscriptionPlan(models.Model):
+    """Monthly subscription tier — discount on buy fiat price."""
+
+    code = models.CharField(max_length=32, unique=True)
+    title = models.CharField(max_length=64)
+    description = models.CharField(max_length=255, blank=True, default="")
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("5"))
+    price_uzs = models.DecimalField(max_digits=18, decimal_places=2)
+    duration_days = models.PositiveIntegerField(default=30)
+    is_enabled = models.BooleanField(default=True, db_index=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.title} (−{self.discount_percent}%)"
+
+
+class SubscriptionOrder(models.Model):
+    """UZS card payment for a subscription plan (no Fragment fulfill)."""
+
+    STATUS_PENDING_PAYMENT = "pending_payment"
+    STATUS_PAID = "paid"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_EXPIRED = "expired"
+    STATUS_CHOICES = [
+        (STATUS_PENDING_PAYMENT, _("Pending payment")),
+        (STATUS_PAID, _("Paid")),
+        (STATUS_CANCELLED, _("Cancelled")),
+        (STATUS_EXPIRED, _("Expired")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="subscription_orders")
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT, related_name="orders")
+    status = models.CharField(
+        max_length=24, choices=STATUS_CHOICES, default=STATUS_PENDING_PAYMENT, db_index=True
+    )
+    fiat_currency = models.CharField(max_length=3, default="UZS")
+    amount_fiat = models.DecimalField(max_digits=18, decimal_places=2)
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2)
+    duration_days = models.PositiveIntegerField(default=30)
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    failure_code = models.CharField(max_length=64, blank=True, default="")
+    failure_reason = models.CharField(max_length=255, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "created_at"], name="sub_order_user_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Sub №{self.number} · {self.plan_id} ({self.status})"
+
+
+class UserSubscription(models.Model):
+    STATUS_ACTIVE = "active"
+    STATUS_EXPIRED = "expired"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, _("Active")),
+        (STATUS_EXPIRED, _("Expired")),
+        (STATUS_CANCELLED, _("Cancelled")),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="subscriptions")
+    plan = models.ForeignKey(SubscriptionPlan, on_delete=models.PROTECT, related_name="user_subscriptions")
+    subscription_order = models.ForeignKey(
+        SubscriptionOrder,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="activations",
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE, db_index=True)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-ends_at"]
+        indexes = [
+            models.Index(fields=["user", "status", "ends_at"], name="user_sub_active_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"user={self.user_id} plan={self.plan_id} until {self.ends_at}"
+
+
+class TaskDefinition(models.Model):
+    CADENCE_ONCE = "once"
+    CADENCE_DAILY = "daily"
+    CADENCE_CHOICES = [(CADENCE_ONCE, _("Once")), (CADENCE_DAILY, _("Daily"))]
+
+    METRIC_INVITE_COUNT = "invite_count"
+    METRIC_BUY_COUNT = "buy_count"
+    METRIC_BOT_OPEN = "bot_open"
+    METRIC_CHANNEL_JOIN = "channel_join"
+    METRIC_CHOICES = [
+        (METRIC_INVITE_COUNT, _("Invite count")),
+        (METRIC_BUY_COUNT, _("Buy count")),
+        (METRIC_BOT_OPEN, _("Bot open")),
+        (METRIC_CHANNEL_JOIN, _("Channel join")),
+    ]
+
+    code = models.CharField(max_length=64, unique=True)
+    title = models.CharField(max_length=128)
+    description = models.CharField(max_length=255, blank=True, default="")
+    cadence = models.CharField(max_length=16, choices=CADENCE_CHOICES, db_index=True)
+    metric = models.CharField(max_length=32, choices=METRIC_CHOICES, db_index=True)
+    target_count = models.PositiveIntegerField(default=1)
+    reward_amount = models.DecimalField(max_digits=28, decimal_places=18, default=Decimal("0"))
+    reward_asset = models.CharField(max_length=16, default="STARS")
+    is_enabled = models.BooleanField(default=True, db_index=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    requires_proof = models.BooleanField(default=False)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.code} ({self.cadence})"
+
+
+class UserTaskProgress(models.Model):
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_CLAIMED = "claimed"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, _("Active")),
+        (STATUS_COMPLETED, _("Completed")),
+        (STATUS_CLAIMED, _("Claimed")),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="task_progress")
+    definition = models.ForeignKey(TaskDefinition, on_delete=models.CASCADE, related_name="progress_rows")
+    period_key = models.CharField(max_length=32, blank=True, default="", db_index=True)
+    progress = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "definition", "period_key"],
+                name="user_task_period_uniq",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "status"], name="user_task_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id}:{self.definition_id}:{self.period_key}={self.progress}"

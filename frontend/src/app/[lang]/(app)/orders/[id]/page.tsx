@@ -40,7 +40,7 @@ export default function OrderDetailRedirectPage() {
       router.replace(`/orders/${orderId}/pay`);
       return;
     }
-    router.replace("/orders");
+    router.replace("/orders/all");
   }, [error, order, orderId, router]);
 
   return null;

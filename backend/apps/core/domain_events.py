@@ -9,3 +9,7 @@ from __future__ import annotations
 ORDER_STATUS_CHANGED = "order.status_changed"
 TREASURY_BALANCE_CHANGED = "treasury.balance_changed"
 WALLET_BALANCE_CHANGED = "wallet.balance_changed"
+REWARD_BALANCE_CHANGED = "reward.balance_changed"
+REWARD_CLAIMED = "reward.claimed"
+SUBSCRIPTION_STATUS_CHANGED = "subscription.status_changed"
+CRYPTO_OPERATION_STATUS_CHANGED = "crypto.operation_status_changed"

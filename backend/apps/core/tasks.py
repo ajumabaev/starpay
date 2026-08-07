@@ -1,6 +1,7 @@
 from celery import shared_task
 from datetime import timedelta
 from decimal import Decimal
+import logging
 
 from django.db.models import Sum
 from django.utils import timezone
@@ -8,6 +9,8 @@ from django.utils import timezone
 from .analytics import flush_analytics_queue
 from .models import BuyOrder, OnChainTransfer, TreasuryLedgerEntry
 from .services import fulfill_order, treasury_balance
+
+logger = logging.getLogger(__name__)
 
 # Re-queue fulfill if Celery dropped the job after payment.
 STALE_FULFILL_AFTER = timedelta(minutes=2)
@@ -108,3 +111,48 @@ def send_ops_alert_task(text: str) -> dict:
     from .ops_alerts import send_ops_alert
 
     return send_ops_alert(text)
+
+
+@shared_task(acks_late=True, bind=True, max_retries=5, default_retry_delay=30)
+def accrue_referral_rewards_task(self, order_id: str) -> dict:
+    from .rewards import accrue_referral_rewards
+
+    try:
+        return accrue_referral_rewards(order_id)
+    except Exception as exc:  # noqa: BLE001
+        raise self.retry(exc=exc) from exc
+
+
+@shared_task(acks_late=True, bind=True, max_retries=8, default_retry_delay=45)
+def execute_crypto_operation_task(self, operation_id: str) -> dict:
+    from .exceptions import ClientError
+    from .rewards import execute_crypto_operation
+
+    try:
+        result = execute_crypto_operation(operation_id)
+    except ClientError as exc:
+        # Should be rare after rewards.py catches routing errors — never let
+        # ClientError escape to Celery (UnpickleableExceptionWrapper).
+        logger.warning(
+            "crypto_op_task_client_error op=%s code=%s msg=%s",
+            operation_id,
+            exc.code,
+            exc.client_message,
+        )
+        return {"ok": False, "error": exc.code, "message": exc.client_message}
+    except Exception:  # noqa: BLE001
+        logger.exception("crypto_op_task_crashed op=%s", operation_id)
+        return {"ok": False, "error": "internal"}
+
+    if result.get("retry"):
+        raise self.retry()
+    return result
+
+
+@shared_task
+def expire_subscriptions_task() -> dict:
+    from .subscriptions import expire_pending_subscription_orders, expire_subscriptions
+
+    active = expire_subscriptions()
+    pending = expire_pending_subscription_orders()
+    return {**active, **pending}

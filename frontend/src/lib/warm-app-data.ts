@@ -1,6 +1,9 @@
 import { apiFetch } from "@/lib/api";
 import type { Asset, Order, OrdersPage, StarsPackage } from "@/lib/orders";
 import { writeQueryCache } from "@/lib/query-cache";
+import type { RewardsBalance } from "@/lib/rewards";
+import type { SubscriptionsMe } from "@/lib/subscriptions";
+import type { TasksPage } from "@/lib/tasks";
 
 type AssetsPayload = { items: Asset[] };
 type PackagesPayload = { items: StarsPackage[] };
@@ -28,6 +31,21 @@ export async function warmAppData(): Promise<void> {
           items: data.items as Order[],
           total: data.total,
         });
+      })
+      .catch(() => undefined),
+    apiFetch<SubscriptionsMe>("/subscriptions/me")
+      .then((data) => {
+        writeQueryCache("subscriptions:me", data);
+      })
+      .catch(() => undefined),
+    apiFetch<RewardsBalance>("/rewards")
+      .then((data) => {
+        writeQueryCache("rewards:balance", data);
+      })
+      .catch(() => undefined),
+    apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=20")
+      .then((data) => {
+        writeQueryCache("tasks:special", data);
       })
       .catch(() => undefined),
   ];

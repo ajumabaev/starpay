@@ -13,6 +13,14 @@ class MockApiError extends Error {
 /** ~ UZS per star (design-mode only). */
 const UZS_PER_STAR = 180;
 const MOCK_RECIPIENT = "durov";
+const MOCK_BASIC_PLAN = {
+  code: "basic",
+  title: "Basic",
+  description: "5% off every purchase",
+  discount_percent: "5",
+  price_uzs: "20000",
+  duration_days: 30,
+};
 
 const MOCK_ME = {
   id: 1,
@@ -23,13 +31,18 @@ const MOCK_ME = {
   locale: "ru",
   timezone: "Asia/Tashkent",
   preferred_currency: "UZS",
+  referral_code: "STARDEMO",
+  reward_stars: "125",
 };
 
 const MOCK_CONFIG = {
   maintenance_mode: false,
   ready: true,
   support_url: "https://t.me/starpay_support",
+  community_url: "https://t.me/starpay_news",
   bot_username: "starpay_bot",
+  referral_enabled: true,
+  reward_withdraw_enabled: true,
 };
 
 const MOCK_ASSETS: Asset[] = [
@@ -190,12 +203,17 @@ function buildQuote(body: Record<string, unknown>): Quote {
   if (!Number.isFinite(qty) || qty < 50 || qty > 3000) {
     throw new MockApiError("AMOUNT_OUT_OF_RANGE", "", 400);
   }
-  const amountFiat = Math.round(qty * UZS_PER_STAR);
+  const before = Math.round(qty * UZS_PER_STAR);
+  const discountPct = Number(MOCK_BASIC_PLAN.discount_percent);
+  const amountFiat = Math.round(before * (100 - discountPct) / 100);
   return {
     quantity: qty,
     amount_crypto: String(qty),
     fiat_currency: "UZS",
     amount_fiat: String(amountFiat),
+    amount_fiat_before_discount: String(before),
+    subscription_discount_percent: MOCK_BASIC_PLAN.discount_percent,
+    subscription_plan_code: MOCK_BASIC_PLAN.code,
     expires_at: iso(60_000),
   };
 }
@@ -342,6 +360,377 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     });
     orders.set(id, next);
     return next as T;
+  }
+
+  if (pathname === "/me/channel-subscription" && method === "GET") {
+    return {
+      subscribed: false,
+      checkable: true,
+      channel_url: MOCK_CONFIG.community_url,
+      channel_title: "StarPay News",
+      channel_photo_url: "",
+    } as T;
+  }
+
+  if (pathname === "/referral" && method === "GET") {
+    return {
+      code: "STARDEMO",
+      deep_link: `https://t.me/${MOCK_CONFIG.bot_username}?start=STARDEMO`,
+      referral_enabled: true,
+      referrer_percent: "5",
+      invitee_count: 2,
+      lifetime_referrer_earned_stars: "45",
+      reward_stars_available: MOCK_ME.reward_stars,
+      invitee_bonus: {
+        is_invitee: true,
+        stages_total: 3,
+        stages_completed: 1,
+        percents: ["1", "2", "3"],
+        earned_stars: "5",
+      },
+    } as T;
+  }
+
+  if (pathname === "/referral/invitees" && method === "GET") {
+    const page = Math.max(1, Number(query.get("page") || 1));
+    const pageSize = Math.max(1, Math.min(Number(query.get("page_size") || 20), 50));
+    const all = [
+      {
+        first_name: "Alice",
+        last_name: "Johnson",
+        display_name: "Alice Johnson",
+        completed_orders: 2,
+        earned_stars: "20",
+      },
+      {
+        first_name: "Bob",
+        last_name: "Smith",
+        display_name: "Bob Smith",
+        completed_orders: 1,
+        earned_stars: "10",
+      },
+      {
+        first_name: "Carla",
+        last_name: "Nguyen",
+        display_name: "Carla Nguyen",
+        completed_orders: 3,
+        earned_stars: "15",
+      },
+    ];
+    const start = (page - 1) * pageSize;
+    return {
+      page,
+      page_size: pageSize,
+      total: all.length,
+      items: all.slice(start, start + pageSize),
+    } as T;
+  }
+
+  if (pathname === "/rewards" && method === "GET") {
+    return {
+      asset_symbol: "STARS",
+      available: MOCK_ME.reward_stars,
+      lifetime_earned: "200",
+      lifetime_withdrawn: "75",
+      withdraw_enabled: true,
+      withdraw_min: "50",
+      withdraw_max: "3000",
+    } as T;
+  }
+
+  if (pathname === "/rewards/withdraw" && method === "POST") {
+    const amount = String(body.amount || "0");
+    const amountNum = Number(amount);
+    const availableNum = Number(MOCK_ME.reward_stars);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      throw new MockApiError("INVALID_AMOUNT", "Invalid amount", 400);
+    }
+    if (amountNum > availableNum) {
+      throw new MockApiError("INSUFFICIENT_BALANCE", "Insufficient balance", 400);
+    }
+    MOCK_ME.reward_stars = String(Math.max(0, availableNum - amountNum));
+    const destination = String(body.destination_address || MOCK_RECIPIENT).replace(/^@/, "");
+    return {
+      id: `op-${Date.now()}`,
+      number: 1001,
+      op_type: "reward_withdraw",
+      status: "pending",
+      asset_symbol: "STARS",
+      amount,
+      destination_address: destination,
+      failure_code: null,
+      created_at: iso(),
+      completed_at: null,
+    } as T;
+  }
+
+  if (pathname === "/tasks" && method === "GET") {
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 20);
+    const tab = (query.get("tab") || "").toLowerCase();
+    const all = [
+      {
+        code: "bot_open_daily",
+        title: "Open the app",
+        description: "",
+        cadence: "daily",
+        metric: "bot_open",
+        target_count: 1,
+        reward_amount: "1",
+        reward_asset: "STARS",
+        period_key: "2026-08-07",
+        progress: 0,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+      {
+        code: "channel_join_1",
+        title: "Join news channel",
+        description: "Stay updated with StarPay news",
+        cadence: "once",
+        metric: "channel_join",
+        target_count: 1,
+        reward_amount: "3",
+        reward_asset: "STARS",
+        period_key: "",
+        progress: 0,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: { channel_username: "starpay_news" },
+      },
+      {
+        code: "invite_1",
+        title: "Invite 1 friend",
+        description: "Share your referral link",
+        cadence: "once",
+        metric: "invite_count",
+        target_count: 1,
+        reward_amount: "2",
+        reward_asset: "STARS",
+        period_key: "",
+        progress: 0,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+      {
+        code: "invite_2",
+        title: "Invite 2 friends",
+        description: "",
+        cadence: "once",
+        metric: "invite_count",
+        target_count: 2,
+        reward_amount: "4",
+        reward_asset: "STARS",
+        period_key: "",
+        progress: 1,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+      {
+        code: "invite_3",
+        title: "Invite 3 friends",
+        description: "",
+        cadence: "once",
+        metric: "invite_count",
+        target_count: 3,
+        reward_amount: "8",
+        reward_asset: "STARS",
+        period_key: "",
+        progress: 1,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+      {
+        code: "buy_daily_1",
+        title: "Complete 1 buy today",
+        description: "",
+        cadence: "daily",
+        metric: "buy_count",
+        target_count: 1,
+        reward_amount: "4",
+        reward_asset: "STARS",
+        period_key: "2026-08-07",
+        progress: 0,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+      {
+        code: "buy_daily_2",
+        title: "Complete 2 buys today",
+        description: "",
+        cadence: "daily",
+        metric: "buy_count",
+        target_count: 2,
+        reward_amount: "8",
+        reward_asset: "STARS",
+        period_key: "2026-08-07",
+        progress: 0,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+      {
+        code: "buy_daily_3",
+        title: "Complete 3 buys today",
+        description: "",
+        cadence: "daily",
+        metric: "buy_count",
+        target_count: 3,
+        reward_amount: "16",
+        reward_asset: "STARS",
+        period_key: "2026-08-07",
+        progress: 0,
+        status: "active",
+        requires_proof: false,
+        claimable_id: null,
+        metadata: {},
+      },
+    ];
+    const specialOrder: Record<string, number> = { bot_open: 0, channel_join: 1 };
+    const filtered =
+      tab === "special"
+        ? all
+            .filter((row) => row.metric in specialOrder)
+            .sort((a, b) => specialOrder[a.metric] - specialOrder[b.metric])
+        : tab === "buys"
+          ? all.filter((row) => row.metric === "buy_count")
+          : tab === "referrals"
+            ? all.filter((row) => row.metric === "invite_count")
+            : all;
+    const start = (page - 1) * pageSize;
+    return {
+      page,
+      page_size: pageSize,
+      total: filtered.length,
+      items: filtered.slice(start, start + pageSize),
+    } as T;
+  }
+
+  if (pathname === "/tasks/bot-open" && method === "POST") {
+    return { ok: true, touched: 1, claimable_ids: [] } as T;
+  }
+
+  if (pathname.match(/^\/tasks\/[^/]+\/verify$/) && method === "POST") {
+    return { ok: true, status: "completed", progress: 1, claimable_id: null } as T;
+  }
+
+  if (pathname === "/rewards/claimable" && method === "GET") {
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 20);
+    const items = [
+      {
+        id: 1,
+        amount: "10",
+        asset_symbol: "STARS",
+        source_type: "task",
+        title: "Invite 2 friends",
+        created_at: iso(-60_000),
+      },
+    ];
+    return {
+      page,
+      page_size: pageSize,
+      total: items.length,
+      total_amount: "10",
+      items: items.slice((page - 1) * pageSize, page * pageSize),
+    } as T;
+  }
+
+  if (pathname === "/rewards/claim" && method === "POST") {
+    const claimed = 10;
+    MOCK_ME.reward_stars = String(Number(MOCK_ME.reward_stars) + claimed);
+    return {
+      claimed_count: 1,
+      claimed_total: String(claimed),
+      available: MOCK_ME.reward_stars,
+      items: [],
+    } as T;
+  }
+
+  if (pathname === "/subscriptions/plans" && method === "GET") {
+    return {
+      items: [
+        {
+          code: "basic",
+          title: "Basic",
+          description: "5% off every purchase",
+          discount_percent: "5",
+          price_uzs: "20000",
+          duration_days: 30,
+        },
+        {
+          code: "plus",
+          title: "Plus",
+          description: "10% off every purchase",
+          discount_percent: "10",
+          price_uzs: "35000",
+          duration_days: 30,
+        },
+        {
+          code: "pro",
+          title: "Pro",
+          description: "15% off every purchase",
+          discount_percent: "15",
+          price_uzs: "45000",
+          duration_days: 30,
+        },
+      ],
+    } as T;
+  }
+
+  if (pathname === "/subscriptions/me" && method === "GET") {
+    return {
+      active: {
+        plan: MOCK_BASIC_PLAN,
+        starts_at: iso(-3 * 24 * 3_600_000),
+        ends_at: iso(27 * 24 * 3_600_000),
+        status: "active",
+      },
+      pending_order: null,
+    } as T;
+  }
+
+  if (pathname === "/subscriptions/orders" && method === "POST") {
+    throw new MockApiError("ALREADY_SUBSCRIBED", "An active subscription already exists", 409);
+  }
+
+  const subOrderMatch = pathname.match(/^\/subscriptions\/orders\/([^/]+)$/);
+  if (subOrderMatch && method === "GET") {
+    return {
+      id: subOrderMatch[1],
+      number: 501,
+      status: "pending_payment",
+      plan_code: "basic",
+      discount_percent: "5",
+      amount_fiat: "20000",
+      fiat_currency: "UZS",
+      duration_days: 30,
+      paid_at: null,
+      created_at: iso(),
+      payment: makePayment("20000", {
+        card: {
+          number: "8600123412345678",
+          holder_name: "STARPAY DEMO",
+          last4: "5678",
+        },
+      }),
+    } as T;
+  }
+
+  if (pathname === "/sse/ticket" && method === "GET") {
+    return { ticket: "design-mock-ticket" } as T;
   }
 
   return undefined as T;

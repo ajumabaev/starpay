@@ -40,6 +40,26 @@ def admin_sidebar_navigation() -> list[dict]:
                     "icon": "payments",
                     "link": lambda request: _reverse_admin("admin:core_payment_changelist"),
                 },
+                {
+                    "title": _("Withdrawals"),
+                    "icon": "outbox",
+                    "link": lambda request: _reverse_admin("admin:core_cryptooperation_changelist"),
+                },
+                {
+                    "title": _("Tasks"),
+                    "icon": "task_alt",
+                    "link": lambda request: _reverse_admin("admin:core_taskdefinition_changelist"),
+                },
+                {
+                    "title": _("Subscriptions"),
+                    "icon": "workspace_premium",
+                    "link": lambda request: _reverse_admin("admin:core_subscriptionplan_changelist"),
+                },
+                {
+                    "title": _("Reward balances"),
+                    "icon": "account_balance_wallet",
+                    "link": lambda request: _reverse_admin("admin:core_rewardbalance_changelist"),
+                },
             ],
         },
     ]

@@ -126,6 +126,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.refresh_fx_rates",
         "schedule": 6 * 60 * 60,
     },
+    "expire-subscriptions-hourly": {
+        "task": "apps.core.tasks.expire_subscriptions_task",
+        "schedule": 3600.0,
+    },
 }
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

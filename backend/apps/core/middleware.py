@@ -115,11 +115,11 @@ class ApiRateLimitMiddleware:
             return "analytics"
         if p.endswith("/sse/ticket"):
             return "sse_ticket"
-        if method == "POST" and "/tasks/" in p and p.endswith("/check"):
+        if method == "POST" and "/tasks/" in p and (p.endswith("/check") or p.endswith("/verify") or p.endswith("/bot-open")):
             return "task_check"
         if p.startswith("/api/auth") or p.startswith("/api/internal"):
             return "auth"
-        money_markers = ("/wallet/", "/buy", "/open", "/complete")
+        money_markers = ("/wallet/", "/buy", "/open", "/complete", "/rewards/withdraw")
         if method in {"POST", "PUT", "PATCH", "DELETE"}:
             if any(m in p for m in money_markers):
                 return "money"

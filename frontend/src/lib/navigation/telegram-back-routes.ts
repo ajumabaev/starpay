@@ -7,8 +7,24 @@ export type BackRouteEntry =
 export const TELEGRAM_BACK_ROUTES: BackRouteEntry[] = [
   { pattern: "/orders/:id/success", mode: "history", fallback: "/" },
   { pattern: "/orders/:id/pay", mode: "history", fallback: "/orders/:id" },
-  { pattern: "/orders/:id", mode: "history", fallback: "/orders" },
+  // List tabs before `/orders/:id` so "all" / "completed" / "cancelled" are not treated as ids.
+  { pattern: "/orders/all", mode: "target", target: "/" },
+  { pattern: "/orders/completed", mode: "target", target: "/" },
+  { pattern: "/orders/cancelled", mode: "target", target: "/" },
+  { pattern: "/orders/:id", mode: "history", fallback: "/orders/all" },
   { pattern: "/orders", mode: "target", target: "/" },
+  { pattern: "/profile/language", mode: "target", target: "/profile" },
+  { pattern: "/profile", mode: "target", target: "/" },
+  { pattern: "/referral", mode: "target", target: "/profile" },
+  { pattern: "/subscriptions/orders/:id/pay", mode: "target", target: "/subscriptions" },
+  { pattern: "/subscriptions", mode: "target", target: "/profile" },
+  { pattern: "/tasks/special", mode: "target", target: "/" },
+  { pattern: "/tasks/referrals", mode: "target", target: "/" },
+  { pattern: "/tasks/buys", mode: "target", target: "/" },
+  { pattern: "/tasks", mode: "target", target: "/" },
+  { pattern: "/rewards/withdraw/success", mode: "target", target: "/profile" },
+  { pattern: "/rewards/withdraw/confirm", mode: "target", target: "/rewards/withdraw" },
+  { pattern: "/rewards/withdraw", mode: "target", target: "/profile" },
 ];
 
 /** Replace `:param` tokens in a template using values matched from `pathname` via `pattern`. */

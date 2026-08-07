@@ -9,7 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
-import { formatFiat, shortUsername } from "@/lib/format";
+import { formatCrypto, formatFiat, shortUsername } from "@/lib/format";
 import { dictionaries, type Locale } from "@/lib/i18n";
 import { formatOrderNumber, orderQuantity, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
@@ -155,7 +155,7 @@ export function OrderListItem({
           </div>
           <DetailRow
             label={t.quantity}
-            value={`${Math.floor(orderQuantity(order))} ${t.starsUnit}`}
+            value={`${formatCrypto(orderQuantity(order))} ${t.starsUnit}`}
           />
           <DetailRow
             label={t.total}

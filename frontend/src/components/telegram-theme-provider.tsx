@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import {
-  lockTelegramViewport,
+  configureTelegramCompactViewport,
   syncTelegramSafeArea,
 } from "@/lib/telegram-webapp";
 
@@ -42,7 +42,6 @@ function preventKeyboardZoom(event: KeyboardEvent) {
 export function TelegramThemeProvider() {
   useEffect(() => {
     let timer: number | undefined;
-    let keepAlive: number | undefined;
 
     const applyTheme = () => {
       const webApp = window.Telegram?.WebApp;
@@ -55,7 +54,7 @@ export function TelegramThemeProvider() {
         webApp.setHeaderColor?.(TELEGRAM_COLORS.header);
         webApp.setBackgroundColor?.(TELEGRAM_COLORS.background);
         webApp.setBottomBarColor?.(TELEGRAM_COLORS.bottomBar);
-        lockTelegramViewport(webApp);
+        configureTelegramCompactViewport(webApp);
       } catch {
         // Older Telegram clients may expose only part of the WebApp API.
       }
@@ -66,16 +65,10 @@ export function TelegramThemeProvider() {
       timer = window.setTimeout(applyTheme, 250);
     }
 
-    // viewportChanged fires when expand/fullscreen/swipes change — never re-call
-    // disableVerticalSwipes / requestFullscreen here or we loop forever in console.
+    // Compact mode follows Telegram's own viewport; only keep safe-area values synced.
     const handleViewportChanged = () => {
       const webApp = window.Telegram?.WebApp;
       if (!webApp) return;
-      try {
-        if (webApp.isExpanded === false) webApp.expand?.();
-      } catch {
-        // ignore
-      }
       syncTelegramSafeArea(webApp);
     };
     const handleSafeAreaChanged = () => {
@@ -91,17 +84,6 @@ export function TelegramThemeProvider() {
     window.Telegram?.WebApp.onEvent?.("fullscreenFailed", handleViewportChanged);
     window.Telegram?.WebApp.onEvent?.("safeAreaChanged", handleSafeAreaChanged);
     window.Telegram?.WebApp.onEvent?.("contentSafeAreaChanged", handleSafeAreaChanged);
-
-    // Soft re-expand only — do not spam disableVerticalSwipes.
-    keepAlive = window.setInterval(() => {
-      const webApp = window.Telegram?.WebApp;
-      if (!webApp) return;
-      try {
-        if (webApp.isExpanded === false) webApp.expand?.();
-      } catch {
-        // ignore
-      }
-    }, 4000);
 
     document.addEventListener("gesturestart", preventZoomGesture, { passive: false });
     document.addEventListener("gesturechange", preventZoomGesture, { passive: false });
@@ -121,7 +103,6 @@ export function TelegramThemeProvider() {
 
     return () => {
       if (timer) window.clearTimeout(timer);
-      if (keepAlive) window.clearInterval(keepAlive);
       window.Telegram?.WebApp.offEvent?.("themeChanged", handleThemeChanged);
       window.Telegram?.WebApp.offEvent?.("viewportChanged", handleViewportChanged);
       window.Telegram?.WebApp.offEvent?.("fullscreenChanged", handleViewportChanged);

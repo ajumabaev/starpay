@@ -1,0 +1,119 @@
+"use client";
+
+import { Package } from "@phosphor-icons/react";
+import { useEffect } from "react";
+
+import { useAuth } from "@/components/auth-provider";
+import { PageContainer } from "@/components/layout/page-section";
+import { OrderListItem } from "@/components/orders/order-list-item";
+import { SegmentedTabNav } from "@/components/ui/segmented-tab-nav";
+import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
+import { OrderListItemSkeleton, OrdersListSkeleton } from "@/components/ui/skeleton";
+import { showApiErrorToast } from "@/lib/api-errors";
+import { ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
+import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
+import { useOrdersInfiniteQuery } from "@/lib/hooks/use-orders-infinite-query";
+import { dictionaries } from "@/lib/i18n";
+
+export type OrdersListTab = "all" | "completed" | "cancelled";
+
+const TABS: {
+  id: OrdersListTab;
+  href: string;
+  statuses: string;
+  labelKey: "ordersTabAll" | "ordersTabCompleted" | "ordersTabCancelled";
+  emptyKey: "emptyOrdersAll" | "emptyOrdersCompleted" | "emptyOrdersCancelled";
+}[] = [
+  {
+    id: "all",
+    href: "/orders/all",
+    statuses: "",
+    labelKey: "ordersTabAll",
+    emptyKey: "emptyOrdersAll",
+  },
+  {
+    id: "completed",
+    href: "/orders/completed",
+    statuses: "completed",
+    labelKey: "ordersTabCompleted",
+    emptyKey: "emptyOrdersCompleted",
+  },
+  {
+    id: "cancelled",
+    href: "/orders/cancelled",
+    statuses: "cancelled,failed",
+    labelKey: "ordersTabCancelled",
+    emptyKey: "emptyOrdersCancelled",
+  },
+];
+
+export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
+  const { locale, user } = useAuth();
+  const t = dictionaries[locale];
+  const active = TABS.find((row) => row.id === tab) || TABS[0];
+
+  const {
+    items,
+    loading,
+    loadingMore,
+    hasMore,
+    error,
+    sentinelRef,
+    reload,
+  } = useOrdersInfiniteQuery(active.statuses);
+
+  useDomainEventReload(ORDERS_DOMAIN_EVENTS, reload, {
+    scope: "orders",
+    debounceMs: 300,
+    invalidatePrefix: "orders:",
+  });
+
+  useEffect(() => {
+    if (error) showApiErrorToast(error, locale);
+  }, [error, locale]);
+
+  const emptyCopy = t[active.emptyKey] || t.emptyOrders;
+
+  return (
+    <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
+      <SegmentedTabNav
+        ariaLabel={t.navOrders}
+        activeId={tab}
+        items={TABS.map((row) => ({
+          id: row.id,
+          href: row.href,
+          label: t[row.labelKey],
+        }))}
+      />
+
+      {loading && items.length === 0 ? (
+        <OrdersListSkeleton count={10} />
+      ) : items.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-16">
+          <span
+            className="inline-flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-primary"
+            style={{ backgroundColor: "color-mix(in srgb, var(--primary) 18%, transparent)" }}
+            aria-hidden
+          >
+            <Package size={34} weight="fill" />
+          </span>
+          <p className="text-center text-sm text-muted-foreground">{emptyCopy}</p>
+        </div>
+      ) : (
+        <div className="relative flex flex-col gap-2">
+          {items.map((order) => (
+            <OrderListItem
+              key={order.id}
+              order={order}
+              locale={locale}
+              timeZone={user?.timezone}
+              onChanged={reload}
+            />
+          ))}
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+          {loadingMore ? <OrderListItemSkeleton /> : null}
+        </div>
+      )}
+    </PageContainer>
+  );
+}

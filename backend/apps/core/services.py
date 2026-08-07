@@ -130,14 +130,25 @@ def ensure_referral_code(user: User) -> ReferralLink:
 
 def attach_referral_if_needed(user: User, referral_code: str | None) -> bool:
     code = (referral_code or "").strip()
-    if not code or user.referred_by_id:
+    if not code:
         return False
-    referrer = User.objects.filter(referral_link__code=code).exclude(id=user.id).first()
-    if not referrer:
-        return False
-    user.referred_by = referrer
-    user.save(update_fields=["referred_by"])
-    return True
+    with transaction.atomic():
+        locked = User.objects.select_for_update().filter(id=user.id).first()
+        if not locked or locked.referred_by_id:
+            return False
+        referrer = User.objects.filter(referral_link__code=code).exclude(id=locked.id).first()
+        if not referrer:
+            return False
+        locked.referred_by = referrer
+        locked.save(update_fields=["referred_by"])
+        user.referred_by_id = referrer.id
+        try:
+            from .task_progress import on_referral_attached
+
+            on_referral_attached(referrer)
+        except Exception:  # noqa: BLE001
+            logger.exception("task_progress_invite_failed referrer=%s", referrer.id)
+        return True
 
 
 def validate_recipient_username(username: str, *, live: bool = False) -> str:
@@ -335,6 +346,7 @@ def build_quote(
     amount_crypto: Decimal | None = None,
     amount_fiat: Decimal | None = None,
     quantity: int | None = None,
+    user: User | None = None,
 ) -> dict[str, Any]:
     config = get_or_create_app_config()
     fiat = assert_fiat_enabled(fiat_currency, config)
@@ -346,6 +358,10 @@ def build_quote(
     ttl = resolve_quote_ttl_seconds(config)
     lo, hi = stars_bounds(asset)
 
+    from .subscriptions import apply_subscription_discount, subscription_discount_for_user
+
+    sub_pct, sub_plan = subscription_discount_for_user(user)
+
     qty: int | None = None
     if quantity is not None:
         qty = validate_stars_quantity(quantity, asset)
@@ -356,21 +372,33 @@ def build_quote(
     elif amount_fiat is not None and amount_fiat > 0:
         # Reverse quote: estimate qty from fiat using live price-per-star of the min package.
         sample_usd = fragment_client.get_stars_usd_price(lo)
-        sample_charged = apply_buy_margin(sample_usd, margin)
+        sample_charged_full = apply_buy_margin(sample_usd, margin)
+        sample_charged = apply_subscription_discount(
+            usdt_charged=sample_charged_full,
+            usdt_cost_floor=sample_usd,
+            discount_percent=sub_pct,
+        )
         sample_fiat = usdt_to_fiat(sample_charged, fiat, config)
         per_star = (sample_fiat / Decimal(lo)) if sample_fiat > 0 else Decimal("0")
         if per_star <= 0:
             raise ClientError("QUOTE_UNAVAILABLE", "Unable to price Stars right now", 503)
-        fiat_amount = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
-        qty = int((fiat_amount / per_star).to_integral_value(rounding=ROUND_HALF_UP))
+        fiat_input = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+        qty = int((fiat_input / per_star).to_integral_value(rounding=ROUND_HALF_UP))
         qty = max(lo, min(hi, qty))
     else:
         raise ClientError("INVALID_AMOUNT", "Provide quantity (Stars)", 400)
 
     usdt_cost = fragment_client.get_stars_usd_price(qty)
     usdt_gas = Decimal("0")
-    usdt_charged = apply_buy_margin(usdt_cost, margin)
+    usdt_charged_full = apply_buy_margin(usdt_cost, margin)
+    usdt_charged = apply_subscription_discount(
+        usdt_charged=usdt_charged_full,
+        usdt_cost_floor=usdt_cost + usdt_gas,
+        discount_percent=sub_pct,
+    )
+    fiat_before = usdt_to_fiat(usdt_charged_full, fiat, config)
     fiat_amount = usdt_to_fiat(usdt_charged, fiat, config)
+    # Margin may be negative when subscription discount pushes pay below cost — clamp display only.
     usdt_margin = (usdt_charged - usdt_cost).quantize(USDT_DECIMALS, rounding=ROUND_HALF_UP)
     if usdt_margin < 0:
         usdt_margin = Decimal("0")
@@ -387,14 +415,19 @@ def build_quote(
         "amount_crypto": str(qty),
         "fiat_currency": fiat,
         "amount_fiat": str(fiat_amount),
+        "amount_fiat_before_discount": str(fiat_before) if sub_pct > 0 else None,
         "amount_usdt_cost": str(usdt_cost),
         "amount_usdt_gas": str(usdt_gas),
         "amount_usdt_margin": str(usdt_margin),
         "amount_usdt_charged": str(usdt_charged),
+        "amount_usdt_charged_full": str(usdt_charged_full),
         "amount_fiat_cost": str(fiat_cost),
         "amount_fiat_gas": str(fiat_gas),
         "amount_fiat_margin": str(fiat_margin),
         "margin_percent": margin,
+        "subscription_discount_percent": str(sub_pct),
+        "subscription_plan_id": sub_plan.id if sub_plan else None,
+        "subscription_plan_code": sub_plan.code if sub_plan else None,
         "expires_at": expires_at.isoformat(),
         "fragment": {
             "provider": "fragment",
@@ -411,13 +444,21 @@ def build_quote(
 
 def serialize_quote_public(quote: dict[str, Any]) -> dict[str, Any]:
     """Frontend-facing quote: amounts + expiry only (no provider / margin internals)."""
-    return {
+    out = {
         "quantity": int(quote.get("quantity") or quote["amount_crypto"]),
         "amount_crypto": quote["amount_crypto"],
         "amount_fiat": quote["amount_fiat"],
         "fiat_currency": quote["fiat_currency"],
         "expires_at": quote["expires_at"],
     }
+    disc = Decimal(str(quote.get("subscription_discount_percent") or "0"))
+    if disc > 0:
+        out["subscription_discount_percent"] = str(disc)
+        if quote.get("amount_fiat_before_discount"):
+            out["amount_fiat_before_discount"] = quote["amount_fiat_before_discount"]
+        if quote.get("subscription_plan_code"):
+            out["subscription_plan_code"] = quote["subscription_plan_code"]
+    return out
 
 
 def _cancel_pending_order_locked(order: BuyOrder) -> None:
@@ -479,6 +520,7 @@ def create_buy_order(
         amount_crypto=amount_crypto if quantity is None else Decimal(int(quantity)),
         amount_fiat=amount_fiat,
         quantity=quantity,
+        user=user,
     )
     asset = get_enabled_asset(quote["asset"])
     config = get_or_create_app_config()
@@ -487,6 +529,24 @@ def create_buy_order(
     cancel_user_pending_orders(user=user)
 
     qty = int(quote["quantity"])
+    before = quote.get("amount_fiat_before_discount")
+    usd_rate = get_usd_uzs_rate(config.usd_uzs_rate)
+    fragment_snap = dict(quote.get("fragment") or {})
+    fragment_snap["pricing"] = {
+        "amount_usdt_cost": quote.get("amount_usdt_cost"),
+        "amount_usdt_gas": quote.get("amount_usdt_gas"),
+        "amount_usdt_margin": quote.get("amount_usdt_margin"),
+        "amount_usdt_charged": quote.get("amount_usdt_charged"),
+        "amount_usdt_charged_full": quote.get("amount_usdt_charged_full"),
+        "amount_fiat_cost": quote.get("amount_fiat_cost"),
+        "amount_fiat_gas": quote.get("amount_fiat_gas"),
+        "amount_fiat_margin": quote.get("amount_fiat_margin"),
+        "amount_fiat_before_discount": before,
+        "subscription_discount_percent": str(quote.get("subscription_discount_percent") or "0"),
+        "subscription_plan_code": quote.get("subscription_plan_code"),
+        "usd_uzs_rate": str(usd_rate),
+        "margin_percent": int(quote["margin_percent"]),
+    }
     order = BuyOrder.objects.create(
         user=user,
         asset=asset,
@@ -497,10 +557,13 @@ def create_buy_order(
         destination_address=handle,
         fiat_currency=quote["fiat_currency"],
         amount_fiat=Decimal(quote["amount_fiat"]),
+        amount_fiat_before_discount=Decimal(before) if before else None,
         amount_usdt_cost=Decimal(quote["amount_usdt_cost"]),
         amount_usdt_charged=Decimal(quote["amount_usdt_charged"]),
         margin_percent=int(quote["margin_percent"]),
-        stonfi_raw=quote.get("fragment") or {},
+        subscription_discount_percent=Decimal(str(quote.get("subscription_discount_percent") or "0")),
+        subscription_plan_id=quote.get("subscription_plan_id"),
+        stonfi_raw=fragment_snap,
         quote_expires_at=quote_expires_at,
         idempotency_key=key,
         metadata={"product_type": "stars", "recipient": handle, "quantity": qty},
@@ -563,6 +626,7 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
     amount_to_pay, payment_id = _assign_unique_amount_to_pay(base_uzs=base_uzs)
     return Payment.objects.create(
         order=order,
+        subscription_order=None,
         provider=Payment.PROVIDER_CARD_TG,
         status=Payment.STATUS_PENDING,
         fiat_currency=order.fiat_currency,
@@ -742,28 +806,42 @@ def confirm_card_payment_match(
     source: str = "humo_bot",
 ) -> Payment | None:
     """Match scraped HUMO notification to a pending payment (exact amount + last4)."""
+    from .models import SubscriptionOrder
+    from .subscriptions import _mark_subscription_paid
+
     amount = Decimal(amount).quantize(FIAT_DECIMALS)
     last4 = (card_last4 or "").strip()
     if not last4 or len(last4) != 4:
         return None
 
-    # Deduplicate Telegram message.
+    # Deduplicate Telegram message. Matched events are final; unmatched events
+    # must be re-tried so a credit that arrived before the pending payment row
+    # still settles once the order exists (backfill / edit / reprocess).
+    existing_event: PaymentEvent | None = None
     if telegram_message_id is not None:
-        existing_event = PaymentEvent.objects.filter(source=source, telegram_message_id=telegram_message_id).first()
-        if existing_event:
-            return existing_event.payment if existing_event.matched else None
+        existing_event = (
+            PaymentEvent.objects.select_for_update()
+            .filter(source=source, telegram_message_id=telegram_message_id)
+            .first()
+        )
+        if existing_event and existing_event.matched:
+            return existing_event.payment
 
-    # Match any active pending payment with this exact amount (uniqueness is
-    # enforced at create). No time window — scraper backfills from order create.
     candidates = (
         Payment.objects.select_for_update(of=("self",))
-        .select_related("order", "card", "order__user", "order__asset")
+        .select_related(
+            "order",
+            "subscription_order",
+            "card",
+            "order__user",
+            "order__asset",
+            "subscription_order__plan",
+        )
         .filter(
             status=Payment.STATUS_PENDING,
             provider=Payment.PROVIDER_CARD_TG,
             fiat_currency="UZS",
             amount_to_pay=amount,
-            order__status=BuyOrder.STATUS_PENDING_PAYMENT,
         )
         .order_by("created_at")
     )
@@ -773,31 +851,74 @@ def confirm_card_payment_match(
         card_l4 = (payment.card.last4 if payment.card_id else "") or ""
         if card_l4 and card_l4 != last4:
             continue
-        matched = payment
-        break
+        if payment.order_id and payment.order and payment.order.status == BuyOrder.STATUS_PENDING_PAYMENT:
+            matched = payment
+            break
+        if (
+            payment.subscription_order_id
+            and payment.subscription_order
+            and payment.subscription_order.status == SubscriptionOrder.STATUS_PENDING_PAYMENT
+        ):
+            matched = payment
+            break
 
-    event = PaymentEvent.objects.create(
-        payment=matched,
-        order=matched.order if matched else None,
-        source=source,
-        telegram_message_id=telegram_message_id,
-        raw_text=(raw_text or "")[:4000],
-        parsed_amount=amount,
-        parsed_card_last4=last4,
-        matched=bool(matched),
-        metadata={},
-    )
+    if existing_event is not None:
+        if not matched:
+            logger.info(
+                "payment_unmatched_retry amount=%s last4=%s event=%s",
+                amount,
+                last4,
+                existing_event.id,
+            )
+            return None
+        existing_event.payment = matched
+        existing_event.order = matched.order if matched.order_id else None
+        existing_event.raw_text = (raw_text or existing_event.raw_text or "")[:4000]
+        existing_event.parsed_amount = amount
+        existing_event.parsed_card_last4 = last4
+        existing_event.matched = True
+        existing_event.save(
+            update_fields=[
+                "payment",
+                "order",
+                "raw_text",
+                "parsed_amount",
+                "parsed_card_last4",
+                "matched",
+            ]
+        )
+        event = existing_event
+    else:
+        event = PaymentEvent.objects.create(
+            payment=matched,
+            order=matched.order if matched and matched.order_id else None,
+            source=source,
+            telegram_message_id=telegram_message_id,
+            raw_text=(raw_text or "")[:4000],
+            parsed_amount=amount,
+            parsed_card_last4=last4,
+            matched=bool(matched),
+            metadata={},
+        )
 
     if not matched:
         logger.info("payment_unmatched amount=%s last4=%s event=%s", amount, last4, event.id)
         return None
 
-    _mark_order_paid(
-        order=matched.order,
-        payment=matched,
-        provider_ref=f"humo:{telegram_message_id or event.id}",
-        metadata={"payment_event_id": str(event.id), "card_last4": last4},
-    )
+    if matched.subscription_order_id:
+        _mark_subscription_paid(
+            order=matched.subscription_order,
+            payment=matched,
+            provider_ref=f"humo:{telegram_message_id or event.id}",
+            metadata={"payment_event_id": str(event.id), "card_last4": last4},
+        )
+    else:
+        _mark_order_paid(
+            order=matched.order,
+            payment=matched,
+            provider_ref=f"humo:{telegram_message_id or event.id}",
+            metadata={"payment_event_id": str(event.id), "card_last4": last4},
+        )
     return matched
 
 
@@ -907,6 +1028,16 @@ def _complete_order_from_transfers(
         ORDER_STATUS_CHANGED,
         data={"order_id": str(order.id), "status": order.status, "dry_run": order.dry_run},
     )
+    from .rewards import schedule_referral_accrual
+
+    schedule_referral_accrual(str(order.id), dry_run=dry_run)
+    if not dry_run:
+        try:
+            from .task_progress import on_buy_completed
+
+            on_buy_completed(order.user)
+        except Exception:  # noqa: BLE001
+            logger.exception("task_progress_buy_failed order=%s", order.id)
     return {
         "ok": True,
         "status": order.status,
@@ -968,6 +1099,92 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
 
     fulfill_buy_order.delay(str(order.id))
     return {"ok": True, "status": order.status, "queued": True}
+
+
+def admin_mark_order_complete(*, order_id: str) -> dict[str, Any]:
+    """Admin: force-complete without enqueueing fulfill (manual Stars send already done).
+
+    Takes the same Redis fulfill lock so we never race an in-flight Celery broadcast.
+    """
+    from .locks import try_named_lock
+
+    with try_named_lock(f"fulfill:{order_id}", ttl_seconds=60) as owned:
+        if not owned:
+            raise ClientError(
+                "ORDER_FULFILL_IN_PROGRESS",
+                "Fulfillment in progress — wait or retry",
+                409,
+            )
+        return _admin_mark_order_complete_locked(order_id)
+
+
+@transaction.atomic
+def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
+    order = (
+        BuyOrder.objects.select_for_update()
+        .select_related("asset", "user")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    if order.status == BuyOrder.STATUS_COMPLETED:
+        return {"ok": True, "status": order.status, "already_done": True}
+
+    if order.status in {
+        BuyOrder.STATUS_CANCELLED,
+        BuyOrder.STATUS_EXPIRED,
+        BuyOrder.STATUS_QUOTE,
+    }:
+        raise ClientError(
+            "ORDER_NOT_COMPLETABLE",
+            "Order cannot be marked complete in its current state",
+            400,
+        )
+
+    sent = _payout_already_sent(order)
+    if sent:
+        return _complete_order_from_transfers(
+            order,
+            dry_run=sent.status == OnChainTransfer.STATUS_DRY_RUN,
+            swap_tx=order.swap_tx_hash,
+            payout_tx=sent.tx_hash,
+        )
+
+    if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
+        payment = order.payments.select_for_update(of=("self",)).order_by("-created_at").first()
+        if not payment:
+            raise ClientError("PAYMENT_NOT_FOUND", "Payment not found", 404)
+        _mark_order_paid(
+            order=order,
+            payment=payment,
+            provider_ref=f"admin:mark_complete:{order.id.hex[:12]}",
+            metadata={"admin_manual_complete": True},
+        )
+    elif order.status not in {
+        *BuyOrder.ACTIVE_FULFILL_STATUSES,
+        BuyOrder.STATUS_FAILED,
+    }:
+        raise ClientError(
+            "ORDER_NOT_COMPLETABLE",
+            "Order cannot be marked complete in its current state",
+            400,
+        )
+
+    meta = dict(order.metadata or {})
+    meta["admin_manual_complete"] = True
+    meta["admin_manual_complete_at"] = timezone.now().isoformat()
+    order.metadata = meta
+    order.save(update_fields=["metadata", "updated_at"])
+
+    result = _complete_order_from_transfers(
+        order,
+        dry_run=False,
+        swap_tx=order.swap_tx_hash or "",
+        payout_tx=order.payout_tx_hash or "",
+    )
+    result["manual"] = True
+    return result
 
 
 def fulfill_order(order_id: str) -> dict[str, Any]:
@@ -1144,14 +1361,30 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
             need_usdt = Decimal(order.amount_usdt_cost or 0)
             if need_usdt <= 0:
                 need_usdt = fragment_client.get_stars_usd_price(order.quantity)
-                if need_usdt > Decimal(order.amount_usdt_charged):
+                # Guard market moves against pre-discount charge. Subscription discounts
+                # intentionally allow fill below post-discount amount_usdt_charged.
+                charged = Decimal(order.amount_usdt_charged or 0)
+                disc = Decimal(order.subscription_discount_percent or 0)
+                pricing = (order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}).get("pricing") or {}
+                full_raw = pricing.get("amount_usdt_charged_full")
+                if full_raw not in (None, ""):
+                    ceiling = Decimal(str(full_raw))
+                elif disc > 0 and disc < 100 and charged > 0:
+                    ceiling = (charged * Decimal("100") / (Decimal("100") - disc)).quantize(
+                        USDT_DECIMALS, rounding=ROUND_HALF_UP
+                    )
+                else:
+                    ceiling = charged
+                if ceiling > 0 and need_usdt > ceiling:
                     raise ClientError(
                         "COST_EXCEEDED",
                         "Market moved — order cannot be filled without a loss",
                         409,
                     )
+                prev = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
                 order.amount_usdt_cost = need_usdt
                 order.stonfi_raw = {
+                    **prev,
                     "provider": "fragment",
                     "payment_method": "auto",  # resolved at purchase: usdt_ton | ton
                     "payment_methods": [

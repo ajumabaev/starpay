@@ -1,0 +1,198 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import {
+  isQueryCacheFresh,
+  peekQueryCache,
+  writeQueryCache,
+} from "@/lib/query-cache";
+
+export type PagedResult<T> = {
+  items: T[];
+  total: number;
+};
+
+type CacheShape<T> = {
+  items: T[];
+  total: number;
+  page?: number;
+};
+
+const lastByKey = new Map<string, CacheShape<unknown>>();
+
+function readCache<T>(key: string): CacheShape<T> | undefined {
+  return (
+    peekQueryCache<CacheShape<T>>(key) ??
+    (lastByKey.get(key) as CacheShape<T> | undefined)
+  );
+}
+
+function writeCache<T>(key: string, data: CacheShape<T>): void {
+  lastByKey.set(key, data as CacheShape<unknown>);
+  writeQueryCache(key, data);
+}
+
+type Options<T> = {
+  /** Stable cache key; changing it resets the list. */
+  key: string | null;
+  pageSize?: number;
+  enabled?: boolean;
+  /** Skip background refetch while cache is younger than this. Default 60s. */
+  staleMs?: number;
+  fetchPage: (page: number, pageSize: number) => Promise<PagedResult<T>>;
+  getItemId: (item: T) => string | number;
+};
+
+/**
+ * Shared infinite list: soft cache + IntersectionObserver load-more.
+ * Remounts reuse cache immediately (no skeleton) and only soft-refetch when stale.
+ */
+export function useInfinitePagedQuery<T>({
+  key,
+  pageSize = 20,
+  enabled = true,
+  staleMs = 60_000,
+  fetchPage,
+  getItemId,
+}: Options<T>) {
+  const cached = key ? readCache<T>(key) : undefined;
+  const [items, setItems] = useState<T[]>(() => cached?.items ?? []);
+  const [total, setTotal] = useState(() => cached?.total ?? 0);
+  const [page, setPage] = useState(() => cached?.page ?? 1);
+  const [loading, setLoading] = useState(() => enabled && !!key && cached === undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef(false);
+  const pageRef = useRef(cached?.page ?? 1);
+  const totalRef = useRef(cached?.total ?? 0);
+  const itemsLenRef = useRef(cached?.items.length ?? 0);
+  const keyRef = useRef(key);
+  const itemsRef = useRef(items);
+  const fetchRef = useRef(fetchPage);
+  const idRef = useRef(getItemId);
+  const pageSizeRef = useRef(pageSize);
+  const staleMsRef = useRef(staleMs);
+
+  pageRef.current = page;
+  totalRef.current = total;
+  itemsLenRef.current = items.length;
+  keyRef.current = key;
+  itemsRef.current = items;
+  fetchRef.current = fetchPage;
+  idRef.current = getItemId;
+  pageSizeRef.current = pageSize;
+  staleMsRef.current = staleMs;
+
+  const hasMore = items.length < total;
+
+  const reload = useCallback(async () => {
+    const keyNow = keyRef.current;
+    if (!keyNow || !enabled) return;
+    const cachedNow = readCache<T>(keyNow);
+    const hasItems = itemsRef.current.length > 0 || cachedNow != null;
+    // Never flash skeleton when cache (even empty list) already exists.
+    if (!hasItems) setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchRef.current(1, pageSizeRef.current);
+      setItems(data.items);
+      setTotal(data.total);
+      setPage(1);
+      writeCache(keyNow, { items: data.items, total: data.total, page: 1 });
+    } catch (err) {
+      setError(err);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  }, [enabled]);
+
+  const loadMore = useCallback(async () => {
+    const keyNow = keyRef.current;
+    if (!keyNow || !enabled) return;
+    if (loadingMoreRef.current) return;
+    if (itemsLenRef.current >= totalRef.current) return;
+
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const next = pageRef.current + 1;
+      const data = await fetchRef.current(next, pageSizeRef.current);
+      setItems((prev) => {
+        const seen = new Set(prev.map((row) => String(idRef.current(row))));
+        const merged = [
+          ...prev,
+          ...data.items.filter((row) => !seen.has(String(idRef.current(row)))),
+        ];
+        writeCache(keyNow, { items: merged, total: data.total, page: next });
+        return merged;
+      });
+      setTotal(data.total);
+      setPage(next);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoadingMore(false);
+      loadingMoreRef.current = false;
+    }
+  }, [enabled]);
+
+  // Paint cached data before first paint when remounting.
+  useLayoutEffect(() => {
+    if (!key || !enabled) return;
+    const hit = readCache<T>(key);
+    if (!hit) return;
+    setItems(hit.items);
+    setTotal(hit.total);
+    setPage(hit.page ?? 1);
+    setLoading(false);
+  }, [key, enabled]);
+
+  useEffect(() => {
+    if (!key || !enabled) {
+      setLoading(false);
+      return;
+    }
+    const hit = readCache<T>(key);
+    if (hit) {
+      setItems(hit.items);
+      setTotal(hit.total);
+      setPage(hit.page ?? 1);
+      setLoading(false);
+      if (isQueryCacheFresh(key, staleMsRef.current)) return;
+      void reload().catch(() => undefined);
+      return;
+    }
+    setItems([]);
+    setTotal(0);
+    setPage(1);
+    void reload().catch(() => undefined);
+  }, [key, enabled, reload]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMore();
+      },
+      { rootMargin: "240px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMore, loadMore, items.length]);
+
+  return {
+    items,
+    total,
+    loading,
+    loadingMore,
+    hasMore,
+    error,
+    sentinelRef,
+    reload: () => reload().catch(() => undefined),
+  };
+}

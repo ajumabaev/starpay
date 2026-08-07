@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 
 /**
- * After boot, prefetch primary SPA routes so Home ↔ Orders swaps feel instant
+ * After boot, prefetch primary SPA routes so tab swaps feel instant
  * (client router cache / Link prefetch).
  */
 export function RouteWarmup() {
@@ -13,7 +13,16 @@ export function RouteWarmup() {
 
   useEffect(() => {
     router.prefetch("/");
-    router.prefetch("/orders");
+    router.prefetch("/orders/all");
+    router.prefetch("/orders/completed");
+    router.prefetch("/orders/cancelled");
+    router.prefetch("/tasks/special");
+    router.prefetch("/tasks/referrals");
+    router.prefetch("/tasks/buys");
+    router.prefetch("/profile");
+    router.prefetch("/referral");
+    router.prefetch("/subscriptions");
+    router.prefetch("/rewards/withdraw");
   }, [router]);
 
   return null;

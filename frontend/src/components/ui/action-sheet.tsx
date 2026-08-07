@@ -1,0 +1,117 @@
+"use client";
+
+import { useEffect, useId, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { X } from "@phosphor-icons/react";
+
+import { useAuth } from "@/components/auth-provider";
+import { cn } from "@/lib/cn";
+import { useBodyScrollLock } from "@/lib/hooks/use-body-scroll-lock";
+import {
+  claimOverlay,
+  getActiveOverlayId,
+  releaseOverlay,
+  subscribeOverlay,
+} from "@/lib/overlay-store";
+import { dictionaries } from "@/lib/i18n";
+
+type ActionSheetProps = {
+  open: boolean;
+  onClose: () => void;
+  title?: string;
+  children: ReactNode;
+  className?: string;
+};
+
+export function ActionSheet({ open, onClose, title, children, className }: ActionSheetProps) {
+  const { locale } = useAuth();
+  const t = dictionaries[locale];
+  const overlayId = useId();
+  const activeId = useSyncExternalStore(subscribeOverlay, getActiveOverlayId, () => null);
+  useBodyScrollLock(open);
+
+  useEffect(() => {
+    if (!open) {
+      releaseOverlay(overlayId);
+      return;
+    }
+    claimOverlay(overlayId);
+    return () => releaseOverlay(overlayId);
+  }, [open, overlayId]);
+
+  // Another sheet/modal claimed exclusivity — dismiss this one.
+  useEffect(() => {
+    if (!open) return;
+    if (activeId != null && activeId !== overlayId) onClose();
+  }, [activeId, open, overlayId, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <AnimatePresence>
+      {open ? (
+        <div className="fixed inset-0 z-[110]">
+          <motion.button
+            type="button"
+            aria-label={t.close}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            className="absolute inset-0 cursor-default bg-background/70 backdrop-blur-[2px]"
+            onClick={onClose}
+          />
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center">
+            <motion.div
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+              className={cn(
+                "pointer-events-auto flex w-full max-w-[var(--app-shell-max-width)] max-h-[min(88dvh,720px)]",
+                "transform-gpu flex-col rounded-t-[12px] bg-surface px-3.5 pb-8 pt-3 will-change-transform",
+                className,
+              )}
+              role="dialog"
+              aria-modal="true"
+              aria-label={title}
+            >
+              <div className="mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle pb-2.5">
+                <div className="w-10 shrink-0" aria-hidden />
+                <div className="flex flex-1 flex-col items-center gap-1 pt-1">
+                  {title ? (
+                    <h3 className="px-1.5 text-center text-base font-semibold text-foreground">{title}</h3>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+                  aria-label={t.close}
+                >
+                  <X className="h-5 w-5" weight="bold" />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
+                {children}
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      ) : null}
+    </AnimatePresence>,
+    document.body,
+  );
+}

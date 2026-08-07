@@ -1,4 +1,5 @@
 import { ClientApiError } from "@/lib/api";
+import { formatCrypto } from "@/lib/format";
 import { dictionaries, type Locale } from "@/lib/i18n";
 import { showToast } from "@/lib/toast-store";
 
@@ -6,6 +7,7 @@ import { showToast } from "@/lib/toast-store";
 const SUPPORT_ERROR_CODES = new Set([
   "INSUFFICIENT_TREASURY",
   "INSUFFICIENT_BALANCE",
+  "INSUFFICIENT_REWARD_BALANCE",
   "COST_EXCEEDED",
   "SWAP_EXECUTOR_UNAVAILABLE",
   "TREASURY_NOT_CONFIGURED",
@@ -14,6 +16,8 @@ const SUPPORT_ERROR_CODES = new Set([
   "PAYMENT_CAPACITY",
   "INTERNAL_ERROR",
   "REQUEST_FAILED",
+  "REWARD_WITHDRAW_FAILED",
+  "REWARD_WITHDRAW_DISABLED",
 ]);
 
 export function isNotFoundError(error: unknown): boolean {
@@ -112,4 +116,70 @@ export function showOrderStatusToast(
     `order-status:${status}:${opts.orderId || "x"}`,
     false,
   );
+}
+
+/**
+ * Client-side toast for an SSE `crypto.operation_status_changed` payload.
+ * Only final statuses toast — pending/submitting stay silent.
+ */
+export function showWithdrawStatusToast(
+  locale: Locale,
+  opts: {
+    status: string;
+    operationId?: string | null;
+    failureCode?: string | null;
+  },
+) {
+  const status = (opts.status || "").trim().toLowerCase();
+  if (!status) return;
+
+  const t = dictionaries[locale];
+  const dedupeBase = `withdraw-status:${status}:${opts.operationId || "x"}`;
+
+  if (status === "completed") {
+    showToast(t.withdrawToast_completed, "success", 4000, dedupeBase, false);
+    return;
+  }
+
+  if (status === "failed") {
+    const keyed =
+      opts.failureCode && typeof t[`err_${opts.failureCode}` as keyof typeof t] === "string"
+        ? (t[`err_${opts.failureCode}` as keyof typeof t] as string)
+        : t.withdrawToast_failed;
+    showToast(withSupportHint(keyed || t.withdrawToast_failed, locale), "error", 5500, dedupeBase, false);
+  }
+}
+
+/**
+ * Client-side toast for an SSE `reward.claimed` payload.
+ * Backend only emits structured amounts — the frontend decides copy / whether to toast.
+ */
+export function showRewardClaimedToast(
+  locale: Locale,
+  opts: { amount?: string | number | null; count?: number | null },
+) {
+  const amountNum = Number(opts.amount ?? 0);
+  if (!Number.isFinite(amountNum) || amountNum <= 0) return;
+
+  const count = Math.max(1, Number(opts.count) || 1);
+  const amount = formatCrypto(amountNum);
+  const t = dictionaries[locale];
+  const message =
+    count > 1
+      ? t.rewardClaimedMany.replace("{amount}", amount).replace("{count}", String(count))
+      : t.rewardClaimed.replace("{amount}", amount);
+
+  showToast(message, "success", 2600, `reward-claimed:${amount}:${count}`, false);
+}
+
+/** Auto-credited referral bonuses (no claim button). */
+const AUTO_CREDIT_REASONS = new Set(["referral_invitee_stage", "referral_referrer"]);
+
+export function showRewardAutoCreditToast(
+  locale: Locale,
+  opts: { amount?: string | number | null; entryType?: string | null; reason?: string | null },
+) {
+  if (String(opts.entryType || "") !== "credit") return;
+  if (!AUTO_CREDIT_REASONS.has(String(opts.reason || ""))) return;
+  showRewardClaimedToast(locale, { amount: opts.amount, count: 1 });
 }

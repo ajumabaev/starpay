@@ -13,7 +13,7 @@ import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatFiat } from "@/lib/format";
 import { dictionaries } from "@/lib/i18n";
-import { applyDecimalInput, applyIntegerInput } from "@/lib/numbers";
+import { applyDecimalInput, applyIntegerInput, stripGrouping } from "@/lib/numbers";
 import { peekQueryCache, writeQueryCache, isQueryCacheFresh } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import {
@@ -38,7 +38,7 @@ function rateSampleCacheKey(symbol: string, fiat: string) {
 type RateSampleCache = { rate: number };
 
 function parseAmount(display: string): string {
-  return display.replace(/,/g, "").trim();
+  return stripGrouping(display).trim();
 }
 
 function formatCryptoInput(value: string, decimals: number): string {

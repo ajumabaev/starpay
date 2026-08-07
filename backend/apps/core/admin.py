@@ -46,20 +46,30 @@ from .models import (
     AppConfigSingleton,
     Asset,
     BuyOrder,
+    ClaimableReward,
+    CryptoOperation,
     MediaAsset,
     OnChainTransfer,
     Payment,
     PaymentCard,
     PaymentEvent,
     ReferralLink,
+    ReferralReward,
+    RewardBalance,
+    RewardLedgerEntry,
     StarsPackage,
+    SubscriptionOrder,
+    SubscriptionPlan,
+    TaskDefinition,
     TreasuryLedgerEntry,
     User,
+    UserSubscription,
+    UserTaskProgress,
     Wallet,
     WalletLedgerEntry,
 )
 from .exceptions import ClientError
-from .services import admin_process_order, treasury_balance
+from .services import admin_mark_order_complete, admin_process_order, treasury_balance
 
 
 logger = logging.getLogger(__name__)
@@ -72,14 +82,24 @@ apply_admin_model_labels(
         Asset,
         StarsPackage,
         BuyOrder,
+        ClaimableReward,
+        CryptoOperation,
         MediaAsset,
         OnChainTransfer,
         Payment,
         PaymentCard,
         PaymentEvent,
         ReferralLink,
+        ReferralReward,
+        RewardBalance,
+        RewardLedgerEntry,
+        SubscriptionOrder,
+        SubscriptionPlan,
+        TaskDefinition,
         TreasuryLedgerEntry,
         User,
+        UserSubscription,
+        UserTaskProgress,
         Wallet,
         WalletLedgerEntry,
     )
@@ -123,6 +143,12 @@ class AppConfigForm(forms.ModelForm):
             "community_url",
             "maintenance_mode",
             "ops_alert_telegram_username",
+            "referral_enabled",
+            "referral_referrer_percent",
+            "referral_invitee_percent_1",
+            "referral_invitee_percent_2",
+            "referral_invitee_percent_3",
+            "reward_withdraw_enabled",
         )
 
     def __init__(self, *args, **kwargs):
@@ -147,6 +173,27 @@ class AppConfigForm(forms.ModelForm):
         if value < 0 or value > 100:
             raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
         return value
+
+    def _clean_referral_percent(self, field: str):
+        value = self.cleaned_data.get(field)
+        if value is None:
+            return value
+        value = Decimal(value)
+        if value < 0 or value > 50:
+            raise ValidationError(_("Referral percent must be between 0 and 50."))
+        return value
+
+    def clean_referral_referrer_percent(self):
+        return self._clean_referral_percent("referral_referrer_percent")
+
+    def clean_referral_invitee_percent_1(self):
+        return self._clean_referral_percent("referral_invitee_percent_1")
+
+    def clean_referral_invitee_percent_2(self):
+        return self._clean_referral_percent("referral_invitee_percent_2")
+
+    def clean_referral_invitee_percent_3(self):
+        return self._clean_referral_percent("referral_invitee_percent_3")
 
     def clean_ops_alert_telegram_username(self):
         from .ops_alerts import normalize_ops_alert_username
@@ -224,6 +271,24 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             },
         ),
         (_("Pricing"), {"fields": ("buy_margin_percent",)}),
+        (
+            _("Referral rewards"),
+            {
+                "fields": (
+                    "referral_enabled",
+                    "referral_referrer_percent",
+                    "referral_invitee_percent_1",
+                    "referral_invitee_percent_2",
+                    "referral_invitee_percent_3",
+                    "reward_withdraw_enabled",
+                ),
+                "description": _(
+                    "Percents are of purchased Stars (amount_crypto). "
+                    "Invitee bonuses apply only to the first 3 completed buys. "
+                    "Withdraw min/max follow the STARS asset buy limits."
+                ),
+            },
+        ),
         (_("Links & maintenance"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
         (_("Meta"), {"fields": ("config_version", "updated_at"), "classes": ("collapse",)}),
     )
@@ -456,6 +521,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         ),
         (_("Dates"), {"fields": ("last_login", "date_joined")}),
     )
+    actions_detail = ["adjust_reward", "manage_subscription"]
 
     def has_add_permission(self, request):
         return False
@@ -479,6 +545,281 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         else:
             obj.is_superuser = False
         super().save_model(request, obj, form, change)
+
+    def _user_change_redirect(self, obj):
+        return HttpResponseRedirect(reverse("admin:core_user_change", args=[obj.pk]))
+
+    @action(description=_("Adjust reward balance"))
+    def adjust_reward(self, request, object_id):
+        """Detail action that *is* the form page."""
+        obj = self.get_object(request, object_id)
+        if obj is None:
+            messages.error(request, _("User not found"))
+            return HttpResponseRedirect(reverse("admin:core_user_changelist"))
+        if not self.has_change_permission(request, obj):
+            messages.error(request, _("Permission denied"))
+            return self._user_change_redirect(obj)
+
+        from .rewards import REWARD_ASSET, admin_adjust_reward_balance, get_or_create_reward_balance
+
+        bal = get_or_create_reward_balance(obj)
+        available = Decimal(bal.available)
+
+        if request.method == "POST":
+            form = AdminRewardAdjustForm(request.POST)
+            if form.is_valid():
+                direction = form.cleaned_data["direction"]
+                amount = form.cleaned_data["amount"]
+                note = form.cleaned_data.get("note") or ""
+                entry_type = (
+                    RewardLedgerEntry.CREDIT
+                    if direction == "increase"
+                    else RewardLedgerEntry.DEBIT
+                )
+                try:
+                    entry = admin_adjust_reward_balance(
+                        user=obj,
+                        entry_type=entry_type,
+                        amount=amount,
+                        note=note,
+                        admin_username=getattr(request.user, "username", "") or "",
+                    )
+                    bal.refresh_from_db()
+                    verb = _("increased") if entry.entry_type == RewardLedgerEntry.CREDIT else _("decreased")
+                    messages.success(
+                        request,
+                        _(
+                            "Reward balance %(verb)s by %(amount)s %(asset)s. "
+                            "Available now: %(available)s %(asset)s."
+                        )
+                        % {
+                            "verb": verb,
+                            "amount": amount,
+                            "asset": REWARD_ASSET,
+                            "available": bal.available,
+                        },
+                    )
+                    return self._user_change_redirect(obj)
+                except ClientError as exc:
+                    messages.error(request, exc.client_message)
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("admin_reward_adjust_failed user=%s", obj.pk)
+                    messages.error(request, _("Adjustment failed: %(error)s") % {"error": exc})
+        else:
+            form = AdminRewardAdjustForm(
+                initial={
+                    "available": f"{available.normalize()} {REWARD_ASSET}",
+                    "direction": "increase",
+                }
+            )
+
+        form.fields["available"].initial = f"{available.normalize()} {REWARD_ASSET}"
+
+        admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Adjust reward balance — %(user)s") % {"user": obj},
+            "adminform": admin_form,
+            "object_id": object_id,
+            "original": obj,
+            "form_url": "",
+            "is_popup": False,
+            "media": self.media + admin_form.media,
+            "inline_admin_formsets": [],
+            "errors": admin.helpers.AdminErrorList(form, []),
+            "app_label": self.model._meta.app_label,
+            "opts": self.model._meta,
+            "has_view_permission": True,
+            "has_add_permission": False,
+            "has_change_permission": True,
+            "has_delete_permission": False,
+            "has_editable_inline_admin_formsets": False,
+            "add": False,
+            "change": True,
+            "save_as": False,
+            "show_delete": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+        }
+        return TemplateResponse(request, "admin/change_form.html", context)
+
+    @action(description=_("Manage subscription"))
+    def manage_subscription(self, request, object_id):
+        """Grant or revoke a subscription plan (no payment)."""
+        obj = self.get_object(request, object_id)
+        if obj is None:
+            messages.error(request, _("User not found"))
+            return HttpResponseRedirect(reverse("admin:core_user_changelist"))
+        if not self.has_change_permission(request, obj):
+            messages.error(request, _("Permission denied"))
+            return self._user_change_redirect(obj)
+
+        from .subscriptions import (
+            admin_grant_subscription,
+            admin_revoke_subscription,
+            get_active_subscription,
+        )
+
+        active = get_active_subscription(obj)
+        if active and active.plan_id:
+            current_label = (
+                f"{active.plan.title} (−{active.plan.discount_percent}%) "
+                f"· until {active.ends_at:%Y-%m-%d %H:%M %Z}"
+            )
+        else:
+            current_label = str(_("None"))
+
+        if request.method == "POST":
+            form = AdminSubscriptionManageForm(request.POST)
+            if form.is_valid():
+                direction = form.cleaned_data["direction"]
+                note = form.cleaned_data.get("note") or ""
+                admin_username = getattr(request.user, "username", "") or ""
+                try:
+                    if direction == "grant":
+                        plan = form.cleaned_data.get("plan")
+                        if plan is None:
+                            form.add_error("plan", _("Select a plan to grant."))
+                        else:
+                            sub = admin_grant_subscription(
+                                user=obj,
+                                plan_code=plan.code,
+                                note=note,
+                                admin_username=admin_username,
+                            )
+                            messages.success(
+                                request,
+                                _("Granted %(plan)s until %(ends)s.")
+                                % {
+                                    "plan": sub.plan.title,
+                                    "ends": sub.ends_at.strftime("%Y-%m-%d %H:%M"),
+                                },
+                            )
+                            return self._user_change_redirect(obj)
+                    else:
+                        sub = admin_revoke_subscription(
+                            user=obj,
+                            note=note,
+                            admin_username=admin_username,
+                        )
+                        plan_title = sub.plan.title if sub.plan_id else _("subscription")
+                        messages.success(
+                            request,
+                            _("Revoked %(plan)s.") % {"plan": plan_title},
+                        )
+                        return self._user_change_redirect(obj)
+                except ClientError as exc:
+                    messages.error(request, exc.client_message)
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("admin_subscription_manage_failed user=%s", obj.pk)
+                    messages.error(request, _("Subscription update failed: %(error)s") % {"error": exc})
+        else:
+            form = AdminSubscriptionManageForm(
+                initial={
+                    "current": current_label,
+                    "direction": "revoke" if active else "grant",
+                }
+            )
+
+        form.fields["current"].initial = current_label
+
+        admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Manage subscription — %(user)s") % {"user": obj},
+            "adminform": admin_form,
+            "object_id": object_id,
+            "original": obj,
+            "form_url": "",
+            "is_popup": False,
+            "media": self.media + admin_form.media,
+            "inline_admin_formsets": [],
+            "errors": admin.helpers.AdminErrorList(form, []),
+            "app_label": self.model._meta.app_label,
+            "opts": self.model._meta,
+            "has_view_permission": True,
+            "has_add_permission": False,
+            "has_change_permission": True,
+            "has_delete_permission": False,
+            "has_editable_inline_admin_formsets": False,
+            "add": False,
+            "change": True,
+            "save_as": False,
+            "show_delete": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+        }
+        return TemplateResponse(request, "admin/change_form.html", context)
+
+
+class AdminRewardAdjustForm(forms.Form):
+    available = forms.CharField(
+        label=_("Current balance"),
+        required=False,
+        disabled=True,
+        widget=UnfoldAdminTextInputWidget(),
+    )
+    direction = forms.ChoiceField(
+        label=_("Action"),
+        choices=(
+            ("increase", _("Increase")),
+            ("decrease", _("Decrease")),
+        ),
+        widget=UnfoldAdminSelectWidget(),
+    )
+    amount = forms.DecimalField(
+        label=_("Amount (STARS)"),
+        min_value=Decimal("1"),
+        max_digits=28,
+        decimal_places=0,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+        help_text=_("Whole Stars only."),
+    )
+    note = forms.CharField(
+        label=_("Note"),
+        required=False,
+        max_length=200,
+        widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
+        help_text=_("Optional reason stored in the reward ledger."),
+    )
+
+
+class AdminSubscriptionManageForm(forms.Form):
+    current = forms.CharField(
+        label=_("Current subscription"),
+        required=False,
+        disabled=True,
+        widget=UnfoldAdminTextInputWidget(),
+    )
+    direction = forms.ChoiceField(
+        label=_("Action"),
+        choices=(
+            ("grant", _("Grant plan")),
+            ("revoke", _("Revoke active")),
+        ),
+        widget=UnfoldAdminSelectWidget(),
+    )
+    plan = forms.ModelChoiceField(
+        label=_("Plan"),
+        queryset=SubscriptionPlan.objects.filter(is_enabled=True).order_by("sort_order", "id"),
+        required=False,
+        empty_label=_("— select plan —"),
+        widget=UnfoldAdminSelectWidget(),
+        help_text=_("Required when granting. Ignored when revoking."),
+    )
+    note = forms.CharField(
+        label=_("Note"),
+        required=False,
+        max_length=200,
+        widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
+        help_text=_("Optional reason (logged for audit)."),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("direction") == "grant" and not cleaned.get("plan"):
+            self.add_error("plan", _("Select a plan to grant."))
+        return cleaned
 
 
 @admin.register(Asset, site=admin_site)
@@ -521,7 +862,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user__username",
         "payout_tx_hash",
     )
-    actions_detail = ["order_process"]
+    actions_detail = ["order_process", "order_mark_complete"]
     readonly_fields = (
         "number",
         "id",
@@ -535,6 +876,9 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "amount_usdt_cost",
         "amount_usdt_charged",
         "margin_percent",
+        "subscription_discount_percent",
+        "subscription_plan",
+        "amount_fiat_before_discount",
         "stonfi_raw",
         "quote_expires_at",
         "paid_at",
@@ -570,6 +914,9 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "amount_usdt_cost",
                     "amount_usdt_charged",
                     "margin_percent",
+                    "subscription_discount_percent",
+                    "subscription_plan",
+                    "amount_fiat_before_discount",
                     "dry_run",
                 )
             },
@@ -634,6 +981,25 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         except Exception as exc:  # noqa: BLE001
             logger.exception("admin_process_order failed order=%s", object_id)
             messages.error(request, _("Process failed: %(error)s") % {"error": exc})
+        return self._order_change_redirect(object_id)
+
+    @action(description=_("Mark as complete"))
+    def order_mark_complete(self, request, object_id):
+        """Force completed without fulfill — admin already sent Stars manually."""
+        try:
+            result = admin_mark_order_complete(order_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Order already completed."))
+            else:
+                messages.success(request, _("Order marked as completed."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_mark_order_complete failed order=%s", object_id)
+            messages.error(
+                request,
+                _("Mark as complete failed: %(error)s") % {"error": exc},
+            )
         return self._order_change_redirect(object_id)
 
 
@@ -1178,7 +1544,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "description": _(
                     "TON seed + Telegram phone authenticate against Fragment. "
                     "Purchases spend USDT on TON when funded, otherwise native TON "
-                    "(same wallet balance shown as TON / GRAM). "
+                    "(same wallet balance shown as TON / native). "
                     "Set env TONAPI_KEY (tonconsole.com) or balances often show as 0."
                 ),
                 "fields": (
@@ -1223,7 +1589,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             balances = fragment_client.get_wallet_balances()
             tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
             return format_html(
-                "Session: <b>ok</b><br>USDT: <b>{}</b> · GRAM/TON: <b>{}</b>"
+                "Session: <b>ok</b><br>USDT: <b>{}</b> · TON: <b>{}</b>"
                 "<br>TonAPI key: <b>{}</b>",
                 balances.get("balance_usdt"),
                 balances.get("balance_gram") or balances.get("balance_ton"),
@@ -1333,6 +1699,185 @@ class WalletLedgerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 class ReferralLinkAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = ("code", "owner", "created_at")
     search_fields = ("code", "owner__telegram_id", "owner__username")
+
+
+@admin.register(ReferralReward, site=admin_site)
+class ReferralRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "id",
+        "kind",
+        "stage",
+        "beneficiary",
+        "source_user",
+        "order",
+        "percent",
+        "amount_stars",
+        "created_at",
+    )
+    list_filter = ("kind", "stage")
+    search_fields = (
+        "idempotency_key",
+        "beneficiary__telegram_id",
+        "source_user__telegram_id",
+        "order__id",
+        "order__number",
+    )
+
+
+@admin.register(RewardBalance, site=admin_site)
+class RewardBalanceAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("user", "asset_symbol", "available", "lifetime_earned", "lifetime_withdrawn", "updated_at")
+    list_filter = ("asset_symbol",)
+    search_fields = ("user__telegram_id", "user__username")
+    date_hierarchy = "updated_at"
+
+
+@admin.register(RewardLedgerEntry, site=admin_site)
+class RewardLedgerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("id", "user", "entry_type", "asset_symbol", "amount", "reason", "created_at")
+    list_filter = ("entry_type", "asset_symbol", "reason")
+    search_fields = ("idempotency_key", "user__telegram_id", "user__username")
+    date_hierarchy = "created_at"
+
+
+@admin.register(CryptoOperation, site=admin_site)
+class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "number",
+        "op_type",
+        "status",
+        "user",
+        "asset_symbol",
+        "amount",
+        "provider",
+        "destination_address",
+        "external_id",
+        "failure_code",
+        "created_at",
+    )
+    list_filter = ("op_type", "status", "asset_symbol", "provider")
+    search_fields = ("id", "number", "external_id", "user__telegram_id", "destination_address", "failure_code")
+    date_hierarchy = "created_at"
+    actions_detail = ["cancel_operation", "mark_complete"]
+
+    def get_actions_detail(self, request, object_id):
+        obj = self.get_object(request, object_id)
+        if not obj:
+            return []
+        if obj.status == CryptoOperation.STATUS_COMPLETED:
+            return []
+        if obj.status in {CryptoOperation.STATUS_CANCELLED, CryptoOperation.STATUS_FAILED}:
+            return []
+        return super().get_actions_detail(request, object_id)
+
+    def _crypto_op_redirect(self, object_id):
+        opts = self.model._meta
+        return HttpResponseRedirect(
+            reverse(f"admin:{opts.app_label}_{opts.model_name}_change", args=[object_id])
+        )
+
+    @action(description=_("Cancel (refund)"))
+    def cancel_operation(self, request, object_id):
+        """Cancel pending/submitting withdraw and return STARS to the user."""
+        from .rewards import admin_cancel_crypto_operation
+
+        try:
+            result = admin_cancel_crypto_operation(operation_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Operation already cancelled."))
+            else:
+                messages.success(request, _("Operation cancelled — balance refunded."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_cancel_crypto_operation failed op=%s", object_id)
+            messages.error(request, _("Cancel failed: %(error)s") % {"error": exc})
+        return self._crypto_op_redirect(object_id)
+
+    @action(description=_("Mark as complete"))
+    def mark_complete(self, request, object_id):
+        """Force completed — admin already sent STARS manually (no refund)."""
+        from .rewards import admin_mark_crypto_operation_complete
+
+        try:
+            result = admin_mark_crypto_operation_complete(operation_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Operation already completed."))
+            else:
+                messages.success(request, _("Operation marked as completed."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_mark_crypto_operation_complete failed op=%s", object_id)
+            messages.error(
+                request,
+                _("Mark as complete failed: %(error)s") % {"error": exc},
+            )
+        return self._crypto_op_redirect(object_id)
+
+
+@admin.register(ClaimableReward, site=admin_site)
+class ClaimableRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("id", "user", "source_type", "amount", "asset_symbol", "status", "created_at", "claimed_at")
+    list_filter = ("status", "source_type", "asset_symbol")
+    search_fields = ("idempotency_key", "user__telegram_id", "title")
+
+
+@admin.register(SubscriptionPlan, site=admin_site)
+class SubscriptionPlanAdmin(UnfoldModelAdmin):
+    list_display = ("code", "title", "discount_percent", "price_uzs", "duration_days", "is_enabled", "sort_order")
+    list_filter = ("is_enabled",)
+    search_fields = ("code", "title", "description")
+    ordering = ("sort_order", "id")
+    fields = (
+        "code",
+        "title",
+        "description",
+        "discount_percent",
+        "price_uzs",
+        "duration_days",
+        "is_enabled",
+        "sort_order",
+    )
+
+
+@admin.register(SubscriptionOrder, site=admin_site)
+class SubscriptionOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("number", "user", "plan", "status", "amount_fiat", "paid_at", "created_at")
+    list_filter = ("status",)
+    search_fields = ("id", "number", "user__telegram_id", "idempotency_key")
+
+
+@admin.register(UserSubscription, site=admin_site)
+class UserSubscriptionAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("user", "plan", "status", "starts_at", "ends_at", "created_at")
+    list_filter = ("status",)
+    search_fields = ("user__telegram_id", "plan__code")
+
+
+@admin.register(TaskDefinition, site=admin_site)
+class TaskDefinitionAdmin(UnfoldModelAdmin):
+    list_display = (
+        "code",
+        "title",
+        "cadence",
+        "metric",
+        "target_count",
+        "reward_amount",
+        "reward_asset",
+        "is_enabled",
+        "sort_order",
+    )
+    list_filter = ("cadence", "metric", "is_enabled")
+    search_fields = ("code", "title")
+    ordering = ("sort_order", "id")
+
+
+@admin.register(UserTaskProgress, site=admin_site)
+class UserTaskProgressAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("user", "definition", "period_key", "progress", "status", "completed_at", "claimed_at")
+    list_filter = ("status", "definition__cadence", "definition__metric")
+    search_fields = ("user__telegram_id", "definition__code", "period_key")
 
 
 @admin.register(MediaAsset, site=admin_site)

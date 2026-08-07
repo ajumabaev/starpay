@@ -4,7 +4,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Sum
-from django.http import JsonResponse, StreamingHttpResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from ninja import NinjaAPI, Router, Schema
 from ninja.errors import ValidationError as NinjaValidationError
 from pydantic import Field
@@ -90,6 +90,21 @@ class AnalyticsIn(Schema):
     events: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class RewardWithdrawIn(Schema):
+    amount: str
+    destination_address: str
+    idempotency_key: str = ""
+
+
+class RewardClaimIn(Schema):
+    ids: list[int] = Field(default_factory=list)
+
+
+class SubscriptionOrderIn(Schema):
+    plan_code: str
+    idempotency_key: str
+
+
 class BotIdentityIn(Schema):
     username: str
 
@@ -137,6 +152,10 @@ def _require_user(request, *, mutation: bool = False):
 
 def _user_payload(user) -> dict:
     """Only fields the Mini App reads (auth, locale, timezone, currency, username)."""
+    from .rewards import get_or_create_reward_balance
+
+    link = ensure_referral_code(user)
+    bal = get_or_create_reward_balance(user)
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
@@ -146,6 +165,8 @@ def _user_payload(user) -> dict:
         "locale": user.locale,
         "timezone": user.timezone,
         "preferred_currency": user.preferred_currency,
+        "referral_code": link.code,
+        "reward_stars": str(bal.available),
     }
 
 
@@ -435,9 +456,27 @@ def public_config(request):
     return {
         "maintenance_mode": maintenance,
         "ready": system_ready,
-        "support_url": cfg.support_url,
+        "support_url": cfg.support_url or None,
+        "community_url": cfg.community_url or None,
         "bot_username": cfg.bot_username or None,
+        "referral_enabled": bool(cfg.referral_enabled),
+        "reward_withdraw_enabled": bool(cfg.reward_withdraw_enabled),
     }
+
+
+@router.get("/public/channel-photo")
+def public_channel_photo(request):
+    """Stream community channel avatar (Bot API file) without exposing the bot token."""
+    from .telegram_channel import channel_photo_bytes
+
+    cfg = get_or_create_app_config()
+    payload = channel_photo_bytes(cfg=cfg)
+    if not payload:
+        raise ClientError("NOT_FOUND", "Channel photo not available", 404)
+    body, content_type = payload
+    response = HttpResponse(body, content_type=content_type)
+    response["Cache-Control"] = "public, max-age=21600"
+    return response
 
 
 @router.get("/me")
@@ -445,6 +484,25 @@ def me(request):
     user = _require_user(request)
     _maybe_sync_user_from_init_data(request, user)
     return _user_payload(user)
+
+
+@router.get("/me/channel-subscription")
+def me_channel_subscription(request):
+    """News-channel membership for the visit ActionSheet."""
+    user = _require_user(request)
+    from .telegram_channel import channel_subscription_status
+
+    cfg = get_or_create_app_config()
+    status = channel_subscription_status(cfg=cfg, telegram_id=user.telegram_id)
+    if status is None:
+        return {
+            "subscribed": False,
+            "checkable": False,
+            "channel_url": "",
+            "channel_title": "",
+            "channel_photo_url": "",
+        }
+    return status
 
 
 @router.patch("/me")
@@ -512,13 +570,14 @@ def recipients_validate(request, payload: ValidateRecipientIn):
 
 @router.post("/orders/quote")
 def orders_quote(request, payload: QuoteIn):
-    _require_user(request, mutation=True)
+    user = _require_user(request, mutation=True)
     quote = build_quote(
         asset_symbol=payload.asset,
         fiat_currency=payload.fiat_currency,
         quantity=payload.quantity,
         amount_crypto=_parse_decimal(payload.amount_crypto, "amount_crypto"),
         amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
+        user=user,
     )
     return serialize_quote_public(quote)
 
@@ -649,6 +708,244 @@ def wallet_transactions(request, page: int = 1, page_size: int = 20):
             for e in items
         ],
     }
+
+
+@router.get("/referral")
+def referral_me(request):
+    user = _require_user(request)
+    from .rewards import referral_summary
+
+    return referral_summary(user)
+
+
+@router.get("/referral/invitees")
+def referral_invitees(request, page: int = 1, page_size: int = 20):
+    user = _require_user(request)
+    from .rewards import referral_invitees as list_invitees
+
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    return list_invitees(user=user, page=page, page_size=page_size)
+
+
+@router.get("/rewards")
+def rewards_balance(request):
+    user = _require_user(request)
+    from .rewards import (
+        REWARD_ASSET,
+        effective_reward_withdraw_max,
+        effective_reward_withdraw_min,
+        get_or_create_reward_balance,
+    )
+
+    bal = get_or_create_reward_balance(user)
+    cfg = get_or_create_app_config()
+    return {
+        "asset_symbol": REWARD_ASSET,
+        "available": str(bal.available),
+        "lifetime_earned": str(bal.lifetime_earned),
+        "lifetime_withdrawn": str(bal.lifetime_withdrawn),
+        "withdraw_enabled": bool(cfg.reward_withdraw_enabled),
+        "withdraw_min": str(effective_reward_withdraw_min()),
+        "withdraw_max": str(effective_reward_withdraw_max()),
+    }
+
+
+@router.get("/rewards/ledger")
+def rewards_ledger(request, page: int = 1, page_size: int = 20):
+    user = _require_user(request)
+    from .models import RewardLedgerEntry
+
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    qs = RewardLedgerEntry.objects.filter(user=user)
+    total = qs.count()
+    items = qs.order_by("-created_at")[(page - 1) * page_size : page * page_size]
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [
+            {
+                "id": e.id,
+                "entry_type": e.entry_type,
+                "asset_symbol": e.asset_symbol,
+                "amount": str(e.amount),
+                "reason": e.reason,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in items
+        ],
+    }
+
+
+@router.post("/rewards/withdraw")
+def rewards_withdraw(request, payload: RewardWithdrawIn):
+    user = _require_user(request, mutation=True)
+    from .rewards import create_reward_withdraw, serialize_crypto_operation
+    from .tasks import execute_crypto_operation_task
+
+    amount = _parse_decimal(payload.amount, "amount")
+    if amount is None:
+        raise ClientError("INVALID_AMOUNT", "Invalid amount", 400)
+    op = create_reward_withdraw(
+        user=user,
+        amount=amount,
+        destination_address=payload.destination_address,
+        idempotency_key=payload.idempotency_key or "",
+    )
+    execute_crypto_operation_task.delay(str(op.id))
+    return serialize_crypto_operation(op)
+
+
+@router.get("/rewards/operations")
+def rewards_operations(request, page: int = 1, page_size: int = 20):
+    user = _require_user(request)
+    from .models import CryptoOperation
+    from .rewards import serialize_crypto_operation
+
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    qs = CryptoOperation.objects.filter(user=user)
+    total = qs.count()
+    items = qs.order_by("-created_at")[(page - 1) * page_size : page * page_size]
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": [serialize_crypto_operation(op) for op in items],
+    }
+
+
+@router.get("/rewards/claimable")
+def rewards_claimable(request, page: int = 1, page_size: int = 20):
+    user = _require_user(request)
+    from .rewards import list_claimable
+
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    return list_claimable(user=user, page=page, page_size=page_size)
+
+
+@router.post("/rewards/claim")
+def rewards_claim(request, payload: RewardClaimIn):
+    user = _require_user(request, mutation=True)
+    from .rewards import claim_rewards
+
+    return claim_rewards(user=user, ids=payload.ids or None)
+
+
+@router.get("/subscriptions/plans")
+def subscriptions_plans(request):
+    _require_user(request)
+    from .models import SubscriptionPlan
+    from .subscriptions import serialize_subscription_plan
+
+    rows = SubscriptionPlan.objects.filter(is_enabled=True).order_by("sort_order", "id")
+    return {"items": [serialize_subscription_plan(p) for p in rows]}
+
+
+@router.get("/subscriptions/me")
+def subscriptions_me(request):
+    user = _require_user(request)
+    from .models import SubscriptionOrder
+    from .subscriptions import (
+        get_active_subscription,
+        serialize_subscription_order,
+        serialize_subscription_plan,
+    )
+
+    active = get_active_subscription(user)
+    pending = (
+        SubscriptionOrder.objects.select_related("plan")
+        .filter(user=user, status=SubscriptionOrder.STATUS_PENDING_PAYMENT)
+        .order_by("-created_at")
+        .first()
+    )
+    return {
+        "active": (
+            None
+            if not active
+            else {
+                "plan": serialize_subscription_plan(active.plan),
+                "starts_at": active.starts_at.isoformat(),
+                "ends_at": active.ends_at.isoformat(),
+                "status": active.status,
+            }
+        ),
+        "pending_order": None if not pending else serialize_subscription_order(pending),
+    }
+
+
+@router.post("/subscriptions/orders")
+def subscriptions_create(request, payload: SubscriptionOrderIn):
+    user = _require_user(request, mutation=True)
+    from .subscriptions import create_subscription_order, serialize_subscription_order
+
+    order = create_subscription_order(
+        user=user,
+        plan_code=payload.plan_code,
+        idempotency_key=payload.idempotency_key,
+    )
+    return serialize_subscription_order(order)
+
+
+@router.get("/subscriptions/orders/{order_id}")
+def subscriptions_get(request, order_id: str):
+    user = _require_user(request)
+    from .models import SubscriptionOrder
+    from .subscriptions import serialize_subscription_order
+
+    order = SubscriptionOrder.objects.select_related("plan").filter(id=order_id, user=user).first()
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    return serialize_subscription_order(order)
+
+
+@router.post("/subscriptions/orders/{order_id}/cancel")
+def subscriptions_cancel(request, order_id: str):
+    user = _require_user(request, mutation=True)
+    from .subscriptions import cancel_subscription_order, serialize_subscription_order
+
+    order = cancel_subscription_order(user=user, order_id=order_id)
+    return serialize_subscription_order(order)
+
+
+@router.post("/subscriptions/orders/{order_id}/pay/mock")
+def subscriptions_pay_mock(request, order_id: str, payload: MockPayIn):
+    user = _require_user(request, mutation=True)
+    from .subscriptions import mock_pay_subscription_order, serialize_subscription_order
+
+    order = mock_pay_subscription_order(
+        user=user, order_id=order_id, idempotency_key=payload.idempotency_key or ""
+    )
+    return serialize_subscription_order(order)
+
+
+@router.get("/tasks")
+def tasks_list(request, page: int = 1, page_size: int = 20, tab: str = ""):
+    user = _require_user(request)
+    from .task_progress import list_tasks_for_user
+
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size)
+    return list_tasks_for_user(user=user, page=page, page_size=page_size, tab=tab or "")
+
+
+@router.post("/tasks/bot-open")
+def tasks_bot_open(request):
+    user = _require_user(request, mutation=True)
+    from .task_progress import ping_bot_open
+
+    return ping_bot_open(user=user)
+
+
+@router.post("/tasks/{code}/verify")
+def tasks_verify(request, code: str):
+    user = _require_user(request, mutation=True)
+    from .task_progress import verify_channel_join
+
+    return verify_channel_join(user=user, code=code)
 
 
 @router.post("/analytics/events")

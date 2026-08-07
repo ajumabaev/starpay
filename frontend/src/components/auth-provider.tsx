@@ -11,7 +11,7 @@ import { isDesignMode } from "@/lib/design-mode";
 import { dictionaries, Locale } from "@/lib/i18n";
 import { isKnownLanguage } from "@/lib/i18n/locale";
 import { useLocaleContext } from "@/components/locale-provider";
-import { lockTelegramViewport } from "@/lib/telegram-webapp";
+import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 
@@ -24,6 +24,8 @@ export type Me = {
   locale: string;
   timezone: string;
   preferred_currency: string;
+  referral_code?: string;
+  reward_stars?: string;
 };
 
 export type PublicConfig = {
@@ -31,7 +33,10 @@ export type PublicConfig = {
   /** False when critical deps (db/celery/wallet/…) are down — folded into maintenance_mode. */
   ready?: boolean;
   support_url?: string;
+  community_url?: string;
   bot_username?: string;
+  referral_enabled?: boolean;
+  reward_withdraw_enabled?: boolean;
 };
 
 /** Soft recover while on maintenance — never hammer /public/config. */
@@ -84,7 +89,7 @@ async function ensureTelegramReady(timeoutMs = 2500): Promise<any | null> {
   while (Date.now() - started < timeoutMs) {
     const tg = (window as any)?.Telegram?.WebApp;
     if (tg) {
-      lockTelegramViewport(tg);
+      configureTelegramCompactViewport(tg);
       return tg;
     }
     await new Promise((r) => setTimeout(r, 50));

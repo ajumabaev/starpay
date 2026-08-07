@@ -1,6 +1,6 @@
 "use client";
 
-import { Package } from "@phosphor-icons/react";
+import { Coins, CopySimple, Package } from "@phosphor-icons/react";
 import { usePathname } from "next/navigation";
 import { useCallback, useSyncExternalStore, type ReactNode } from "react";
 
@@ -9,15 +9,23 @@ import { LocalizedLink } from "@/components/ui/localized-link";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
+import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS, SUBSCRIPTIONS_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
 import { stripLocale } from "@/lib/i18n/locale";
 import { isOrderAwaitingPayment, type Order } from "@/lib/orders";
+import {
+  isSubscriptionAwaitingPayment,
+  isSubscriptionScopedEvent,
+  type SubscriptionOrder,
+} from "@/lib/subscriptions";
 import { copyWithFeedback } from "@/lib/copy";
+import { useBottomCtaState } from "@/lib/hooks/use-bottom-cta";
 import { useVirtualKeyboardOpen } from "@/lib/hooks/use-virtual-keyboard";
 import { getActiveOverlayId, subscribeOverlay } from "@/lib/overlay-store";
+
+const ORDERS_LIST_PATHS = new Set(["/orders", "/orders/all", "/orders/completed", "/orders/cancelled"]);
 
 const NAV = [
   {
@@ -30,16 +38,30 @@ const NAV = [
   },
   {
     id: "orders",
-    href: "/orders",
+    href: "/orders/all",
     labelKey: "navOrders" as const,
-    match: (p: string) => p.startsWith("/orders"),
+    match: (p: string) => ORDERS_LIST_PATHS.has(p),
     Icon: Package,
+    brand: false,
+  },
+  {
+    id: "tasks",
+    href: "/tasks/special",
+    labelKey: "navTasks" as const,
+    match: (p: string) => p === "/tasks" || p.startsWith("/tasks/"),
+    Icon: Coins,
     brand: false,
   },
 ];
 
+/** Default home/orders/tasks chrome — nowhere else. */
+function isDefaultNavPath(pathname: string): boolean {
+  return pathname === "/" || ORDERS_LIST_PATHS.has(pathname) || pathname === "/tasks" || pathname.startsWith("/tasks/");
+}
+
 const SUCCESS_PATH = /^\/orders\/([^/]+)\/success\/?$/;
 const PAY_PATH = /^\/orders\/([^/]+)\/pay\/?$/;
+const SUB_PAY_PATH = /^\/subscriptions\/orders\/([^/]+)\/pay\/?$/;
 
 function useOverlayHidesNav() {
   return useSyncExternalStore(
@@ -49,11 +71,15 @@ function useOverlayHidesNav() {
   );
 }
 
-/** Hide floating nav under modals and while the soft keyboard is up. */
+/** Hide floating nav under modals and while the soft keyboard is up.
+ * Withdraw confirm has no inputs — keep CTA visible even if keyboard state sticks. */
 function useNavHidden() {
   const overlay = useOverlayHidesNav();
   const keyboard = useVirtualKeyboardOpen();
-  return overlay || keyboard;
+  const pathname = stripLocale(usePathname());
+  if (overlay) return true;
+  if (pathname === "/rewards/withdraw/confirm") return false;
+  return keyboard;
 }
 
 function NavCtaFrame({
@@ -64,16 +90,17 @@ function NavCtaFrame({
   children: ReactNode;
 }) {
   const hidden = useNavHidden();
+  const pathname = stripLocale(usePathname());
+  const keepVisibleOnKeyboard = pathname === "/rewards/withdraw/confirm";
   if (hidden) return null;
   return (
     <nav
       className={cn(
-        "starpay-fixed-frame fixed z-40 shrink-0 overflow-hidden p-1",
+        "starpay-fixed-frame fixed z-40 shrink-0",
+        !keepVisibleOnKeyboard && "starpay-keyboard-hide",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
-        "rounded-full border-t border-border-subtle bg-header shadow-[var(--nav-float-shadow)]",
       )}
       aria-label={label}
-      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
       {children}
     </nav>
@@ -89,14 +116,14 @@ function DefaultNav({ pathname }: { pathname: string }) {
   return (
     <nav
       className={cn(
-        "starpay-fixed-frame fixed z-40 shrink-0",
+        "starpay-fixed-frame starpay-keyboard-hide fixed z-40 shrink-0",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
         "rounded-full border-t border-border-subtle bg-header shadow-[var(--nav-float-shadow)]",
       )}
       aria-label="Mobile navigation"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      <ul className="grid h-[var(--mobile-bottom-nav-height)] w-full grid-cols-2 gap-1 p-0.5">
+      <ul className="grid h-[var(--mobile-bottom-nav-height)] w-full grid-cols-3 gap-1 p-0.5">
         {NAV.map((item) => {
           const isActive = item.match(pathname);
           const itemClassName = cn(
@@ -140,10 +167,13 @@ export function MobileBottomNav() {
   const pathname = stripLocale(usePathname());
   const { locale } = useAuth();
   const t = dictionaries[locale];
+  const pageCta = useBottomCtaState();
   const successMatch = pathname.match(SUCCESS_PATH);
   const successOrderId = successMatch?.[1];
   const payMatch = pathname.match(PAY_PATH);
   const payOrderId = payMatch?.[1];
+  const subPayMatch = pathname.match(SUB_PAY_PATH);
+  const subPayOrderId = subPayMatch?.[1];
   const checkoutOrderId = payOrderId || successOrderId || null;
 
   const checkoutFetcher = useCallback(() => {
@@ -165,10 +195,65 @@ export function MobileBottomNav() {
     enabled: !!checkoutOrderId,
   });
 
+  const subFetcher = useCallback(() => {
+    if (!subPayOrderId) return Promise.reject(new Error("missing id"));
+    return apiFetch<SubscriptionOrder>(`/subscriptions/orders/${subPayOrderId}`);
+  }, [subPayOrderId]);
+
+  const { data: navSubOrder, reload: reloadNavSub } = useCachedQuery<SubscriptionOrder>(
+    subPayOrderId ? `subscriptions:order:${subPayOrderId}` : null,
+    subFetcher,
+    { staleMs: 30_000, enabled: !!subPayOrderId },
+  );
+
+  useDomainEventReload(SUBSCRIPTIONS_DOMAIN_EVENTS, reloadNavSub, {
+    scope: "subscriptions",
+    debounceMs: 180,
+    invalidatePrefix: subPayOrderId ? `subscriptions:order:${subPayOrderId}` : "subscriptions:",
+    shouldHandle: (_event, data) => isSubscriptionScopedEvent(subPayOrderId ?? undefined, data),
+    enabled: !!subPayOrderId,
+  });
+
   // Until checkout order is loaded, keep the CTA; hide only once we know it's paid/cancelled.
   const awaiting = !navOrder || isOrderAwaitingPayment(navOrder);
+  const subAwaiting = !navSubOrder || isSubscriptionAwaitingPayment(navSubOrder);
 
-  // Pay / success CTAs only while the order still awaits payment.
+  // Page-registered CTA (e.g. withdraw continue / confirm) replaces the default nav.
+  if (pageCta) {
+    return (
+      <NavCtaFrame label={pageCta.label}>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className={cn(ctaClassName, pageCta.secondary && "min-w-0 flex-1")}
+            disabled={pageCta.disabled || pageCta.loading}
+            onClick={pageCta.onClick}
+          >
+            {pageCta.label}
+          </button>
+          {pageCta.secondary ? (
+            <button
+              type="button"
+              aria-label={pageCta.secondary.ariaLabel}
+              disabled={pageCta.secondary.disabled}
+              onClick={pageCta.secondary.onClick}
+              className={cn(
+                "flex h-[var(--mobile-bottom-nav-height)] w-[var(--mobile-bottom-nav-height)] shrink-0 items-center justify-center rounded-full",
+                "bg-nav-active text-foreground transition hover:bg-surface-hover",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "disabled:pointer-events-none disabled:opacity-60",
+              )}
+            >
+              {pageCta.secondary.icon === "copy" ? (
+                <CopySimple size={21} weight="bold" aria-hidden />
+              ) : null}
+            </button>
+          ) : null}
+        </div>
+      </NavCtaFrame>
+    );
+  }
+
   if (successOrderId && awaiting) {
     return (
       <NavCtaFrame label={t.payCta}>
@@ -200,6 +285,30 @@ export function MobileBottomNav() {
       </NavCtaFrame>
     );
   }
+
+  if (subPayOrderId && subAwaiting) {
+    const cardNumber = navSubOrder?.payment?.card?.number;
+
+    const copyCard = () => {
+      if (!cardNumber) return;
+      copyWithFeedback(cardNumber.replace(/\s|-/g, ""), t.cardCopied, t.actionFailed);
+    };
+
+    return (
+      <NavCtaFrame label={t.payCopyCard}>
+        <button
+          type="button"
+          className={ctaClassName}
+          disabled={!cardNumber}
+          onClick={copyCard}
+        >
+          {t.payCopyCard}
+        </button>
+      </NavCtaFrame>
+    );
+  }
+
+  if (!isDefaultNavPath(pathname)) return null;
 
   return <DefaultNav pathname={pathname} />;
 }

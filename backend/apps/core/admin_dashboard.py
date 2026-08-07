@@ -62,6 +62,26 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "treasuryledgerentry"),
             },
             {
+                "title": _("Withdrawals"),
+                "icon": "outbox",
+                "link": _admin_link("core", "cryptooperation"),
+            },
+            {
+                "title": _("Reward journal"),
+                "icon": "menu_book",
+                "link": _admin_link("core", "rewardledgerentry"),
+            },
+            {
+                "title": _("Reward balances"),
+                "icon": "account_balance_wallet",
+                "link": _admin_link("core", "rewardbalance"),
+            },
+            {
+                "title": _("Referral accruals"),
+                "icon": "group_add",
+                "link": _admin_link("core", "referralreward"),
+            },
+            {
                 "title": _("Wallet ledger"),
                 "icon": "menu_book",
                 "link": _admin_link("core", "walletledgerentry"),

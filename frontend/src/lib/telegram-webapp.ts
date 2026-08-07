@@ -14,7 +14,7 @@ export function tgVersionAtLeast(webApp: TelegramWebApp | null | undefined, vers
   }
 }
 
-/** Bot API 7.7+ — call at most once; repeating it retriggers viewportChanged forever. */
+/** Bot API 7.7+ — lock the initial compact viewport against expand/minimize swipes. */
 let verticalSwipesDisabled = false;
 
 export function tgDisableVerticalSwipes(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
@@ -27,22 +27,17 @@ export function tgDisableVerticalSwipes(webApp: TelegramWebApp | null | undefine
   }
 }
 
-/** Bot API 8.0+ — no-op (and no warn) on older clients. */
-let fullscreenRequested = false;
-
-export function tgRequestFullscreen(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
-  if (!tgVersionAtLeast(webApp, "8.0") || fullscreenRequested) return;
+/** Bot API 8.0+ — leave fullscreen if a previous session enabled it. */
+export function tgExitFullscreen(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
+  if (!tgVersionAtLeast(webApp, "8.0") || !webApp?.isFullscreen) return;
   try {
-    if (!webApp?.isFullscreen) {
-      webApp?.requestFullscreen?.();
-      fullscreenRequested = true;
-    }
+    webApp.exitFullscreen?.();
   } catch {
     // ignore
   }
 }
 
-/** Sync Telegram safe-area insets into CSS vars for fullscreen top/bottom padding. */
+/** Sync Telegram safe-area insets into CSS vars (bottom only — native header owns top). */
 export function syncTelegramSafeArea(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
   if (!webApp || typeof document === "undefined") return;
   const anyTg = webApp as TelegramWebApp & {
@@ -52,21 +47,25 @@ export function syncTelegramSafeArea(webApp: TelegramWebApp | null | undefined =
   const sa = anyTg.safeAreaInset || {};
   const csa = anyTg.contentSafeAreaInset || {};
   const root = document.documentElement;
-  root.style.setProperty("--tg-safe-top", `${Number(sa.top) || 0}px`);
   root.style.setProperty("--tg-safe-bottom", `${Number(sa.bottom) || 0}px`);
-  root.style.setProperty("--tg-content-safe-top", `${Number(csa.top) || 0}px`);
   root.style.setProperty("--tg-content-safe-bottom", `${Number(csa.bottom) || 0}px`);
 }
 
-export function lockTelegramViewport(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
+export function configureTelegramCompactViewport(
+  webApp: TelegramWebApp | null | undefined = getTelegramWebApp(),
+) {
   if (!webApp) return;
   try {
     webApp.ready?.();
-    webApp.expand?.();
   } catch {
     // ignore
   }
   syncTelegramSafeArea(webApp);
   tgDisableVerticalSwipes(webApp);
-  tgRequestFullscreen(webApp);
+  tgExitFullscreen(webApp);
+}
+
+/** @deprecated Use configureTelegramCompactViewport — kept for any leftover imports. */
+export function lockTelegramViewport(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()) {
+  configureTelegramCompactViewport(webApp);
 }

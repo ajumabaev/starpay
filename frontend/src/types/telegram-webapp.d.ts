@@ -44,6 +44,8 @@ declare global {
           };
           start_param?: string;
         };
+        openTelegramLink?(url: string): void;
+        openLink?(url: string, options?: { try_instant_view?: boolean }): void;
         close?(): void;
       };
     };
