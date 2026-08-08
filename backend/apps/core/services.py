@@ -43,6 +43,9 @@ PAYMENT_SUFFIX_MAX = 99
 PAYMENT_TTL_SECONDS = 3600
 DEFAULT_QUOTE_TTL_SECONDS = 60
 DEFAULT_STARS_ASSET = "STARS"
+DEFAULT_PREMIUM_ASSET = "PREMIUM"
+PRODUCT_STARS = "stars"
+PRODUCT_PREMIUM = "premium"
 
 
 def normalize_buy_margin_percent(value: int | None) -> int:
@@ -174,6 +177,15 @@ def validate_stars_quantity(quantity: int, asset: Asset | None = None) -> int:
             400,
         )
     return qty
+
+
+def asset_product_type(asset: Asset) -> str:
+    meta_type = str((asset.metadata or {}).get("product_type") or asset.product_type or "").strip().lower()
+    if meta_type in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+        return meta_type
+    if asset.symbol.upper() == DEFAULT_PREMIUM_ASSET:
+        return PRODUCT_PREMIUM
+    return PRODUCT_STARS
 
 
 def fiat_to_usdt(amount_fiat: Decimal, fiat_currency: str, config: AppConfigSingleton) -> Decimal:
@@ -351,44 +363,56 @@ def build_quote(
     config = get_or_create_app_config()
     fiat = assert_fiat_enabled(fiat_currency, config)
     asset = get_enabled_asset(asset_symbol or DEFAULT_STARS_ASSET)
-    if asset.symbol.upper() != DEFAULT_STARS_ASSET:
-        raise ClientError("ASSET_UNAVAILABLE", "Only Telegram Stars purchases are available right now", 400)
+    product = asset_product_type(asset)
+    if product not in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+        raise ClientError("ASSET_UNAVAILABLE", "This product is not available for purchase", 400)
 
     margin = normalize_buy_margin_percent(config.buy_margin_percent)
     ttl = resolve_quote_ttl_seconds(config)
-    lo, hi = stars_bounds(asset)
 
     from .subscriptions import apply_subscription_discount, subscription_discount_for_user
 
     sub_pct, sub_plan = subscription_discount_for_user(user)
 
     qty: int | None = None
-    if quantity is not None:
-        qty = validate_stars_quantity(quantity, asset)
-    elif amount_crypto is not None and amount_crypto > 0:
-        if amount_crypto != amount_crypto.to_integral_value():
-            raise ClientError("INVALID_AMOUNT", "Stars amount must be a whole number", 400)
-        qty = validate_stars_quantity(int(amount_crypto), asset)
-    elif amount_fiat is not None and amount_fiat > 0:
-        # Reverse quote: estimate qty from fiat using live price-per-star of the min package.
-        sample_usd = fragment_client.get_stars_usd_price(lo)
-        sample_charged_full = apply_buy_margin(sample_usd, margin)
-        sample_charged = apply_subscription_discount(
-            usdt_charged=sample_charged_full,
-            usdt_cost_floor=sample_usd,
-            discount_percent=sub_pct,
-        )
-        sample_fiat = usdt_to_fiat(sample_charged, fiat, config)
-        per_star = (sample_fiat / Decimal(lo)) if sample_fiat > 0 else Decimal("0")
-        if per_star <= 0:
-            raise ClientError("QUOTE_UNAVAILABLE", "Unable to price Stars right now", 503)
-        fiat_input = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
-        qty = int((fiat_input / per_star).to_integral_value(rounding=ROUND_HALF_UP))
-        qty = max(lo, min(hi, qty))
+    if product == PRODUCT_PREMIUM:
+        if quantity is not None:
+            qty = fragment_client.validate_premium_months(quantity)
+        elif amount_crypto is not None and amount_crypto > 0:
+            if amount_crypto != amount_crypto.to_integral_value():
+                raise ClientError("INVALID_AMOUNT", "Premium months must be a whole number", 400)
+            qty = fragment_client.validate_premium_months(int(amount_crypto))
+        else:
+            raise ClientError("INVALID_AMOUNT", "Provide quantity (Premium months: 3, 6, or 12)", 400)
+        usdt_cost = fragment_client.get_premium_usd_price(qty)
     else:
-        raise ClientError("INVALID_AMOUNT", "Provide quantity (Stars)", 400)
+        lo, hi = stars_bounds(asset)
+        if quantity is not None:
+            qty = validate_stars_quantity(quantity, asset)
+        elif amount_crypto is not None and amount_crypto > 0:
+            if amount_crypto != amount_crypto.to_integral_value():
+                raise ClientError("INVALID_AMOUNT", "Stars amount must be a whole number", 400)
+            qty = validate_stars_quantity(int(amount_crypto), asset)
+        elif amount_fiat is not None and amount_fiat > 0:
+            # Reverse quote: estimate qty from fiat using live price-per-star of the min package.
+            sample_usd = fragment_client.get_stars_usd_price(lo)
+            sample_charged_full = apply_buy_margin(sample_usd, margin)
+            sample_charged = apply_subscription_discount(
+                usdt_charged=sample_charged_full,
+                usdt_cost_floor=sample_usd,
+                discount_percent=sub_pct,
+            )
+            sample_fiat = usdt_to_fiat(sample_charged, fiat, config)
+            per_star = (sample_fiat / Decimal(lo)) if sample_fiat > 0 else Decimal("0")
+            if per_star <= 0:
+                raise ClientError("QUOTE_UNAVAILABLE", "Unable to price Stars right now", 503)
+            fiat_input = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+            qty = int((fiat_input / per_star).to_integral_value(rounding=ROUND_HALF_UP))
+            qty = max(lo, min(hi, qty))
+        else:
+            raise ClientError("INVALID_AMOUNT", "Provide quantity (Stars)", 400)
+        usdt_cost = fragment_client.get_stars_usd_price(qty)
 
-    usdt_cost = fragment_client.get_stars_usd_price(qty)
     usdt_gas = Decimal("0")
     usdt_charged_full = apply_buy_margin(usdt_cost, margin)
     usdt_charged = apply_subscription_discount(
@@ -411,6 +435,7 @@ def build_quote(
     expires_at = timezone.now() + timedelta(seconds=ttl)
     return {
         "asset": asset.symbol,
+        "product_type": product,
         "quantity": qty,
         "amount_crypto": str(qty),
         "fiat_currency": fiat,
@@ -431,6 +456,7 @@ def build_quote(
         "expires_at": expires_at.isoformat(),
         "fragment": {
             "provider": "fragment",
+            "product_type": product,
             "payment_method": "auto",
             "payment_methods": [
                 fragment_client.FRAGMENT_PAYMENT_USDT,
@@ -513,7 +539,7 @@ def create_buy_order(
             raise ClientError("IDEMPOTENCY_CONFLICT", "Idempotency key already used", 409)
         return existing
 
-    handle = validate_recipient_username(recipient, live=validate_recipient_live)
+    handle = fragment_client.normalize_username(recipient)
     quote = build_quote(
         asset_symbol=asset_symbol or DEFAULT_STARS_ASSET,
         fiat_currency=fiat_currency,
@@ -523,12 +549,18 @@ def create_buy_order(
         user=user,
     )
     asset = get_enabled_asset(quote["asset"])
+    product = str(quote.get("product_type") or asset_product_type(asset))
+    qty = int(quote["quantity"])
+    if validate_recipient_live:
+        if product == PRODUCT_PREMIUM:
+            fragment_client.validate_premium_recipient(handle, months=qty)
+        else:
+            fragment_client.validate_stars_recipient(handle)
     config = get_or_create_app_config()
     quote_expires_at = timezone.now() + timedelta(seconds=resolve_quote_ttl_seconds(config))
 
     cancel_user_pending_orders(user=user)
 
-    qty = int(quote["quantity"])
     before = quote.get("amount_fiat_before_discount")
     usd_rate = get_usd_uzs_rate(config.usd_uzs_rate)
     fragment_snap = dict(quote.get("fragment") or {})
@@ -566,7 +598,7 @@ def create_buy_order(
         stonfi_raw=fragment_snap,
         quote_expires_at=quote_expires_at,
         idempotency_key=key,
-        metadata={"product_type": "stars", "recipient": handle, "quantity": qty},
+        metadata={"product_type": product, "recipient": handle, "quantity": qty},
     )
     _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
     publish_user_event(user.id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status})
@@ -1188,13 +1220,13 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
 
 
 def fulfill_order(order_id: str) -> dict[str, Any]:
-    """Buy Telegram Stars on Fragment after fiat payment.
+    """Buy Telegram Stars or Premium on Fragment after fiat payment.
 
     Spends USDT on TON when funded; falls back to native TON (wallet GRAM/TON)
     when USDT is short. Money-safety:
     - prepare claims + treasury debit before calling Fragment
     - payout claim tx_hash = Fragment transaction id (idempotent resume)
-    - COMPLETED only after a successful purchase_stars result
+    - COMPLETED only after a successful Fragment purchase result
     """
     prepared = _fulfill_prepare(order_id)
     if prepared.get("done"):
@@ -1206,13 +1238,21 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     username = prepared["username"]
     quantity = int(prepared["quantity"])
     need_usdt = prepared.get("need_usdt")
+    product = str(prepared.get("product_type") or PRODUCT_STARS)
 
     try:
-        result = fragment_client.purchase_stars(
-            username=username,
-            quantity=quantity,
-            need_usdt=need_usdt,
-        )
+        if product == PRODUCT_PREMIUM:
+            result = fragment_client.purchase_premium(
+                username=username,
+                months=quantity,
+                need_usdt=need_usdt,
+            )
+        else:
+            result = fragment_client.purchase_stars(
+                username=username,
+                quantity=quantity,
+                need_usdt=need_usdt,
+            )
         tx_id = (result.get("transaction_id") or "").strip()
         if not tx_id:
             raise ClientError("FRAGMENT_FULFILL_FAILED", "Fragment returned no transaction id", 502)
@@ -1272,6 +1312,7 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         raw.update(
             {
                 "provider": "fragment",
+                "product_type": product,
                 "payment_method": paid_with,
                 "attempted_methods": result.get("attempted_methods") or [paid_with],
                 "spend_asset": spend_symbol,
@@ -1358,9 +1399,17 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         )
 
         try:
+            meta = order.metadata if isinstance(order.metadata, dict) else {}
+            product = str(meta.get("product_type") or asset_product_type(order.asset)).strip().lower()
+            if product not in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+                product = PRODUCT_STARS
+
             need_usdt = Decimal(order.amount_usdt_cost or 0)
             if need_usdt <= 0:
-                need_usdt = fragment_client.get_stars_usd_price(order.quantity)
+                if product == PRODUCT_PREMIUM:
+                    need_usdt = fragment_client.get_premium_usd_price(order.quantity)
+                else:
+                    need_usdt = fragment_client.get_stars_usd_price(order.quantity)
                 # Guard market moves against pre-discount charge. Subscription discounts
                 # intentionally allow fill below post-discount amount_usdt_charged.
                 charged = Decimal(order.amount_usdt_charged or 0)
@@ -1386,6 +1435,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 order.stonfi_raw = {
                     **prev,
                     "provider": "fragment",
+                    "product_type": product,
                     "payment_method": "auto",  # resolved at purchase: usdt_ton | ton
                     "payment_methods": [
                         fragment_client.FRAGMENT_PAYMENT_USDT,
@@ -1414,14 +1464,24 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     metadata={"order_id": str(order.id), "source": "fulfill_prepare"},
                 )
 
+            treasury_reason = (
+                "fragment_premium_buy" if product == PRODUCT_PREMIUM else "fragment_stars_buy"
+            )
+            treasury_key = (
+                f"fragment_premium:{order.id}"
+                if product == PRODUCT_PREMIUM
+                else f"fragment_stars:{order.id}"
+            )
+            product_label = "premium" if product == PRODUCT_PREMIUM else "stars"
             treasury_row = apply_treasury_entry(
                 entry_type=TreasuryLedgerEntry.DEBIT,
                 amount=need_usdt,
-                reason="fragment_stars_buy",
-                idempotency_key=f"fragment_stars:{order.id}",
+                reason=treasury_reason,
+                idempotency_key=treasury_key,
                 order=order,
                 metadata={
                     "asset": order.asset.symbol,
+                    "product_type": product,
                     "quantity": quantity,
                     "recipient": username,
                     "payment_method": "auto",
@@ -1441,10 +1501,10 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "asset_symbol": "USDT",
                     "amount": need_usdt,
                     "from_address": "fragment:wallet",
-                    "to_address": f"stars:@{username}",
+                    "to_address": f"{product_label}:@{username}",
                     "tx_hash": (order.swap_tx_hash or ""),
                     "treasury_entry": treasury_row,
-                    "metadata": {"claim": True, "provider": "fragment"},
+                    "metadata": {"claim": True, "provider": "fragment", "product_type": product},
                 },
             )
             payout_claim, _ = OnChainTransfer.objects.get_or_create(
@@ -1459,7 +1519,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "to_address": username,
                     "tx_hash": "",
                     "treasury_entry": treasury_row,
-                    "metadata": {"claim": True, "provider": "fragment"},
+                    "metadata": {"claim": True, "provider": "fragment", "product_type": product},
                 },
             )
             if payout_claim.tx_hash:
@@ -1478,6 +1538,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 "username": username,
                 "quantity": quantity,
                 "need_usdt": need_usdt,
+                "product_type": product,
             }
         except ClientError as exc:
             _mark_order_failed(order, code=exc.code, reason=exc.client_message)

@@ -134,7 +134,7 @@ export default function WithdrawConfirmPage() {
         <div className="rounded-[12px] bg-surface px-3 divide-y divide-border-subtle">
           <DetailRow
             label={t.withdrawAmount}
-            value={`${formatCrypto(draft.amount)} Stars`}
+            value={`${formatCrypto(draft.amount)} ${t.starsUnit}`}
           />
           <DetailRow
             label={t.destination}

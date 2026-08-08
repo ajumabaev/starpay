@@ -99,10 +99,10 @@ def retry_stale_fulfillments() -> dict:
 
 @shared_task
 def refresh_fx_rates() -> dict:
-    from .fx import refresh_usd_uzs_rate
+    """Hourly: refresh CBU USD→UZS and CBR USD→RUB into cache + AppConfig."""
+    from .fx import refresh_all_fx_rates
 
-    rate = refresh_usd_uzs_rate(force=True)
-    return {"usd_uzs": str(rate) if rate is not None else None}
+    return refresh_all_fx_rates(force=True)
 
 
 @shared_task(acks_late=True)

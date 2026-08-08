@@ -12,6 +12,8 @@ class MockApiError extends Error {
 
 /** ~ UZS per star (design-mode only). */
 const UZS_PER_STAR = 180;
+/** Rough UZS for Premium months in design mode. */
+const UZS_PER_PREMIUM_MONTH = 45_000;
 const MOCK_RECIPIENT = "durov";
 const MOCK_BASIC_PLAN = {
   code: "basic",
@@ -30,7 +32,7 @@ const MOCK_ME = {
   telegram_last_name: "Pay",
   locale: "ru",
   timezone: "Asia/Tashkent",
-  preferred_currency: "UZS",
+  preferred_currency: "USD",
   referral_code: "STARDEMO",
   reward_stars: "125",
 };
@@ -43,6 +45,15 @@ const MOCK_CONFIG = {
   bot_username: "starpay_bot",
   referral_enabled: true,
   reward_withdraw_enabled: true,
+  usd_uzs_rate: "12500",
+  usd_rub_rate: "90",
+  payment_methods: [
+    { id: "p2p_uz", available: true },
+    { id: "click", available: false },
+    { id: "payme", available: false },
+    { id: "whop_card", available: false },
+    { id: "prime_rub", available: false },
+  ],
 };
 
 const MOCK_ASSETS: Asset[] = [
@@ -54,6 +65,15 @@ const MOCK_ASSETS: Asset[] = [
     min_buy_amount: "50",
     max_buy_amount: "3000",
     product_type: "stars",
+  },
+  {
+    symbol: "PREMIUM",
+    name: "Telegram Premium",
+    decimals: 0,
+    icon_url: "",
+    min_buy_amount: "3",
+    max_buy_amount: "12",
+    product_type: "premium",
   },
 ];
 
@@ -108,7 +128,14 @@ function makePayment(amountFiat: string, overrides: Partial<OrderPayment> = {}):
 
 function makeOrder(partial: Partial<Order> & Pick<Order, "id" | "status">): Order {
   const quantity = Number(partial.quantity ?? partial.amount_crypto ?? 50);
-  const amountFiat = partial.amount_fiat ?? String(Math.round(quantity * UZS_PER_STAR));
+  const asset = (partial.asset || "STARS").toUpperCase();
+  const amountFiat =
+    partial.amount_fiat ??
+    String(
+      Math.round(
+        asset === "PREMIUM" ? quantity * UZS_PER_PREMIUM_MONTH : quantity * UZS_PER_STAR,
+      ),
+    );
   const canPay = partial.status === "pending_payment";
   const number = partial.number ?? nextMockNumber++;
   const recipient = partial.recipient || partial.destination_address || MOCK_RECIPIENT;
@@ -116,7 +143,7 @@ function makeOrder(partial: Partial<Order> & Pick<Order, "id" | "status">): Orde
     id: partial.id,
     number,
     status: partial.status,
-    asset: "STARS",
+    asset,
     quantity,
     amount_crypto: String(quantity),
     recipient,
@@ -199,13 +226,19 @@ function queryOf(path: string): URLSearchParams {
 }
 
 function buildQuote(body: Record<string, unknown>): Quote {
+  const asset = String(body.asset || "STARS").toUpperCase();
   const qty = Number(body.quantity ?? body.amount_crypto ?? 0);
-  if (!Number.isFinite(qty) || qty < 50 || qty > 3000) {
+  if (asset === "PREMIUM") {
+    if (![3, 6, 12].includes(qty)) {
+      throw new MockApiError("AMOUNT_OUT_OF_RANGE", "", 400);
+    }
+  } else if (!Number.isFinite(qty) || qty < 50 || qty > 3000) {
     throw new MockApiError("AMOUNT_OUT_OF_RANGE", "", 400);
   }
-  const before = Math.round(qty * UZS_PER_STAR);
+  const unit = asset === "PREMIUM" ? UZS_PER_PREMIUM_MONTH : UZS_PER_STAR;
+  const before = Math.round(qty * unit);
   const discountPct = Number(MOCK_BASIC_PLAN.discount_percent);
-  const amountFiat = Math.round(before * (100 - discountPct) / 100);
+  const amountFiat = Math.round((before * (100 - discountPct)) / 100);
   return {
     quantity: qty,
     amount_crypto: String(qty),
@@ -263,6 +296,29 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   if (pathname === "/me" && method === "GET") {
     return MOCK_ME as T;
   }
+  if (pathname === "/me" && method === "PATCH") {
+    if (typeof body.preferred_currency === "string") {
+      MOCK_ME.preferred_currency = body.preferred_currency;
+    }
+    if (typeof body.locale === "string") {
+      MOCK_ME.locale = body.locale;
+    }
+    return MOCK_ME as T;
+  }
+  if (pathname.match(/^\/orders\/[^/]+\/checkout$/) && method === "POST") {
+    const methodId = String(body.method || "");
+    if (methodId === "p2p_uz") {
+      return { pay_url: "", mode: "p2p", payment_id: "mock-p2p" } as T;
+    }
+    throw new MockApiError("PAYMENT_UNAVAILABLE", "External payments unavailable in design mode", 400);
+  }
+  if (pathname.match(/^\/subscriptions\/orders\/[^/]+\/checkout$/) && method === "POST") {
+    const methodId = String(body.method || "");
+    if (methodId === "p2p_uz") {
+      return { pay_url: "", mode: "p2p", payment_id: "mock-p2p" } as T;
+    }
+    throw new MockApiError("PAYMENT_UNAVAILABLE", "External payments unavailable in design mode", 400);
+  }
   if (pathname === "/auth/telegram" && method === "POST") {
     return { user: MOCK_ME } as T;
   }
@@ -307,6 +363,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     const order = makeOrder({
       id,
       status: "pending_payment",
+      asset: String(body.asset || "STARS").toUpperCase(),
       quantity: quote.quantity,
       amount_crypto: quote.amount_crypto,
       amount_fiat: quote.amount_fiat,
@@ -316,6 +373,31 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     });
     orders.set(id, order);
     return order as T;
+  }
+  if (pathname === "/leaderboards" && method === "GET") {
+    return {
+      daily: [
+        { user_id: 1, name: "Star Pay", total_spent: "125000.00" },
+        { user_id: 2, name: "Alice Johnson", total_spent: "98000.00" },
+        { user_id: 3, name: "Bob Smith", total_spent: "54000.00" },
+      ],
+      weekly: [
+        { user_id: 2, name: "Alice Johnson", total_spent: "210000.00" },
+        { user_id: 1, name: "Star Pay", total_spent: "180000.00" },
+      ],
+      monthly: [
+        { user_id: 1, name: "Star Pay", total_spent: "920000.00" },
+        { user_id: 2, name: "Alice Johnson", total_spent: "640000.00" },
+        { user_id: 3, name: "Bob Smith", total_spent: "410000.00" },
+        { user_id: 4, name: "Carol Nguyen", total_spent: "220000.00" },
+        { user_id: 5, name: "Dave Lee", total_spent: "150000.00" },
+      ],
+      periods: {
+        daily: { starts_at: iso(-86_400_000), ends_at: iso(86_400_000) },
+        weekly: { starts_at: iso(-604_800_000), ends_at: iso(86_400_000) },
+        monthly: { starts_at: iso(-2_592_000_000), ends_at: iso(86_400_000) },
+      },
+    } as T;
   }
   if (pathname === "/orders" && method === "GET") {
     const page = Number(query.get("page") || 1);

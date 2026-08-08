@@ -5,9 +5,10 @@ import { usePathname } from "next/navigation";
 import { useCallback, useSyncExternalStore, type ReactNode } from "react";
 
 import { StarPayLogo } from "@/components/icons/starpay-logo";
-import { LocalizedLink } from "@/components/ui/localized-link";
+import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
+import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS, SUBSCRIPTIONS_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
@@ -15,6 +16,8 @@ import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
 import { stripLocale } from "@/lib/i18n/locale";
 import { isOrderAwaitingPayment, type Order } from "@/lib/orders";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import {
   isSubscriptionAwaitingPayment,
   isSubscriptionScopedEvent,
@@ -165,9 +168,11 @@ const ctaClassName = cn(
 
 export function MobileBottomNav() {
   const pathname = stripLocale(usePathname());
-  const { locale } = useAuth();
+  const { locale, publicConfig } = useAuth();
+  const router = useLocalizedRouter();
   const t = dictionaries[locale];
   const pageCta = useBottomCtaState();
+  const paymentMethods = resolvePaymentMethods(publicConfig);
   const successMatch = pathname.match(SUCCESS_PATH);
   const successOrderId = successMatch?.[1];
   const payMatch = pathname.match(PAY_PATH);
@@ -255,11 +260,32 @@ export function MobileBottomNav() {
   }
 
   if (successOrderId && awaiting) {
+    const amount =
+      navOrder?.payment?.amount_to_pay || navOrder?.amount_fiat || "";
+    const currency =
+      navOrder?.payment?.fiat_currency || navOrder?.fiat_currency || "UZS";
     return (
       <NavCtaFrame label={t.payCta}>
-        <LocalizedLink href={`/orders/${successOrderId}/pay`} prefetch className={ctaClassName}>
+        <button
+          type="button"
+          className={ctaClassName}
+          disabled={!navOrder}
+          onClick={() => {
+            void startPayFlow(
+              {
+                kind: "order",
+                id: successOrderId,
+                amount: String(amount),
+                currency: String(currency),
+                payPath: `/orders/${successOrderId}/pay`,
+              },
+              paymentMethods,
+              (path) => router.push(path),
+            ).catch((error) => showApiErrorToast(error, locale));
+          }}
+        >
           {t.payCta}
-        </LocalizedLink>
+        </button>
       </NavCtaFrame>
     );
   }

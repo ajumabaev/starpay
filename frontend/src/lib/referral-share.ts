@@ -8,8 +8,9 @@ export function buildReferralShareBody(locale: Locale): string {
   return dictionaries[locale].referralShareMessage;
 }
 
+/** Full share text: body + invite on the next line (no blank gap). */
 export function buildReferralShareText(locale: Locale, inviteLink: string): string {
-  return `${buildReferralShareBody(locale)}\n\n${inviteLink}`;
+  return `${buildReferralShareBody(locale)}\n${inviteLink}`;
 }
 
 /** Bot deep-link without ?start= — used as Telegram's `url` so the invite stays at the bottom of `text`. */
@@ -24,12 +25,12 @@ function telegramShareLandingUrl(inviteLink: string): string {
   }
 }
 
-function buildTelegramShareUrl(inviteLink: string, body: string): string {
+function buildTelegramShareUrl(locale: Locale, inviteLink: string): string {
   // Telegram's share sheet surfaces `url` above `text`. Keep the real invite
   // link only at the bottom of `text`; pass a bare bot landing as `url`.
   const params = new URLSearchParams({
     url: telegramShareLandingUrl(inviteLink),
-    text: `${body}\n\n${inviteLink}`,
+    text: buildReferralShareText(locale, inviteLink),
   });
   return `https://t.me/share/url?${params.toString()}`;
 }
@@ -51,8 +52,7 @@ export async function shareReferralLink(
   };
 
   try {
-    const body = buildReferralShareBody(locale);
-    const shareUrl = buildTelegramShareUrl(inviteLink, body);
+    const shareUrl = buildTelegramShareUrl(locale, inviteLink);
     const tg = window.Telegram?.WebApp;
 
     if (tg?.openTelegramLink) {

@@ -7,43 +7,82 @@ from apps.core.models import Asset, StarsPackage
 
 DEFAULT_PACKAGES = (50, 100, 250, 500, 1000, 1500, 2000, 2500, 3000)
 
+STARS_DEFAULTS = {
+    "name": "Telegram Stars",
+    "chain": "telegram",
+    "decimals": 0,
+    "contract_address": "",
+    "icon_url": "",
+    "is_enabled": True,
+    "is_native": False,
+    "min_buy_amount": Decimal("50"),
+    "max_buy_amount": Decimal("3000"),
+    "metadata": {"product_type": "stars", "provider": "fragment"},
+}
+
+PREMIUM_DEFAULTS = {
+    "name": "Telegram Premium",
+    "chain": "telegram",
+    "decimals": 0,
+    "contract_address": "",
+    "icon_url": "",
+    "is_enabled": True,
+    "is_native": False,
+    "min_buy_amount": Decimal("3"),
+    "max_buy_amount": Decimal("12"),
+    "metadata": {"product_type": "premium", "provider": "fragment", "months": [3, 6, 12]},
+}
+
+
+def ensure_asset(symbol: str, defaults: dict) -> tuple[Asset, bool]:
+    """Create catalog asset only if missing. Never overwrite admin edits."""
+    existing = Asset.objects.filter(symbol=symbol).first()
+    if existing:
+        # One-time hygiene: if metadata is empty, set product_type/provider only.
+        if not existing.metadata:
+            seed_meta = defaults.get("metadata") or {}
+            if seed_meta:
+                existing.metadata = dict(seed_meta)
+                existing.save(update_fields=["metadata", "updated_at"])
+        return existing, False
+    return Asset.objects.create(symbol=symbol, **defaults), True
+
+
+def ensure_stars_package(quantity: int, *, sort_order: int, is_default: bool) -> tuple[StarsPackage, bool]:
+    existing = StarsPackage.objects.filter(quantity=quantity).first()
+    if existing:
+        return existing, False
+    return (
+        StarsPackage.objects.create(
+            quantity=quantity,
+            sort_order=sort_order,
+            is_enabled=True,
+            is_default=is_default,
+        ),
+        True,
+    )
+
 
 class Command(BaseCommand):
-    help = "Seed STARS product + default Stars packages (50–3000)."
+    help = "Ensure STARS/PREMIUM catalog + default packages exist (create-if-missing; never overwrite admin)."
 
     def handle(self, *args, **options):
         # Disable legacy crypto assets if they still exist on a reused DB.
         Asset.objects.filter(symbol__in=["GRAM", "TON", "USDT", "BTC", "ETH"]).update(is_enabled=False)
 
-        stars, created = Asset.objects.update_or_create(
-            symbol="STARS",
-            defaults={
-                "name": "Telegram Stars",
-                "chain": "telegram",
-                "decimals": 0,
-                "contract_address": "",
-                "icon_url": "",
-                "is_enabled": True,
-                "is_native": False,
-                "min_buy_amount": Decimal("50"),
-                "max_buy_amount": Decimal("3000"),
-                "metadata": {"product_type": "stars", "provider": "fragment"},
-            },
-        )
+        _, stars_created = ensure_asset("STARS", STARS_DEFAULTS)
+        _, premium_created = ensure_asset("PREMIUM", PREMIUM_DEFAULTS)
 
+        packages_created = 0
         for idx, qty in enumerate(DEFAULT_PACKAGES):
-            StarsPackage.objects.update_or_create(
-                quantity=qty,
-                defaults={
-                    "sort_order": idx,
-                    "is_enabled": True,
-                    "is_default": qty == 50,
-                },
-            )
+            _, was_created = ensure_stars_package(qty, sort_order=idx, is_default=qty == 50)
+            if was_created:
+                packages_created += 1
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"STARS asset {'created' if created else 'updated'}; "
-                f"packages={list(DEFAULT_PACKAGES)}"
+                f"STARS {'created' if stars_created else 'already present'}; "
+                f"PREMIUM {'created' if premium_created else 'already present'}; "
+                f"packages created={packages_created}/{len(DEFAULT_PACKAGES)}"
             )
         )

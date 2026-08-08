@@ -155,6 +155,16 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "icon": "token",
                 "link": _admin_link("core", "asset"),
             },
+            {
+                "title": _("Subscription plans"),
+                "icon": "workspace_premium",
+                "link": _admin_link("core", "subscriptionplan"),
+            },
+            {
+                "title": _("Tasks"),
+                "icon": "task_alt",
+                "link": _admin_link("core", "taskdefinition"),
+            },
         ]
     )
 

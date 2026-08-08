@@ -178,7 +178,7 @@ class User(AbstractUser):
     telegram_last_name = models.CharField(max_length=150, blank=True, default="")
     locale = models.CharField(max_length=5, default="en")
     timezone = models.CharField(max_length=64, default="UTC")
-    preferred_currency = models.CharField(max_length=3, default="UZS")
+    preferred_currency = models.CharField(max_length=3, default="USD")
     is_blocked = models.BooleanField(default=False)
     # Reserved for future multi-asset wallet feature (not used in buy-flow MVP).
     balance_usdt = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
@@ -202,13 +202,13 @@ class AppConfigSingleton(models.Model):
         max_digits=18,
         decimal_places=4,
         default=Decimal("12500"),
-        help_text="How many UZS equal 1 USD.",
+        help_text="How many UZS equal 1 USD (synced from CBU).",
     )
     usd_rub_rate = models.DecimalField(
         max_digits=18,
         decimal_places=4,
         default=Decimal("90"),
-        help_text="How many RUB equal 1 USD.",
+        help_text="How many RUB equal 1 USD (synced from CBR).",
     )
     buy_margin_percent = models.PositiveSmallIntegerField(
         default=3,
@@ -260,6 +260,24 @@ class AppConfigSingleton(models.Model):
     )
     reward_withdraw_enabled = models.BooleanField(default=True)
 
+    # External payment methods (admin toggles; P2P is always on when a PaymentCard exists).
+    pay_click_enabled = models.BooleanField(default=False)
+    pay_payme_enabled = models.BooleanField(default=False)
+    pay_whop_enabled = models.BooleanField(default=False)
+    pay_prime_enabled = models.BooleanField(default=False)
+
+    inpay_merchant_id = models.CharField(max_length=64, blank=True, default="")
+    inpay_merchant_token_encrypted = models.TextField(blank=True, default="")
+    inpay_webhook_secret_encrypted = models.TextField(blank=True, default="")
+
+    whop_company_id = models.CharField(max_length=128, blank=True, default="")
+    whop_api_key_encrypted = models.TextField(blank=True, default="")
+    whop_webhook_secret_encrypted = models.TextField(blank=True, default="")
+
+    prime_project_id = models.CharField(max_length=128, blank=True, default="")
+    prime_secret1_encrypted = models.TextField(blank=True, default="")
+    prime_secret2_encrypted = models.TextField(blank=True, default="")
+
     # Ops alerts: Telegram username (no @). Chat id is cached only for the matching username.
     ops_alert_telegram_username = models.CharField(max_length=64, blank=True, default="")
     ops_alert_telegram_id = models.BigIntegerField(null=True, blank=True, default=None)
@@ -274,6 +292,48 @@ class AppConfigSingleton(models.Model):
 
     def set_bot_token(self, value: str) -> None:
         self.bot_token_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def inpay_merchant_token(self) -> str:
+        return decrypt_text(self.inpay_merchant_token_encrypted) if self.inpay_merchant_token_encrypted else ""
+
+    def set_inpay_merchant_token(self, value: str) -> None:
+        self.inpay_merchant_token_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def inpay_webhook_secret(self) -> str:
+        return decrypt_text(self.inpay_webhook_secret_encrypted) if self.inpay_webhook_secret_encrypted else ""
+
+    def set_inpay_webhook_secret(self, value: str) -> None:
+        self.inpay_webhook_secret_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def whop_api_key(self) -> str:
+        return decrypt_text(self.whop_api_key_encrypted) if self.whop_api_key_encrypted else ""
+
+    def set_whop_api_key(self, value: str) -> None:
+        self.whop_api_key_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def whop_webhook_secret(self) -> str:
+        return decrypt_text(self.whop_webhook_secret_encrypted) if self.whop_webhook_secret_encrypted else ""
+
+    def set_whop_webhook_secret(self, value: str) -> None:
+        self.whop_webhook_secret_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def prime_secret1(self) -> str:
+        return decrypt_text(self.prime_secret1_encrypted) if self.prime_secret1_encrypted else ""
+
+    def set_prime_secret1(self, value: str) -> None:
+        self.prime_secret1_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def prime_secret2(self) -> str:
+        return decrypt_text(self.prime_secret2_encrypted) if self.prime_secret2_encrypted else ""
+
+    def set_prime_secret2(self, value: str) -> None:
+        self.prime_secret2_encrypted = encrypt_text(value) if value else ""
 
     def bump_version(self) -> None:
         self.config_version = int(self.config_version or 0) + 1
@@ -729,13 +789,21 @@ class PaymentCard(models.Model):
 
 
 class Payment(models.Model):
-    """Fiat payment against a buy order. Card-TG exact amount or mock."""
+    """Fiat payment against a buy or subscription order."""
 
     PROVIDER_MOCK = "mock"
     PROVIDER_CARD_TG = "card_tg"
+    PROVIDER_INPAY_CLICK = "inpay_click"
+    PROVIDER_INPAY_PAYME = "inpay_payme"
+    PROVIDER_WHOP = "whop"
+    PROVIDER_PRIME = "prime"
     PROVIDER_CHOICES = [
         (PROVIDER_MOCK, _("Mock")),
         (PROVIDER_CARD_TG, _("Card (Telegram scrape)")),
+        (PROVIDER_INPAY_CLICK, _("Click (inPAY)")),
+        (PROVIDER_INPAY_PAYME, _("Payme (inPAY)")),
+        (PROVIDER_WHOP, _("Card (Whop)")),
+        (PROVIDER_PRIME, _("Card / SBP (PrimePayments)")),
     ]
 
     STATUS_PENDING = "pending"
@@ -788,6 +856,7 @@ class Payment(models.Model):
         related_name="payments",
     )
     provider_ref = models.CharField(max_length=128, blank=True, default="")
+    checkout_url = models.URLField(max_length=1024, blank=True, default="")
     idempotency_key = models.CharField(max_length=128, unique=True)
     expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
     metadata = models.JSONField(default=dict, blank=True)

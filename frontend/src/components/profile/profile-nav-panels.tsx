@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import {
   Broadcast,
   CaretRight,
+  CurrencyDollar,
   Crown,
   Headset,
   Translate,
@@ -11,13 +12,17 @@ import {
 } from "@phosphor-icons/react";
 
 import { useAuth } from "@/components/auth-provider";
-import { LocalizedLink } from "@/components/ui/localized-link";
+import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
+import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
+import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useSubscriptionsMe } from "@/lib/hooks/use-subscriptions-me";
 import { dictionaries } from "@/lib/i18n";
 import { getLanguageLabel, stripLocale } from "@/lib/i18n/locale";
 import { applyExternalLinks, normalizeExternalUrl } from "@/lib/navigation/external-links";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import { localizedPlanCopy } from "@/lib/subscriptions";
 import { openTelegramContactLink } from "@/lib/telegram-channel";
 
@@ -28,12 +33,14 @@ type MenuItem = {
   external?: boolean;
   trailing?: string;
   interactive?: boolean;
+  onClick?: () => void;
 };
 
 function ProfileNavIcon({ id }: { id: string }) {
   const className = "h-[22px] w-[22px]";
   if (id === "referrals") return <UsersThree className={className} weight="regular" />;
   if (id === "language") return <Translate className={className} weight="regular" />;
+  if (id === "currency") return <CurrencyDollar className={className} weight="regular" />;
   if (id === "support") return <Headset className={className} weight="regular" />;
   if (id === "subscribe" || id === "subscription") {
     return <Crown className={className} weight="regular" />;
@@ -54,8 +61,11 @@ function formatEndsAt(iso: string, locale: string): string {
 export function ProfileNavPanels() {
   const pathname = stripLocale(usePathname() || "/");
   const { locale, publicConfig } = useAuth();
+  const router = useLocalizedRouter();
   const t = dictionaries[locale];
+  const { currencyId } = useAppCurrency();
   const { data: subMe, loading: subLoading } = useSubscriptionsMe();
+  const paymentMethods = resolvePaymentMethods(publicConfig);
 
   const supportUrl = normalizeExternalUrl(publicConfig?.support_url);
   const communityUrl = normalizeExternalUrl(publicConfig?.community_url);
@@ -81,16 +91,35 @@ export function ProfileNavPanels() {
       ),
       interactive: false,
     });
-  } else {
-    const href = pending?.id
-      ? `/subscriptions/orders/${pending.id}/pay`
-      : "/subscriptions";
+  } else if (pending?.id) {
     accountItems.unshift({
       id: "subscribe",
       label: t.profileSubscribe,
-      href,
+      onClick: () => {
+        const amount = pending.payment?.amount_to_pay || pending.amount_fiat || "";
+        const currency = pending.payment?.fiat_currency || pending.fiat_currency || "UZS";
+        void startPayFlow(
+          {
+            kind: "subscription",
+            id: pending.id,
+            amount: String(amount),
+            currency: String(currency),
+            payPath: `/subscriptions/orders/${pending.id}/pay`,
+          },
+          paymentMethods,
+          (path) => router.push(path),
+        ).catch((error) => showApiErrorToast(error, locale));
+      },
+    });
+  } else {
+    accountItems.unshift({
+      id: "subscribe",
+      label: t.profileSubscribe,
+      href: "/subscriptions",
     });
   }
+
+  const currencyTrailing = currencyId;
 
   const groups: { id: string; items: MenuItem[] }[] = [
     {
@@ -101,6 +130,12 @@ export function ProfileNavPanels() {
           label: t.profileLanguage,
           href: "/profile/language",
           trailing: getLanguageLabel(locale),
+        },
+        {
+          id: "currency",
+          label: t.profileCurrency,
+          href: "/profile/currency",
+          trailing: currencyTrailing,
         },
       ],
     },
@@ -143,7 +178,8 @@ export function ProfileNavPanels() {
               </div>
             ) : null}
             {group.items.map((item) => {
-              const interactive = item.interactive !== false && Boolean(item.href || item.external);
+              const interactive =
+                item.interactive !== false && Boolean(item.href || item.external || item.onClick);
               const className = cn(
                 "flex h-[72px] w-full items-center gap-3 px-4 text-sm font-medium",
                 interactive &&
@@ -177,6 +213,14 @@ export function ProfileNavPanels() {
                   ) : null}
                 </>
               );
+
+              if (item.onClick) {
+                return (
+                  <button key={item.id} type="button" className={className} onClick={item.onClick}>
+                    {rowContent}
+                  </button>
+                );
+              }
 
               if (item.external && item.href) {
                 return (

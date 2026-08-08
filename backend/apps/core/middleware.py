@@ -100,6 +100,7 @@ class ApiRateLimitMiddleware:
         "/api/health",
         "/api/ready",
         "/api/sse/stream",
+        "/api/webhooks/",
     )
 
     def __init__(self, get_response):

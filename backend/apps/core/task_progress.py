@@ -311,7 +311,7 @@ def list_tasks_for_user(
 
 
 def seed_default_tasks() -> int:
-    """Upsert default task definitions with whole-Star rewards.
+    """Create default task definitions if missing. Never overwrite admin edits.
 
     Defaults: open=1, channel=3, invite 2/4/8, buy 4/8/16.
     """
@@ -328,25 +328,31 @@ def seed_default_tasks() -> int:
     created = 0
     for code, title, cadence, metric, target, reward, sort in defaults:
         existing = TaskDefinition.objects.filter(code=code).first()
-        meta = dict(existing.metadata or {}) if existing else {}
-        if metric == TaskDefinition.METRIC_CHANNEL_JOIN and "channel_username" not in meta:
+        if existing:
+            # Only fill missing channel_username key; do not rewrite rewards/titles.
+            if metric == TaskDefinition.METRIC_CHANNEL_JOIN:
+                meta = dict(existing.metadata or {})
+                if "channel_username" not in meta:
+                    meta["channel_username"] = ""
+                    existing.metadata = meta
+                    existing.save(update_fields=["metadata", "updated_at"])
+            continue
+        meta: dict = {}
+        if metric == TaskDefinition.METRIC_CHANNEL_JOIN:
             meta["channel_username"] = ""
-        _, was_created = TaskDefinition.objects.update_or_create(
+        TaskDefinition.objects.create(
             code=code,
-            defaults={
-                "title": title,
-                "description": existing.description if existing else "",
-                "cadence": cadence,
-                "metric": metric,
-                "target_count": target,
-                "reward_amount": Decimal(reward),
-                "reward_asset": "STARS",
-                "is_enabled": True if not existing else existing.is_enabled,
-                "sort_order": sort,
-                "requires_proof": False if not existing else existing.requires_proof,
-                "metadata": meta,
-            },
+            title=title,
+            description="",
+            cadence=cadence,
+            metric=metric,
+            target_count=target,
+            reward_amount=Decimal(reward),
+            reward_asset="STARS",
+            is_enabled=True,
+            sort_order=sort,
+            requires_proof=False,
+            metadata=meta,
         )
-        if was_created:
-            created += 1
+        created += 1
     return created

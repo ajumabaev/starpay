@@ -88,6 +88,28 @@ STATIC_ASSET_VERSION = envcfg.env("STATIC_ASSET_VERSION", "")
 # Fragment Stars fulfillment uses Wallet mnemonic + cookies from admin (no MEXC).
 # TonAPI key from https://tonconsole.com — without it wallet balances often read as 0.
 TONAPI_KEY = envcfg.env("TONAPI_KEY", "")
+
+# External fiat payment providers (optional — methods disabled when unset).
+INPAY_MERCHANT_ID = envcfg.env("INPAY_MERCHANT_ID", "")
+INPAY_MERCHANT_TOKEN = envcfg.env("INPAY_MERCHANT_TOKEN", "")
+INPAY_WEBHOOK_SECRET = envcfg.env("INPAY_WEBHOOK_SECRET", "")
+INPAY_BASE_URL = envcfg.env("INPAY_BASE_URL", "https://inpay.uz/api/v1").rstrip("/")
+# Env flags default off — enable methods via AppConfig admin toggles (credentials still from env/AppConfig).
+PAY_CLICK_ENABLED = envcfg.env("PAY_CLICK_ENABLED", "0")
+PAY_PAYME_ENABLED = envcfg.env("PAY_PAYME_ENABLED", "0")
+
+WHOP_API_KEY = envcfg.env("WHOP_API_KEY", "")
+WHOP_COMPANY_ID = envcfg.env("WHOP_COMPANY_ID", "")
+WHOP_API_BASE = envcfg.env("WHOP_API_BASE", "https://api.whop.com/api/v1").rstrip("/")
+WHOP_WEBHOOK_SECRET = envcfg.env("WHOP_WEBHOOK_SECRET", "")
+PAY_WHOP_ENABLED = envcfg.env("PAY_WHOP_ENABLED", "0")
+
+PRIME_PROJECT_ID = envcfg.env("PRIME_PROJECT_ID", "")
+PRIME_SECRET1 = envcfg.env("PRIME_SECRET1", "")
+PRIME_SECRET2 = envcfg.env("PRIME_SECRET2", "")
+PRIME_API_URL = envcfg.env("PRIME_API_URL", "https://pay.primepayments.io/API/v2/").rstrip("/") + "/"
+PAY_PRIME_ENABLED = envcfg.env("PAY_PRIME_ENABLED", "0")
+
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "apps.core.staticfiles.VersionedStaticFilesStorage"},
@@ -122,9 +144,9 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.retry_stale_fulfillments",
         "schedule": 90.0,
     },
-    "refresh-cbu-usd-uzs-every-6h": {
+    "refresh-central-bank-fx-hourly": {
         "task": "apps.core.tasks.refresh_fx_rates",
-        "schedule": 6 * 60 * 60,
+        "schedule": 3600.0,
     },
     "expire-subscriptions-hourly": {
         "task": "apps.core.tasks.expire_subscriptions_task",

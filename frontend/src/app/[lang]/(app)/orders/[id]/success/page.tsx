@@ -15,7 +15,7 @@ import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import { formatCrypto, formatFiat, shortUsername } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
-import { dictionaries } from "@/lib/i18n";
+import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import { isOrderAwaitingPayment, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
 
@@ -133,7 +133,11 @@ export default function OrderSuccessPage() {
             />
             <DetailRow
               label={t.amount}
-              value={`${formatCrypto(order.quantity ?? order.amount_crypto)} ${t.starsUnit}`}
+              value={
+                order.asset?.toUpperCase() === "PREMIUM"
+                  ? premiumPeriodLabel(t, Number(order.quantity ?? order.amount_crypto))
+                  : `${formatCrypto(order.quantity ?? order.amount_crypto)} ${t.starsUnit}`
+              }
             />
             <DetailRow
               label={t.total}

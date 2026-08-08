@@ -26,6 +26,7 @@ FRAGMENT_PAYMENT_METHOD = FRAGMENT_PAYMENT_USDT
 TON_GAS_RESERVE = Decimal("0.05")
 STARS_MIN = 50
 STARS_MAX = 10_000_000
+PREMIUM_MONTHS = frozenset({3, 6, 12})
 
 
 def _run(coro):
@@ -816,6 +817,234 @@ def purchase_stars(
                 raise
             logger.warning(
                 "purchase_stars method=%s failed (%s): %s — trying next %s",
+                method,
+                exc.code,
+                exc.client_message,
+                methods[methods.index(method) + 1 :],
+            )
+
+    assert last_exc is not None
+    raise last_exc
+
+
+def validate_premium_months(months: int) -> int:
+    value = int(months)
+    if value not in PREMIUM_MONTHS:
+        raise ClientError(
+            "AMOUNT_OUT_OF_RANGE",
+            "Premium duration must be 3, 6, or 12 months",
+            400,
+        )
+    return value
+
+
+# Fragment moved the gift form off `/premium` (landing) onto `/premium/gift`.
+# fragment-api-py's get_premium_prices() still scrapes PREMIUM_PAGE → 0 options.
+_PREMIUM_OPTION_RE = re.compile(
+    r'<input[^>]*name="months"[^>]*value="(\d+)"[^>]*>.*?'
+    r'<div class="tm-form-radio-label">\s*'
+    r'<div class="tm-radio-label">([^<]*?)'
+    r"(?:<span[^>]*>([^<]*)</span>)?</div>\s*"
+    r'<div class="tm-value icon-before icon-(?:ton|gram)">'
+    r"([^<]+(?:<span class=\"mini-frac\">[^<]*</span>)?)"
+    r"</div>\s*"
+    r'<div class="tm-radio-desc">'
+    r"(?:&#036;|\$)\s*([^<]+)</div>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _parse_premium_options_html(html: str) -> list[dict[str, Any]]:
+    """Parse Premium gift duration options (USD + native) from Fragment HTML."""
+    options: list[dict[str, Any]] = []
+    for m in _PREMIUM_OPTION_RE.finditer(html or ""):
+        months = int(m.group(1))
+        ton_raw = re.sub(r"<[^>]+>", "", m.group(4) or "").replace(",", "").strip()
+        usd_raw = (m.group(5) or "").strip().replace(",", "")
+        usd = _parse_usd(usd_raw)
+        ton = _parse_ton(ton_raw)
+        if months in PREMIUM_MONTHS and usd > 0:
+            options.append(
+                {
+                    "months": months,
+                    "label": (m.group(2) or "").strip(),
+                    "discount": (m.group(3) or "").strip() or None,
+                    "usd": usd,
+                    "ton": ton,
+                }
+            )
+    return options
+
+
+def get_premium_price_quote(months: int) -> dict[str, Decimal]:
+    """USD + native (TON/GRAM) price for a Premium gift duration.
+
+    Scrapes ``/premium/gift`` — Fragment's current gift form. The library's
+    ``get_premium_prices()`` still hits ``/premium``, which is only a landing page.
+    """
+    months_n = validate_premium_months(months)
+
+    async def _fn(client):
+        from FragmentAPI.types.constants import PREMIUM_GIFT_PAGE
+        from FragmentAPI.utils.http import build_headers, fetch_page_ajax
+
+        cookies = client._require_cookies()
+        headers = build_headers(PREMIUM_GIFT_PAGE)
+        data = await fetch_page_ajax(
+            cookies,
+            headers,
+            PREMIUM_GIFT_PAGE,
+            client.timeout,
+        )
+        html = (data or {}).get("h", "") if isinstance(data, dict) else ""
+        options = _parse_premium_options_html(html or "")
+        match = next((opt for opt in options if opt["months"] == months_n), None)
+        if match is None:
+            raise ClientError(
+                "QUOTE_UNAVAILABLE",
+                "Fragment returned no Premium price for this duration",
+                503,
+            )
+        return {
+            "usd": match["usd"].quantize(Decimal("0.000001")),
+            "ton": match["ton"].quantize(Decimal("0.000001")),
+        }
+
+    try:
+        quote = _run_with_client(_fn, require_cookies=True)
+    except ClientError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _map_fragment_error(exc) from exc
+
+    return {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
+
+
+def get_premium_usd_price(months: int) -> Decimal:
+    return get_premium_price_quote(months)["usd"]
+
+
+def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, Any]:
+    """Resolve a Telegram Premium gift recipient via Fragment."""
+    handle = normalize_username(username)
+    months_n = validate_premium_months(months)
+    queries = (f"@{handle}", handle)
+
+    async def _fn(client):
+        last_error = ""
+        for query in queries:
+            try:
+                found = await client.get_premium_recipient(query, months=months_n)
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)[:200]
+                logger.warning("premium_recipient_lookup_failed query=%s: %s", query, exc)
+                continue
+            if found is None:
+                continue
+            recipient = getattr(found, "recipient", "") or ""
+            if not recipient:
+                continue
+            photo = getattr(found, "photo", None) or getattr(found, "photo_url", None)
+            photo_url = None
+            if isinstance(photo, str) and photo:
+                photo_match = re.search(r'src="([^"]+)"', photo)
+                photo_url = photo_match.group(1) if photo_match else photo
+                if photo_url.startswith("//"):
+                    photo_url = f"https:{photo_url}"
+            return {
+                "username": handle,
+                "name": (getattr(found, "name", "") or "").strip(),
+                "recipient": recipient,
+                "photo_url": photo_url,
+                "myself": bool(getattr(found, "myself", False)),
+            }
+        if last_error:
+            logger.info("premium_recipient_not_found @%s: %s", handle, last_error)
+        return None
+
+    try:
+        found = _run_with_client(_fn, require_cookies=True)
+    except ClientError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _map_fragment_error(exc) from exc
+
+    if not found:
+        raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    return found
+
+
+def _purchase_premium_once(
+    *,
+    fragment_username: str,
+    handle: str,
+    months: int,
+    payment_method: str,
+) -> dict[str, Any]:
+    async def _fn(client):
+        result = await client.purchase_premium(
+            fragment_username,
+            months,
+            show_sender=True,
+            payment_method=payment_method,
+        )
+        return {
+            "transaction_id": getattr(result, "transaction_id", "") or "",
+            "username": getattr(result, "username", handle) or handle,
+            "amount": int(getattr(result, "amount", months) or months),
+            "payment_method": getattr(result, "payment_method", payment_method) or payment_method,
+            "raw_type": result.__class__.__name__,
+        }
+
+    try:
+        return _run_with_client(_fn, require_cookies=False)
+    except ClientError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _map_fragment_error(exc) from exc
+
+
+def purchase_premium(
+    *,
+    username: str,
+    months: int,
+    payment_method: str | None = None,
+    need_usdt: Decimal | None = None,
+) -> dict[str, Any]:
+    """Gift Premium on Fragment, preferring USDT then falling back to native TON."""
+    handle = normalize_username(username)
+    months_n = validate_premium_months(months)
+    fragment_username = f"@{handle}"
+
+    if payment_method:
+        methods = [payment_method]
+    else:
+        quote = get_premium_price_quote(months_n)
+        methods = payment_methods_to_try(
+            need_usdt=Decimal(need_usdt if need_usdt is not None else quote["usd"]),
+            need_ton=quote["ton"],
+        )
+
+    last_exc: ClientError | None = None
+    for method in methods:
+        try:
+            result = _purchase_premium_once(
+                fragment_username=fragment_username,
+                handle=handle,
+                months=months_n,
+                payment_method=method,
+            )
+            result["payment_method"] = method
+            result["attempted_methods"] = list(methods)
+            return result
+        except ClientError as exc:
+            last_exc = exc
+            if exc.code in _NO_FALLBACK_CODES:
+                raise
+            if method == methods[-1]:
+                raise
+            logger.warning(
+                "purchase_premium method=%s failed (%s): %s — trying next %s",
                 method,
                 exc.code,
                 exc.client_message,

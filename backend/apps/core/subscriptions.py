@@ -485,6 +485,7 @@ def admin_revoke_subscription(
 
 
 def seed_subscription_plans() -> int:
+    """Create default subscription plans if missing. Never overwrite admin edits."""
     defaults = [
         (
             "basic",
@@ -513,18 +514,17 @@ def seed_subscription_plans() -> int:
     ]
     created = 0
     for code, title, description, pct, price, sort in defaults:
-        _, was_created = SubscriptionPlan.objects.update_or_create(
+        if SubscriptionPlan.objects.filter(code=code).exists():
+            continue
+        SubscriptionPlan.objects.create(
             code=code,
-            defaults={
-                "title": title,
-                "description": description,
-                "discount_percent": pct,
-                "price_uzs": price,
-                "duration_days": 30,
-                "is_enabled": True,
-                "sort_order": sort,
-            },
+            title=title,
+            description=description,
+            discount_percent=pct,
+            price_uzs=price,
+            duration_days=30,
+            is_enabled=True,
+            sort_order=sort,
         )
-        if was_created:
-            created += 1
+        created += 1
     return created

@@ -1,0 +1,101 @@
+"""Top-buyers leaderboard periods in the viewer timezone."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from django.test import TestCase, override_settings
+
+from apps.core.leaderboards import LEADERBOARD_LIMIT, build_leaderboards, period_bounds_utc
+from apps.core.models import Asset, BuyOrder, User
+
+
+@override_settings(DEBUG=True)
+class LeaderboardTests(TestCase):
+    def setUp(self):
+        self.tz_name = "Asia/Tashkent"
+        self.viewer = User.objects.create_user(
+            username="tg_lb_viewer",
+            telegram_id=9001,
+            telegram_username="viewer",
+            telegram_first_name="Viewer",
+            timezone=self.tz_name,
+        )
+        self.asset, _ = Asset.objects.update_or_create(
+            symbol="STARS",
+            defaults={"name": "Telegram Stars", "is_enabled": True},
+        )
+        self.tz = ZoneInfo(self.tz_name)
+        self.now_utc = datetime(2026, 8, 5, 12, 0, tzinfo=dt_timezone.utc)  # Wed in Tashkent
+
+    def _user(self, tid: int, name: str) -> User:
+        return User.objects.create_user(
+            username=f"tg_lb_{tid}",
+            telegram_id=tid,
+            telegram_username=name.lower(),
+            telegram_first_name=name,
+            timezone=self.tz_name,
+        )
+
+    def _order(self, user: User, amount: str, completed_at: datetime) -> BuyOrder:
+        return BuyOrder.objects.create(
+            user=user,
+            asset=self.asset,
+            number=BuyOrder.objects.count() + 1000,
+            status=BuyOrder.STATUS_COMPLETED,
+            amount_crypto=Decimal("50"),
+            recipient=user.telegram_username or "user",
+            destination_address=user.telegram_username or "user",
+            fiat_currency="UZS",
+            amount_fiat=Decimal(amount),
+            amount_usdt_cost=Decimal("1"),
+            amount_usdt_charged=Decimal("1.03"),
+            margin_percent=3,
+            completed_at=completed_at,
+            idempotency_key=f"lb-{user.id}-{amount}-{completed_at.timestamp()}",
+        )
+
+    def test_period_bounds_local_calendar(self):
+        bounds = period_bounds_utc(now=self.now_utc, tz=self.tz)
+        daily_start, daily_end = bounds["daily"]
+        self.assertEqual(daily_start.astimezone(self.tz).day, 5)
+        self.assertEqual((daily_end - daily_start), timedelta(days=1))
+        week_start, week_end = bounds["weekly"]
+        self.assertEqual(week_start.astimezone(self.tz).weekday(), 0)
+        self.assertEqual((week_end - week_start), timedelta(days=7))
+
+    def test_top_five_sorted_and_capped(self):
+        users = [self._user(9100 + i, f"U{i}") for i in range(7)]
+        day_local = self.now_utc.astimezone(self.tz).replace(hour=10, minute=0, second=0, microsecond=0)
+        for i, user in enumerate(users):
+            self._order(user, str(1000 * (i + 1)), day_local.astimezone(dt_timezone.utc))
+
+        with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now_utc):
+            data = build_leaderboards(viewer=self.viewer)
+
+        daily = data["daily"]
+        self.assertEqual(len(daily), LEADERBOARD_LIMIT)
+        amounts = [Decimal(row["total_spent"]) for row in daily]
+        self.assertEqual(amounts, sorted(amounts, reverse=True))
+        self.assertEqual(daily[0]["name"], "U6")
+        self.assertEqual(daily[0]["total_spent"], "7000.00")
+
+    def test_display_name_is_first_and_last(self):
+        user = User.objects.create_user(
+            username="tg_lb_named",
+            telegram_id=9200,
+            telegram_username="nameduser",
+            telegram_first_name="Alice",
+            telegram_last_name="Johnson",
+            timezone=self.tz_name,
+        )
+        day_local = self.now_utc.astimezone(self.tz).replace(hour=10, minute=0, second=0, microsecond=0)
+        self._order(user, "5000", day_local.astimezone(dt_timezone.utc))
+
+        with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now_utc):
+            data = build_leaderboards(viewer=self.viewer)
+
+        self.assertEqual(data["daily"][0]["name"], "Alice Johnson")

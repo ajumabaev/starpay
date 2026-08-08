@@ -13,6 +13,7 @@ MAINTENANCE_ALLOW_PREFIXES = (
     "/auth/logout",
     "/internal/",
     "/public/",
+    "/webhooks/",
     "/analytics/events",
     "/sse/ticket",
     "/sse/stream",

@@ -4,11 +4,17 @@ export type AppLanguageId = Locale;
 
 export type AppCurrencyId = "USD" | "RUB" | "UZS";
 
+export const APP_CURRENCIES: readonly AppCurrencyId[] = ["USD", "RUB", "UZS"] as const;
+
 export const APP_LANGUAGES: readonly { id: Locale; label: string }[] = [
   { id: "en", label: "English" },
   { id: "ru", label: "Русский" },
   { id: "uz", label: "O‘zbekcha" },
 ] as const;
+
+export function isKnownCurrency(value: string | null | undefined): value is AppCurrencyId {
+  return value === "USD" || value === "RUB" || value === "UZS";
+}
 
 export const LOCALES: readonly Locale[] = APP_LANGUAGES.map((language) => language.id);
 

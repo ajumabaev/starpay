@@ -137,7 +137,7 @@ export default function WithdrawFormPage() {
                 {t.withdrawBalanceLabel}
               </span>
               <span className="truncate tabular-nums leading-tight">
-                {`${formatCrypto(availableRaw)} Stars`}
+                {`${formatCrypto(availableRaw)} ${t.starsUnit}`}
               </span>
             </span>
           )}

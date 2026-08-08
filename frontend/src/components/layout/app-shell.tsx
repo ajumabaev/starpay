@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { AppHeader } from "@/components/layout/app-header";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
+import { PaymentMethodSheet } from "@/components/payments/payment-method-sheet";
 import { RouteWarmup } from "@/components/route-warmup";
 import { TelegramBackButton } from "@/components/telegram-back-button";
 import { cn } from "@/lib/cn";
@@ -18,6 +19,7 @@ const ORDERS_LIST = new Set(["/orders", "/orders/all", "/orders/completed", "/or
 function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
   if (hasPageCta) return true;
   if (pathname === "/") return true;
+  if (pathname === "/stars" || pathname === "/premium") return true;
   if (ORDERS_LIST.has(pathname)) return true;
   if (pathname === "/tasks" || pathname.startsWith("/tasks/")) return true;
   // Pay / success keep room for the copy/pay CTA while the order awaits payment.
@@ -45,6 +47,7 @@ export function AppShell({
       <TelegramBackButton />
       <AppHeader />
       <ChannelSubscribeSheet />
+      <PaymentMethodSheet />
       <div
         className={cn(
           "flex min-w-0 flex-1 flex-col",

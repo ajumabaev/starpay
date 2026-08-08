@@ -1,0 +1,38 @@
+import { formatFiat } from "@/lib/format";
+import type { AppCurrencyId } from "@/lib/i18n/locale";
+
+export type FxDisplayRates = {
+  usd_uzs_rate?: string | number | null;
+  usd_rub_rate?: string | number | null;
+};
+
+/** Convert an amount denominated in UZS into the display currency. */
+export function convertUzsToDisplay(
+  amountUzs: string | number | null | undefined,
+  currency: AppCurrencyId,
+  rates: FxDisplayRates | null | undefined,
+): number {
+  const uzs = Number(amountUzs ?? 0);
+  if (!Number.isFinite(uzs)) return 0;
+  if (currency === "UZS") return uzs;
+
+  const usdUzs = Number(rates?.usd_uzs_rate);
+  if (!Number.isFinite(usdUzs) || usdUzs <= 0) return uzs;
+
+  const usd = uzs / usdUzs;
+  if (currency === "USD") return usd;
+
+  const usdRub = Number(rates?.usd_rub_rate);
+  if (!Number.isFinite(usdRub) || usdRub <= 0) return usd;
+  return usd * usdRub;
+}
+
+/** Format UZS amount in the user's preferred display currency (e.g. "1.44 USD"). */
+export function formatUzsAsDisplay(
+  amountUzs: string | number | null | undefined,
+  currency: AppCurrencyId,
+  rates: FxDisplayRates | null | undefined,
+): string {
+  const converted = convertUzsToDisplay(amountUzs, currency, rates);
+  return `${formatFiat(converted, currency)} ${currency}`;
+}

@@ -2,17 +2,20 @@
 
 import { useState, type ReactNode } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { LocalizedLink } from "@/components/ui/localized-link";
+import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
 import { formatCrypto, formatFiat, shortUsername } from "@/lib/format";
-import { dictionaries, type Locale } from "@/lib/i18n";
+import { dictionaries, premiumPeriodLabel, type Locale } from "@/lib/i18n";
 import { formatOrderNumber, orderQuantity, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 
 function DetailRow({
   label,
@@ -50,6 +53,9 @@ export function OrderListItem({
   onChanged?: () => void;
 }) {
   const t = dictionaries[locale];
+  const { publicConfig } = useAuth();
+  const router = useLocalizedRouter();
+  const paymentMethods = resolvePaymentMethods(publicConfig);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const canPay = order.can_pay;
@@ -76,21 +82,35 @@ export function OrderListItem({
     copyWithFeedback(recipientFull, t.copied, t.actionFailed);
   };
 
+  const openPaySheet = () => {
+    void startPayFlow(
+      {
+        kind: "order",
+        id: order.id,
+        amount: String(totalAmount || ""),
+        currency: String(payCurrency || "UZS"),
+        payPath: `/orders/${order.id}/pay`,
+      },
+      paymentMethods,
+      (path) => router.push(path),
+    ).catch((error) => showApiErrorToast(error, locale));
+  };
+
   return (
     <>
       <article className="rounded-[12px] bg-surface px-3 pt-3.5 pb-2">
         <div className="flex items-center justify-between gap-2">
           {canPay ? (
-            <LocalizedLink
-              href={`/orders/${order.id}/pay`}
-              prefetch
+            <button
+              type="button"
+              onClick={openPaySheet}
               className={cn(
-                "min-w-0 truncate text-sm font-semibold text-foreground",
+                "min-w-0 truncate text-left text-sm font-semibold text-foreground",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               )}
             >
               {formatOrderNumber(order)}
-            </LocalizedLink>
+            </button>
           ) : (
             <span className="min-w-0 truncate text-sm font-semibold text-foreground">
               {formatOrderNumber(order)}
@@ -114,9 +134,9 @@ export function OrderListItem({
             ) : null}
 
             {canPay ? (
-              <LocalizedLink
-                href={`/orders/${order.id}/pay`}
-                prefetch
+              <button
+                type="button"
+                onClick={openPaySheet}
                 className={cn(
                   "inline-flex h-8 items-center justify-center rounded-full px-3",
                   "bg-primary text-[0.6875rem] font-semibold text-primary-foreground",
@@ -125,7 +145,7 @@ export function OrderListItem({
                 )}
               >
                 {t.payCta}
-              </LocalizedLink>
+              </button>
             ) : (
               <OrderStatusBadge
                 status={order.status}
@@ -155,7 +175,11 @@ export function OrderListItem({
           </div>
           <DetailRow
             label={t.quantity}
-            value={`${formatCrypto(orderQuantity(order))} ${t.starsUnit}`}
+            value={
+              order.asset?.toUpperCase() === "PREMIUM"
+                ? premiumPeriodLabel(t, Number(orderQuantity(order)))
+                : `${formatCrypto(orderQuantity(order))} ${t.starsUnit}`
+            }
           />
           <DetailRow
             label={t.total}

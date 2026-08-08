@@ -134,6 +134,36 @@ class AppConfigForm(forms.ModelForm):
         required=False,
         widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
     )
+    inpay_merchant_token = forms.CharField(
+        label=_("inPAY merchant token"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+    inpay_webhook_secret = forms.CharField(
+        label=_("inPAY webhook secret"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+    whop_api_key = forms.CharField(
+        label=_("Whop API key"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+    whop_webhook_secret = forms.CharField(
+        label=_("Whop webhook secret"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+    prime_secret1 = forms.CharField(
+        label=_("PrimePayments secret 1"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+    prime_secret2 = forms.CharField(
+        label=_("PrimePayments secret 2"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
 
     class Meta:
         model = AppConfigSingleton
@@ -149,7 +179,23 @@ class AppConfigForm(forms.ModelForm):
             "referral_invitee_percent_2",
             "referral_invitee_percent_3",
             "reward_withdraw_enabled",
+            "pay_click_enabled",
+            "pay_payme_enabled",
+            "pay_whop_enabled",
+            "pay_prime_enabled",
+            "inpay_merchant_id",
+            "whop_company_id",
+            "prime_project_id",
         )
+
+    _SECRET_SETTERS = (
+        ("inpay_merchant_token", "set_inpay_merchant_token", "inpay_merchant_token"),
+        ("inpay_webhook_secret", "set_inpay_webhook_secret", "inpay_webhook_secret"),
+        ("whop_api_key", "set_whop_api_key", "whop_api_key"),
+        ("whop_webhook_secret", "set_whop_webhook_secret", "whop_webhook_secret"),
+        ("prime_secret1", "set_prime_secret1", "prime_secret1"),
+        ("prime_secret2", "set_prime_secret2", "prime_secret2"),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -165,6 +211,11 @@ class AppConfigForm(forms.ModelForm):
             "They must open the bot once (/start). Changing the username immediately "
             "stops alerts to the previous person — only the current username is used."
         )
+        secret_help = _("Leave empty to keep existing value. Stored encrypted in the database.")
+        for field_name, _setter, prop_name in self._SECRET_SETTERS:
+            self.fields[field_name].help_text = secret_help
+            if self.instance and self.instance.pk and getattr(self.instance, prop_name, ""):
+                self.fields[field_name].widget.attrs["placeholder"] = "•••••••• (set)"
         if self.instance and self.instance.pk and self.instance.bot_token:
             self.fields["bot_token"].widget.attrs["placeholder"] = "•••••••• (set)"
 
@@ -210,6 +261,10 @@ class AppConfigForm(forms.ModelForm):
             previous = AppConfigSingleton.objects.filter(pk=obj.pk).first()
         if token:
             obj.set_bot_token(token)
+        for field_name, setter_name, _prop in self._SECRET_SETTERS:
+            value = (self.cleaned_data.get(field_name) or "").strip()
+            if value:
+                getattr(obj, setter_name)(value)
         token_changed = previous is None or (
             previous is not None and previous.bot_token_encrypted != obj.bot_token_encrypted
         )
@@ -271,6 +326,31 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             },
         ),
         (_("Pricing"), {"fields": ("buy_margin_percent",)}),
+        (
+            _("Payment methods"),
+            {
+                "fields": (
+                    "pay_click_enabled",
+                    "pay_payme_enabled",
+                    "pay_whop_enabled",
+                    "pay_prime_enabled",
+                    "inpay_merchant_id",
+                    "inpay_merchant_token",
+                    "inpay_webhook_secret",
+                    "whop_company_id",
+                    "whop_api_key",
+                    "whop_webhook_secret",
+                    "prime_project_id",
+                    "prime_secret1",
+                    "prime_secret2",
+                ),
+                "description": _(
+                    "P2P (UZ card) stays available whenever a Payment Card is configured. "
+                    "Click / Payme / Whop / Prime need the toggle ON and credentials "
+                    "(admin fields or environment variables)."
+                ),
+            },
+        ),
         (
             _("Referral rewards"),
             {
@@ -1826,6 +1906,7 @@ class ClaimableRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 @admin.register(SubscriptionPlan, site=admin_site)
 class SubscriptionPlanAdmin(UnfoldModelAdmin):
     list_display = ("code", "title", "discount_percent", "price_uzs", "duration_days", "is_enabled", "sort_order")
+    list_editable = ("discount_percent", "price_uzs", "duration_days", "is_enabled", "sort_order")
     list_filter = ("is_enabled",)
     search_fields = ("code", "title", "description")
     ordering = ("sort_order", "id")
@@ -1849,10 +1930,23 @@ class SubscriptionOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
 
 @admin.register(UserSubscription, site=admin_site)
-class UserSubscriptionAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+class UserSubscriptionAdmin(UnfoldModelAdmin):
     list_display = ("user", "plan", "status", "starts_at", "ends_at", "created_at")
+    list_editable = ("status",)
     list_filter = ("status",)
     search_fields = ("user__telegram_id", "plan__code")
+    autocomplete_fields = ("user", "plan")
+    fields = (
+        "user",
+        "plan",
+        "subscription_order",
+        "status",
+        "starts_at",
+        "ends_at",
+        "created_at",
+        "updated_at",
+    )
+    readonly_fields = ("created_at", "updated_at")
 
 
 @admin.register(TaskDefinition, site=admin_site)
@@ -1868,9 +1962,24 @@ class TaskDefinitionAdmin(UnfoldModelAdmin):
         "is_enabled",
         "sort_order",
     )
+    list_editable = ("target_count", "reward_amount", "is_enabled", "sort_order")
     list_filter = ("cadence", "metric", "is_enabled")
     search_fields = ("code", "title")
     ordering = ("sort_order", "id")
+    fields = (
+        "code",
+        "title",
+        "description",
+        "cadence",
+        "metric",
+        "target_count",
+        "reward_amount",
+        "reward_asset",
+        "is_enabled",
+        "sort_order",
+        "requires_proof",
+        "metadata",
+    )
 
 
 @admin.register(UserTaskProgress, site=admin_site)

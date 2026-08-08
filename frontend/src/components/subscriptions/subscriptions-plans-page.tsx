@@ -10,13 +10,17 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
-import { formatFiat } from "@/lib/format";
+import { formatUzsAsDisplay } from "@/lib/fx-display";
+import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useSubscriptionsMe } from "@/lib/hooks/use-subscriptions-me";
 import { dictionaries } from "@/lib/i18n";
+import type { AppCurrencyId } from "@/lib/i18n/locale";
 import { markQueryCacheStale } from "@/lib/query-cache";
 import { newIdempotencyKey } from "@/lib/orders";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import {
   localizedPlanCopy,
   type SubscriptionOrder,
@@ -35,7 +39,8 @@ function PlanListSkeleton() {
 }
 
 export function SubscriptionsPlansPage() {
-  const { locale } = useAuth();
+  const { locale, publicConfig } = useAuth();
+  const { currencyId } = useAppCurrency();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
   const { data: me, loading: meLoading } = useSubscriptionsMe();
@@ -71,11 +76,31 @@ export function SubscriptionsPlansPage() {
     }
   }, [plans, selected]);
 
+  const paymentMethods = resolvePaymentMethods(publicConfig);
+  const openSubPaySheet = useCallback(
+    (order: SubscriptionOrder) => {
+      const amount = order.payment?.amount_to_pay || order.amount_fiat || "";
+      const currency = order.payment?.fiat_currency || order.fiat_currency || "UZS";
+      void startPayFlow(
+        {
+          kind: "subscription",
+          id: order.id,
+          amount: String(amount),
+          currency: String(currency),
+          payPath: `/subscriptions/orders/${order.id}/pay`,
+        },
+        paymentMethods,
+        (path) => router.push(path),
+      ).catch((error) => showApiErrorToast(error, locale));
+    },
+    [locale, paymentMethods, router],
+  );
+
   const onContinue = useCallback(async () => {
     if (!selected || submitting) return;
     const pending = me?.pending_order;
     if (pending?.id && pending.plan_code === selected) {
-      router.push(`/subscriptions/orders/${pending.id}/pay`);
+      openSubPaySheet(pending);
       return;
     }
     setSubmitting(true);
@@ -89,13 +114,13 @@ export function SubscriptionsPlansPage() {
       });
       noteLocalDomainMutation(["subscriptions"]);
       markQueryCacheStale("subscriptions:");
-      router.push(`/subscriptions/orders/${order.id}/pay`);
+      openSubPaySheet(order);
     } catch (error) {
       showApiErrorToast(error, locale);
     } finally {
       setSubmitting(false);
     }
-  }, [selected, submitting, me?.pending_order, router, locale]);
+  }, [selected, submitting, me?.pending_order, openSubPaySheet, locale]);
 
   useBottomCta({
     enabled: !me?.active && plans.length > 0,
@@ -120,6 +145,8 @@ export function SubscriptionsPlansPage() {
               selected={selected === plan.code}
               onSelect={() => setSelected(plan.code)}
               locale={locale}
+              currencyId={currencyId}
+              fxRates={publicConfig}
             />
           ))}
         </div>
@@ -133,15 +160,19 @@ function PlanOption({
   selected,
   onSelect,
   locale,
+  currencyId,
+  fxRates,
 }: {
   plan: SubscriptionPlan;
   selected: boolean;
   onSelect: () => void;
   locale: "en" | "ru" | "uz";
+  currencyId: AppCurrencyId;
+  fxRates: { usd_uzs_rate?: string; usd_rub_rate?: string } | null;
 }) {
   const t = dictionaries[locale];
   const { title, description } = localizedPlanCopy(locale, plan);
-  const price = formatFiat(plan.price_uzs, "UZS");
+  const price = formatUzsAsDisplay(plan.price_uzs, currencyId, fxRates);
 
   return (
     <button
@@ -173,7 +204,10 @@ function PlanOption({
       </div>
       <span className="shrink-0 text-right">
         <span className="block text-xs font-semibold tabular-nums text-foreground">
-          {price} UZS <span className="inline-block text-xs font-medium text-muted-foreground">{t.subscriptionPerMonth}</span>
+          {price}{" "}
+          <span className="inline-block text-xs font-medium text-muted-foreground">
+            {t.subscriptionPerMonth}
+          </span>
         </span>
       </span>
     </button>

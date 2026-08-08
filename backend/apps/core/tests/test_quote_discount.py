@@ -96,6 +96,78 @@ class QuoteDiscountSnapshotTests(TestCase):
 
 
 @override_settings(DEBUG=True)
+class PremiumQuoteDiscountTests(TestCase):
+    def setUp(self):
+        seed_subscription_plans()
+        self.user = User.objects.create_user(
+            username="tg_prem",
+            telegram_id=503,
+            telegram_username="premuser",
+        )
+        Asset.objects.update_or_create(
+            symbol="PREMIUM",
+            defaults={
+                "name": "Telegram Premium",
+                "is_enabled": True,
+                "min_buy_amount": Decimal("3"),
+                "max_buy_amount": Decimal("12"),
+                "metadata": {"product_type": "premium", "provider": "fragment"},
+            },
+        )
+        PaymentCard.objects.create(number="8600123412346666", first_name="A", last_name="B")
+        cfg = get_or_create_app_config()
+        cfg.buy_margin_percent = 10
+        cfg.usd_uzs_rate = Decimal("12500")
+        cfg.save()
+
+        plan = SubscriptionPlan.objects.get(code="basic")
+        plan.discount_percent = Decimal("5")
+        plan.save(update_fields=["discount_percent"])
+        now = timezone.now()
+        UserSubscription.objects.create(
+            user=self.user,
+            plan=plan,
+            status=UserSubscription.STATUS_ACTIVE,
+            starts_at=now,
+            ends_at=now + timedelta(days=30),
+        )
+
+    @patch("apps.core.services.fragment_client.get_premium_usd_price", return_value=Decimal("20"))
+    def test_premium_months_apply_subscription_discount(self, _price):
+        quote = build_quote(
+            asset_symbol="PREMIUM",
+            fiat_currency="UZS",
+            quantity=6,
+            user=self.user,
+        )
+        self.assertEqual(quote["product_type"], "premium")
+        self.assertEqual(quote["quantity"], 6)
+        self.assertEqual(Decimal(quote["amount_usdt_charged_full"]), Decimal("22.000000"))
+        self.assertEqual(Decimal(quote["amount_usdt_charged"]), Decimal("20.900000"))
+        self.assertEqual(Decimal(quote["subscription_discount_percent"]), Decimal("5"))
+        before = Decimal(quote["amount_fiat_before_discount"])
+        after = Decimal(quote["amount_fiat"])
+        self.assertGreater(before, after)
+
+    @patch("apps.core.services.fragment_client.get_premium_usd_price", return_value=Decimal("20"))
+    @patch("apps.core.services.fragment_client.validate_premium_recipient", return_value={"username": "premuser"})
+    def test_create_premium_order_metadata(self, _validate, _price):
+        order = create_buy_order(
+            user=self.user,
+            asset_symbol="PREMIUM",
+            fiat_currency="UZS",
+            recipient="premuser",
+            idempotency_key="prem-snap-1",
+            quantity=3,
+            validate_recipient_live=False,
+        )
+        self.assertEqual((order.metadata or {}).get("product_type"), "premium")
+        self.assertEqual(order.quantity, 3)
+        self.assertEqual(order.subscription_discount_percent, Decimal("5"))
+        self.assertEqual(order.stonfi_raw.get("product_type"), "premium")
+
+
+@override_settings(DEBUG=True)
 class QuoteDiscountBelowCostTests(TestCase):
     """Margin 3% + plan 15%: full discount must push charged below Fragment cost."""
 

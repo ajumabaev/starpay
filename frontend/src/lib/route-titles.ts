@@ -7,7 +7,9 @@ export function resolveAppHeaderTitle(
 ): string {
   const path = stripLocale(pathname);
 
-  if (path === "/" || path === "") return t.buyTitle;
+  if (path === "/" || path === "") return t.homeTitle;
+  if (path === "/stars") return t.productStars;
+  if (path === "/premium") return t.productPremium;
   if (
     path === "/orders" ||
     path === "/orders/all" ||
@@ -21,6 +23,7 @@ export function resolveAppHeaderTitle(
   if (/^\/orders\/[^/]+$/.test(path)) return t.orderDetailTitle;
   if (path === "/profile") return t.profileTitle;
   if (path === "/profile/language") return t.profileLanguage;
+  if (path === "/profile/currency") return t.profileCurrency;
   if (path === "/referral") return t.referralTitle;
   if (path === "/subscriptions") return t.subscriptionTitle;
   if (/^\/subscriptions\/orders\/[^/]+\/pay$/.test(path)) return t.payTitle;

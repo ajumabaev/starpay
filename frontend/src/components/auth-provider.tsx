@@ -14,7 +14,8 @@ import { useLocaleContext } from "@/components/locale-provider";
 import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
-
+import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
+import { isKnownCurrency } from "@/lib/i18n/locale";
 export type Me = {
   id: number;
   telegram_id: number | null;
@@ -37,6 +38,10 @@ export type PublicConfig = {
   bot_username?: string;
   referral_enabled?: boolean;
   reward_withdraw_enabled?: boolean;
+  /** FX for display-only conversion (quote/pay stay UZS). */
+  usd_uzs_rate?: string;
+  usd_rub_rate?: string;
+  payment_methods?: { id: string; available: boolean }[];
 };
 
 /** Soft recover while on maintenance — never hammer /public/config. */
@@ -112,6 +117,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (isKnownLanguage(user.locale)) {
       setLocale(user.locale);
     }
+    void syncPreferredCurrencyOnLogin(user)
+      .then((patched) => {
+        if (patched && isKnownCurrency(patched)) {
+          setUser((prev) => (prev ? { ...prev, preferred_currency: patched } : prev));
+        }
+      })
+      .catch(() => undefined);
   }, [setLocale, user]);
 
   const refreshMe = useCallback(async () => {

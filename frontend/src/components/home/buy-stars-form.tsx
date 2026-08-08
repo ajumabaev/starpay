@@ -17,7 +17,8 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
-import { formatFiat } from "@/lib/format";
+import { formatUzsAsDisplay } from "@/lib/fx-display";
+import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { dictionaries } from "@/lib/i18n";
 import { applyIntegerInput, formatInteger, stripGrouping } from "@/lib/numbers";
 import {
@@ -53,9 +54,11 @@ export function BuyStarsForm({
   assets: Asset[];
   packages: StarsPackage[];
 }) {
-  const { locale } = useAuth();
+  const { locale, publicConfig } = useAuth();
+  const { currencyId } = useAppCurrency();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
+  const fxRates = publicConfig;
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
     username: "",
@@ -126,9 +129,9 @@ export function BuyStarsForm({
   const formatPackagePrice = useCallback(
     (qty: number) => {
       if (uzsPerStar == null) return null;
-      return `${formatFiat(uzsPerStar * qty, "UZS")} UZS`;
+      return formatUzsAsDisplay(uzsPerStar * qty, currencyId, fxRates);
     },
-    [uzsPerStar],
+    [uzsPerStar, currencyId, fxRates],
   );
 
   /** Skeleton package prices only until the first rate arrives — never on re-quote. */
@@ -142,11 +145,11 @@ export function BuyStarsForm({
     if (!customQty.trim()) return "";
     if (!quantityValid) return "";
     if (liveQuote && Number(liveQuote.quantity || liveQuote.amount_crypto) === quantity) {
-      return `${formatFiat(liveQuote.amount_fiat, "UZS")} UZS`;
+      return formatUzsAsDisplay(liveQuote.amount_fiat, currencyId, fxRates);
     }
-    if (uzsPerStar != null) return `${formatFiat(uzsPerStar * quantity, "UZS")} UZS`;
+    if (uzsPerStar != null) return formatUzsAsDisplay(uzsPerStar * quantity, currencyId, fxRates);
     return "";
-  }, [customQty, quantityValid, liveQuote, quantity, uzsPerStar]);
+  }, [customQty, quantityValid, liveQuote, quantity, uzsPerStar, currencyId, fxRates]);
 
   // Debounced quote when quantity is valid (cached per quantity).
   // Keep the last quote/rate on invalid input so package prices do not flash skeleton.

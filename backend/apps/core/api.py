@@ -86,6 +86,10 @@ class MockPayIn(Schema):
     idempotency_key: str = ""
 
 
+class CheckoutIn(Schema):
+    method: str
+
+
 class AnalyticsIn(Schema):
     events: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -174,6 +178,12 @@ def _normalize_locale(language_code: str | None) -> str:
     raw = (language_code or "").strip().lower().replace("_", "-")
     primary = raw.split("-", 1)[0] if raw else "en"
     return primary if primary in {"en", "ru", "uz"} else "en"
+
+
+def _detect_currency(*, timezone_name: str | None) -> str:
+    from .currency_detect import detect_preferred_currency
+
+    return detect_preferred_currency(timezone_name=timezone_name)
 
 
 def _normalize_telegram_username(value: str | None) -> str:
@@ -305,6 +315,7 @@ def auth_telegram(request, payload: TGAuthIn):
     last_name = tg_user.get("last_name")
     telegram_username = tg_user.get("username")
     timezone_name = (payload.timezone or "").strip()[:64]
+    preferred_currency = _detect_currency(timezone_name=timezone_name)
     user, created = User.objects.get_or_create(
         telegram_id=telegram_id,
         defaults={
@@ -314,6 +325,7 @@ def auth_telegram(request, payload: TGAuthIn):
             "telegram_username": _normalize_telegram_username(telegram_username),
             "locale": locale,
             "timezone": timezone_name or "UTC",
+            "preferred_currency": preferred_currency,
         },
     )
     if user.is_blocked:
@@ -399,6 +411,7 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
     telegram_id = int(payload.telegram_id)
     locale = _normalize_locale(payload.language_code)
     timezone_name = (payload.timezone or "").strip()[:64]
+    preferred_currency = _detect_currency(timezone_name=timezone_name)
 
     user, created = User.objects.get_or_create(
         telegram_id=telegram_id,
@@ -409,6 +422,7 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
             "telegram_username": _normalize_telegram_username(payload.telegram_username),
             "locale": locale,
             "timezone": timezone_name or "UTC",
+            "preferred_currency": preferred_currency,
         },
     )
     updated = _sync_telegram_profile(
@@ -446,6 +460,8 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
 
 @router.get("/public/config")
 def public_config(request):
+    from .fx import get_usd_rub_rate, get_usd_uzs_rate
+    from .payment_methods import list_payment_methods
     from .readiness import evaluate_readiness
 
     cfg = get_or_create_app_config()
@@ -453,6 +469,8 @@ def public_config(request):
     system_ready = bool(report.get("ready"))
     # Frontend treats this as the single maintenance switch (admin OR not ready).
     maintenance = bool(cfg.maintenance_mode) or (not system_ready)
+    usd_uzs = get_usd_uzs_rate(cfg.usd_uzs_rate)
+    usd_rub = get_usd_rub_rate(cfg.usd_rub_rate)
     return {
         "maintenance_mode": maintenance,
         "ready": system_ready,
@@ -461,6 +479,9 @@ def public_config(request):
         "bot_username": cfg.bot_username or None,
         "referral_enabled": bool(cfg.referral_enabled),
         "reward_withdraw_enabled": bool(cfg.reward_withdraw_enabled),
+        "usd_uzs_rate": str(usd_uzs),
+        "usd_rub_rate": str(usd_rub),
+        "payment_methods": list_payment_methods(),
     }
 
 
@@ -650,6 +671,15 @@ def orders_pay_mock(request, order_id: str, payload: MockPayIn):
     return serialize_order(order)
 
 
+@router.post("/orders/{order_id}/checkout")
+def orders_checkout(request, order_id: str, payload: CheckoutIn):
+    """Start external checkout (Click / Payme / Whop / Prime). P2P uses the card pay page."""
+    from .checkout import start_checkout
+
+    user = _require_user(request, mutation=True)
+    return start_checkout(user=user, method=payload.method, order_id=order_id)
+
+
 @router.post("/orders/{order_id}/cancel")
 def orders_cancel(request, order_id: str):
     user = _require_user(request, mutation=True)
@@ -716,6 +746,15 @@ def referral_me(request):
     from .rewards import referral_summary
 
     return referral_summary(user)
+
+
+@router.get("/leaderboards")
+def leaderboards(request):
+    """Top buyers by spend for the viewer’s local calendar day / week / month."""
+    user = _require_user(request)
+    from .leaderboards import build_leaderboards
+
+    return build_leaderboards(viewer=user)
 
 
 @router.get("/referral/invitees")
@@ -920,6 +959,207 @@ def subscriptions_pay_mock(request, order_id: str, payload: MockPayIn):
         user=user, order_id=order_id, idempotency_key=payload.idempotency_key or ""
     )
     return serialize_subscription_order(order)
+
+
+@router.post("/subscriptions/orders/{order_id}/checkout")
+def subscriptions_checkout(request, order_id: str, payload: CheckoutIn):
+    from .checkout import start_checkout
+
+    user = _require_user(request, mutation=True)
+    return start_checkout(user=user, method=payload.method, subscription_order_id=order_id)
+
+
+@router.post("/webhooks/inpay/")
+def webhook_inpay(request):
+    """inPAY payment.success callback — signature + amount verified."""
+    import json
+
+    from .checkout import confirm_provider_payment
+    from .models import Payment
+    from .providers import inpay
+
+    raw = request.body.decode("utf-8") if request.body else ""
+    sig = request.headers.get("X-InPAY-Signature", "")
+    if not inpay.verify_webhook_signature(raw, sig):
+        raise ClientError("FORBIDDEN", "Invalid signature", 401)
+    try:
+        data = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        raise ClientError("INVALID_REQUEST", "Invalid JSON", 400) from exc
+
+    payload = data.get("data") if isinstance(data.get("data"), dict) else data
+    status = str(payload.get("status") or data.get("status") or "").lower()
+    if status not in {"success", "paid", "succeeded"} and not payload.get("is_paid"):
+        return {"ok": True}
+
+    our_id = str(payload.get("order_id") or payload.get("merchant_order_id") or "")
+    provider_ref = str(payload.get("id") or payload.get("transaction_id") or our_id)
+    paid_amount = payload.get("amount")
+    if paid_amount is None:
+        paid_amount = payload.get("sum") or payload.get("paid_amount")
+
+    payment = None
+    if our_id:
+        try:
+            payment = Payment.objects.filter(id=our_id).first()
+        except (ValueError, TypeError):
+            payment = None
+    if not payment and provider_ref:
+        payment = (
+            Payment.objects.filter(
+                provider__in=[Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME],
+                provider_ref=provider_ref,
+                status=Payment.STATUS_PENDING,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if not payment:
+        return {"ok": True}
+
+    if paid_amount is None:
+        raise ClientError("INVALID_REQUEST", "Missing paid amount", 400)
+
+    confirm_provider_payment(
+        payment=payment,
+        provider_ref=provider_ref or str(payment.id),
+        metadata={"inpay": payload},
+        expected_amount=paid_amount,
+        expected_currency="UZS",
+        allowed_providers={Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME},
+    )
+    return {"ok": True}
+
+
+@router.post("/webhooks/whop/")
+def webhook_whop(request):
+    """Whop payment.succeeded — Standard Webhooks signature + amount check."""
+    import json
+
+    from django.conf import settings
+
+    from .checkout import confirm_provider_payment
+    from .models import Payment
+    from .webhook_security import verify_standard_webhook
+
+    from .payment_methods import resolve_whop_api_key, resolve_whop_webhook_secret
+
+    raw = request.body.decode("utf-8") if request.body else ""
+    secret = resolve_whop_webhook_secret()
+    if not secret:
+        # Refuse unsigned settlements in all environments when Whop is configured.
+        if resolve_whop_api_key():
+            raise ClientError("FORBIDDEN", "Whop webhook secret not configured", 503)
+        return {"ok": True}
+
+    headers = {k: v for k, v in request.headers.items()}
+    if not verify_standard_webhook(raw_body=raw, headers=headers, secret=secret):
+        raise ClientError("FORBIDDEN", "Invalid signature", 401)
+
+    try:
+        data = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        raise ClientError("INVALID_REQUEST", "Invalid JSON", 400) from exc
+
+    event_type = str(data.get("type") or data.get("event") or "")
+    if event_type and event_type != "payment.succeeded":
+        return {"ok": True}
+
+    payload = data.get("data") if isinstance(data.get("data"), dict) else data
+    meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    payment_id = str(meta.get("payment_id") or "")
+    provider_ref = str(payload.get("id") or "")
+    paid_amount = (
+        payload.get("total")
+        or payload.get("amount")
+        or payload.get("usd_total")
+        or payload.get("final_amount")
+    )
+    if not payment_id:
+        return {"ok": True}
+    try:
+        payment = Payment.objects.filter(id=payment_id).first()
+    except (ValueError, TypeError):
+        payment = None
+    if not payment:
+        return {"ok": True}
+    if paid_amount is None:
+        raise ClientError("INVALID_REQUEST", "Missing paid amount", 400)
+    confirm_provider_payment(
+        payment=payment,
+        provider_ref=provider_ref or str(payment.id),
+        metadata={"whop": payload},
+        expected_amount=paid_amount,
+        expected_currency="USD",
+        allowed_providers={Payment.PROVIDER_WHOP},
+    )
+    return {"ok": True}
+
+
+@router.post("/webhooks/prime/")
+def webhook_prime(request):
+    """PrimePayments order_payed — MD5 signature + amount check."""
+    from .checkout import confirm_provider_payment
+    from .models import Payment
+    from .providers import prime
+
+    data = {}
+    if request.content_type and "json" in request.content_type:
+        import json
+
+        try:
+            data = json.loads(request.body.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            data = {}
+    else:
+        data = {k: request.POST.get(k) for k in request.POST.keys()}
+
+    action = str(data.get("action") or "")
+    if action == "order_cancel":
+        return HttpResponse("OK")
+    if action != "order_payed":
+        return HttpResponse("OK")
+
+    order_id = str(data.get("orderID") or data.get("order_id") or "")
+    pay_way = str(data.get("payWay") or "")
+    inner_id = str(data.get("innerID") or data.get("inner_id") or "")
+    sum_value = str(data.get("sum") or "")
+    webmaster_profit = str(data.get("webmaster_profit") or "")
+    sign = str(data.get("sign") or "")
+    currency = str(data.get("currency") or "RUB").upper()
+
+    if not prime.verify_payed_sign(
+        order_id=order_id,
+        pay_way=pay_way,
+        inner_id=inner_id,
+        sum_value=sum_value,
+        webmaster_profit=webmaster_profit,
+        sign=sign,
+    ):
+        raise ClientError("FORBIDDEN", "Invalid signature", 401)
+
+    payment = None
+    if inner_id:
+        try:
+            payment = Payment.objects.filter(id=inner_id).first()
+        except (ValueError, TypeError):
+            payment = None
+    if not payment and order_id:
+        payment = (
+            Payment.objects.filter(provider=Payment.PROVIDER_PRIME, provider_ref=order_id)
+            .order_by("-created_at")
+            .first()
+        )
+    if payment:
+        confirm_provider_payment(
+            payment=payment,
+            provider_ref=order_id or str(payment.id),
+            metadata={"prime": data},
+            expected_amount=sum_value,
+            expected_currency=currency or "RUB",
+            allowed_providers={Payment.PROVIDER_PRIME},
+        )
+    return HttpResponse("OK")
 
 
 @router.get("/tasks")
