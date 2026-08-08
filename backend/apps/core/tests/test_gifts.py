@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -197,3 +198,40 @@ class GiftQuoteSnapshotTests(TestCase):
         priced = fiat_amounts_for_gift_stars(50, fiat_currency="UZS")
         self.assertEqual(priced["fiat_currency"], "UZS")
         self.assertTrue(Decimal(priced["amount_fiat"]) > 0)
+
+    @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("1.00"))
+    @patch("apps.core.services.get_or_create_app_config")
+    @patch("apps.core.services.get_usd_uzs_rate", return_value=Decimal("12500"))
+    @patch(
+        "apps.core.subscriptions.subscription_discount_for_user",
+        return_value=(Decimal("15"), SimpleNamespace(id=1, code="basic")),
+    )
+    def test_gift_subscription_discount_applies(self, _disc, _rate, get_cfg, _price):
+        get_cfg.return_value = type(
+            "Cfg",
+            (),
+            {
+                "usd_uzs_rate": Decimal("12500"),
+                "quote_ttl_seconds": 60,
+                "buy_margin_percent": 5,
+                "buy_margin_percent_premium": 5,
+                "buy_margin_percent_gifts": 5,
+            },
+        )()
+        user = SimpleNamespace(id=1)
+        priced = fiat_amounts_for_gift_stars(50, user=user, fiat_currency="UZS")
+        before = Decimal(priced["amount_fiat_before_discount"])
+        after = Decimal(priced["amount_fiat"])
+        self.assertEqual(priced["subscription_discount_percent"], "15")
+        self.assertLess(after, before)
+        expected = (before * Decimal("0.85")).quantize(Decimal("0.01"))
+        self.assertLessEqual(abs(after - expected), Decimal("2"))
+
+        quote = build_quote(
+            asset_symbol="GIFTS",
+            fiat_currency="UZS",
+            gift_id="555",
+            user=user,
+        )
+        self.assertEqual(Decimal(quote["subscription_discount_percent"]), Decimal("15"))
+        self.assertLess(Decimal(quote["amount_fiat"]), Decimal(quote["amount_fiat_before_discount"]))

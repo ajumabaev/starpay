@@ -18,11 +18,7 @@ import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
-import {
-  fetchQueryCache,
-  isQueryCacheFresh,
-  peekQueryCache,
-} from "@/lib/query-cache";
+import { fetchQueryCache, isQueryCacheFresh } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import {
   formatDiscountBadge,
@@ -31,18 +27,19 @@ import {
   type Order,
   type Quote,
 } from "@/lib/orders";
+import {
+  peekPremiumQuotesHydration,
+  PREMIUM_QUOTE_MONTHS,
+  premiumQuoteCacheKey,
+} from "@/lib/quote-cache";
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 60_000;
 /** Display order: 1 year → 6 months → 3 months. */
-export const PREMIUM_MONTHS = [12, 6, 3] as const;
-
-function quoteCacheKey(months: number) {
-  return `orders:quote:PREMIUM:UZS:${months}`;
-}
+export const PREMIUM_MONTHS = PREMIUM_QUOTE_MONTHS;
 
 async function fetchPremiumQuote(months: number): Promise<Quote> {
-  return fetchQueryCache(quoteCacheKey(months), () =>
+  return fetchQueryCache(premiumQuoteCacheKey(months), () =>
     apiFetch<Quote>("/orders/quote", {
       method: "POST",
       body: JSON.stringify({
@@ -77,10 +74,18 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
 
   const [selectedMonths, setSelectedMonths] = useState<number>(defaultMonths);
   /** Fiat amount (UZS) keyed by months — prices for every package row. */
-  const [priceByMonths, setPriceByMonths] = useState<Partial<Record<number, string>>>({});
-  const [quoteByMonths, setQuoteByMonths] = useState<Partial<Record<number, Quote>>>({});
-  const [discountPercent, setDiscountPercent] = useState<number | null>(null);
-  const [quotesLoading, setQuotesLoading] = useState(false);
+  const [priceByMonths, setPriceByMonths] = useState<Partial<Record<number, string>>>(
+    () => peekPremiumQuotesHydration(monthsOptions).priceByMonths,
+  );
+  const [quoteByMonths, setQuoteByMonths] = useState<Partial<Record<number, Quote>>>(
+    () => peekPremiumQuotesHydration(monthsOptions).quoteByMonths,
+  );
+  const [discountPercent, setDiscountPercent] = useState<number | null>(
+    () => peekPremiumQuotesHydration(monthsOptions).discountPercent,
+  );
+  const [quotesLoading, setQuotesLoading] = useState(
+    () => peekPremiumQuotesHydration(monthsOptions).missingCount > 0,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const quoteSeq = useRef(0);
@@ -100,27 +105,22 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     const seq = ++quoteSeq.current;
     let cancelled = false;
 
-    const nextPrices: Partial<Record<number, string>> = {};
-    const nextQuotes: Partial<Record<number, Quote>> = {};
-    let allFresh = true;
-    for (const months of monthsOptions) {
-      const key = quoteCacheKey(months);
-      const cached = peekQueryCache<Quote>(key);
-      if (cached) {
-        nextPrices[months] = cached.amount_fiat;
-        nextQuotes[months] = cached;
-        if (!isQueryCacheFresh(key, QUOTE_STALE_MS)) allFresh = false;
-      } else {
-        allFresh = false;
+    const hydrated = peekPremiumQuotesHydration(monthsOptions);
+    if (Object.keys(hydrated.priceByMonths).length) {
+      setPriceByMonths((prev) => ({ ...prev, ...hydrated.priceByMonths }));
+      setQuoteByMonths((prev) => ({ ...prev, ...hydrated.quoteByMonths }));
+      if (hydrated.discountPercent != null) {
+        setDiscountPercent(hydrated.discountPercent);
       }
     }
-    if (Object.keys(nextPrices).length) {
-      setPriceByMonths((prev) => ({ ...prev, ...nextPrices }));
-      setQuoteByMonths((prev) => ({ ...prev, ...nextQuotes }));
-      const sample = nextQuotes[selectedMonths] || Object.values(nextQuotes)[0];
-      if (sample) {
-        const disc = Number(sample.subscription_discount_percent);
-        setDiscountPercent(Number.isFinite(disc) && disc > 0 ? disc : null);
+
+    let allFresh = hydrated.missingCount === 0;
+    if (allFresh) {
+      for (const months of monthsOptions) {
+        if (!isQueryCacheFresh(premiumQuoteCacheKey(months), QUOTE_STALE_MS)) {
+          allFresh = false;
+          break;
+        }
       }
     }
     if (allFresh) {
@@ -128,7 +128,9 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       return;
     }
 
-    setQuotesLoading(true);
+    // Cache already painted prices — skip skeleton; only show loading when empty.
+    setQuotesLoading(hydrated.missingCount > 0);
+    const delay = hydrated.missingCount === 0 ? 0 : QUOTE_DEBOUNCE_MS;
     const timer = window.setTimeout(async () => {
       try {
         const results = await Promise.all(
@@ -157,7 +159,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       } finally {
         if (!cancelled && seq === quoteSeq.current) setQuotesLoading(false);
       }
-    }, QUOTE_DEBOUNCE_MS);
+    }, delay);
 
     return () => {
       cancelled = true;
@@ -167,7 +169,9 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
   }, [locale]);
 
-  const pricesLoading = monthsOptions.some((m) => priceByMonths[m] == null);
+  // Skeleton only when no price has arrived yet (warm cache → first paint with prices).
+  const pricesLoading =
+    monthsOptions.every((m) => priceByMonths[m] == null) && quotesLoading;
 
   const canSubmit =
     !!premium &&

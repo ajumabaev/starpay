@@ -26,7 +26,7 @@ import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
 import { dictionaries } from "@/lib/i18n";
-import { newIdempotencyKey, type Order } from "@/lib/orders";
+import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders";
 import { showToast } from "@/lib/toast-store";
 
 const MESSAGE_MAX = 200;
@@ -34,12 +34,13 @@ const MESSAGE_MAX = 200;
 export default function GiftDetailPage() {
   const params = useParams<{ id: string }>();
   const giftId = params?.id ? decodeURIComponent(params.id) : "";
-  const { locale, publicConfig } = useAuth();
+  const { locale, publicConfig, user } = useAuth();
   const { currencyId } = useAppCurrency();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  const priceUserKey = user?.id != null ? String(user.id) : "anon";
 
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
     username: "",
@@ -62,7 +63,7 @@ export default function GiftDetailPage() {
   }, [giftId, locale]);
 
   const { data: gift, loading, error } = useCachedQuery<TelegramGift>(
-    giftId ? `gifts:detail:${giftId}` : null,
+    giftId ? `gifts:detail:${giftId}:${priceUserKey}` : null,
     giftFetcher,
     { staleMs: 60_000 },
   );
@@ -80,11 +81,13 @@ export default function GiftDetailPage() {
   const title = giftDisplayTitle(gift, locale) || t.productGifts;
   usePageHeaderTitle(gift ? title : null);
 
+  // amount_fiat is already post-subscription-discount from the API.
   const price =
     gift?.amount_fiat != null
       ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
       : null;
   const hasPrice = gift?.amount_fiat != null && String(gift.amount_fiat).length > 0;
+  const discountBadge = formatDiscountBadge(gift?.subscription_discount_percent);
   const canBuy = recipient.valid && !recipient.checking && !!gift && hasPrice && !submitting;
 
   const onBuy = useCallback(async () => {
@@ -155,7 +158,7 @@ export default function GiftDetailPage() {
       {/* Bleed under transparent header so scroll-start isn't a solid header bar. */}
       <div
         className={cn(
-          "flex aspect-[4/5] max-h-[min(62vh,420px)] flex-col items-center justify-center gap-3 bg-surface",
+          "relative flex aspect-[4/5] max-h-[min(62vh,420px)] flex-col items-center justify-center gap-3 bg-surface",
           "-mt-[var(--mobile-top-clearance)] px-[var(--space-page-x)]",
           "pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-4",
         )}
@@ -176,6 +179,16 @@ export default function GiftDetailPage() {
             <Skeleton className="h-7 w-28" />
           )}
         </div>
+        {discountBadge ? (
+          <span
+            className={cn(
+              "absolute bottom-3 right-[var(--space-page-x)] shrink-0 rounded-full bg-red-600 px-2 py-0.5",
+              "text-[11px] font-semibold tabular-nums leading-none text-white",
+            )}
+          >
+            {discountBadge}
+          </span>
+        ) : null}
       </div>
 
       <div className="flex flex-col gap-4 px-[var(--space-page-x)] pb-[var(--space-page-y)]">

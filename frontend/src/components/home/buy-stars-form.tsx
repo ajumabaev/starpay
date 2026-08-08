@@ -36,6 +36,10 @@ import {
   type Quote,
   type StarsPackage,
 } from "@/lib/orders";
+import {
+  peekStarsQuoteHydration,
+  starsQuoteCacheKey,
+} from "@/lib/quote-cache";
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 60_000;
@@ -43,8 +47,9 @@ const PACKAGES_COLLAPSED = 3;
 /** Collapsed package strip — prefer these quantities when present. */
 const PACKAGES_COLLAPSED_QTY = [50, 500, 2500];
 
-function quoteCacheKey(quantity: number) {
-  return `orders:quote:STARS:UZS:${quantity}`;
+function defaultStarsQty(packages: StarsPackage[], minQty: number): number {
+  const def = packages.find((p) => p.is_default) || packages[0];
+  return def?.quantity ?? minQty;
 }
 
 export function BuyStarsForm({
@@ -75,18 +80,24 @@ export function BuyStarsForm({
   const minQty = Math.max(50, Number(stars?.min_buy_amount || 50));
   const maxQty = Math.max(minQty, Number(stars?.max_buy_amount || 3000));
 
-  const defaultPackageQty = useMemo(() => {
-    const def = packages.find((p) => p.is_default) || packages[0];
-    return def?.quantity ?? minQty;
-  }, [packages, minQty]);
+  const defaultPackageQty = useMemo(
+    () => defaultStarsQty(packages, minQty),
+    [packages, minQty],
+  );
 
   const [customQty, setCustomQty] = useState("");
   const [selectedPackage, setSelectedPackage] = useState<number | null>(defaultPackageQty);
   const [packagesExpanded, setPackagesExpanded] = useState(false);
-  const [liveQuote, setLiveQuote] = useState<Quote | null>(null);
+  const [liveQuote, setLiveQuote] = useState<Quote | null>(
+    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).liveQuote,
+  );
   /** Sticky pay-rate so package list never re-skeletons while typing / re-quoting. */
-  const [anchorUzsPerStar, setAnchorUzsPerStar] = useState<number | null>(null);
-  const [discountPercent, setDiscountPercent] = useState<number | null>(null);
+  const [anchorUzsPerStar, setAnchorUzsPerStar] = useState<number | null>(
+    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).anchorUzsPerStar,
+  );
+  const [discountPercent, setDiscountPercent] = useState<number | null>(
+    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).discountPercent,
+  );
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -158,7 +169,7 @@ export function BuyStarsForm({
       setQuoteLoading(false);
       return;
     }
-    const cacheKey = quoteCacheKey(quantity);
+    const cacheKey = starsQuoteCacheKey(quantity);
     const cached = peekQueryCache<Quote>(cacheKey);
     if (cached && isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) {
       applyLiveQuote(cached);

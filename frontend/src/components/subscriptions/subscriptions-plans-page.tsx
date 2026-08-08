@@ -114,6 +114,7 @@ export function SubscriptionsPlansPage() {
       });
       noteLocalDomainMutation(["subscriptions"]);
       markQueryCacheStale("subscriptions:");
+      markQueryCacheStale("gifts:");
       openSubPaySheet(order);
     } catch (error) {
       showApiErrorToast(error, locale);

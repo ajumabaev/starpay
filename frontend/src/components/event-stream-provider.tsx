@@ -128,6 +128,8 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
 
       if (evt.event === SUBSCRIPTION_STATUS_CHANGED) {
         markQueryCacheStale("subscriptions:");
+        markQueryCacheStale("orders:quote:");
+        markQueryCacheStale("gifts:");
         const status = String(evt.data?.status || "");
         if (status === "paid") {
           const t = dictionaries[localeRef.current];
@@ -136,12 +138,14 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
       }
 
       if (evt.event === SSE_CONNECTED) {
-        markQueryCacheStale("orders:");
+        markQueryCacheStale("orders:list:");
+        markQueryCacheStale("orders:detail:");
         markQueryCacheStale("subscriptions:");
         return;
       }
       if (evt.event === ORDER_STATUS_CHANGED) {
-        markQueryCacheStale("orders:");
+        markQueryCacheStale("orders:list:");
+        markQueryCacheStale("orders:detail:");
         if (isHomeDomainEvent(evt.event)) {
           markQueryCacheStale("home:");
         }

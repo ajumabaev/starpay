@@ -17,11 +17,12 @@ import { type TelegramGift } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
 import { dictionaries } from "@/lib/i18n";
+import { giftsListCacheKey } from "@/lib/quote-cache";
 
 const GIFTS_PAGE_SIZE = 12;
 
 export default function GiftsPage() {
-  const { locale } = useAuth();
+  const { locale, user } = useAuth();
   const t = dictionaries[locale];
 
   const fetchPage = useCallback(
@@ -35,7 +36,7 @@ export default function GiftsPage() {
   );
 
   const { items, loading, loadingMore, hasMore, error, sentinelRef } = useInfinitePagedQuery<TelegramGift>({
-    key: `gifts:list:${locale}`,
+    key: giftsListCacheKey(locale, user?.id),
     pageSize: GIFTS_PAGE_SIZE,
     fetchPage,
     getItemId: (g) => g.gift_id,
@@ -86,6 +87,7 @@ function GiftCard({ gift }: { gift: TelegramGift }) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
   const thumb = ensureHttpsMediaUrl(gift.thumb_url || gift.preview_url);
+  // amount_fiat is post-discount; no badge on the list (detail shows -N%).
   const price =
     gift.amount_fiat != null
       ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)

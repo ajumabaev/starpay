@@ -66,9 +66,13 @@ function isMaintenanceConfig(config: PublicConfig | null | undefined): boolean {
  */
 type BootState = "splash" | "denied" | "session_expired" | "maintenance" | "blocked" | "ready";
 
-async function prepareAppData(setSplashLabel: (label: string | null) => void, preparingLabel: string) {
+async function prepareAppData(
+  setSplashLabel: (label: string | null) => void,
+  preparingLabel: string,
+  opts: { locale: string; userId?: number | null },
+) {
   setSplashLabel(preparingLabel);
-  await warmAppData();
+  await warmAppData(opts);
 }
 
 type AuthContextValue = {
@@ -152,7 +156,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const me = await apiFetch<Me>("/me");
           if (cancelled) return;
           setUser(me);
-          await prepareAppData(setSplashLabel, dict.splashBootData);
+          await prepareAppData(setSplashLabel, dict.splashBootData, {
+            locale: me.locale || locale,
+            userId: me.id,
+          });
           if (!cancelled) setBoot("ready");
           return;
         }
@@ -191,7 +198,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (cancelled) return;
           setUser(me);
           startAnalyticsSession();
-          await prepareAppData(setSplashLabel, dict.splashBootData);
+          await prepareAppData(setSplashLabel, dict.splashBootData, {
+            locale: me.locale || locale,
+            userId: me.id,
+          });
           if (!cancelled) setBoot("ready");
           return;
         } catch (error) {
@@ -220,7 +230,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (cancelled) return;
           setUser(login.user);
           startAnalyticsSession();
-          await prepareAppData(setSplashLabel, dict.splashBootData);
+          await prepareAppData(setSplashLabel, dict.splashBootData, {
+            locale: login.user.locale || locale,
+            userId: login.user.id,
+          });
           if (!cancelled) setBoot("ready");
         } catch (error) {
           const err = error as ClientApiError;
@@ -238,7 +251,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (cancelled) return;
             setUser(me);
             startAnalyticsSession();
-            await prepareAppData(setSplashLabel, dict.splashBootData);
+            await prepareAppData(setSplashLabel, dict.splashBootData, {
+              locale: me.locale || locale,
+              userId: me.id,
+            });
             if (!cancelled) setBoot("ready");
             return;
           } catch {
