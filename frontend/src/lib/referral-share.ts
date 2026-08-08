@@ -13,23 +13,10 @@ export function buildReferralShareText(locale: Locale, inviteLink: string): stri
   return `${buildReferralShareBody(locale)}\n${inviteLink}`;
 }
 
-/** Bot deep-link without ?start= — used as Telegram's `url` so the invite stays at the bottom of `text`. */
-function telegramShareLandingUrl(inviteLink: string): string {
-  try {
-    const parsed = new URL(inviteLink);
-    parsed.search = "";
-    parsed.hash = "";
-    return parsed.toString().replace(/\/$/, "");
-  } catch {
-    return inviteLink;
-  }
-}
-
 function buildTelegramShareUrl(locale: Locale, inviteLink: string): string {
-  // Telegram's share sheet surfaces `url` above `text`. Keep the real invite
-  // link only at the bottom of `text`; pass a bare bot landing as `url`.
+  // Only `text` — Telegram always prepends `url` above the message, which
+  // would duplicate a t.me link at the top. Keep the invite at the end only.
   const params = new URLSearchParams({
-    url: telegramShareLandingUrl(inviteLink),
     text: buildReferralShareText(locale, inviteLink),
   });
   return `https://t.me/share/url?${params.toString()}`;
