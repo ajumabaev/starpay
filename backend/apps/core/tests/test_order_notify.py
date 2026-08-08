@@ -11,7 +11,9 @@ from django.test import SimpleTestCase
 
 from apps.core.order_notify import (
     _member_can_post,
+    catalog_product_type,
     format_order_completed_message,
+    is_order_notify_eligible,
     normalize_order_notify_chat,
     order_notify_is_ok,
     payment_method_label_ru,
@@ -106,6 +108,43 @@ class OrderNotifyFormatTests(SimpleTestCase):
         self.assertTrue(order_notify_is_ok("ok: Ops"))
         self.assertFalse(order_notify_is_ok("Bot is not admin"))
         self.assertFalse(order_notify_is_ok(""))
+
+    def test_eligibility_only_stars_premium_buy_orders(self):
+        stars = SimpleNamespace(
+            status="completed",
+            dry_run=False,
+            metadata={"product_type": "stars"},
+            asset_id=1,
+            asset=SimpleNamespace(symbol="STARS"),
+        )
+        premium = SimpleNamespace(
+            status="completed",
+            dry_run=False,
+            metadata={"product_type": "premium"},
+            asset_id=2,
+            asset=SimpleNamespace(symbol="PREMIUM"),
+        )
+        other = SimpleNamespace(
+            status="completed",
+            dry_run=False,
+            metadata={"product_type": "nft"},
+            asset_id=3,
+            asset=SimpleNamespace(symbol="NFT"),
+        )
+        self.assertEqual(catalog_product_type(stars), "stars")
+        self.assertEqual(catalog_product_type(premium), "premium")
+        self.assertEqual(catalog_product_type(other), "")
+        self.assertTrue(is_order_notify_eligible(stars))
+        self.assertTrue(is_order_notify_eligible(premium))
+        self.assertFalse(is_order_notify_eligible(other))
+        dry = SimpleNamespace(
+            status="completed",
+            dry_run=True,
+            metadata={"product_type": "stars"},
+            asset_id=1,
+            asset=SimpleNamespace(symbol="STARS"),
+        )
+        self.assertFalse(is_order_notify_eligible(dry))
 
 
 class OrderNotifyVerifyTests(SimpleTestCase):

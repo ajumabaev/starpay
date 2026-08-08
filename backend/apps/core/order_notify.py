@@ -1,7 +1,8 @@
 """Successful-order Telegram notifications to an admin-configured group/channel.
 
-Separate from ops_alerts (DM username for failures). Messages are always Russian;
-timestamps use Asia/Tashkent. Never raises into the order-completion path.
+Only catalog BuyOrders (Stars / Premium) — never SubscriptionOrder, withdrawals,
+or other ledger events. Separate from ops_alerts (DM username for failures).
+Messages are always Russian; timestamps use Asia/Tashkent.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ TASHKENT = ZoneInfo("Asia/Tashkent")
 _ADMIN_STATUSES = frozenset({"administrator", "creator"})
 _CHAT_TYPES = frozenset({"group", "supergroup", "channel"})
 _STATUS_OK_PREFIX = "ok:"
+# Notify only these BuyOrder product types (subscription plans use SubscriptionOrder).
+_NOTIFY_PRODUCTS = frozenset({"stars", "premium"})
 
 
 def normalize_order_notify_chat(value: str | None) -> str:
@@ -232,17 +235,34 @@ def payment_method_label_ru(provider: str | None) -> str:
     return "Карта 💳"
 
 
-def _product_lines(order: BuyOrder) -> tuple[str, str]:
+def catalog_product_type(order: BuyOrder) -> str:
+    """Return stars|premium|'' for a BuyOrder (subscriptions are a different model)."""
     meta = order.metadata or {}
     product = str(meta.get("product_type") or "").strip().lower()
-    qty = int(order.quantity) if order.amount_crypto is not None else 0
+    if product in _NOTIFY_PRODUCTS:
+        return product
     try:
-        if not product and order.asset_id:
+        if order.asset_id:
             symbol = str(getattr(order.asset, "symbol", "") or "").upper()
             if symbol == "PREMIUM":
-                product = "premium"
+                return "premium"
+            if symbol == "STARS":
+                return "stars"
     except Exception:  # noqa: BLE001
         pass
+    return product if product in _NOTIFY_PRODUCTS else ""
+
+
+def is_order_notify_eligible(order: BuyOrder) -> bool:
+    """True only for completed non-dry Stars/Premium BuyOrders."""
+    if order.status != BuyOrder.STATUS_COMPLETED or order.dry_run:
+        return False
+    return catalog_product_type(order) in _NOTIFY_PRODUCTS
+
+
+def _product_lines(order: BuyOrder) -> tuple[str, str]:
+    product = catalog_product_type(order) or "stars"
+    qty = int(order.quantity) if order.amount_crypto is not None else 0
 
     if product == "premium":
         if qty == 12:
@@ -304,7 +324,7 @@ def send_order_completed_notify(order_id: str) -> dict[str, Any]:
     )
     if not order:
         return {"sent": False, "reason": "not_found"}
-    if order.status != BuyOrder.STATUS_COMPLETED or order.dry_run:
+    if not is_order_notify_eligible(order):
         return {"sent": False, "reason": "not_eligible"}
 
     cfg = get_or_create_app_config()
