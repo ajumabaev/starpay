@@ -62,7 +62,7 @@ class OrderNotifyFormatTests(SimpleTestCase):
         self.assertIn("Заказ №415 🆔", text)
         self.assertIn("Покупатель: Ali Karimov", text)
         self.assertIn("Время: 02-07-2026 09:47:20", text)
-        self.assertIn("Тип: Звёзды ⭐️", text)
+        self.assertIn("Тип: Звёзды ⭐", text)
         self.assertIn("Количество: 50 звёзд", text)
         self.assertIn("Способ оплаты: Карта 💳", text)
         self.assertIn("Итого: 11 550 UZS 🏷️", text)
@@ -81,9 +81,50 @@ class OrderNotifyFormatTests(SimpleTestCase):
         )
         text = format_order_completed_message(order)
         self.assertIn("Тип: Premium 👑", text)
-        self.assertIn("Количество: 1 год", text)
+        self.assertIn("Период: 1 год", text)
+        self.assertNotIn("Количество:", text)
         self.assertIn("Способ оплаты: Click", text)
         self.assertIn("Итого: 250 000 UZS 🏷️", text)
+
+    @patch("apps.core.order_notify.Payment.objects")
+    def test_gift_message_no_gift_details(self, payment_qs):
+        payment_qs.filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(
+            provider="card_tg"
+        )
+        order = self._order(
+            amount_crypto=75,
+            quantity=75,
+            metadata={
+                "product_type": "gifts",
+                "telegram_gift_id": "555",
+                "gift_titles": {"ru": "Секретная роза", "en": "Secret Rose"},
+            },
+            symbol="GIFTS",
+            amount_fiat="99000",
+            stonfi_raw={
+                "gift": {
+                    "telegram_gift_id": "555",
+                    "title_ru": "Секретная роза",
+                    "title_en": "Secret Rose",
+                }
+            },
+        )
+        # Attach snapshot attr like BuyOrder.stonfi_raw
+        order.stonfi_raw = {
+            "gift": {
+                "telegram_gift_id": "555",
+                "title_ru": "Секретная роза",
+                "title_en": "Secret Rose",
+            }
+        }
+        text = format_order_completed_message(order)
+        self.assertIn("Тип: Подарки 🎁", text)
+        self.assertIn("Количество: 1 подарок", text)
+        self.assertNotIn("Секретная роза", text)
+        self.assertNotIn("Secret Rose", text)
+        self.assertNotIn("555", text)
+        self.assertNotIn("Период:", text)
+        self.assertIn("Итого: 99 000 UZS 🏷️", text)
 
     @patch("apps.core.order_notify.Payment.objects")
     def test_buyer_falls_back_to_username(self, payment_qs):

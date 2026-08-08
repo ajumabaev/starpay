@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from .payment_parser import PAYMENT_BOT_ID, PAYMENT_BOT_USERNAME, match_payment_to_order, parse_payment_message
 from .services import get_account
-from .telethon_auth import build_telegram_client, exclusive_session_lock
+from .telethon_auth import build_telegram_client, exclusive_session_lock, session_yield_requested
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +132,10 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None
                 return
             if not await sync_to_async(_account_monitor_enabled)():
                 logger.info("humo_monitor_stopped_by_admin — disconnecting")
+                await client.disconnect()
+                return
+            if await sync_to_async(session_yield_requested)(session_path):
+                logger.info("humo_monitor_yielding_session — gift/ops need Telethon")
                 await client.disconnect()
                 return
 

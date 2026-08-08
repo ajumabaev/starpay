@@ -11,13 +11,6 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
-from telethon.errors import (
-    FloodWaitError,
-    PhoneCodeExpiredError,
-    PhoneCodeInvalidError,
-    PhoneNumberInvalidError,
-    SessionPasswordNeededError,
-)
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.decorators import action
 from unfold.widgets import (
@@ -31,14 +24,7 @@ from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
-from .masking import mask_card_number, mask_phone, mask_ton_address
-from .telethon_auth import (
-    confirm_login_code,
-    confirm_login_password,
-    is_session_authorized,
-    logout_session,
-    send_login_code,
-)
+from .masking import mask_card_number, mask_ton_address
 from .ton_addresses import address_choices, derive_addresses
 from .models import (
     Account,
@@ -48,6 +34,7 @@ from .models import (
     BuyOrder,
     ClaimableReward,
     CryptoOperation,
+    GiftMediaRevision,
     MediaAsset,
     OnChainTransfer,
     Payment,
@@ -61,6 +48,7 @@ from .models import (
     SubscriptionOrder,
     SubscriptionPlan,
     TaskDefinition,
+    TelegramGift,
     TreasuryLedgerEntry,
     User,
     UserSubscription,
@@ -84,6 +72,7 @@ apply_admin_model_labels(
         BuyOrder,
         ClaimableReward,
         CryptoOperation,
+        GiftMediaRevision,
         MediaAsset,
         OnChainTransfer,
         Payment,
@@ -96,6 +85,7 @@ apply_admin_model_labels(
         SubscriptionOrder,
         SubscriptionPlan,
         TaskDefinition,
+        TelegramGift,
         TreasuryLedgerEntry,
         User,
         UserSubscription,
@@ -169,6 +159,9 @@ class AppConfigForm(forms.ModelForm):
         model = AppConfigSingleton
         fields = (
             "buy_margin_percent",
+            "buy_margin_percent_premium",
+            "buy_margin_percent_gifts",
+            "fragment_send_anonymous",
             "support_url",
             "community_url",
             "maintenance_mode",
@@ -204,8 +197,13 @@ class AppConfigForm(forms.ModelForm):
             "Leave empty to keep existing token. Stored encrypted (Fernet) in the database. "
             "Username is auto-detected by bot."
         )
-        self.fields["buy_margin_percent"].help_text = _(
-            "Markup on top of the full Fragment USDT cost. 3 means +3%."
+        margin_help = _("Markup on Fragment USDT cost for this product. 3 means +3%.")
+        self.fields["buy_margin_percent"].help_text = margin_help
+        self.fields["buy_margin_percent_premium"].help_text = margin_help
+        self.fields["buy_margin_percent_gifts"].help_text = margin_help
+        self.fields["fragment_send_anonymous"].help_text = _(
+            "When enabled, Fragment Stars and Premium gifts are sent anonymously "
+            "(recipient does not see the store wallet as the sender). On by default."
         )
         self.fields["ops_alert_telegram_username"].help_text = _(
             "Without @. This person receives bot alerts (order failures, etc.). "
@@ -225,11 +223,20 @@ class AppConfigForm(forms.ModelForm):
         if self.instance and self.instance.pk and self.instance.bot_token:
             self.fields["bot_token"].widget.attrs["placeholder"] = "•••••••• (set)"
 
-    def clean_buy_margin_percent(self):
-        value = int(self.cleaned_data.get("buy_margin_percent") or 0)
+    def _clean_margin_percent(self, field: str):
+        value = int(self.cleaned_data.get(field) or 0)
         if value < 0 or value > 100:
             raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
         return value
+
+    def clean_buy_margin_percent(self):
+        return self._clean_margin_percent("buy_margin_percent")
+
+    def clean_buy_margin_percent_premium(self):
+        return self._clean_margin_percent("buy_margin_percent_premium")
+
+    def clean_buy_margin_percent_gifts(self):
+        return self._clean_margin_percent("buy_margin_percent_gifts")
 
     def _clean_referral_percent(self, field: str):
         value = self.cleaned_data.get(field)
@@ -355,7 +362,22 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 ),
             },
         ),
-        (_("Pricing"), {"fields": ("buy_margin_percent",)}),
+        (
+            _("Pricing"),
+            {
+                "fields": (
+                    "buy_margin_percent",
+                    "buy_margin_percent_premium",
+                    "buy_margin_percent_gifts",
+                    "fragment_send_anonymous",
+                ),
+                "description": _(
+                    "Separate markup for each product type. "
+                    "Stars uses «Buy margin», Premium and Gifts use their own fields. "
+                    "«Send anonymously» applies to Fragment Stars/Premium purchases."
+                ),
+            },
+        ),
         (
             _("Payment methods"),
             {
@@ -1274,388 +1296,93 @@ class PaymentCardAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         return mask_card_number(obj.number) if obj else ""
 
 
-class AccountForm(forms.ModelForm):
-    phone = forms.CharField(
-        label=_("Phone"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+from . import admin_accounts  # noqa: F401  — registers AccountAdmin hub
+
+
+@admin.register(TelegramGift, site=admin_site)
+class TelegramGiftAdmin(UnfoldModelAdmin):
+    list_display = (
+        "gift_id",
+        "title_en",
+        "star_count",
+        "is_available",
+        "telegram_present",
+        "is_animated",
+        "synced_at",
     )
-    api_id = forms.CharField(
-        label=_("API ID"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    list_filter = ("is_available", "telegram_present", "is_animated")
+    search_fields = ("gift_id", "title_en", "title_ru", "title_uz")
+    readonly_fields = (
+        "gift_id",
+        "star_count",
+        "is_animated",
+        "telegram_present",
+        "media_revision",
+        "synced_at",
+        "created_at",
+        "updated_at",
+        "preview_html",
     )
-    api_hash = forms.CharField(
-        label=_("API hash"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-
-    class Meta:
-        model = Account
-        fields = ("monitor_enabled",)
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        keep_enc = _("Stored encrypted. Leave empty to keep the current value.")
-        # Never prefill secrets into inputs — list_display already shows masked phone.
-        for name in ("phone", "api_id", "api_hash"):
-            self.fields[name].initial = ""
-        inst = self.instance
-        if inst and inst.pk:
-            if inst.phone:
-                self.fields["phone"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-                self.fields["phone"].help_text = keep_enc
-            if inst.api_id:
-                self.fields["api_id"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-                self.fields["api_id"].help_text = keep_enc
-            if inst.api_hash:
-                self.fields["api_hash"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-                self.fields["api_hash"].help_text = keep_enc
-
-    def clean(self):
-        cleaned = super().clean()
-        inst = self.instance
-        phone_typed = (cleaned.get("phone") or "").strip()
-        api_id_typed = (cleaned.get("api_id") or "").strip()
-        api_hash_typed = (cleaned.get("api_hash") or "").strip()
-        phone = phone_typed or ((inst.phone or "").strip() if inst and inst.pk else "")
-        api_id = api_id_typed or ((inst.api_id or "").strip() if inst and inst.pk else "")
-        api_hash = api_hash_typed or (inst.api_hash if inst and inst.pk else "")
-        if not phone:
-            self.add_error("phone", _("Phone is required"))
-        if not api_id:
-            self.add_error("api_id", _("API ID is required"))
-        if not api_hash:
-            self.add_error("api_hash", _("API hash is required"))
-        # Echo only what the user typed — never put stored plaintext back into widgets.
-        cleaned["phone"] = phone_typed
-        cleaned["api_id"] = api_id_typed
-        cleaned["api_hash"] = api_hash_typed
-        cleaned["_resolved_phone"] = phone
-        cleaned["_resolved_api_id"] = api_id
-        cleaned["_resolved_api_hash"] = api_hash
-        return cleaned
-
-    def save(self, commit=True):
-        obj = super().save(commit=False)
-        phone = (self.cleaned_data.get("phone") or "").strip()
-        api_id = (self.cleaned_data.get("api_id") or "").strip()
-        api_hash = (self.cleaned_data.get("api_hash") or "").strip()
-        if phone:
-            obj.phone = phone
-        if api_id:
-            obj.api_id = api_id
-        if api_hash:
-            obj.set_api_hash(api_hash)
-        if commit:
-            obj.save()
-        return obj
-
-
-class TelethonOTPForm(forms.Form):
-    code = forms.CharField(
-        label=_("Login code"),
-        max_length=16,
-        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}),
-    )
-    step = forms.CharField(widget=forms.HiddenInput(), initial="otp", required=False)
-
-
-class TelethonPasswordForm(forms.Form):
-    password = forms.CharField(
-        label=_("2FA password"),
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "current-password"}),
-    )
-    step = forms.CharField(widget=forms.HiddenInput(), initial="password", required=False)
-
-
-@admin.register(Account, site=admin_site)
-class AccountAdmin(SingletonAdminMixin, UnfoldModelAdmin):
-    form = AccountForm
-    list_display = ("id", "phone_masked", "api_id_masked", "is_authorized", "monitor_enabled", "updated_at")
-    readonly_fields = ("is_authorized", "created_at", "updated_at")
-    actions_detail = [
-        "account_auth",
-        "account_check",
-        "account_logout",
-        "monitor_start",
-        "monitor_stop",
-    ]
+    actions = ["sync_gifts_now"]
+    actions_list = ["sync_gifts_list"]
     fieldsets = (
         (
-            _("Credentials"),
-            {"fields": ("phone", "api_id", "api_hash", "is_authorized")},
+            _("Titles (required for storefront)"),
+            {"fields": ("title_en", "title_ru", "title_uz", "is_available", "sort_order")},
         ),
         (
-            _("HUMO monitor"),
+            _("Telegram"),
             {
-                "fields": ("monitor_enabled",),
-                "description": _(
-                    "Container always runs; enable here after Telethon Auth so it starts listening to @HUMOcardbot."
-                ),
+                "fields": (
+                    "gift_id",
+                    "star_count",
+                    "is_animated",
+                    "telegram_present",
+                    "media_revision",
+                    "preview_html",
+                    "synced_at",
+                )
             },
         ),
         (_("Meta"), {"fields": ("created_at", "updated_at"), "classes": ("collapse",)}),
     )
 
-    @admin.display(description=_("Phone"))
-    def phone_masked(self, obj=None):
-        return mask_phone(obj.phone) if obj else ""
+    @admin.display(description=_("Preview"))
+    def preview_html(self, obj=None):
+        if not obj or not obj.media_revision_id:
+            return "—"
+        rev = obj.media_revision
+        url = ""
+        if rev and rev.preview_id:
+            url = rev.preview.url
+        elif rev and rev.thumb_id:
+            url = rev.thumb.url
+        if not url:
+            return "—"
+        return format_html('<img src="{}" alt="" style="max-height:96px;border-radius:8px;" />', url)
 
-    @admin.display(description=_("API ID"))
-    def api_id_masked(self, obj=None):
-        return "••••••••" if obj and obj.api_id else "—"
+    def _run_gift_sync(self, request):
+        from .gift_sync import sync_telegram_gifts
 
-    def get_urls(self):
-        urls = super().get_urls()
-        custom = [
-            path(
-                "<path:object_id>/telethon-auth/",
-                self.admin_site.admin_view(self.telethon_auth_view),
-                name="core_account_telethon_auth",
-            ),
-            path(
-                "<path:object_id>/telethon-check/",
-                self.admin_site.admin_view(self.telethon_check_view),
-                name="core_account_telethon_check",
-            ),
-            path(
-                "<path:object_id>/telethon-logout/",
-                self.admin_site.admin_view(self.telethon_logout_view),
-                name="core_account_telethon_logout",
-            ),
-        ]
-        return custom + urls
+        try:
+            result = sync_telegram_gifts(force=True)
+        except Exception as exc:  # noqa: BLE001
+            messages.error(request, _("Sync failed: %(error)s") % {"error": exc})
+            return
+        if not result.get("ok"):
+            messages.warning(request, _("Sync skipped: %(reason)s") % {"reason": result})
+            return
+        messages.success(request, _("Gifts synced: %(result)s") % {"result": result})
 
-    def get_actions_detail(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if not obj or not obj.pk:
-            return []
-        allowed = {"monitor_stop"} if obj.monitor_enabled else {"monitor_start"}
-        if obj.has_credentials():
-            allowed.add("account_check")
-            if obj.is_authorized:
-                allowed.add("account_logout")
-            else:
-                allowed.add("account_auth")
-        return [
-            action
-            for action in super().get_actions_detail(request, object_id)
-            if action.path in allowed
-        ]
+    @admin.action(description=_("Sync gifts from Telegram"))
+    def sync_gifts_now(self, request, queryset):
+        del queryset
+        self._run_gift_sync(request)
 
-    def _account_change_redirect(self, obj):
-        return HttpResponseRedirect(reverse("admin:core_account_change", args=[obj.pk]))
-
-    def _set_monitor_enabled(self, obj, enabled: bool) -> None:
-        if obj.monitor_enabled != enabled:
-            obj.monitor_enabled = enabled
-            obj.save(update_fields=["monitor_enabled", "updated_at"])
-
-    @action(description=_("Auth"))
-    def account_auth(self, request, object_id):
-        return HttpResponseRedirect(reverse("admin:core_account_telethon_auth", args=[object_id]))
-
-    @action(description=_("Check"))
-    def account_check(self, request, object_id):
-        return self.telethon_check_view(request, object_id)
-
-    @action(description=_("Logout"))
-    def account_logout(self, request, object_id):
-        return self.telethon_logout_view(request, object_id)
-
-    @action(description=_("Start monitor"))
-    def monitor_start(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if obj is None:
-            messages.error(request, _("Account not found"))
-            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
-        if not obj.has_credentials():
-            messages.error(request, _("Fill phone, API ID and API hash first"))
-            return self._account_change_redirect(obj)
-        if not obj.is_authorized:
-            messages.error(request, _("Authorize Telethon first (Auth), then start the monitor"))
-            return self._account_change_redirect(obj)
-        self._set_monitor_enabled(obj, True)
-        messages.success(
-            request,
-            _("HUMO monitor enabled — listener starts within ~15s. Do not press Check while it runs."),
-        )
-        return self._account_change_redirect(obj)
-
-    @action(description=_("Stop monitor"))
-    def monitor_stop(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if obj is None:
-            messages.error(request, _("Account not found"))
-            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
-        self._set_monitor_enabled(obj, False)
-        messages.success(
-            request,
-            _("HUMO monitor disabled — reconnect may take a few seconds to release the session"),
-        )
-        return self._account_change_redirect(obj)
-
-    def telethon_auth_view(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if obj is None:
-            messages.error(request, _("Account not found"))
-            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
-        if not obj.has_credentials():
-            messages.error(request, _("Fill phone, API ID and API hash first"))
-            return self._account_change_redirect(obj)
-
-        is_password_step = request.POST.get("step") == "password"
-        if request.method == "POST":
-            form = TelethonPasswordForm(request.POST) if is_password_step else TelethonOTPForm(request.POST)
-            if form.is_valid():
-                try:
-                    if is_password_step:
-                        confirm_login_password(
-                            phone=obj.phone,
-                            api_id=obj.api_id,
-                            api_hash=obj.api_hash,
-                            session_path=obj.resolved_session_path(),
-                            password=form.cleaned_data["password"],
-                        )
-                    else:
-                        confirm_login_code(
-                            account_id=obj.pk,
-                            phone=obj.phone,
-                            api_id=obj.api_id,
-                            api_hash=obj.api_hash,
-                            session_path=obj.resolved_session_path(),
-                            code=form.cleaned_data["code"],
-                        )
-                    obj.is_authorized = True
-                    obj.session_path = obj.resolved_session_path()
-                    obj.save(update_fields=["is_authorized", "session_path", "updated_at"])
-                    messages.success(request, _("Telethon authentication successful"))
-                    return self._account_change_redirect(obj)
-                except SessionPasswordNeededError:
-                    form = TelethonPasswordForm()
-                    is_password_step = True
-                    messages.warning(request, _("2FA password required"))
-                except PhoneCodeInvalidError:
-                    messages.error(request, _("Invalid login code"))
-                except PhoneCodeExpiredError:
-                    messages.error(request, _("Login code expired — start Auth again"))
-                    return self._account_change_redirect(obj)
-                except FloodWaitError as exc:
-                    messages.error(
-                        request,
-                        _("Too many attempts. Wait %(seconds)s seconds.") % {"seconds": exc.seconds},
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    messages.error(request, _("Auth failed: %(error)s") % {"error": exc})
-        else:
-            form = TelethonOTPForm()
-            try:
-                # Auth needs exclusive session — stop monitor first if it was running.
-                if obj.monitor_enabled:
-                    self._set_monitor_enabled(obj, False)
-                    messages.info(request, _("Monitor stopped so Auth can use the Telethon session"))
-                send_login_code(
-                    account_id=obj.pk,
-                    phone=obj.phone,
-                    api_id=obj.api_id,
-                    api_hash=obj.api_hash,
-                    session_path=obj.resolved_session_path(),
-                )
-                messages.info(
-                    request,
-                    _("Login code sent to %(phone)s") % {"phone": mask_phone(obj.phone)},
-                )
-            except PhoneNumberInvalidError:
-                messages.error(request, _("Invalid phone number"))
-                return self._account_change_redirect(obj)
-            except FloodWaitError as exc:
-                messages.error(
-                    request,
-                    _("Too many attempts. Wait %(seconds)s seconds.") % {"seconds": exc.seconds},
-                )
-                return self._account_change_redirect(obj)
-            except Exception as exc:  # noqa: BLE001
-                messages.error(request, _("Could not send code: %(error)s") % {"error": exc})
-                return self._account_change_redirect(obj)
-
-        admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
-        context = {
-            **self.admin_site.each_context(request),
-            "title": _("Enter 2FA password") if is_password_step else _("Enter login code"),
-            "adminform": admin_form,
-            "object_id": object_id,
-            "original": obj,
-            "is_popup": False,
-            "media": self.media + admin_form.media,
-            "inline_admin_formsets": [],
-            "errors": admin.helpers.AdminErrorList(form, []),
-            "app_label": self.model._meta.app_label,
-            "opts": self.model._meta,
-            "has_view_permission": True,
-            "has_add_permission": False,
-            "has_change_permission": True,
-            "has_delete_permission": False,
-            "has_editable_inline_admin_formsets": False,
-            "add": False,
-            "change": True,
-            "save_as": False,
-            "show_delete": False,
-            "show_save_and_continue": False,
-            "show_save_and_add_another": False,
-        }
-        return TemplateResponse(request, "admin/change_form.html", context)
-
-    def telethon_check_view(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if obj is None:
-            messages.error(request, _("Account not found"))
-            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
-        if obj.monitor_enabled:
-            messages.info(
-                request,
-                _("Monitor is running — live Check skipped (Stop monitor to re-verify). "
-                  "Authorized flag left unchanged."),
-            )
-            return self._account_change_redirect(obj)
-        ok = is_session_authorized(
-            api_id=obj.api_id,
-            api_hash=obj.api_hash,
-            session_path=obj.resolved_session_path(),
-        )
-        if ok is True:
-            obj.is_authorized = True
-            obj.save(update_fields=["is_authorized", "updated_at"])
-            messages.success(request, _("Session is authorized"))
-        elif ok is False:
-            obj.is_authorized = False
-            obj.save(update_fields=["is_authorized", "updated_at"])
-            messages.warning(request, _("Session is not authorized — run Auth"))
-        else:
-            messages.warning(
-                request,
-                _("Could not verify session right now (busy or temporary error). "
-                  "Authorized flag left unchanged."),
-            )
-        return self._account_change_redirect(obj)
-
-    def telethon_logout_view(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if obj is None:
-            messages.error(request, _("Account not found"))
-            return HttpResponseRedirect(reverse("admin:core_account_changelist"))
-        if obj.monitor_enabled:
-            self._set_monitor_enabled(obj, False)
-        logout_session(
-            api_id=obj.api_id,
-            api_hash=obj.api_hash,
-            session_path=obj.resolved_session_path(),
-        )
-        obj.is_authorized = False
-        obj.save(update_fields=["is_authorized", "updated_at"])
-        messages.success(request, _("Logged out (monitor stopped)"))
-        return self._account_change_redirect(obj)
+    @action(description=_("Sync gifts from Telegram"))
+    def sync_gifts_list(self, request):
+        self._run_gift_sync(request)
+        return HttpResponseRedirect(reverse("admin:core_telegramgift_changelist"))
 
 
 class WalletForm(forms.ModelForm):

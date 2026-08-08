@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { SplashScreen } from "@/components/splash-screen";
 import { StatusPage } from "@/components/status-page";
@@ -16,6 +16,11 @@ import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
 import { isKnownCurrency } from "@/lib/i18n/locale";
+import {
+  clearSessionExpired,
+  isSessionExpired,
+  subscribeSessionExpired,
+} from "@/lib/session-expired-store";
 export type Me = {
   id: number;
   telegram_id: number | null;
@@ -59,7 +64,7 @@ function isMaintenanceConfig(config: PublicConfig | null | undefined): boolean {
  * After `"ready"`, never return to splash (session refresh uses silent API calls).
  * Page/domain data loading uses skeleton UI inside routes, not splash.
  */
-type BootState = "splash" | "denied" | "maintenance" | "blocked" | "ready";
+type BootState = "splash" | "denied" | "session_expired" | "maintenance" | "blocked" | "ready";
 
 async function prepareAppData(setSplashLabel: (label: string | null) => void, preparingLabel: string) {
   setSplashLabel(preparingLabel);
@@ -240,7 +245,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // fall through
           }
           showToast(localizeApiError(error, locale), "error");
-          if (!cancelled) setBoot("denied");
+          // initData was present but auth could not be restored → session expired UX.
+          if (!cancelled) setBoot("session_expired");
         }
       } catch (error) {
         const err = error as ClientApiError;
@@ -354,6 +360,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, locale, setLocale, photoUrl, publicConfig, refreshMe],
   );
 
+  const runtimeSessionExpired = useSyncExternalStore(
+    subscribeSessionExpired,
+    isSessionExpired,
+    () => false,
+  );
+
   if (boot === "splash") {
     return <SplashScreen progressLabel={ready ? splashLabel : null} />;
   }
@@ -375,6 +387,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         kind="denied"
         locale={locale}
         botUsername={publicConfig?.bot_username}
+      />
+    );
+  }
+  if (boot === "session_expired" || runtimeSessionExpired) {
+    return (
+      <StatusPage
+        kind="session_expired"
+        locale={locale}
+        botUsername={publicConfig?.bot_username}
+        onRetry={() => {
+          clearSessionExpired();
+          window.location.reload();
+        }}
       />
     );
   }

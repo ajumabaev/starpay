@@ -164,3 +164,15 @@ def expire_subscriptions_task() -> dict:
     active = expire_subscriptions()
     pending = expire_pending_subscription_orders()
     return {**active, **pending}
+
+
+@shared_task(acks_late=True)
+def sync_telegram_gifts_task() -> dict:
+    """Hourly: sync unlimited Telegram gifts via Telethon (never hard-delete)."""
+    from .gift_sync import sync_telegram_gifts
+
+    try:
+        return sync_telegram_gifts()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("sync_telegram_gifts_failed")
+        return {"ok": False, "error": str(exc)[:200]}

@@ -16,7 +16,9 @@ MODEL_LABELS = {
     "BuyOrder": ("Buy order", "Buy orders"),
     "ClaimableReward": ("Claimable reward", "Claimable rewards"),
     "CryptoOperation": ("Withdrawal", "Withdrawals"),
+    "GiftMediaRevision": ("Gift media revision", "Gift media revisions"),
     "MediaAsset": ("Media asset", "Media assets"),
+    "TelegramGift": ("Telegram gift", "Telegram gifts"),
     "Payment": ("Payment", "Payments"),
     "PaymentCard": ("Payment card", "Payment card"),
     "ReferralLink": ("Referral link", "Referral links"),
@@ -48,7 +50,11 @@ FIELD_LABELS = {
     "bot_enabled": "Bot enabled",
     "bot_token_encrypted": "Bot token (encrypted)",
     "bot_username": "Bot username",
-    "buy_margin_percent": "Buy margin, %",  # 3 = +3% on MEXC cost
+    "buy_margin_percent": "Stars margin, %",  # 3 = +3%
+    "buy_margin_percent_premium": "Premium margin, %",
+    "buy_margin_percent_gifts": "Gifts margin, %",
+    "fragment_send_anonymous": "Send anonymously (Fragment)",
+    "gifts_use_monitor_account": "Use monitor account for gifts",
     "buy_rub_enabled": "RUB purchases enabled",
     "buy_usd_enabled": "USD purchases enabled",
     "buy_uzs_enabled": "UZS purchases enabled",

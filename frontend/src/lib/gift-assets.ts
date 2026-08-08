@@ -1,0 +1,60 @@
+import { inflate } from "pako";
+
+const lottieCache = new Map<string, Promise<object | null>>();
+
+/** Upgrade http→https and keep absolute / same-origin relative media URLs fetchable. */
+export function ensureHttpsMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("http://")) {
+    return `https://${trimmed.slice("http://".length)}`;
+  }
+  if (trimmed.startsWith("https://") || trimmed.startsWith("data:")) {
+    return trimmed;
+  }
+  // Django MEDIA_URL paths ("/media/…") — resolve against the current origin
+  // (Caddy or Next rewrite proxies them to the backend).
+  if (trimmed.startsWith("/")) {
+    if (typeof window === "undefined") return trimmed;
+    return `${window.location.origin}${trimmed}`;
+  }
+  return trimmed;
+}
+
+function decodeTgsJson(bytes: Uint8Array): object {
+  // pako v3 `{ to: "string" }` can emit a broken string for TGS; decode bytes ourselves.
+  const inflated = inflate(bytes);
+  const jsonStr = new TextDecoder().decode(inflated);
+  return JSON.parse(jsonStr) as object;
+}
+
+export async function getCachedLottieData(url: string): Promise<object | null> {
+  const safeUrl = ensureHttpsMediaUrl(url);
+  if (!safeUrl) return null;
+
+  const existing = lottieCache.get(safeUrl);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    try {
+      const res = await fetch(safeUrl, {
+        mode: "cors",
+        credentials: "omit",
+        cache: "force-cache",
+      });
+      if (!res.ok) return null;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return decodeTgsJson(bytes);
+    } catch {
+      // Allow a later retry (don't poison the cache with a permanent null).
+      lottieCache.delete(safeUrl);
+      return null;
+    }
+  })();
+
+  lottieCache.set(safeUrl, promise);
+  const result = await promise;
+  if (result == null) lottieCache.delete(safeUrl);
+  return result;
+}

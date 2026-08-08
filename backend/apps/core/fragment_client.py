@@ -56,6 +56,12 @@ def _run(coro):
 def _map_fragment_error(exc: BaseException) -> ClientError:
     name = exc.__class__.__name__
     message = str(exc) or name
+    if _is_premium_already_subscribed_message(message):
+        return ClientError(
+            "PREMIUM_ALREADY_SUBSCRIBED",
+            "This account is already subscribed to Telegram Premium.",
+            400,
+        )
     if name in {"UserNotFoundError"}:
         return ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
     if name in {"CookieError", "VerificationError"}:
@@ -65,6 +71,25 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
     if name in {"WalletError", "TransactionError", "OperationError"}:
         return ClientError("FRAGMENT_FULFILL_FAILED", message[:200], 502)
     return ClientError("FRAGMENT_ERROR", message[:200], 502)
+
+
+def _is_premium_already_subscribed_message(raw: str | None) -> bool:
+    text = (raw or "").strip().lower()
+    if not text:
+        return False
+    return (
+        "already subscribed" in text
+        or "already has telegram premium" in text
+        or ("already" in text and "premium" in text and "subscri" in text)
+    )
+
+
+def _premium_already_subscribed_error() -> ClientError:
+    return ClientError(
+        "PREMIUM_ALREADY_SUBSCRIBED",
+        "This account is already subscribed to Telegram Premium.",
+        400,
+    )
 
 
 def _parse_usd(value: str | float | int | None) -> Decimal:
@@ -740,18 +765,32 @@ _NO_FALLBACK_CODES = frozenset(
 )
 
 
+def fragment_show_sender() -> bool:
+    """Whether Fragment should reveal the buyer. Anonymous (default) → False."""
+    from .models import AppConfigSingleton
+
+    row = (
+        AppConfigSingleton.objects.filter(singleton_key="default")
+        .only("fragment_send_anonymous")
+        .first()
+    )
+    anonymous = True if row is None else bool(row.fragment_send_anonymous)
+    return not anonymous
+
+
 def _purchase_stars_once(
     *,
     fragment_username: str,
     handle: str,
     qty: int,
     payment_method: str,
+    show_sender: bool,
 ) -> dict[str, Any]:
     async def _fn(client):
         result = await client.purchase_stars(
             fragment_username,
             qty,
-            show_sender=True,
+            show_sender=bool(show_sender),
             payment_method=payment_method,
         )
         return {
@@ -797,6 +836,7 @@ def purchase_stars(
             need_ton=quote["ton"],
         )
 
+    show_sender = fragment_show_sender()
     last_exc: ClientError | None = None
     for method in methods:
         try:
@@ -805,9 +845,11 @@ def purchase_stars(
                 handle=handle,
                 qty=qty,
                 payment_method=method,
+                show_sender=show_sender,
             )
             result["payment_method"] = method
             result["attempted_methods"] = list(methods)
+            result["show_sender"] = show_sender
             return result
         except ClientError as exc:
             last_exc = exc
@@ -925,40 +967,82 @@ def get_premium_usd_price(months: int) -> Decimal:
 
 
 def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, Any]:
-    """Resolve a Telegram Premium gift recipient via Fragment."""
+    """Resolve a Telegram Premium gift recipient via Fragment.
+
+    Distinguishes «user not found» from «already subscribed to Premium».
+    """
     handle = normalize_username(username)
     months_n = validate_premium_months(months)
     queries = (f"@{handle}", handle)
 
     async def _fn(client):
+        from FragmentAPI.types.constants import PREMIUM_GIFT_PAGE
+        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, post_FragmentAPI
+
+        headers = build_headers(PREMIUM_GIFT_PAGE)
+        fragment_hash = await fetch_fragment_hash(
+            client.cookies,
+            headers,
+            PREMIUM_GIFT_PAGE,
+            client.timeout,
+        )
         last_error = ""
-        for query in queries:
-            try:
-                found = await client.get_premium_recipient(query, months=months_n)
-            except Exception as exc:  # noqa: BLE001
-                last_error = str(exc)[:200]
-                logger.warning("premium_recipient_lookup_failed query=%s: %s", query, exc)
-                continue
-            if found is None:
-                continue
-            recipient = getattr(found, "recipient", "") or ""
-            if not recipient:
-                continue
-            photo = getattr(found, "photo", None) or getattr(found, "photo_url", None)
-            photo_url = None
-            if isinstance(photo, str) and photo:
-                photo_match = re.search(r'src="([^"]+)"', photo)
-                photo_url = photo_match.group(1) if photo_match else photo
-                if photo_url.startswith("//"):
-                    photo_url = f"https:{photo_url}"
-            return {
-                "username": handle,
-                "name": (getattr(found, "name", "") or "").strip(),
-                "recipient": recipient,
-                "photo_url": photo_url,
-                "myself": bool(getattr(found, "myself", False)),
-            }
+        async with __import__("httpx").AsyncClient(
+            cookies=client.cookies,
+            timeout=client.timeout,
+        ) as session:
+            for query in queries:
+                try:
+                    result = await post_FragmentAPI(
+                        session,
+                        fragment_hash,
+                        headers,
+                        {
+                            "method": "searchPremiumGiftRecipient",
+                            "query": query,
+                            "months": months_n,
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    last_error = str(exc)[:200]
+                    logger.warning("premium_recipient_lookup_failed query=%s: %s", query, exc)
+                    continue
+                if not isinstance(result, dict):
+                    continue
+                err = str(result.get("error") or result.get("err") or "").strip()
+                if err and _is_premium_already_subscribed_message(err):
+                    return {"__already_subscribed__": True}
+                if err:
+                    last_error = err[:200]
+                    # Fragment often returns an error blob without `found` for ineligible recipients.
+                    if _is_premium_already_subscribed_message(err):
+                        return {"__already_subscribed__": True}
+                    continue
+                found = result.get("found") or {}
+                recipient = found.get("recipient") or ""
+                if not recipient:
+                    # Some responses put the human message at the top level without `error` key.
+                    blob = str(result)[:300]
+                    if _is_premium_already_subscribed_message(blob):
+                        return {"__already_subscribed__": True}
+                    continue
+                photo = found.get("photo") or found.get("photo_url") or ""
+                photo_url = None
+                if isinstance(photo, str) and photo:
+                    photo_match = re.search(r'src="([^"]+)"', photo)
+                    photo_url = photo_match.group(1) if photo_match else photo
+                    if photo_url.startswith("//"):
+                        photo_url = f"https:{photo_url}"
+                return {
+                    "username": handle,
+                    "name": (found.get("name") or "").strip(),
+                    "recipient": recipient,
+                    "photo_url": photo_url,
+                    "myself": bool(found.get("myself", False)),
+                }
         if last_error:
+            if _is_premium_already_subscribed_message(last_error):
+                return {"__already_subscribed__": True}
             logger.info("premium_recipient_not_found @%s: %s", handle, last_error)
         return None
 
@@ -969,6 +1053,8 @@ def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, A
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
 
+    if isinstance(found, dict) and found.get("__already_subscribed__"):
+        raise _premium_already_subscribed_error()
     if not found:
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
     return found
@@ -980,12 +1066,13 @@ def _purchase_premium_once(
     handle: str,
     months: int,
     payment_method: str,
+    show_sender: bool,
 ) -> dict[str, Any]:
     async def _fn(client):
         result = await client.purchase_premium(
             fragment_username,
             months,
-            show_sender=True,
+            show_sender=bool(show_sender),
             payment_method=payment_method,
         )
         return {
@@ -1025,6 +1112,7 @@ def purchase_premium(
             need_ton=quote["ton"],
         )
 
+    show_sender = fragment_show_sender()
     last_exc: ClientError | None = None
     for method in methods:
         try:
@@ -1033,9 +1121,11 @@ def purchase_premium(
                 handle=handle,
                 months=months_n,
                 payment_method=method,
+                show_sender=show_sender,
             )
             result["payment_method"] = method
             result["attempted_methods"] = list(methods)
+            result["show_sender"] = show_sender
             return result
         except ClientError as exc:
             last_exc = exc

@@ -73,6 +73,24 @@ def build_telegram_client(session_path: str, api_id: int, api_hash: str, **kwarg
     return TelegramClient(session, api_id, api_hash, **kwargs)
 
 
+def _session_yield_key(session_path: str) -> str:
+    digest = hashlib.sha256((session_path or "").encode("utf-8")).hexdigest()[:24]
+    return f"telethon_session_yield_{digest}"
+
+
+def request_session_yield(session_path: str, *, ttl: int = 180) -> None:
+    """Ask long-lived Telethon holders (HUMO monitor) to disconnect and release the flock."""
+    cache.set(_session_yield_key(session_path), "1", timeout=max(30, int(ttl)))
+
+
+def clear_session_yield(session_path: str) -> None:
+    cache.delete(_session_yield_key(session_path))
+
+
+def session_yield_requested(session_path: str) -> bool:
+    return bool(cache.get(_session_yield_key(session_path)))
+
+
 @contextmanager
 def exclusive_session_lock(session_path: str, *, blocking: bool = True, timeout: float = _SESSION_LOCK_TIMEOUT_SEC):
     """Exclusive flock around a Telethon session file (Linux/Docker)."""
@@ -107,6 +125,16 @@ def exclusive_session_lock(session_path: str, *, blocking: bool = True, timeout:
         except OSError:
             pass
 
+
+@contextmanager
+def exclusive_session_lock_yielding(session_path: str, *, timeout: float = 120.0):
+    """Yield-request then take the session lock (for gift catalog / send while monitor runs)."""
+    request_session_yield(session_path, ttl=int(timeout) + 90)
+    try:
+        with exclusive_session_lock(session_path, blocking=True, timeout=timeout):
+            yield
+    finally:
+        clear_session_yield(session_path)
 
 async def _client(api_id: int, api_hash: str, session_path: str):
     client = build_telegram_client(session_path, api_id, api_hash)

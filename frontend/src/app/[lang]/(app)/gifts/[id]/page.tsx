@@ -1,0 +1,244 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "next/navigation";
+
+import { useAuth } from "@/components/auth-provider";
+import { GiftAnimation } from "@/components/gifts/gift-animation";
+import { PageContainer } from "@/components/layout/page-section";
+import {
+  RecipientUsernameField,
+  type RecipientUsernameFieldHandle,
+  type RecipientUsernameState,
+} from "@/components/shared/recipient-username-field";
+import { Button } from "@/components/ui/button";
+import { useLocalizedRouter } from "@/components/ui/localized-link";
+import { Skeleton } from "@/components/ui/skeleton";
+import { apiFetch } from "@/lib/api";
+import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
+import { cn } from "@/lib/cn";
+import { noteLocalDomainMutation } from "@/lib/domain-sync";
+import { formatUzsAsDisplay } from "@/lib/fx-display";
+import { type TelegramGift, giftDisplayTitle } from "@/lib/gifts";
+import { useAppCurrency } from "@/lib/hooks/use-app-currency";
+import { useAutoResizeTextarea } from "@/lib/hooks/use-auto-resize-textarea";
+import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
+import { useCachedQuery } from "@/lib/hooks/use-cached-query";
+import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
+import { dictionaries } from "@/lib/i18n";
+import { newIdempotencyKey, type Order } from "@/lib/orders";
+import { showToast } from "@/lib/toast-store";
+
+const MESSAGE_MAX = 200;
+
+export default function GiftDetailPage() {
+  const params = useParams<{ id: string }>();
+  const giftId = params?.id ? decodeURIComponent(params.id) : "";
+  const { locale, publicConfig } = useAuth();
+  const { currencyId } = useAppCurrency();
+  const t = dictionaries[locale];
+  const router = useLocalizedRouter();
+  const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+
+  const [recipient, setRecipient] = useState<RecipientUsernameState>({
+    username: "",
+    normalized: "",
+    valid: false,
+    checking: false,
+  });
+  const [anonymous, setAnonymous] = useState(false);
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [forceError, setForceError] = useState(false);
+
+  useAutoResizeTextarea(messageRef, message, 4);
+
+  const giftFetcher = useCallback(() => {
+    if (!giftId) return Promise.reject(new Error("missing gift"));
+    return apiFetch<TelegramGift>(
+      `/gifts/${encodeURIComponent(giftId)}?locale=${encodeURIComponent(locale)}`,
+    );
+  }, [giftId, locale]);
+
+  const { data: gift, loading, error } = useCachedQuery<TelegramGift>(
+    giftId ? `gifts:detail:${giftId}` : null,
+    giftFetcher,
+    { staleMs: 60_000 },
+  );
+
+  useEffect(() => {
+    if (!giftId || isNotFoundError(error) || (!loading && !gift && error)) {
+      router.replace("/");
+      return;
+    }
+    if (!loading && !gift && !error) {
+      router.replace("/");
+    }
+  }, [error, gift, giftId, loading, router]);
+
+  const title = giftDisplayTitle(gift, locale) || t.productGifts;
+  usePageHeaderTitle(gift ? title : null);
+
+  const price =
+    gift?.amount_fiat != null
+      ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
+      : null;
+  const hasPrice = gift?.amount_fiat != null && String(gift.amount_fiat).length > 0;
+  const canBuy = recipient.valid && !recipient.checking && !!gift && hasPrice && !submitting;
+
+  const onBuy = useCallback(async () => {
+    setForceError(true);
+    recipientRef.current?.validate();
+    if (!recipient.valid || !giftId || submitting || !hasPrice) return;
+    setSubmitting(true);
+    try {
+      const order = await apiFetch<Order>("/orders", {
+        method: "POST",
+        body: JSON.stringify({
+          asset: "GIFTS",
+          fiat_currency: "UZS",
+          recipient: recipient.normalized,
+          idempotency_key: newIdempotencyKey(),
+          gift_id: giftId,
+          gift_anonymous: anonymous,
+          gift_message: message.trim().slice(0, MESSAGE_MAX),
+        }),
+      });
+      noteLocalDomainMutation(["orders", "home"]);
+      showToast(t.orderCreated, "success");
+      router.push(`/orders/${order.id}/success`);
+    } catch (err) {
+      showApiErrorToast(err, locale);
+    } finally {
+      setSubmitting(false);
+    }
+  }, [
+    anonymous,
+    giftId,
+    hasPrice,
+    locale,
+    message,
+    recipient.normalized,
+    recipient.valid,
+    router,
+    submitting,
+    t.orderCreated,
+  ]);
+
+  useBottomCta({
+    enabled: !!gift,
+    label: t.buyCta,
+    disabled: !canBuy,
+    loading: submitting,
+    onClick: () => void onBuy(),
+  });
+
+  if (loading && !gift) {
+    return (
+      <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
+        <Skeleton className="aspect-[4/5] w-full rounded-none" />
+        <div className="flex flex-col gap-4 px-[var(--space-page-x)] py-[var(--space-page-y)]">
+          <Skeleton className="h-12 w-full rounded-full" />
+          <Skeleton className="h-12 w-full rounded-full" />
+        </div>
+      </PageContainer>
+    );
+  }
+
+  if (!gift) {
+    return null;
+  }
+
+  return (
+    <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
+      {/* Bleed under transparent header so scroll-start isn't a solid header bar. */}
+      <div
+        className={cn(
+          "flex aspect-[4/5] max-h-[min(62vh,420px)] flex-col items-center justify-center gap-3 bg-surface",
+          "-mt-[var(--mobile-top-clearance)] px-[var(--space-page-x)]",
+          "pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-4",
+        )}
+      >
+        <div className="flex flex-1 items-center justify-center">
+          <GiftAnimation
+            previewUrl={gift.preview_url || gift.thumb_url}
+            animatedUrl={gift.animated_url}
+            isAnimated={gift.is_animated}
+          />
+        </div>
+        <div className="flex flex-col items-center gap-2 pb-4 text-center">
+          {price ? (
+            <p className="text-[26px] font-medium tabular-nums leading-none text-foreground">
+              {price}
+            </p>
+          ) : (
+            <Skeleton className="h-7 w-28" />
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-4 px-[var(--space-page-x)] pb-[var(--space-page-y)]">
+        <RecipientUsernameField
+          ref={recipientRef}
+          asset="GIFTS"
+          forceError={forceError}
+          onStateChange={setRecipient}
+        />
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="gift-message" className="text-[12.5px] font-semibold text-foreground">
+              {t.giftMessageOptional}
+            </label>
+            {message.length > 0 ? (
+              <span className="text-[11.5px] font-medium tabular-nums text-muted-foreground">
+                {message.length}/{MESSAGE_MAX}
+              </span>
+            ) : null}
+          </div>
+          <textarea
+            ref={messageRef}
+            id="gift-message"
+            value={message}
+            maxLength={MESSAGE_MAX}
+            rows={1}
+            onChange={(e) => setMessage(e.target.value.slice(0, MESSAGE_MAX))}
+            placeholder={t.giftMessagePlaceholder}
+            className={cn(
+              "starpay-field min-h-12 w-full resize-none overflow-hidden rounded-full border border-border bg-surface",
+              "px-4 py-3 text-[12.5px] font-medium leading-[19px] text-foreground",
+              "placeholder:text-muted-foreground/60",
+              "outline-none focus:border-primary",
+            )}
+          />
+        </div>
+
+        <label className="flex items-center justify-between gap-3 rounded-[16px] bg-surface px-4 py-3.5">
+          <span className="text-[12.5px] font-semibold text-foreground">{t.giftAnonymous}</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={anonymous}
+            onClick={() => setAnonymous((v) => !v)}
+            className={cn(
+              "relative h-7 w-12 shrink-0 rounded-full transition",
+              anonymous ? "bg-primary" : "bg-surface-elevated",
+            )}
+          >
+            <span
+              className={cn(
+                "absolute top-0.5 h-6 w-6 rounded-full bg-white transition",
+                anonymous ? "left-[22px]" : "left-0.5",
+              )}
+            />
+          </button>
+        </label>
+
+        <Button type="button" className="sr-only" disabled={!canBuy} onClick={() => void onBuy()}>
+          {t.buyCta}
+        </Button>
+      </div>
+    </PageContainer>
+  );
+}

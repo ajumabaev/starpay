@@ -10,7 +10,6 @@ import {
   type RecipientUsernameFieldHandle,
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
-import { Button } from "@/components/ui/button";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { BuyFormSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
@@ -19,6 +18,7 @@ import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
+import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { dictionaries } from "@/lib/i18n";
 import { applyIntegerInput, formatInteger, stripGrouping } from "@/lib/numbers";
 import {
@@ -233,7 +233,7 @@ export function BuyStarsForm({
     !quoteLoading &&
     !submitting;
 
-  const onSubmit = async () => {
+  const onSubmit = useCallback(async () => {
     setSubmitAttempted(true);
     if (!canSubmit || !liveQuote) {
       if (!recipient.valid) recipientRef.current?.validate();
@@ -259,7 +259,23 @@ export function BuyStarsForm({
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [
+    canSubmit,
+    liveQuote,
+    locale,
+    quantity,
+    recipient.normalized,
+    recipient.valid,
+    router,
+    t.orderCreated,
+  ]);
+
+  useBottomCta({
+    label: t.buyCta,
+    disabled: !canSubmit,
+    loading: submitting,
+    onClick: () => void onSubmit(),
+  });
 
   const visiblePackages = useMemo(() => {
     if (packagesExpanded || packages.length <= PACKAGES_COLLAPSED) return packages;
@@ -447,10 +463,6 @@ export function BuyStarsForm({
           ) : null}
         </div>
       </section>
-
-      <Button type="button" className="w-full" disabled={!canSubmit} loading={submitting} onClick={onSubmit}>
-        {t.buyCta}
-      </Button>
     </div>
   );
 }

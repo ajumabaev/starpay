@@ -7,12 +7,44 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
 
-export type StatusKind = "offline" | "fatal" | "maintenance" | "blocked" | "denied";
+export type StatusKind =
+  | "offline"
+  | "fatal"
+  | "maintenance"
+  | "blocked"
+  | "denied"
+  | "session_expired";
 
 function telegramBotUrl(botUsername?: string | null): string | null {
   const bot = (botUsername || "").trim().replace(/^@/, "");
   if (!bot) return null;
   return `https://t.me/${bot}`;
+}
+
+function reopenTelegramMiniApp(botUsername?: string | null) {
+  const openUrl = telegramBotUrl(botUsername);
+  const tg = (
+    window as Window & {
+      Telegram?: { WebApp?: { close?: () => void; openTelegramLink?: (url: string) => void } };
+    }
+  ).Telegram?.WebApp;
+  if (openUrl && tg?.openTelegramLink) {
+    try {
+      tg.openTelegramLink(openUrl);
+    } catch {
+      // fall through
+    }
+  }
+  if (openUrl) {
+    window.location.href = openUrl;
+    return;
+  }
+  try {
+    tg?.close?.();
+  } catch {
+    // ignore
+  }
+  window.location.reload();
 }
 
 export function StatusPage({
@@ -43,6 +75,11 @@ export function StatusPage({
       title: t.telegramRequiredTitle,
       text: t.telegramRequired,
       cta: openUrl ? t.telegramOpenCta : undefined,
+    },
+    session_expired: {
+      title: t.sessionExpiredTitle,
+      text: t.sessionExpiredText,
+      cta: t.sessionExpiredCta,
     },
   };
 
@@ -86,6 +123,17 @@ export function StatusPage({
       >
         {cta}
       </Button>
+    );
+  } else if (kind === "session_expired") {
+    actions = (
+      <div className="mt-2 flex w-full max-w-[16rem] flex-col gap-2">
+        <Button className="w-full" onClick={() => reopenTelegramMiniApp(botUsername)}>
+          {cta}
+        </Button>
+        <Button className="w-full" variant="ghost" onClick={retry}>
+          {t.sessionExpiredReload}
+        </Button>
+      </div>
     );
   } else if (kind === "blocked" && supportUrl) {
     actions = (

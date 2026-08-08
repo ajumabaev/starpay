@@ -13,6 +13,7 @@ export function RouteWarmup() {
 
   useEffect(() => {
     router.prefetch("/");
+    router.prefetch("/gifts");
     router.prefetch("/orders/all");
     router.prefetch("/orders/completed");
     router.prefetch("/orders/cancelled");

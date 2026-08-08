@@ -1,0 +1,72 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div class="flex flex-col gap-6 max-w-xl">
+  <div>
+    <a href="{{ hub_url }}" class="text-sm text-primary-600 hover:underline dark:text-primary-500">← {% trans "Accounts" %}</a>
+    <h1 class="mt-2 text-xl font-semibold text-font-important-light dark:text-font-important-dark">
+      {% trans "Payment monitor" %}
+    </h1>
+    <p class="mt-1 text-sm text-muted-foreground">
+      {% trans "HUMO card payment listener. API credentials are configured separately." %}
+    </p>
+  </div>
+
+  {% if not api_ready %}
+  <div class="rounded-default border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+    {% trans "Set API ID & hash first." %}
+    <a href="{% url 'admin:core_account_api' %}" class="underline">{% trans "Open API settings" %}</a>
+  </div>
+  {% endif %}
+
+  <form method="post" class="flex flex-col gap-4 rounded-default border border-base-200 bg-white p-4 dark:border-base-800 dark:bg-base-900">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="save" />
+    <div>
+      <label class="mb-1 block text-sm font-medium" for="{{ form.phone.id_for_label }}">{{ form.phone.label }}</label>
+      {{ form.phone }}
+      {% if form.phone.help_text %}<p class="mt-1 text-xs text-muted-foreground">{{ form.phone.help_text }}</p>{% endif %}
+      {% if form.phone.errors %}<p class="mt-1 text-xs text-red-600">{{ form.phone.errors|striptags }}</p>{% endif %}
+    </div>
+    {% if account %}
+    <dl class="grid grid-cols-2 gap-2 text-sm">
+      <dt class="text-muted-foreground">{% trans "Authorized" %}</dt>
+      <dd>{% if account.is_authorized %}{% trans "Yes" %}{% else %}{% trans "No" %}{% endif %}</dd>
+      <dt class="text-muted-foreground">{% trans "Monitor" %}</dt>
+      <dd>{% if account.monitor_enabled %}{% trans "Running" %}{% else %}{% trans "Stopped" %}{% endif %}</dd>
+      {% if account.telegram_username %}
+      <dt class="text-muted-foreground">{% trans "Telegram" %}</dt>
+      <dd>@{{ account.telegram_username }}</dd>
+      {% endif %}
+    </dl>
+    {% endif %}
+    <button type="submit" class="inline-flex justify-center rounded-default bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">
+      {% trans "Save phone" %}
+    </button>
+  </form>
+
+  {% if account and account.phone %}
+  <div class="flex flex-wrap gap-2">
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="auth" />
+      <button type="submit" class="rounded-default border border-base-200 bg-white px-3 py-2 text-sm dark:border-base-700 dark:bg-base-900">{% trans "Auth" %}</button>
+    </form>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="check" />
+      <button type="submit" class="rounded-default border border-base-200 bg-white px-3 py-2 text-sm dark:border-base-700 dark:bg-base-900">{% trans "Check" %}</button>
+    </form>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="logout" />
+      <button type="submit" class="rounded-default border border-base-200 bg-white px-3 py-2 text-sm dark:border-base-700 dark:bg-base-900">{% trans "Logout" %}</button>
+    </form>
+    {% if account.monitor_enabled %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="monitor_stop" />
+      <button type="submit" class="rounded-default bg-red-600 px-3 py-2 text-sm font-medium text-white">{% trans "Stop monitor" %}</button>
+    </form>
+    {% else %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="monitor_start" />
+      <button type="submit" class="rounded-default bg-primary-600 px-3 py-2 text-sm font-medium text-white">{% trans "Start monitor" %}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

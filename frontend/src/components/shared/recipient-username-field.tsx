@@ -58,8 +58,12 @@ export type RecipientUsernameFieldHandle = {
 };
 
 function recipientCacheKey(handle: string, asset = "STARS", months?: number) {
-  if (asset.toUpperCase() === "PREMIUM") {
+  const upper = asset.toUpperCase();
+  if (upper === "PREMIUM") {
     return `recipients:validate:v2:PREMIUM:${months ?? 3}:${handle}`;
+  }
+  if (upper === "GIFTS") {
+    return `recipients:validate:v2:GIFTS:${handle}`;
   }
   return `recipients:validate:v2:STARS:${handle}`;
 }
@@ -117,8 +121,8 @@ export const RecipientUsernameField = forwardRef<
     inputId?: string;
     forceError?: boolean;
     onStateChange?: (state: RecipientUsernameState) => void;
-    /** Catalog asset for Fragment recipient lookup (default STARS). */
-    asset?: "STARS" | "PREMIUM";
+    /** Catalog asset for Fragment/Telethon recipient lookup (default STARS). */
+    asset?: "STARS" | "PREMIUM" | "GIFTS";
     /** Premium gift months — used only when asset is PREMIUM. */
     months?: number;
   }
@@ -134,7 +138,9 @@ export const RecipientUsernameField = forwardRef<
 ) {
   const { locale, user } = useAuth();
   const t = dictionaries[locale];
-  const productAsset = asset.toUpperCase() === "PREMIUM" ? "PREMIUM" : "STARS";
+  const upper = asset.toUpperCase();
+  const productAsset =
+    upper === "PREMIUM" ? "PREMIUM" : upper === "GIFTS" ? "GIFTS" : "STARS";
   const premiumMonths = productAsset === "PREMIUM" ? months : undefined;
 
   const [username, setUsername] = useState("");

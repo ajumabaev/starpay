@@ -10,7 +10,15 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.core.models import Asset, PaymentCard, SubscriptionPlan, User, UserSubscription
-from apps.core.services import build_quote, create_buy_order, get_or_create_app_config
+from apps.core.services import (
+    PRODUCT_GIFTS,
+    PRODUCT_PREMIUM,
+    PRODUCT_STARS,
+    build_quote,
+    buy_margin_for_product,
+    create_buy_order,
+    get_or_create_app_config,
+)
 from apps.core.subscriptions import seed_subscription_plans
 
 
@@ -117,6 +125,7 @@ class PremiumQuoteDiscountTests(TestCase):
         PaymentCard.objects.create(number="8600123412346666", first_name="A", last_name="B")
         cfg = get_or_create_app_config()
         cfg.buy_margin_percent = 10
+        cfg.buy_margin_percent_premium = 10
         cfg.usd_uzs_rate = Decimal("12500")
         cfg.save()
 
@@ -165,6 +174,41 @@ class PremiumQuoteDiscountTests(TestCase):
         self.assertEqual(order.quantity, 3)
         self.assertEqual(order.subscription_discount_percent, Decimal("5"))
         self.assertEqual(order.stonfi_raw.get("product_type"), "premium")
+
+
+@override_settings(DEBUG=True)
+class PerProductMarginTests(TestCase):
+    def test_buy_margin_for_product_reads_separate_fields(self):
+        cfg = get_or_create_app_config()
+        cfg.buy_margin_percent = 3
+        cfg.buy_margin_percent_premium = 7
+        cfg.buy_margin_percent_gifts = 12
+        cfg.save()
+        self.assertEqual(buy_margin_for_product(cfg, PRODUCT_STARS), 3)
+        self.assertEqual(buy_margin_for_product(cfg, PRODUCT_PREMIUM), 7)
+        self.assertEqual(buy_margin_for_product(cfg, PRODUCT_GIFTS), 12)
+
+    @patch("apps.core.services.fragment_client.get_premium_usd_price", return_value=Decimal("10"))
+    def test_premium_quote_uses_premium_margin_only(self, _price):
+        Asset.objects.update_or_create(
+            symbol="PREMIUM",
+            defaults={
+                "name": "Telegram Premium",
+                "is_enabled": True,
+                "min_buy_amount": Decimal("3"),
+                "max_buy_amount": Decimal("12"),
+                "metadata": {"product_type": "premium", "provider": "fragment"},
+            },
+        )
+        cfg = get_or_create_app_config()
+        cfg.buy_margin_percent = 1
+        cfg.buy_margin_percent_premium = 20
+        cfg.buy_margin_percent_gifts = 50
+        cfg.usd_uzs_rate = Decimal("12500")
+        cfg.save()
+        quote = build_quote(asset_symbol="PREMIUM", fiat_currency="UZS", quantity=3)
+        self.assertEqual(int(quote["margin_percent"]), 20)
+        self.assertEqual(Decimal(quote["amount_usdt_charged_full"]), Decimal("12.000000"))
 
 
 @override_settings(DEBUG=True)

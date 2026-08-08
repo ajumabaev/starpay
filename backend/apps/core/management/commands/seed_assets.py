@@ -33,6 +33,19 @@ PREMIUM_DEFAULTS = {
     "metadata": {"product_type": "premium", "provider": "fragment", "months": [3, 6, 12]},
 }
 
+GIFTS_DEFAULTS = {
+    "name": "Telegram Gifts",
+    "chain": "telegram",
+    "decimals": 0,
+    "contract_address": "",
+    "icon_url": "",
+    "is_enabled": True,
+    "is_native": False,
+    "min_buy_amount": Decimal("1"),
+    "max_buy_amount": Decimal("100000"),
+    "metadata": {"product_type": "gifts", "provider": "telethon+fragment"},
+}
+
 
 def ensure_asset(symbol: str, defaults: dict) -> tuple[Asset, bool]:
     """Create catalog asset only if missing. Never overwrite admin edits."""
@@ -64,7 +77,7 @@ def ensure_stars_package(quantity: int, *, sort_order: int, is_default: bool) ->
 
 
 class Command(BaseCommand):
-    help = "Ensure STARS/PREMIUM catalog + default packages exist (create-if-missing; never overwrite admin)."
+    help = "Ensure STARS/PREMIUM/GIFTS catalog + default packages exist (create-if-missing; never overwrite admin)."
 
     def handle(self, *args, **options):
         # Disable legacy crypto assets if they still exist on a reused DB.
@@ -72,6 +85,7 @@ class Command(BaseCommand):
 
         _, stars_created = ensure_asset("STARS", STARS_DEFAULTS)
         _, premium_created = ensure_asset("PREMIUM", PREMIUM_DEFAULTS)
+        _, gifts_created = ensure_asset("GIFTS", GIFTS_DEFAULTS)
 
         packages_created = 0
         for idx, qty in enumerate(DEFAULT_PACKAGES):
@@ -83,6 +97,7 @@ class Command(BaseCommand):
             self.style.SUCCESS(
                 f"STARS {'created' if stars_created else 'already present'}; "
                 f"PREMIUM {'created' if premium_created else 'already present'}; "
+                f"GIFTS {'created' if gifts_created else 'already present'}; "
                 f"packages created={packages_created}/{len(DEFAULT_PACKAGES)}"
             )
         )

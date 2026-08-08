@@ -9,6 +9,7 @@ from ninja import NinjaAPI, Router, Schema
 from ninja.errors import ValidationError as NinjaValidationError
 from pydantic import Field
 
+from . import fragment_client
 from .access import enforce_client_access
 from .analytics import enqueue_analytics_events
 from .crypto import issue_sse_ticket, sse_signing_secret, verify_internal_token, verify_sse_ticket
@@ -23,13 +24,14 @@ from .jwt_auth import (
     set_auth_cookies,
 )
 from .limits import clamp_page_size
-from .models import Asset, BuyOrder, TreasuryLedgerEntry, WalletLedgerEntry
+from .models import Asset, BuyOrder, TelegramGift, TreasuryLedgerEntry, WalletLedgerEntry
 from .services import (
     attach_referral_if_needed,
     build_quote,
     cancel_buy_order,
     create_buy_order,
     ensure_referral_code,
+    fiat_amounts_for_gift_stars,
     fulfill_order,
     get_or_create_app_config,
     list_stars_packages,
@@ -39,6 +41,7 @@ from .services import (
     serialize_order,
     serialize_quote_public,
     stars_bounds,
+    stars_usdt_cost_linear,
     treasury_balance,
     validate_recipient_username,
 )
@@ -67,6 +70,7 @@ class QuoteIn(Schema):
     quantity: int | None = None
     amount_crypto: str | None = None
     amount_fiat: str | None = None
+    gift_id: str | None = None
 
 
 class CreateOrderIn(Schema):
@@ -77,12 +81,16 @@ class CreateOrderIn(Schema):
     quantity: int | None = None
     amount_crypto: str | None = None
     amount_fiat: str | None = None
+    gift_id: str | None = None
+    gift_anonymous: bool = False
+    gift_message: str = ""
 
 
 class ValidateRecipientIn(Schema):
     username: str
     asset: str = "STARS"
     months: int | None = None
+    gift_id: str | None = None
 
 
 class MockPayIn(Schema):
@@ -580,6 +588,123 @@ def list_packages(request):
     return {"items": list_stars_packages()}
 
 
+def _media_url(asset) -> str:
+    if not asset:
+        return ""
+    return (getattr(asset, "url", None) or "").strip()
+
+
+def _serialize_gift(gift: TelegramGift, *, locale: str = "en") -> dict[str, Any]:
+    rev = gift.media_revision
+    return {
+        "id": gift.gift_id,
+        "gift_id": gift.gift_id,
+        "star_count": int(gift.star_count),
+        "is_animated": bool(gift.is_animated),
+        "title": gift.resolve_title(locale),
+        "title_en": gift.title_en,
+        "title_ru": gift.title_ru,
+        "title_uz": gift.title_uz,
+        "media_revision_id": str(rev.id) if rev else "",
+        "preview_url": _media_url(rev.preview if rev else None)
+        or _media_url(rev.thumb if rev else None),
+        "thumb_url": _media_url(rev.thumb if rev else None)
+        or _media_url(rev.preview if rev else None),
+        "animated_url": _media_url(rev.animated if rev else None),
+    }
+
+
+def _attach_gift_prices(
+    items: list[dict[str, Any]],
+    gifts: list[TelegramGift],
+    *,
+    user,
+) -> None:
+    """One Fragment sample → fiat for every gift on the page (no N+1 quotes)."""
+    if not items or not gifts:
+        return
+    try:
+        sample_cost = stars_usdt_cost_linear(fragment_client.STARS_MIN)
+        unit = (sample_cost / Decimal(fragment_client.STARS_MIN)).quantize(
+            Decimal("0.000001")
+        )
+        cfg = get_or_create_app_config()
+    except Exception:
+        return
+    by_id = {g.gift_id: g for g in gifts}
+    for payload in items:
+        row = by_id.get(payload.get("gift_id") or "")
+        if not row:
+            continue
+        try:
+            priced = fiat_amounts_for_gift_stars(
+                int(row.star_count),
+                user=user,
+                fiat_currency="UZS",
+                unit_usdt=unit,
+                config=cfg,
+            )
+        except Exception:
+            continue
+        payload.update(priced)
+
+
+@router.get("/gifts")
+def gifts_list(request, locale: str = "en", page: int = 1, page_size: int = 12):
+    user = _require_user(request)
+    page = max(int(page or 1), 1)
+    page_size = clamp_page_size(page_size or 12)
+    page_size = min(page_size, 48)
+    qs = (
+        TelegramGift.objects.filter(is_available=True, telegram_present=True)
+        .select_related(
+            "media_revision",
+            "media_revision__preview",
+            "media_revision__thumb",
+            "media_revision__animated",
+        )
+        .order_by("sort_order", "star_count", "gift_id")
+    )
+    # Titles gate is Python-side (admin completeness); paginate after filter.
+    eligible = [g for g in qs if g.titles_complete()]
+    total = len(eligible)
+    start = (page - 1) * page_size
+    end = start + page_size
+    page_gifts = eligible[start:end]
+    items = [_serialize_gift(g, locale=locale) for g in page_gifts]
+    _attach_gift_prices(items, page_gifts, user=user)
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": items,
+    }
+
+
+@router.get("/gifts/{gift_id}")
+def gifts_detail(request, gift_id: str, locale: str = "en"):
+    user = _require_user(request)
+    gift = (
+        TelegramGift.objects.filter(
+            gift_id=str(gift_id).strip(),
+            is_available=True,
+            telegram_present=True,
+        )
+        .select_related(
+            "media_revision",
+            "media_revision__preview",
+            "media_revision__thumb",
+            "media_revision__animated",
+        )
+        .first()
+    )
+    if not gift or not gift.titles_complete():
+        raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
+    payload = _serialize_gift(gift, locale=locale)
+    _attach_gift_prices([payload], [gift], user=user)
+    return payload
+
+
 @router.post("/recipients/validate")
 def recipients_validate(request, payload: ValidateRecipientIn):
     _require_user(request, mutation=True)
@@ -587,6 +712,10 @@ def recipients_validate(request, payload: ValidateRecipientIn):
     if asset == "PREMIUM":
         months = int(payload.months or 3)
         info = lookup_premium_recipient(payload.username, months=months)
+    elif asset == "GIFTS":
+        from .telethon_gifts import resolve_gift_recipient
+
+        info = resolve_gift_recipient(payload.username)
     else:
         info = lookup_stars_recipient(payload.username)
     return {
@@ -594,6 +723,7 @@ def recipients_validate(request, payload: ValidateRecipientIn):
         "username": str(info.get("username") or "").lstrip("@") or payload.username,
         "name": info.get("name") or "",
         "photo_url": info.get("photo_url") or None,
+        "telegram_id": info.get("telegram_id"),
     }
 
 
@@ -607,6 +737,7 @@ def orders_quote(request, payload: QuoteIn):
         amount_crypto=_parse_decimal(payload.amount_crypto, "amount_crypto"),
         amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
         user=user,
+        gift_id=payload.gift_id,
     )
     return serialize_quote_public(quote)
 
@@ -626,6 +757,9 @@ def orders_create(request, payload: CreateOrderIn):
         idempotency_key=payload.idempotency_key,
         quantity=qty,
         amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
+        gift_id=payload.gift_id,
+        gift_anonymous=bool(payload.gift_anonymous),
+        gift_message=(payload.gift_message or "")[:200],
     )
     return serialize_order(order)
 

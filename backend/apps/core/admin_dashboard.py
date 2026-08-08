@@ -117,11 +117,10 @@ def build_payment_card_link() -> str | None:
 
 
 def build_account_link() -> str | None:
-    return _singleton_link(
-        Account,
-        add_name="admin:core_account_add",
-        change_name="admin:core_account_change",
-    )
+    try:
+        return reverse("admin:core_account_hub")
+    except NoReverseMatch:
+        return _admin_link("core", "account")
 
 
 def build_wallet_link() -> str | None:
@@ -154,6 +153,11 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "title": _("Assets"),
                 "icon": "token",
                 "link": _admin_link("core", "asset"),
+            },
+            {
+                "title": _("Gifts"),
+                "icon": "card_giftcard",
+                "link": _admin_link("core", "telegramgift"),
             },
             {
                 "title": _("Subscription plans"),

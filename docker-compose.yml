@@ -64,7 +64,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - backend_media:/app/media
       - backend_sessions:/app/sessions
-    command: sh -c "python manage.py migrate --noinput && python manage.py seed_assets && python manage.py sync_bot && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 2 --threads 8 --worker-class gthread --timeout 120"
+    command: sh -c "python manage.py migrate --noinput && python manage.py seed_assets && python manage.py sync_bot && (python manage.py sync_telegram_gifts || true) && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 2 --threads 8 --worker-class gthread --timeout 120"
     expose:
       - "8000"
     healthcheck:
@@ -86,6 +86,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - backend_media:/app/media
+      - backend_sessions:/app/sessions
     command: celery -A config worker -l INFO
     restart: unless-stopped
 

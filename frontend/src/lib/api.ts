@@ -1,6 +1,7 @@
 import { isDesignMode } from "@/lib/design-mode";
 import { designMockFetch } from "@/lib/design-mock-api";
 import { getCurrentLocale } from "@/lib/locale-preference";
+import { markSessionExpired } from "@/lib/session-expired-store";
 
 const API_PREFIX = "/api";
 
@@ -186,6 +187,9 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
         if (await ensureSession({ force: true })) {
           res = await doFetch();
         }
+      }
+      if (res.status === 401) {
+        markSessionExpired();
       }
     }
     if (!res.ok) {

@@ -1,11 +1,12 @@
 "use client";
 
-import { Coins, CopySimple, Package } from "@phosphor-icons/react";
+import { Coins, CopySimple, Gift, Package } from "@phosphor-icons/react";
 import { usePathname } from "next/navigation";
 import { useCallback, useSyncExternalStore, type ReactNode } from "react";
 
 import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
+import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
@@ -26,7 +27,7 @@ import {
 import { copyWithFeedback } from "@/lib/copy";
 import { useBottomCtaState } from "@/lib/hooks/use-bottom-cta";
 import { useVirtualKeyboardOpen } from "@/lib/hooks/use-virtual-keyboard";
-import { getActiveOverlayId, subscribeOverlay } from "@/lib/overlay-store";
+import { getActiveOverlayHidesNav, subscribeOverlay } from "@/lib/overlay-store";
 
 const ORDERS_LIST_PATHS = new Set(["/orders", "/orders/all", "/orders/completed", "/orders/cancelled"]);
 
@@ -38,6 +39,14 @@ const NAV = [
     match: (p: string) => p === "/",
     Icon: null as null,
     brand: true,
+  },
+  {
+    id: "gifts",
+    href: "/gifts",
+    labelKey: "navGifts" as const,
+    match: (p: string) => p === "/gifts" || p.startsWith("/gifts/"),
+    Icon: Gift,
+    brand: false,
   },
   {
     id: "orders",
@@ -57,9 +66,16 @@ const NAV = [
   },
 ];
 
-/** Default home/orders/tasks chrome — nowhere else. */
+/** Default home/gifts/orders/tasks chrome — nowhere else. */
 function isDefaultNavPath(pathname: string): boolean {
-  return pathname === "/" || ORDERS_LIST_PATHS.has(pathname) || pathname === "/tasks" || pathname.startsWith("/tasks/");
+  return (
+    pathname === "/" ||
+    pathname === "/gifts" ||
+    pathname.startsWith("/gifts/") ||
+    ORDERS_LIST_PATHS.has(pathname) ||
+    pathname === "/tasks" ||
+    pathname.startsWith("/tasks/")
+  );
 }
 
 const SUCCESS_PATH = /^\/orders\/([^/]+)\/success\/?$/;
@@ -69,7 +85,7 @@ const SUB_PAY_PATH = /^\/subscriptions\/orders\/([^/]+)\/pay\/?$/;
 function useOverlayHidesNav() {
   return useSyncExternalStore(
     subscribeOverlay,
-    () => getActiveOverlayId() != null,
+    () => getActiveOverlayHidesNav(),
     () => false,
   );
 }
@@ -126,7 +142,7 @@ function DefaultNav({ pathname }: { pathname: string }) {
       aria-label="Mobile navigation"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      <ul className="grid h-[var(--mobile-bottom-nav-height)] w-full grid-cols-3 gap-1 p-0.5">
+      <ul className="grid h-[var(--mobile-bottom-nav-height)] w-full grid-cols-4 gap-1 p-0.5">
         {NAV.map((item) => {
           const isActive = item.match(pathname);
           const itemClassName = cn(
@@ -232,9 +248,14 @@ export function MobileBottomNav() {
             type="button"
             className={cn(ctaClassName, pageCta.secondary && "min-w-0 flex-1")}
             disabled={pageCta.disabled || pageCta.loading}
+            aria-busy={pageCta.loading || undefined}
             onClick={pageCta.onClick}
           >
-            {pageCta.label}
+            {pageCta.loading ? (
+              <Spinner size={22} className="text-current" label={pageCta.label} />
+            ) : (
+              pageCta.label
+            )}
           </button>
           {pageCta.secondary ? (
             <button

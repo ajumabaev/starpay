@@ -41,7 +41,7 @@ export function ConfirmModal({
       releaseOverlay(overlayId);
       return;
     }
-    claimOverlay(overlayId);
+    claimOverlay(overlayId, { hideNav: false });
     return () => releaseOverlay(overlayId);
   }, [open, overlayId]);
 

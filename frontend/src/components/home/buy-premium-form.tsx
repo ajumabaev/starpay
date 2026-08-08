@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -8,7 +8,6 @@ import {
   type RecipientUsernameFieldHandle,
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
-import { Button } from "@/components/ui/button";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { BuyFormSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
@@ -17,6 +16,7 @@ import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
+import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import {
   fetchQueryCache,
@@ -177,7 +177,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     !quotesLoading &&
     !submitting;
 
-  const onSubmit = async () => {
+  const onSubmit = useCallback(async () => {
     setSubmitAttempted(true);
     if (!canSubmit || !liveQuote) {
       if (!recipient.valid) recipientRef.current?.validate();
@@ -203,7 +203,23 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [
+    canSubmit,
+    liveQuote,
+    locale,
+    recipient.normalized,
+    recipient.valid,
+    router,
+    selectedMonths,
+    t.orderCreated,
+  ]);
+
+  useBottomCta({
+    label: t.buyCta,
+    disabled: !canSubmit,
+    loading: submitting,
+    onClick: () => void onSubmit(),
+  });
 
   if (!premium) {
     return <BuyFormSkeleton />;
@@ -287,10 +303,6 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
           })}
         </div>
       </section>
-
-      <Button type="button" className="w-full" disabled={!canSubmit} loading={submitting} onClick={onSubmit}>
-        {t.buyCta}
-      </Button>
     </div>
   );
 }

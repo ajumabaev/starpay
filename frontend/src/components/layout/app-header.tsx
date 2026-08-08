@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { formatCrypto } from "@/lib/format";
 import { dictionaries } from "@/lib/i18n";
 import { useRewardsBalance } from "@/lib/hooks/use-rewards-balance";
+import { useHeaderTitleOverride } from "@/lib/hooks/use-page-header-title";
 import { resolveAppHeaderTitle } from "@/lib/route-titles";
 
 function displayNameFromAuth(user: {
@@ -31,7 +32,9 @@ export function AppHeader() {
   const pathname = usePathname() || "/";
   const { user, locale, photoUrl } = useAuth();
   const t = dictionaries[locale];
-  const title = resolveAppHeaderTitle(pathname, t);
+  const routeTitle = resolveAppHeaderTitle(pathname, t);
+  const titleOverride = useHeaderTitleOverride();
+  const title = titleOverride || routeTitle;
   const { data: rewards } = useRewardsBalance(Boolean(user));
   const available = rewards?.available ?? user?.reward_stars ?? "0";
   const name = displayNameFromAuth(user);

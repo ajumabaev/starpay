@@ -1,0 +1,630 @@
+"""Account hub admin: monitor / gifts / shared Telethon API."""
+
+from __future__ import annotations
+
+import logging
+
+from django import forms
+from django.contrib import admin, messages
+from django.http import HttpResponseRedirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils.translation import gettext_lazy as _
+from telethon.errors import (
+    FloodWaitError,
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
+    SessionPasswordNeededError,
+)
+from unfold.admin import ModelAdmin as UnfoldModelAdmin
+from unfold.widgets import UnfoldAdminPasswordWidget, UnfoldAdminTextInputWidget
+
+from .admin_site import admin_site
+from .masking import mask_phone
+from .models import Account, shared_telethon_api_credentials
+from .services import (
+    get_dedicated_gift_account,
+    get_monitor_account,
+    get_or_create_app_config,
+)
+from .telethon_auth import (
+    confirm_login_code,
+    confirm_login_password,
+    is_session_authorized,
+    logout_session,
+    send_login_code,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class TelethonOTPForm(forms.Form):
+    code = forms.CharField(
+        label=_("Login code"),
+        max_length=16,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}),
+    )
+    step = forms.CharField(widget=forms.HiddenInput(), initial="otp", required=False)
+    next = forms.CharField(widget=forms.HiddenInput(), required=False)
+
+
+class TelethonPasswordForm(forms.Form):
+    password = forms.CharField(
+        label=_("2FA password"),
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "current-password"}),
+    )
+    step = forms.CharField(widget=forms.HiddenInput(), initial="password", required=False)
+    next = forms.CharField(widget=forms.HiddenInput(), required=False)
+
+
+class MonitorPhoneForm(forms.Form):
+    phone = forms.CharField(
+        label=_("Phone"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+
+    def __init__(self, *args, account: Account | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.account = account
+        if account and account.phone:
+            self.fields["phone"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
+            self.fields["phone"].help_text = _("Leave empty to keep the current phone.")
+
+
+class GiftPhoneForm(forms.Form):
+    phone = forms.CharField(
+        label=_("Phone"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+
+    def __init__(self, *args, account: Account | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.account = account
+        if account and account.phone:
+            self.fields["phone"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
+            self.fields["phone"].help_text = _("Leave empty to keep the current phone.")
+
+
+class GiftsUseMonitorForm(forms.Form):
+    gifts_use_monitor_account = forms.BooleanField(
+        label=_("Use monitor account for gifts"),
+        required=False,
+        help_text=_(
+            "When enabled, gift catalog sync and sends use the payment monitor Telethon session. "
+            "Separate gift phone/Auth stay disabled."
+        ),
+    )
+
+
+class TelethonApiForm(forms.Form):
+    api_id = forms.CharField(
+        label=_("API ID"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+    api_hash = forms.CharField(
+        label=_("API hash"),
+        required=False,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        api_id, api_hash = shared_telethon_api_credentials()
+        keep = _("Leave empty to keep the current value. Shared by monitor and gift accounts.")
+        if api_id:
+            self.fields["api_id"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
+            self.fields["api_id"].help_text = keep
+        if api_hash:
+            self.fields["api_hash"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
+            self.fields["api_hash"].help_text = keep
+
+
+def _api_home_account() -> Account | None:
+    """Row that stores shared api_id/hash (prefer first account with credentials)."""
+    for row in Account.objects.order_by("id"):
+        if row.api_id and row.api_hash:
+            return row
+    return Account.objects.order_by("id").first()
+
+
+def _ensure_monitor_account() -> Account:
+    row = get_monitor_account()
+    if row:
+        return row
+    if Account.objects.count() >= Account.MAX_ACCOUNTS:
+        # At cap: adopt a non-gift row only — never steal the dedicated gift phone.
+        row = Account.objects.filter(gift_ops=False).order_by("id").first()
+        if row:
+            return row
+        raise ValueError("Account limit reached; free a non-gift account for the monitor role")
+    return Account.objects.create()
+
+
+def _ensure_gift_account(*, monitor: Account | None) -> Account | None:
+    row = get_dedicated_gift_account()
+    if row:
+        return row
+    if Account.objects.count() >= Account.MAX_ACCOUNTS:
+        # Reuse a non-monitor row if present.
+        qs = Account.objects.order_by("id")
+        if monitor:
+            qs = qs.exclude(pk=monitor.pk)
+        return qs.first()
+    return Account.objects.create(gift_ops=True, monitor_enabled=False)
+
+
+@admin.register(Account, site=admin_site)
+class AccountAdmin(UnfoldModelAdmin):
+    list_display = (
+        "id",
+        "phone_masked",
+        "is_authorized",
+        "monitor_enabled",
+        "gift_ops",
+        "telegram_username",
+        "updated_at",
+    )
+    actions_detail = []
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description=_("Phone"))
+    def phone_masked(self, obj=None):
+        return mask_phone(obj.phone) if obj else ""
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom = [
+            path(
+                "hub/",
+                self.admin_site.admin_view(self.hub_view),
+                name="core_account_hub",
+            ),
+            path(
+                "monitor/",
+                self.admin_site.admin_view(self.monitor_view),
+                name="core_account_monitor",
+            ),
+            path(
+                "gifts/",
+                self.admin_site.admin_view(self.gifts_view),
+                name="core_account_gifts",
+            ),
+            path(
+                "api/",
+                self.admin_site.admin_view(self.api_view),
+                name="core_account_api",
+            ),
+            path(
+                "<path:object_id>/telethon-auth/",
+                self.admin_site.admin_view(self.telethon_auth_view),
+                name="core_account_telethon_auth",
+            ),
+            path(
+                "<path:object_id>/telethon-check/",
+                self.admin_site.admin_view(self.telethon_check_view),
+                name="core_account_telethon_check",
+            ),
+            path(
+                "<path:object_id>/telethon-logout/",
+                self.admin_site.admin_view(self.telethon_logout_view),
+                name="core_account_telethon_logout",
+            ),
+        ]
+        return custom + urls
+
+    def changelist_view(self, request, extra_context=None):
+        return HttpResponseRedirect(reverse("admin:core_account_hub"))
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        return HttpResponseRedirect(reverse("admin:core_account_hub"))
+
+    def add_view(self, request, form_url="", extra_context=None):
+        return HttpResponseRedirect(reverse("admin:core_account_hub"))
+
+    def _role_redirect(self, next_role: str | None):
+        if next_role == "gifts":
+            return HttpResponseRedirect(reverse("admin:core_account_gifts"))
+        if next_role == "api":
+            return HttpResponseRedirect(reverse("admin:core_account_api"))
+        if next_role == "hub":
+            return HttpResponseRedirect(reverse("admin:core_account_hub"))
+        return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+
+    def _next_role(self, request) -> str:
+        role = (request.GET.get("next") or request.POST.get("next") or "monitor").strip()
+        if role in {"monitor", "gifts", "api", "hub"}:
+            return role
+        return "monitor"
+
+    def _set_monitor_enabled(self, obj: Account, enabled: bool) -> None:
+        if obj.monitor_enabled != enabled:
+            obj.monitor_enabled = enabled
+            obj.save(update_fields=["monitor_enabled", "updated_at"])
+
+    def _telethon_creds(self, obj: Account) -> tuple[str, str]:
+        return obj.resolved_api_id(), obj.resolved_api_hash()
+
+    def _refresh_identity(self, obj: Account) -> None:
+        try:
+            from .telethon_gifts import refresh_account_identity
+
+            refresh_account_identity(obj)
+        except Exception:  # noqa: BLE001
+            logger.exception("account_identity_refresh_failed account=%s", obj.pk)
+
+    def hub_view(self, request):
+        cfg = get_or_create_app_config()
+        monitor = get_monitor_account()
+        gift = get_dedicated_gift_account()
+        api_id, api_hash = shared_telethon_api_credentials()
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Telethon accounts"),
+            "opts": self.model._meta,
+            "monitor": monitor,
+            "gift": gift,
+            "use_monitor_for_gifts": bool(cfg.gifts_use_monitor_account),
+            "api_configured": bool(api_id and api_hash),
+            "monitor_phone": mask_phone(monitor.phone) if monitor else "",
+            "gift_phone": mask_phone(gift.phone) if gift else "",
+        }
+        return TemplateResponse(request, "admin/core/account/hub.html", context)
+
+    def monitor_view(self, request):
+        account = get_monitor_account()
+        if request.method == "POST":
+            action_name = (request.POST.get("action") or "save").strip()
+            if action_name == "save":
+                form = MonitorPhoneForm(request.POST, account=account)
+                if form.is_valid():
+                    phone = (form.cleaned_data.get("phone") or "").strip()
+                    if not phone and not (account and account.phone):
+                        messages.error(request, _("Phone is required"))
+                    else:
+                        try:
+                            account = account or _ensure_monitor_account()
+                        except ValueError as exc:
+                            messages.error(request, str(exc))
+                        else:
+                            if phone:
+                                account.phone = phone
+                            # Monitor role; clear dedicated gift flag on this row.
+                            account.gift_ops = False
+                            account.save()
+                            messages.success(request, _("Monitor account saved"))
+                            return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+            elif account:
+                if action_name == "monitor_start":
+                    return self._monitor_start(request, account)
+                if action_name == "monitor_stop":
+                    return self._monitor_stop(request, account)
+                if action_name == "auth":
+                    return HttpResponseRedirect(
+                        reverse("admin:core_account_telethon_auth", args=[account.pk]) + "?next=monitor"
+                    )
+                if action_name == "check":
+                    return self.telethon_check_view(request, str(account.pk), next_role="monitor")
+                if action_name == "logout":
+                    return self.telethon_logout_view(request, str(account.pk), next_role="monitor")
+        else:
+            form = MonitorPhoneForm(account=account)
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Payment monitor"),
+            "opts": self.model._meta,
+            "form": form,
+            "account": account,
+            "hub_url": reverse("admin:core_account_hub"),
+            "api_ready": bool(shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]),
+        }
+        return TemplateResponse(request, "admin/core/account/monitor.html", context)
+
+    def gifts_view(self, request):
+        cfg = get_or_create_app_config()
+        monitor = get_monitor_account()
+        gift = get_dedicated_gift_account()
+        use_monitor = bool(cfg.gifts_use_monitor_account)
+
+        if request.method == "POST":
+            action_name = (request.POST.get("action") or "save").strip()
+            if action_name == "save_toggle":
+                toggle_form = GiftsUseMonitorForm(request.POST)
+                if toggle_form.is_valid():
+                    cfg.gifts_use_monitor_account = bool(
+                        toggle_form.cleaned_data.get("gifts_use_monitor_account")
+                    )
+                    cfg.save(update_fields=["gifts_use_monitor_account", "updated_at"])
+                    if cfg.gifts_use_monitor_account and gift and gift.gift_ops:
+                        # Dedicated gift account idle while monitor is used.
+                        pass
+                    messages.success(request, _("Gift account settings saved"))
+                    return HttpResponseRedirect(reverse("admin:core_account_gifts"))
+            elif action_name == "save_phone" and not use_monitor:
+                phone_form = GiftPhoneForm(request.POST, account=gift)
+                if phone_form.is_valid():
+                    phone = (phone_form.cleaned_data.get("phone") or "").strip()
+                    if not phone and not (gift and gift.phone):
+                        messages.error(request, _("Phone is required"))
+                    else:
+                        gift = gift or _ensure_gift_account(monitor=monitor)
+                        if gift is None:
+                            messages.error(request, _("Cannot create a gift account (limit reached)"))
+                        else:
+                            if phone:
+                                gift.phone = phone
+                            gift.gift_ops = True
+                            gift.monitor_enabled = False
+                            gift.save()
+                            messages.success(request, _("Gift account saved"))
+                            return HttpResponseRedirect(reverse("admin:core_account_gifts"))
+            elif gift and not use_monitor:
+                if action_name == "auth":
+                    return HttpResponseRedirect(
+                        reverse("admin:core_account_telethon_auth", args=[gift.pk]) + "?next=gifts"
+                    )
+                if action_name == "check":
+                    return self.telethon_check_view(request, str(gift.pk), next_role="gifts")
+                if action_name == "logout":
+                    return self.telethon_logout_view(request, str(gift.pk), next_role="gifts")
+
+        toggle_form = GiftsUseMonitorForm(
+            initial={"gifts_use_monitor_account": use_monitor}
+        )
+        phone_form = GiftPhoneForm(account=gift)
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Gifts account"),
+            "opts": self.model._meta,
+            "toggle_form": toggle_form,
+            "phone_form": phone_form,
+            "account": gift,
+            "use_monitor": use_monitor,
+            "monitor": monitor,
+            "hub_url": reverse("admin:core_account_hub"),
+            "api_ready": bool(shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]),
+        }
+        return TemplateResponse(request, "admin/core/account/gifts.html", context)
+
+    def api_view(self, request):
+        home = _api_home_account()
+        if request.method == "POST":
+            form = TelethonApiForm(request.POST)
+            if form.is_valid():
+                api_id = (form.cleaned_data.get("api_id") or "").strip()
+                api_hash = (form.cleaned_data.get("api_hash") or "").strip()
+                if not home:
+                    if not api_id or not api_hash:
+                        messages.error(request, _("API ID and API hash are required"))
+                    else:
+                        home = Account.objects.create()
+                        home.api_id = api_id
+                        home.set_api_hash(api_hash)
+                        home.save()
+                        messages.success(request, _("API credentials saved"))
+                        return HttpResponseRedirect(reverse("admin:core_account_api"))
+                else:
+                    if api_id:
+                        home.api_id = api_id
+                    if api_hash:
+                        home.set_api_hash(api_hash)
+                    if api_id or api_hash:
+                        home.save()
+                        messages.success(request, _("API credentials saved"))
+                    else:
+                        messages.info(request, _("No changes"))
+                    return HttpResponseRedirect(reverse("admin:core_account_api"))
+        else:
+            form = TelethonApiForm()
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Telethon API credentials"),
+            "opts": self.model._meta,
+            "form": form,
+            "hub_url": reverse("admin:core_account_hub"),
+            "configured": bool(shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]),
+        }
+        return TemplateResponse(request, "admin/core/account/api.html", context)
+
+    def _monitor_start(self, request, obj: Account):
+        if not obj.has_credentials():
+            messages.error(request, _("Set phone and API credentials first"))
+            return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+        if not obj.is_authorized:
+            messages.error(request, _("Authorize Telethon first (Auth), then start the monitor"))
+            return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+        self._set_monitor_enabled(obj, True)
+        messages.success(
+            request,
+            _("HUMO monitor enabled — listener starts within ~15s. Do not press Check while it runs."),
+        )
+        return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+
+    def _monitor_stop(self, request, obj: Account):
+        self._set_monitor_enabled(obj, False)
+        messages.success(
+            request,
+            _("HUMO monitor disabled — reconnect may take a few seconds to release the session"),
+        )
+        return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+
+    def telethon_auth_view(self, request, object_id):
+        obj = self.get_object(request, object_id)
+        next_role = self._next_role(request)
+        if obj is None:
+            messages.error(request, _("Account not found"))
+            return self._role_redirect(next_role)
+        if not obj.has_credentials():
+            messages.error(request, _("Fill phone and API credentials first"))
+            return self._role_redirect(next_role)
+
+        api_id, api_hash = self._telethon_creds(obj)
+        is_password_step = request.POST.get("step") == "password"
+        if request.method == "POST":
+            form = TelethonPasswordForm(request.POST) if is_password_step else TelethonOTPForm(request.POST)
+            if form.is_valid():
+                try:
+                    if is_password_step:
+                        confirm_login_password(
+                            phone=obj.phone,
+                            api_id=api_id,
+                            api_hash=api_hash,
+                            session_path=obj.resolved_session_path(),
+                            password=form.cleaned_data["password"],
+                        )
+                    else:
+                        confirm_login_code(
+                            account_id=obj.pk,
+                            phone=obj.phone,
+                            api_id=api_id,
+                            api_hash=api_hash,
+                            session_path=obj.resolved_session_path(),
+                            code=form.cleaned_data["code"],
+                        )
+                    obj.is_authorized = True
+                    obj.session_path = obj.resolved_session_path()
+                    obj.save(update_fields=["is_authorized", "session_path", "updated_at"])
+                    self._refresh_identity(obj)
+                    messages.success(request, _("Telethon authentication successful"))
+                    return self._role_redirect(next_role)
+                except SessionPasswordNeededError:
+                    form = TelethonPasswordForm(initial={"step": "password", "next": next_role})
+                    is_password_step = True
+                    messages.warning(request, _("2FA password required"))
+                except PhoneCodeInvalidError:
+                    messages.error(request, _("Invalid login code"))
+                except PhoneCodeExpiredError:
+                    messages.error(request, _("Login code expired — start Auth again"))
+                    return self._role_redirect(next_role)
+                except FloodWaitError as exc:
+                    messages.error(
+                        request,
+                        _("Too many attempts. Wait %(seconds)s seconds.") % {"seconds": exc.seconds},
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    messages.error(request, _("Auth failed: %(error)s") % {"error": exc})
+        else:
+            form = TelethonOTPForm(initial={"next": next_role})
+            try:
+                if obj.monitor_enabled:
+                    self._set_monitor_enabled(obj, False)
+                    messages.info(request, _("Monitor stopped so Auth can use the Telethon session"))
+                send_login_code(
+                    account_id=obj.pk,
+                    phone=obj.phone,
+                    api_id=api_id,
+                    api_hash=api_hash,
+                    session_path=obj.resolved_session_path(),
+                )
+                messages.info(
+                    request,
+                    _("Login code sent to %(phone)s") % {"phone": mask_phone(obj.phone)},
+                )
+            except PhoneNumberInvalidError:
+                messages.error(request, _("Invalid phone number"))
+                return self._role_redirect(next_role)
+            except FloodWaitError as exc:
+                messages.error(
+                    request,
+                    _("Too many attempts. Wait %(seconds)s seconds.") % {"seconds": exc.seconds},
+                )
+                return self._role_redirect(next_role)
+            except Exception as exc:  # noqa: BLE001
+                messages.error(request, _("Could not send code: %(error)s") % {"error": exc})
+                return self._role_redirect(next_role)
+
+        admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Enter 2FA password") if is_password_step else _("Enter login code"),
+            "adminform": admin_form,
+            "object_id": object_id,
+            "original": obj,
+            "is_popup": False,
+            "media": self.media + admin_form.media,
+            "inline_admin_formsets": [],
+            "errors": admin.helpers.AdminErrorList(form, []),
+            "app_label": self.model._meta.app_label,
+            "opts": self.model._meta,
+            "has_view_permission": True,
+            "has_add_permission": False,
+            "has_change_permission": True,
+            "has_delete_permission": False,
+            "has_editable_inline_admin_formsets": False,
+            "add": False,
+            "change": True,
+            "save_as": False,
+            "show_delete": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+        }
+        return TemplateResponse(request, "admin/change_form.html", context)
+
+    def telethon_check_view(self, request, object_id, next_role: str | None = None):
+        obj = self.get_object(request, object_id)
+        next_role = next_role or self._next_role(request)
+        if obj is None:
+            messages.error(request, _("Account not found"))
+            return self._role_redirect(next_role)
+        if obj.monitor_enabled:
+            messages.info(
+                request,
+                _(
+                    "Monitor is running — live Check skipped (Stop monitor to re-verify). "
+                    "Authorized flag left unchanged."
+                ),
+            )
+            return self._role_redirect(next_role)
+        api_id, api_hash = self._telethon_creds(obj)
+        ok = is_session_authorized(
+            api_id=api_id,
+            api_hash=api_hash,
+            session_path=obj.resolved_session_path(),
+        )
+        if ok is True:
+            obj.is_authorized = True
+            obj.save(update_fields=["is_authorized", "updated_at"])
+            self._refresh_identity(obj)
+            messages.success(request, _("Session is authorized"))
+        elif ok is False:
+            obj.is_authorized = False
+            obj.save(update_fields=["is_authorized", "updated_at"])
+            messages.warning(request, _("Session is not authorized — run Auth"))
+        else:
+            messages.warning(
+                request,
+                _(
+                    "Could not verify session right now (busy or temporary error). "
+                    "Authorized flag left unchanged."
+                ),
+            )
+        return self._role_redirect(next_role)
+
+    def telethon_logout_view(self, request, object_id, next_role: str | None = None):
+        obj = self.get_object(request, object_id)
+        next_role = next_role or self._next_role(request)
+        if obj is None:
+            messages.error(request, _("Account not found"))
+            return self._role_redirect(next_role)
+        if obj.monitor_enabled:
+            self._set_monitor_enabled(obj, False)
+        api_id, api_hash = self._telethon_creds(obj)
+        logout_session(
+            api_id=api_id,
+            api_hash=api_hash,
+            session_path=obj.resolved_session_path(),
+        )
+        obj.is_authorized = False
+        obj.save(update_fields=["is_authorized", "updated_at"])
+        messages.success(request, _("Logged out (monitor stopped)"))
+        return self._role_redirect(next_role)

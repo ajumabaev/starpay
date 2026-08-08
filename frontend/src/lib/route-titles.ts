@@ -10,6 +10,8 @@ export function resolveAppHeaderTitle(
   if (path === "/" || path === "") return t.homeTitle;
   if (path === "/stars") return t.productStars;
   if (path === "/premium") return t.productPremium;
+  if (path === "/gifts") return t.productGifts;
+  if (/^\/gifts\/[^/]+$/.test(path)) return t.productGifts;
   if (
     path === "/orders" ||
     path === "/orders/all" ||

@@ -1,18 +1,19 @@
 "use client";
 
 import { ChartLine, Trophy } from "@phosphor-icons/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { ORDER_STATUS_CHANGED } from "@/lib/domain-sync";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
-import { dictionaries } from "@/lib/i18n";
-import { ORDER_STATUS_CHANGED } from "@/lib/domain-sync";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
+import { dictionaries } from "@/lib/i18n";
 
 export type LeaderboardPeriod = "daily" | "weekly" | "monthly";
 
@@ -30,12 +31,16 @@ export type LeaderboardsPayload = {
 };
 
 const PERIODS: LeaderboardPeriod[] = ["daily", "weekly", "monthly"];
+/** Reveal page size — matches tasks/referral progressive feel; API may return more. */
+const REVEAL_PAGE = 5;
 
 export function HomeLeaderboardCard() {
   const { locale, user, publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
   const t = dictionaries[locale];
   const [period, setPeriod] = useState<LeaderboardPeriod>("daily");
+  const [visibleCount, setVisibleCount] = useState(REVEAL_PAGE);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>("/leaderboards"), []);
   const { data, loading, reload } = useCachedQuery<LeaderboardsPayload>("home:leaderboards", fetcher, {
@@ -45,6 +50,28 @@ export function HomeLeaderboardCard() {
 
   const entries = useMemo(() => data?.[period] ?? [], [data, period]);
   const busy = loading && !data;
+
+  useEffect(() => {
+    setVisibleCount(REVEAL_PAGE);
+  }, [period, data]);
+
+  const visible = entries.slice(0, visibleCount);
+  const hasMore = visibleCount < entries.length;
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore) return;
+    const obs = new IntersectionObserver(
+      (rows) => {
+        if (rows.some((e) => e.isIntersecting)) {
+          setVisibleCount((n) => Math.min(n + REVEAL_PAGE, entries.length));
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasMore, entries.length, visible.length]);
 
   const periodLabels: Record<LeaderboardPeriod, string> = {
     daily: t.leaderboardDaily,
@@ -96,7 +123,7 @@ export function HomeLeaderboardCard() {
         })}
       </div>
 
-      <div className="mt-3 flex flex-col gap-1.5">
+      <div className="relative mt-3 flex flex-col gap-1.5">
         {busy ? (
           <>
             <Skeleton className="h-12 w-full rounded-full" />
@@ -115,31 +142,34 @@ export function HomeLeaderboardCard() {
             <p className="text-center text-sm text-muted-foreground">{t.leaderboardEmpty}</p>
           </div>
         ) : (
-          entries.map((entry, index) => {
-            const isMe = user != null && Number(entry.user_id) === Number(user.id);
-            return (
-              <div
-                key={`${entry.user_id}-${index}`}
-                className={cn(
-                  "flex h-12 items-center gap-3 rounded-full px-3",
-                  isMe ? "bg-primary text-primary-foreground" : "bg-surface-elevated text-foreground",
-                )}
-              >
-                <span
+          <>
+            {visible.map((entry, index) => {
+              const isMe = user != null && Number(entry.user_id) === Number(user.id);
+              return (
+                <div
+                  key={`${entry.user_id}-${index}`}
                   className={cn(
-                    "w-6 shrink-0 text-center text-xs font-semibold tabular-nums",
-                    isMe ? "text-primary-foreground/80" : "text-muted-foreground",
+                    "flex h-12 items-center gap-3 rounded-full px-3",
+                    isMe ? "bg-primary text-primary-foreground" : "bg-surface-elevated text-foreground",
                   )}
                 >
-                  {index + 1}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.name}</span>
-                <span className="shrink-0 text-sm font-semibold tabular-nums">
-                  {formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig)}
-                </span>
-              </div>
-            );
-          })
+                  <span
+                    className={cn(
+                      "w-6 shrink-0 text-center text-xs font-semibold tabular-nums",
+                      isMe ? "text-primary-foreground/80" : "text-muted-foreground",
+                    )}
+                  >
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.name}</span>
+                  <span className="shrink-0 text-sm font-semibold tabular-nums">
+                    {formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig)}
+                  </span>
+                </div>
+              );
+            })}
+            <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+          </>
         )}
       </div>
     </section>

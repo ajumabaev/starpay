@@ -44,8 +44,10 @@ PAYMENT_TTL_SECONDS = 3600
 DEFAULT_QUOTE_TTL_SECONDS = 60
 DEFAULT_STARS_ASSET = "STARS"
 DEFAULT_PREMIUM_ASSET = "PREMIUM"
+DEFAULT_GIFTS_ASSET = "GIFTS"
 PRODUCT_STARS = "stars"
 PRODUCT_PREMIUM = "premium"
+PRODUCT_GIFTS = "gifts"
 
 
 def normalize_buy_margin_percent(value: int | None) -> int:
@@ -54,6 +56,16 @@ def normalize_buy_margin_percent(value: int | None) -> int:
     if raw >= 100:
         raw = raw - 100
     return max(0, min(raw, 100))
+
+
+def buy_margin_for_product(config: AppConfigSingleton | None, product: str) -> int:
+    """Per-product markup from App Config (Stars / Premium / Gifts)."""
+    cfg = config or get_or_create_app_config()
+    if product == PRODUCT_PREMIUM:
+        return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent_premium", None))
+    if product == PRODUCT_GIFTS:
+        return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent_gifts", None))
+    return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent", None))
 
 
 def apply_buy_margin(usdt_cost: Decimal, margin_percent: int) -> Decimal:
@@ -119,8 +131,59 @@ def get_or_create_app_config() -> AppConfigSingleton:
 
 
 def get_account() -> Account | None:
+    """Prefer the HUMO monitor account; fall back to any account."""
+    row = Account.objects.filter(monitor_enabled=True).order_by("id").first()
+    if row:
+        return row
     return Account.objects.order_by("id").first()
 
+
+def get_monitor_account() -> Account | None:
+    """Account used for the HUMO payment listener.
+
+    Never treats a dedicated gift-ops phone as the monitor role.
+    """
+    row = Account.objects.filter(monitor_enabled=True).order_by("id").first()
+    if row:
+        return row
+    # Prefer a non-gift-only row when monitor has not been started yet.
+    return Account.objects.filter(gift_ops=False).order_by("id").first()
+
+
+def get_dedicated_gift_account() -> Account | None:
+    """Separate gift-ops phone (not used when gifts_use_monitor_account is on)."""
+    return (
+        Account.objects.filter(gift_ops=True)
+        .exclude(monitor_enabled=True)
+        .order_by("id")
+        .first()
+    )
+
+
+def get_gift_ops_account() -> Account | None:
+    """Authorized Telethon account for gift catalog/send.
+
+    When App Config ``gifts_use_monitor_account`` is True (default), use the
+    monitor/HUMO session only — never a dedicated gift phone. Otherwise require
+    a dedicated ``gift_ops`` account — no silent fallback to the monitor phone.
+    """
+    cfg = get_or_create_app_config()
+    if bool(getattr(cfg, "gifts_use_monitor_account", True)):
+        monitor = get_monitor_account()
+        if monitor and monitor.is_authorized:
+            return monitor
+        # Monitor role exists but not authorized (or missing) — do not use gift phone.
+        return (
+            Account.objects.filter(is_authorized=True, gift_ops=False)
+            .order_by("id")
+            .first()
+        )
+
+    return (
+        Account.objects.filter(gift_ops=True, is_authorized=True)
+        .order_by("id")
+        .first()
+    )
 
 def get_wallet() -> Wallet | None:
     return Wallet.objects.order_by("id").first()
@@ -187,10 +250,13 @@ def validate_stars_quantity(quantity: int, asset: Asset | None = None) -> int:
 
 def asset_product_type(asset: Asset) -> str:
     meta_type = str((asset.metadata or {}).get("product_type") or asset.product_type or "").strip().lower()
-    if meta_type in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+    if meta_type in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS}:
         return meta_type
-    if asset.symbol.upper() == DEFAULT_PREMIUM_ASSET:
+    symbol = asset.symbol.upper()
+    if symbol == DEFAULT_PREMIUM_ASSET:
         return PRODUCT_PREMIUM
+    if symbol == DEFAULT_GIFTS_ASSET:
+        return PRODUCT_GIFTS
     return PRODUCT_STARS
 
 
@@ -357,6 +423,54 @@ def admin_adjust_treasury(
     return entry
 
 
+def stars_usdt_cost_linear(quantity: int) -> Decimal:
+    """Estimate Stars USDT cost from Fragment's min package (linear per-star)."""
+    qty = max(int(quantity), 0)
+    sample = fragment_client.get_stars_usd_price(fragment_client.STARS_MIN)
+    return (sample / Decimal(fragment_client.STARS_MIN) * Decimal(qty)).quantize(
+        USDT_DECIMALS, rounding=ROUND_HALF_UP
+    )
+
+
+def fiat_amounts_for_gift_stars(
+    star_count: int,
+    *,
+    user: User | None = None,
+    fiat_currency: str = "UZS",
+    unit_usdt: Decimal | None = None,
+    config: AppConfigSingleton | None = None,
+) -> dict[str, str]:
+    """Public fiat price for a gift star_count (margin + subscription discount)."""
+    from .subscriptions import apply_subscription_discount, subscription_discount_for_user
+
+    cfg = config or get_or_create_app_config()
+    fiat = assert_fiat_enabled(fiat_currency, cfg)
+    margin = buy_margin_for_product(cfg, PRODUCT_GIFTS)
+    sub_pct, _ = subscription_discount_for_user(user)
+    if unit_usdt is not None:
+        usdt_cost = (unit_usdt * Decimal(int(star_count))).quantize(
+            USDT_DECIMALS, rounding=ROUND_HALF_UP
+        )
+    else:
+        usdt_cost = stars_usdt_cost_linear(int(star_count))
+    usdt_charged_full = apply_buy_margin(usdt_cost, margin)
+    usdt_charged = apply_subscription_discount(
+        usdt_charged=usdt_charged_full,
+        usdt_cost_floor=usdt_cost,
+        discount_percent=sub_pct,
+    )
+    fiat_before = usdt_to_fiat(usdt_charged_full, fiat, cfg)
+    fiat_amount = usdt_to_fiat(usdt_charged, fiat, cfg)
+    out = {
+        "amount_fiat": str(fiat_amount),
+        "fiat_currency": fiat,
+    }
+    if sub_pct > 0:
+        out["amount_fiat_before_discount"] = str(fiat_before)
+        out["subscription_discount_percent"] = str(sub_pct)
+    return out
+
+
 def build_quote(
     *,
     asset_symbol: str,
@@ -365,15 +479,16 @@ def build_quote(
     amount_fiat: Decimal | None = None,
     quantity: int | None = None,
     user: User | None = None,
+    gift_id: str | None = None,
 ) -> dict[str, Any]:
     config = get_or_create_app_config()
     fiat = assert_fiat_enabled(fiat_currency, config)
     asset = get_enabled_asset(asset_symbol or DEFAULT_STARS_ASSET)
     product = asset_product_type(asset)
-    if product not in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+    if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS}:
         raise ClientError("ASSET_UNAVAILABLE", "This product is not available for purchase", 400)
 
-    margin = normalize_buy_margin_percent(config.buy_margin_percent)
+    margin = buy_margin_for_product(config, product)
     ttl = resolve_quote_ttl_seconds(config)
 
     from .subscriptions import apply_subscription_discount, subscription_discount_for_user
@@ -381,7 +496,49 @@ def build_quote(
     sub_pct, sub_plan = subscription_discount_for_user(user)
 
     qty: int | None = None
-    if product == PRODUCT_PREMIUM:
+    gift_snapshot: dict[str, Any] | None = None
+    if product == PRODUCT_GIFTS:
+        from .models import TelegramGift
+
+        gid = (gift_id or "").strip()
+        if not gid:
+            raise ClientError("INVALID_AMOUNT", "Provide gift_id", 400)
+        gift_row = (
+            TelegramGift.objects.select_related(
+                "media_revision",
+                "media_revision__preview",
+                "media_revision__thumb",
+                "media_revision__animated",
+            )
+            .filter(gift_id=gid, is_available=True, telegram_present=True)
+            .first()
+        )
+        if not gift_row or not gift_row.titles_complete():
+            raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
+        qty = int(gift_row.star_count)
+        usdt_cost = stars_usdt_cost_linear(qty)
+        rev = gift_row.media_revision
+        preview = None
+        thumb = None
+        animated = None
+        if rev:
+            preview_asset = rev.thumb or rev.preview
+            preview = preview_asset.url if preview_asset else None
+            thumb = rev.thumb.url if rev.thumb else preview
+            animated = rev.animated.url if rev.animated else None
+        gift_snapshot = {
+            "telegram_gift_id": gift_row.gift_id,
+            "star_count": int(gift_row.star_count),
+            "title_en": gift_row.title_en,
+            "title_ru": gift_row.title_ru,
+            "title_uz": gift_row.title_uz,
+            "is_animated": bool(gift_row.is_animated),
+            "media_revision_id": str(rev.id) if rev else None,
+            "preview_url": preview,
+            "thumb_url": thumb,
+            "animated_url": animated,
+        }
+    elif product == PRODUCT_PREMIUM:
         if quantity is not None:
             qty = fragment_client.validate_premium_months(quantity)
         elif amount_crypto is not None and amount_crypto > 0:
@@ -439,7 +596,7 @@ def build_quote(
         fiat_margin = Decimal("0")
 
     expires_at = timezone.now() + timedelta(seconds=ttl)
-    return {
+    out: dict[str, Any] = {
         "asset": asset.symbol,
         "product_type": product,
         "quantity": qty,
@@ -461,7 +618,7 @@ def build_quote(
         "subscription_plan_code": sub_plan.code if sub_plan else None,
         "expires_at": expires_at.isoformat(),
         "fragment": {
-            "provider": "fragment",
+            "provider": "telethon+fragment" if product == PRODUCT_GIFTS else "fragment",
             "product_type": product,
             "payment_method": "auto",
             "payment_methods": [
@@ -472,6 +629,11 @@ def build_quote(
             "usd_price": str(usdt_cost),
         },
     }
+    if gift_snapshot is not None:
+        out["gift_id"] = gift_snapshot["telegram_gift_id"]
+        out["gift"] = gift_snapshot
+        out["fragment"]["gift"] = gift_snapshot
+    return out
 
 
 def serialize_quote_public(quote: dict[str, Any]) -> dict[str, Any]:
@@ -483,6 +645,12 @@ def serialize_quote_public(quote: dict[str, Any]) -> dict[str, Any]:
         "fiat_currency": quote["fiat_currency"],
         "expires_at": quote["expires_at"],
     }
+    if quote.get("gift_id"):
+        out["gift_id"] = quote["gift_id"]
+    if quote.get("gift"):
+        out["gift"] = quote["gift"]
+    if quote.get("product_type"):
+        out["product_type"] = quote["product_type"]
     disc = Decimal(str(quote.get("subscription_discount_percent") or "0"))
     if disc > 0:
         out["subscription_discount_percent"] = str(disc)
@@ -534,6 +702,9 @@ def create_buy_order(
     amount_crypto: Decimal | None = None,
     amount_fiat: Decimal | None = None,
     validate_recipient_live: bool = True,
+    gift_id: str | None = None,
+    gift_anonymous: bool = False,
+    gift_message: str = "",
 ) -> BuyOrder:
     key = (idempotency_key or "").strip()
     if not key or len(key) > 128:
@@ -553,13 +724,21 @@ def create_buy_order(
         amount_fiat=amount_fiat,
         quantity=quantity,
         user=user,
+        gift_id=gift_id,
     )
     asset = get_enabled_asset(quote["asset"])
     product = str(quote.get("product_type") or asset_product_type(asset))
     qty = int(quote["quantity"])
+    recipient_telegram_id = 0
     if validate_recipient_live:
         if product == PRODUCT_PREMIUM:
             fragment_client.validate_premium_recipient(handle, months=qty)
+        elif product == PRODUCT_GIFTS:
+            from .telethon_gifts import resolve_gift_recipient
+
+            info = resolve_gift_recipient(handle)
+            recipient_telegram_id = int(info.get("telegram_id") or 0)
+            handle = fragment_client.normalize_username(str(info.get("username") or handle))
         else:
             fragment_client.validate_stars_recipient(handle)
     config = get_or_create_app_config()
@@ -585,6 +764,30 @@ def create_buy_order(
         "usd_uzs_rate": str(usd_rate),
         "margin_percent": int(quote["margin_percent"]),
     }
+    meta: dict[str, Any] = {"product_type": product, "recipient": handle, "quantity": qty}
+    if product == PRODUCT_GIFTS:
+        gift_snap = dict(quote.get("gift") or {})
+        gift_snap["anonymous"] = bool(gift_anonymous)
+        gift_snap["message"] = (gift_message or "")[:200]
+        gift_snap["recipient_telegram_id"] = recipient_telegram_id
+        fragment_snap["gift"] = gift_snap
+        meta.update(
+            {
+                "telegram_gift_id": gift_snap.get("telegram_gift_id") or gift_id,
+                "star_count": gift_snap.get("star_count") or qty,
+                "gift_anonymous": bool(gift_anonymous),
+                "gift_message": (gift_message or "")[:200],
+                "recipient_telegram_id": recipient_telegram_id,
+                "media_revision_id": gift_snap.get("media_revision_id"),
+                "gift_titles": {
+                    "en": gift_snap.get("title_en") or "",
+                    "ru": gift_snap.get("title_ru") or "",
+                    "uz": gift_snap.get("title_uz") or "",
+                },
+                "preview_url": gift_snap.get("preview_url"),
+                "animated_url": gift_snap.get("animated_url"),
+            }
+        )
     order = BuyOrder.objects.create(
         user=user,
         asset=asset,
@@ -604,7 +807,7 @@ def create_buy_order(
         stonfi_raw=fragment_snap,
         quote_expires_at=quote_expires_at,
         idempotency_key=key,
-        metadata={"product_type": product, "recipient": handle, "quantity": qty},
+        metadata=meta,
     )
     _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
     publish_user_event(user.id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status})
@@ -701,11 +904,14 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
     """Fields the Mini App actually renders — no treasury / provider / margin internals."""
     payment = order.payments.select_related("card").order_by("-created_at").first()
     recipient = (order.recipient or order.destination_address or "").lstrip("@")
-    return {
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    product = str(meta.get("product_type") or asset_product_type(order.asset)).strip().lower()
+    out: dict[str, Any] = {
         "id": str(order.id),
         "number": order.number,
         "status": order.status,
         "asset": order.asset.symbol,
+        "product_type": product,
         "quantity": order.quantity,
         "amount_crypto": str(order.amount_crypto),
         "recipient": recipient,
@@ -721,6 +927,26 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
         and (payment is None or payment.status == Payment.STATUS_PENDING),
         "payment": serialize_payment(payment),
     }
+    if product == PRODUCT_GIFTS:
+        snap = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
+        gift = dict(snap.get("gift") or {})
+        titles = meta.get("gift_titles") if isinstance(meta.get("gift_titles"), dict) else {}
+        out["gift"] = {
+            "telegram_gift_id": gift.get("telegram_gift_id") or meta.get("telegram_gift_id") or "",
+            "star_count": int(gift.get("star_count") or meta.get("star_count") or order.quantity or 0),
+            "title_en": gift.get("title_en") or titles.get("en") or "",
+            "title_ru": gift.get("title_ru") or titles.get("ru") or "",
+            "title_uz": gift.get("title_uz") or titles.get("uz") or "",
+            "anonymous": bool(gift.get("anonymous") if "anonymous" in gift else meta.get("gift_anonymous")),
+            "message": str(gift.get("message") or meta.get("gift_message") or "")[:200],
+            "media_revision_id": str(
+                gift.get("media_revision_id") or meta.get("media_revision_id") or ""
+            ),
+            "preview_url": gift.get("preview_url") or meta.get("preview_url") or "",
+            "animated_url": gift.get("animated_url") or meta.get("animated_url") or "",
+            "thumb_url": gift.get("thumb_url") or meta.get("thumb_url") or "",
+        }
+    return out
 
 
 @transaction.atomic
@@ -1253,7 +1479,23 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     product = str(prepared.get("product_type") or PRODUCT_STARS)
 
     try:
-        if product == PRODUCT_PREMIUM:
+        if product == PRODUCT_GIFTS:
+            from .gift_fulfillment import fulfill_gift_order
+
+            order_row = (
+                BuyOrder.objects.select_related("asset", "user").filter(id=order_id_str).first()
+            )
+            if not order_row:
+                return {"ok": False, "error": "not_found"}
+            gift_result = fulfill_gift_order(order_row)
+            tx_id = f"gift:{order_id_str}:{gift_result.get('gift_id') or quantity}"
+            result = {
+                "transaction_id": tx_id,
+                "payment_method": fragment_client.FRAGMENT_PAYMENT_USDT,
+                "attempted_methods": [fragment_client.FRAGMENT_PAYMENT_USDT],
+                "gift": gift_result,
+            }
+        elif product == PRODUCT_PREMIUM:
             result = fragment_client.purchase_premium(
                 username=username,
                 months=quantity,
@@ -1323,7 +1565,7 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         raw = dict(order.stonfi_raw or {})
         raw.update(
             {
-                "provider": "fragment",
+                "provider": "telethon+fragment" if product == PRODUCT_GIFTS else "fragment",
                 "product_type": product,
                 "payment_method": paid_with,
                 "attempted_methods": result.get("attempted_methods") or [paid_with],
@@ -1331,6 +1573,8 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
                 "quantity": quantity,
             }
         )
+        if product == PRODUCT_GIFTS and isinstance(result.get("gift"), dict):
+            raw["gift_fulfillment"] = result["gift"]
         order.stonfi_raw = raw
         order.save(update_fields=["stonfi_raw", "updated_at"])
 
@@ -1413,7 +1657,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         try:
             meta = order.metadata if isinstance(order.metadata, dict) else {}
             product = str(meta.get("product_type") or asset_product_type(order.asset)).strip().lower()
-            if product not in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+            if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS}:
                 product = PRODUCT_STARS
 
             need_usdt = Decimal(order.amount_usdt_cost or 0)
@@ -1421,6 +1665,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 if product == PRODUCT_PREMIUM:
                     need_usdt = fragment_client.get_premium_usd_price(order.quantity)
                 else:
+                    # Stars + gifts: quantity is star count.
                     need_usdt = fragment_client.get_stars_usd_price(order.quantity)
                 # Guard market moves against pre-discount charge. Subscription discounts
                 # intentionally allow fill below post-discount amount_usdt_charged.
@@ -1476,15 +1721,19 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     metadata={"order_id": str(order.id), "source": "fulfill_prepare"},
                 )
 
-            treasury_reason = (
-                "fragment_premium_buy" if product == PRODUCT_PREMIUM else "fragment_stars_buy"
-            )
-            treasury_key = (
-                f"fragment_premium:{order.id}"
-                if product == PRODUCT_PREMIUM
-                else f"fragment_stars:{order.id}"
-            )
-            product_label = "premium" if product == PRODUCT_PREMIUM else "stars"
+            if product == PRODUCT_PREMIUM:
+                treasury_reason = "fragment_premium_buy"
+                treasury_key = f"fragment_premium:{order.id}"
+                product_label = "premium"
+            elif product == PRODUCT_GIFTS:
+                treasury_reason = "fragment_gifts_buy"
+                treasury_key = f"fragment_gifts:{order.id}"
+                product_label = "gifts"
+            else:
+                treasury_reason = "fragment_stars_buy"
+                treasury_key = f"fragment_stars:{order.id}"
+                product_label = "stars"
+            provider_label = "telethon+fragment" if product == PRODUCT_GIFTS else "fragment"
             treasury_row = apply_treasury_entry(
                 entry_type=TreasuryLedgerEntry.DEBIT,
                 amount=need_usdt,
@@ -1516,7 +1765,11 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "to_address": f"{product_label}:@{username}",
                     "tx_hash": (order.swap_tx_hash or ""),
                     "treasury_entry": treasury_row,
-                    "metadata": {"claim": True, "provider": "fragment", "product_type": product},
+                    "metadata": {
+                        "claim": True,
+                        "provider": provider_label,
+                        "product_type": product,
+                    },
                 },
             )
             payout_claim, _ = OnChainTransfer.objects.get_or_create(
@@ -1527,11 +1780,15 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "status": OnChainTransfer.STATUS_SUBMITTED,
                     "asset_symbol": order.asset.symbol,
                     "amount": order.amount_crypto,
-                    "from_address": "fragment:wallet",
+                    "from_address": "fragment:wallet" if product != PRODUCT_GIFTS else "telethon:gifts",
                     "to_address": username,
                     "tx_hash": "",
                     "treasury_entry": treasury_row,
-                    "metadata": {"claim": True, "provider": "fragment", "product_type": product},
+                    "metadata": {
+                        "claim": True,
+                        "provider": provider_label,
+                        "product_type": product,
+                    },
                 },
             )
             if payout_claim.tx_hash:

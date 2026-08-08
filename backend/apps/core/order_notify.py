@@ -29,7 +29,7 @@ _ADMIN_STATUSES = frozenset({"administrator", "creator"})
 _CHAT_TYPES = frozenset({"group", "supergroup", "channel"})
 _STATUS_OK_PREFIX = "ok:"
 # Notify only these BuyOrder product types (subscription plans use SubscriptionOrder).
-_NOTIFY_PRODUCTS = frozenset({"stars", "premium"})
+_NOTIFY_PRODUCTS = frozenset({"stars", "premium", "gifts"})
 
 
 def normalize_order_notify_chat(value: str | None) -> str:
@@ -236,7 +236,7 @@ def payment_method_label_ru(provider: str | None) -> str:
 
 
 def catalog_product_type(order: BuyOrder) -> str:
-    """Return stars|premium|'' for a BuyOrder (subscriptions are a different model)."""
+    """Return stars|premium|gifts|'' for a BuyOrder (subscriptions are a different model)."""
     meta = order.metadata or {}
     product = str(meta.get("product_type") or "").strip().lower()
     if product in _NOTIFY_PRODUCTS:
@@ -246,6 +246,8 @@ def catalog_product_type(order: BuyOrder) -> str:
             symbol = str(getattr(order.asset, "symbol", "") or "").upper()
             if symbol == "PREMIUM":
                 return "premium"
+            if symbol == "GIFTS":
+                return "gifts"
             if symbol == "STARS":
                 return "stars"
     except Exception:  # noqa: BLE001
@@ -254,29 +256,56 @@ def catalog_product_type(order: BuyOrder) -> str:
 
 
 def is_order_notify_eligible(order: BuyOrder) -> bool:
-    """True only for completed non-dry Stars/Premium BuyOrders."""
+    """True only for completed non-dry Stars/Premium/Gifts BuyOrders."""
     if order.status != BuyOrder.STATUS_COMPLETED or order.dry_run:
         return False
     return catalog_product_type(order) in _NOTIFY_PRODUCTS
 
 
-def _product_lines(order: BuyOrder) -> tuple[str, str]:
+def _order_quantity(order: BuyOrder) -> int:
+    try:
+        return int(getattr(order, "quantity", None) or order.amount_crypto or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _ru_plural(n: int, one: str, few: str, many: str) -> str:
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+def _product_lines(order: BuyOrder) -> tuple[str, str, str]:
+    """Return (type_line, amount_label, amount_value) for the TG log.
+
+    Matches premium-service order_logging: Premium uses «Период», gifts use
+    «Количество: 1 подарок» with no gift title/details in the log.
+    """
     product = catalog_product_type(order) or "stars"
-    qty = int(order.quantity) if order.amount_crypto is not None else 0
+    qty = _order_quantity(order)
 
     if product == "premium":
         if qty == 12:
-            amount_line = "1 год"
+            amount = "1 год"
         elif qty == 6:
-            amount_line = "6 месяцев"
+            amount = "6 месяцев"
         elif qty == 3:
-            amount_line = "3 месяца"
+            amount = "3 месяца"
+        elif qty > 0:
+            amount = f"{qty} {_ru_plural(qty, 'месяц', 'месяца', 'месяцев')}"
         else:
-            amount_line = f"{qty} мес."
-        return "Premium 👑", amount_line
+            amount = "—"
+        return "Premium 👑", "Период", amount
 
-    stars_word = "звезда" if qty == 1 else ("звезды" if 2 <= qty % 10 <= 4 and not 12 <= qty % 100 <= 14 else "звёзд")
-    return "Звёзды ⭐️", f"{qty} {stars_word}"
+    if product == "gifts":
+        # Always one gift per BuyOrder — never leak gift title / media into the log.
+        return "Подарки 🎁", "Количество", "1 подарок"
+
+    stars_word = _ru_plural(qty, "звезда", "звезды", "звёзд")
+    return "Звёзды ⭐", "Количество", f"{qty} {stars_word}"
 
 
 def format_order_completed_message(order: BuyOrder) -> str:
@@ -289,7 +318,7 @@ def format_order_completed_message(order: BuyOrder) -> str:
     local = when.astimezone(TASHKENT)
     time_str = local.strftime("%d-%m-%Y %H:%M:%S")
 
-    type_line, qty_line = _product_lines(order)
+    type_line, amount_label, amount_value = _product_lines(order)
 
     payment = (
         Payment.objects.filter(order_id=order.id).order_by("-created_at", "-id").first()
@@ -306,7 +335,7 @@ def format_order_completed_message(order: BuyOrder) -> str:
             f"Покупатель: {buyer}",
             f"Время: {time_str}",
             f"Тип: {type_line}",
-            f"Количество: {qty_line}",
+            f"{amount_label}: {amount_value}",
             f"Способ оплаты: {pay_label}",
             f"Итого: {total} {currency} 🏷️",
         ]

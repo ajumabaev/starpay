@@ -78,6 +78,7 @@ export type Order = {
   number: number;
   status: OrderStatus | string;
   asset: string;
+  product_type?: string;
   quantity?: number;
   amount_crypto: string;
   recipient?: string;
@@ -91,6 +92,19 @@ export type Order = {
   can_pay: boolean;
   can_cancel?: boolean;
   payment: OrderPayment | null;
+  gift?: {
+    telegram_gift_id?: string;
+    star_count?: number;
+    title_en?: string;
+    title_ru?: string;
+    title_uz?: string;
+    anonymous?: boolean;
+    message?: string;
+    media_revision_id?: string;
+    preview_url?: string;
+    animated_url?: string;
+    thumb_url?: string;
+  };
 };
 
 export type OrdersPage = {

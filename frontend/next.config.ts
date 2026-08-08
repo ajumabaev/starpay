@@ -33,10 +33,15 @@ const nextConfig: NextConfig = {
   async rewrites() {
     // Dev convenience when opening frontend:3000 directly (Caddy still preferred via PUBLIC_ORIGIN).
     const internal = process.env.API_INTERNAL_URL || "http://backend:8000/api";
+    const backendOrigin = internal.replace(/\/api\/?$/, "");
     return [
       {
         source: "/api/:path*",
         destination: `${internal}/:path*`,
+      },
+      {
+        source: "/media/:path*",
+        destination: `${backendOrigin}/media/:path*`,
       },
     ];
   },

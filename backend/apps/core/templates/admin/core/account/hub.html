@@ -1,0 +1,75 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div class="flex flex-col gap-6 max-w-3xl">
+  <div>
+    <h1 class="text-xl font-semibold text-font-important-light dark:text-font-important-dark">
+      {% trans "Telethon accounts" %}
+    </h1>
+    <p class="mt-1 text-sm text-muted-foreground">
+      {% trans "Payment monitor, gift sends, and shared Telegram API credentials." %}
+    </p>
+  </div>
+
+  <div class="grid gap-3 sm:grid-cols-1">
+    <a
+      href="{% url 'admin:core_account_monitor' %}"
+      class="group flex items-start gap-3 rounded-default border border-base-200 bg-white p-4 shadow-xs transition-colors hover:border-primary-500 dark:border-base-800 dark:bg-base-900"
+    >
+      <span class="material-symbols-outlined text-primary-600 dark:text-primary-500" aria-hidden="true">monitoring</span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-semibold text-font-important-light group-hover:text-primary-600 dark:text-font-important-dark">
+          {% trans "Payment monitor" %}
+        </span>
+        <span class="mt-1 block text-xs text-muted-foreground">
+          {% if monitor %}
+            {% if monitor_phone %}{{ monitor_phone }} · {% endif %}
+            {% if monitor.is_authorized %}{% trans "Authorized" %}{% else %}{% trans "Not authorized" %}{% endif %}
+            · {% if monitor.monitor_enabled %}{% trans "Monitor on" %}{% else %}{% trans "Monitor off" %}{% endif %}
+          {% else %}
+            {% trans "Not configured" %}
+          {% endif %}
+        </span>
+      </span>
+    </a>
+
+    <a
+      href="{% url 'admin:core_account_gifts' %}"
+      class="group flex items-start gap-3 rounded-default border border-base-200 bg-white p-4 shadow-xs transition-colors hover:border-primary-500 dark:border-base-800 dark:bg-base-900"
+    >
+      <span class="material-symbols-outlined text-primary-600 dark:text-primary-500" aria-hidden="true">card_giftcard</span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-semibold text-font-important-light group-hover:text-primary-600 dark:text-font-important-dark">
+          {% trans "Gifts" %}
+        </span>
+        <span class="mt-1 block text-xs text-muted-foreground">
+          {% if use_monitor_for_gifts %}
+            {% trans "Using monitor account" %}
+          {% elif gift %}
+            {% if gift_phone %}{{ gift_phone }} · {% endif %}
+            {% if gift.is_authorized %}{% trans "Authorized" %}{% else %}{% trans "Not authorized" %}{% endif %}
+          {% else %}
+            {% trans "Separate gift account not configured" %}
+          {% endif %}
+        </span>
+      </span>
+    </a>
+
+    <a
+      href="{% url 'admin:core_account_api' %}"
+      class="group flex items-start gap-3 rounded-default border border-base-200 bg-white p-4 shadow-xs transition-colors hover:border-primary-500 dark:border-base-800 dark:bg-base-900"
+    >
+      <span class="material-symbols-outlined text-primary-600 dark:text-primary-500" aria-hidden="true">key</span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-semibold text-font-important-light group-hover:text-primary-600 dark:text-font-important-dark">
+          {% trans "API ID & hash" %}
+        </span>
+        <span class="mt-1 block text-xs text-muted-foreground">
+          {% if api_configured %}{% trans "Configured (shared)" %}{% else %}{% trans "Not set" %}{% endif %}
+        </span>
+      </span>
+    </a>
+  </div>
+</div>
+{% endblock %}

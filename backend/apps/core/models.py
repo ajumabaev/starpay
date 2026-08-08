@@ -212,7 +212,23 @@ class AppConfigSingleton(models.Model):
     )
     buy_margin_percent = models.PositiveSmallIntegerField(
         default=3,
-        help_text="Markup on top of Fragment USDT cost. 3 = +3%.",
+        help_text="Stars markup on Fragment USDT cost. 3 = +3%.",
+    )
+    buy_margin_percent_premium = models.PositiveSmallIntegerField(
+        default=3,
+        help_text="Premium markup on Fragment USDT cost. 3 = +3%.",
+    )
+    buy_margin_percent_gifts = models.PositiveSmallIntegerField(
+        default=3,
+        help_text="Gifts markup on Fragment/Stars USDT cost. 3 = +3%.",
+    )
+    fragment_send_anonymous = models.BooleanField(
+        default=True,
+        help_text="Hide sender on Fragment Stars/Premium purchases (show_sender=0).",
+    )
+    gifts_use_monitor_account = models.BooleanField(
+        default=True,
+        help_text="When True, gift catalog/send uses the HUMO monitor Telethon session.",
     )
     stonfi_slippage = models.DecimalField(
         max_digits=8,
@@ -357,7 +373,13 @@ class AppConfigSingleton(models.Model):
 
 
 class Account(models.Model):
-    """Singleton Telethon account for scraping @HUMOcardbot payment notifications."""
+    """Telethon session(s): HUMO payment monitor and/or gift ops.
+
+    Up to two phones. API id/hash are shared — set once on the first account;
+    additional phones reuse those credentials.
+    """
+
+    MAX_ACCOUNTS = 2
 
     # Recoverable secrets — Fernet encrypt (must send plaintext to Telethon). Never hash.
     phone_encrypted = models.TextField(blank=True, default="")
@@ -370,12 +392,24 @@ class Account(models.Model):
         default=False,
         help_text="Start HUMO payment listener (Telethon). Turn on after Auth.",
     )
+    gift_ops = models.BooleanField(
+        default=False,
+        help_text="Use this session for Telegram gift catalog sync and gift sends.",
+    )
+    telegram_username = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="Filled from Telethon get_me after Auth (Fragment Stars top-up target).",
+    )
+    telegram_user_id = models.BigIntegerField(null=True, blank=True, default=None)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = "Account"
-        verbose_name_plural = "Account"
+        verbose_name_plural = "Accounts"
+        ordering = ["id"]
 
     @property
     def phone(self) -> str:
@@ -404,7 +438,20 @@ class Account(models.Model):
         self.api_hash_encrypted = encrypt_text(cleaned) if cleaned else ""
 
     def has_credentials(self) -> bool:
-        return bool(self.phone and self.api_id and self.api_hash)
+        api_id, api_hash = shared_telethon_api_credentials()
+        return bool(self.phone and api_id and api_hash)
+
+    def resolved_api_id(self) -> str:
+        if self.api_id:
+            return self.api_id
+        api_id, _ = shared_telethon_api_credentials()
+        return api_id
+
+    def resolved_api_hash(self) -> str:
+        if self.api_hash:
+            return self.api_hash
+        _, api_hash = shared_telethon_api_credentials()
+        return api_hash
 
     def resolved_session_path(self) -> str:
         from .telethon_auth import session_path_for_phone
@@ -420,16 +467,30 @@ class Account(models.Model):
         qs = Account.objects.all()
         if self.pk:
             qs = qs.exclude(pk=self.pk)
-        if qs.exists():
-            raise ValidationError("Only one Telethon account is allowed. Edit the existing account.")
+        if qs.count() >= self.MAX_ACCOUNTS:
+            raise ValidationError(
+                f"At most {self.MAX_ACCOUNTS} Telethon accounts are allowed."
+            )
 
     def save(self, *args, **kwargs):
         from django.core.exceptions import ValidationError
 
         from .telethon_auth import session_path_for_phone
 
-        if not self.pk and Account.objects.exists():
-            raise ValidationError("Only one Telethon account is allowed. Edit the existing account.")
+        qs = Account.objects.all()
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        if not self.pk and qs.count() >= self.MAX_ACCOUNTS:
+            raise ValidationError(
+                f"At most {self.MAX_ACCOUNTS} Telethon accounts are allowed."
+            )
+        # Inherit shared API credentials when this row has none.
+        if not self.api_id or not self.api_hash:
+            shared_id, shared_hash = shared_telethon_api_credentials(exclude_pk=self.pk)
+            if not self.api_id and shared_id:
+                self.api_id = shared_id
+            if not self.api_hash and shared_hash:
+                self.set_api_hash(shared_hash)
         phone = self.phone
         if phone:
             self.session_path = session_path_for_phone(phone)
@@ -438,7 +499,136 @@ class Account(models.Model):
     def __str__(self) -> str:
         from .masking import mask_phone
 
-        return mask_phone(self.phone) or "Telethon account"
+        bits = [mask_phone(self.phone) or "Telethon"]
+        roles = []
+        if self.monitor_enabled:
+            roles.append("HUMO")
+        if self.gift_ops:
+            roles.append("Gifts")
+        if roles:
+            bits.append("+".join(roles))
+        return " · ".join(bits)
+
+
+def shared_telethon_api_credentials(*, exclude_pk: int | None = None) -> tuple[str, str]:
+    """Return the first stored api_id/api_hash pair (set once across accounts)."""
+    qs = Account.objects.exclude(api_id_encrypted="").exclude(api_hash_encrypted="")
+    if exclude_pk:
+        qs = qs.exclude(pk=exclude_pk)
+    row = qs.order_by("id").first()
+    if not row:
+        return "", ""
+    return (row.api_id or "").strip(), (row.api_hash or "").strip()
+
+
+class TelegramGift(models.Model):
+    """Catalog row for ordinary unlimited Telegram star gifts."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    gift_id = models.CharField(max_length=64, unique=True, db_index=True)
+    star_count = models.PositiveIntegerField(default=0)
+    is_animated = models.BooleanField(default=False)
+    title_en = models.CharField(max_length=128, blank=True, default="")
+    title_ru = models.CharField(max_length=128, blank=True, default="")
+    title_uz = models.CharField(max_length=128, blank=True, default="")
+    is_available = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Shown in the Mini App only when True and all titles are filled.",
+    )
+    telegram_present = models.BooleanField(
+        default=True,
+        help_text="False when the last catalog sync no longer returned this gift.",
+    )
+    media_revision = models.ForeignKey(
+        "GiftMediaRevision",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    sort_order = models.PositiveIntegerField(default=0)
+    synced_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "star_count", "gift_id"]
+        verbose_name = "Telegram gift"
+        verbose_name_plural = "Telegram gifts"
+
+    def titles_complete(self) -> bool:
+        return bool(
+            (self.title_en or "").strip()
+            and (self.title_ru or "").strip()
+            and (self.title_uz or "").strip()
+        )
+
+    def resolve_title(self, locale: str = "en") -> str:
+        loc = (locale or "en").lower()[:2]
+        mapping = {
+            "en": self.title_en,
+            "ru": self.title_ru,
+            "uz": self.title_uz,
+        }
+        primary = (mapping.get(loc) or "").strip()
+        if primary:
+            return primary
+        for key in ("en", "ru", "uz"):
+            val = (mapping.get(key) or "").strip()
+            if val:
+                return val
+        return self.gift_id
+
+    def save(self, *args, **kwargs):
+        if not self.titles_complete() or not self.telegram_present:
+            self.is_available = False
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.resolve_title("en") or self.gift_id
+
+
+class GiftMediaRevision(models.Model):
+    """Immutable media snapshot for a gift; orders point at a revision id."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.CASCADE,
+        related_name="media_revisions",
+    )
+    preview = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    thumb = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    animated = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    telegram_file_unique_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Gift media revision"
+        verbose_name_plural = "Gift media revisions"
+
+    def __str__(self) -> str:
+        return f"{self.gift_id}:{self.telegram_file_unique_id or self.id}"
 
 
 class Wallet(models.Model):

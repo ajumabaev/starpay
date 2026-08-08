@@ -152,6 +152,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.expire_subscriptions_task",
         "schedule": 3600.0,
     },
+    "sync-telegram-gifts-hourly": {
+        "task": "apps.core.tasks.sync_telegram_gifts_task",
+        "schedule": 3600.0,
+    },
 }
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

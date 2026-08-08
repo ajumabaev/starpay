@@ -16,7 +16,7 @@ import { formatCrypto, formatFiat, shortUsername } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
-import { isOrderAwaitingPayment, type Order } from "@/lib/orders";
+import { isOrderAwaitingPayment, orderQuantity, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
 
 function DetailRow({ label, value }: { label: string; value: ReactNode }) {
@@ -132,11 +132,17 @@ export default function OrderSuccessPage() {
               }
             />
             <DetailRow
-              label={t.amount}
+              label={
+                order.asset?.toUpperCase() === "PREMIUM" || order.product_type === "premium"
+                  ? t.period
+                  : t.quantity
+              }
               value={
-                order.asset?.toUpperCase() === "PREMIUM"
-                  ? premiumPeriodLabel(t, Number(order.quantity ?? order.amount_crypto))
-                  : `${formatCrypto(order.quantity ?? order.amount_crypto)} ${t.starsUnit}`
+                order.asset?.toUpperCase() === "GIFTS" || order.product_type === "gifts"
+                  ? t.giftQuantityOne
+                  : order.asset?.toUpperCase() === "PREMIUM" || order.product_type === "premium"
+                    ? premiumPeriodLabel(t, Number(orderQuantity(order)))
+                    : `${formatCrypto(orderQuantity(order))} ${t.starsUnit}`
               }
             />
             <DetailRow

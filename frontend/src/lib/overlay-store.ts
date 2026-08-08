@@ -2,7 +2,13 @@
 
 type Listener = () => void;
 
-let activeOverlayId: string | null = null;
+type OverlayEntry = {
+  id: string;
+  /** When true, floating bottom nav / page CTA hide. Centered confirm dialogs set false. */
+  hideNav: boolean;
+};
+
+let activeOverlay: OverlayEntry | null = null;
 const listeners = new Set<Listener>();
 
 function emit() {
@@ -17,19 +23,25 @@ export function subscribeOverlay(listener: Listener): () => void {
 }
 
 export function getActiveOverlayId() {
-  return activeOverlayId;
+  return activeOverlay?.id ?? null;
+}
+
+/** True when the active overlay should tuck away the floating bottom chrome. */
+export function getActiveOverlayHidesNav() {
+  return Boolean(activeOverlay?.hideNav);
 }
 
 /** Open this overlay; any previously active overlay closes automatically. */
-export function claimOverlay(id: string) {
-  if (activeOverlayId === id) return;
-  activeOverlayId = id;
+export function claimOverlay(id: string, opts?: { hideNav?: boolean }) {
+  const hideNav = opts?.hideNav !== false;
+  if (activeOverlay?.id === id && activeOverlay.hideNav === hideNav) return;
+  activeOverlay = { id, hideNav };
   emit();
 }
 
 export function releaseOverlay(id?: string) {
-  if (!activeOverlayId) return;
-  if (id && activeOverlayId !== id) return;
-  activeOverlayId = null;
+  if (!activeOverlay) return;
+  if (id && activeOverlay.id !== id) return;
+  activeOverlay = null;
   emit();
 }

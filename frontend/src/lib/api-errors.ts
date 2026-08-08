@@ -18,6 +18,11 @@ const SUPPORT_ERROR_CODES = new Set([
   "REQUEST_FAILED",
   "REWARD_WITHDRAW_FAILED",
   "REWARD_WITHDRAW_DISABLED",
+  "GIFT_ACCOUNT_NOT_READY",
+  "GIFT_ACCOUNT_UNAUTHORIZED",
+  "GIFT_SEND_FAILED",
+  "GIFT_STARS_TOPUP_TIMEOUT",
+  "GIFT_USERNAME_MISSING",
 ]);
 
 export function isNotFoundError(error: unknown): boolean {
@@ -44,11 +49,18 @@ function withSupportHint(message: string, locale: Locale): string {
 }
 
 export function showApiErrorToast(error: unknown, locale: Locale) {
-  // 404s redirect home — never toast / spam on polling retries.
-  if (isNotFoundError(error)) return;
   const t = dictionaries[locale];
   const code = error instanceof ClientApiError ? error.code : undefined;
-  let message = localizeApiError(error, locale);
+  const keyed =
+    code && typeof t[`err_${code}` as keyof typeof t] === "string"
+      ? (t[`err_${code}` as keyof typeof t] as string)
+      : "";
+
+  // 404s usually redirect home — but still toast known business codes
+  // (e.g. GIFT_UNAVAILABLE on buy after a gift was delisted).
+  if (isNotFoundError(error) && !keyed) return;
+
+  let message = keyed || localizeApiError(error, locale);
   if (!code || SUPPORT_ERROR_CODES.has(code) || message === t.actionFailed) {
     message = withSupportHint(message, locale);
   }

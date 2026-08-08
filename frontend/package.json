@@ -14,12 +14,15 @@
     "@phosphor-icons/react": "^2.1.10",
     "boxicons": "^2.1.4",
     "framer-motion": "^12.43.0",
+    "lottie-web": "^5.13.0",
     "next": "16.2.9",
+    "pako": "^3.0.1",
     "react": "19.1.2",
     "react-dom": "19.1.2"
   },
   "devDependencies": {
     "@types/node": "22.10.1",
+    "@types/pako": "^2.0.4",
     "@types/react": "19.0.2",
     "autoprefixer": "10.4.20",
     "postcss": "8.4.49",
