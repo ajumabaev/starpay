@@ -167,6 +167,12 @@ def lookup_stars_recipient(username: str) -> dict:
     return fragment_client.validate_stars_recipient(handle)
 
 
+def lookup_premium_recipient(username: str, *, months: int = 3) -> dict:
+    """Live Fragment Premium-gift lookup — same shape as Stars recipient info."""
+    handle = fragment_client.normalize_username(username)
+    return fragment_client.validate_premium_recipient(handle, months=months)
+
+
 def validate_stars_quantity(quantity: int, asset: Asset | None = None) -> int:
     qty = int(quantity)
     lo, hi = stars_bounds(asset)
@@ -1070,6 +1076,12 @@ def _complete_order_from_transfers(
             on_buy_completed(order.user)
         except Exception:  # noqa: BLE001
             logger.exception("task_progress_buy_failed order=%s", order.id)
+        try:
+            from .order_notify import enqueue_order_completed_notify
+
+            enqueue_order_completed_notify(str(order.id))
+        except Exception:  # noqa: BLE001
+            logger.exception("order_notify_enqueue_failed order=%s", order.id)
     return {
         "ok": True,
         "status": order.status,

@@ -1,6 +1,8 @@
 """Referral rewards + reward-balance ledger + CryptoOperation withdraw.
 
-Accrual math: reward_stars = amount_crypto * percent / 100 (ROUND_DOWN).
+Accrual math: reward_stars = base_stars * percent / 100 (ROUND_DOWN).
+For Stars buys, base_stars = amount_crypto. For Premium, amount_crypto is months —
+base is Stars-equivalent of amount_usdt_charged at the live Fragment Stars unit price.
 BuyOrder is never used for withdraws — that is CryptoOperation.
 """
 
@@ -78,6 +80,43 @@ def compute_reward_stars(base_amount: Decimal, percent: Decimal) -> Decimal:
 
 # Alias for any leftover callers from the GRAM-era copy.
 compute_reward_gram = compute_reward_stars
+
+
+def _order_product_type(order: BuyOrder) -> str:
+    meta = order.metadata or {}
+    product = str(meta.get("product_type") or "").strip().lower()
+    if product:
+        return product
+    symbol = ""
+    if order.asset_id:
+        try:
+            symbol = str(order.asset.symbol or "").upper()
+        except Exception:  # noqa: BLE001
+            symbol = ""
+    if symbol == "PREMIUM":
+        return "premium"
+    return "stars"
+
+
+def referral_base_stars(order: BuyOrder) -> Decimal:
+    """Stars base for referral % — purchased Stars, or Premium USDT→Stars equivalent."""
+    if _order_product_type(order) != "premium":
+        return Decimal(order.amount_crypto or 0)
+
+    charged = Decimal(order.amount_usdt_charged or 0)
+    if charged <= 0:
+        return Decimal("0")
+
+    from .fragment_client import get_stars_usd_price
+
+    sample_qty = 100
+    sample_usd = Decimal(get_stars_usd_price(sample_qty) or 0)
+    if sample_usd <= 0:
+        return Decimal("0")
+    unit = sample_usd / Decimal(sample_qty)
+    if unit <= 0:
+        return Decimal("0")
+    return (charged / unit).quantize(REWARD_DECIMALS, rounding=ROUND_DOWN)
 
 
 def get_or_create_reward_balance(user: User, asset_symbol: str = REWARD_ASSET) -> RewardBalance:
@@ -490,7 +529,7 @@ def accrue_referral_rewards(order_id: str) -> dict[str, Any]:
     referrer = None
     if buyer.referred_by_id:
         referrer = User.objects.select_for_update().filter(id=buyer.referred_by_id).first()
-    base = Decimal(order.amount_crypto)
+    base = referral_base_stars(order)
     created: list[str] = []
 
     # Invitee stages 1–3 (count prior invitee rewards excluding this order).

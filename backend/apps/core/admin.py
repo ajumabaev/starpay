@@ -173,6 +173,7 @@ class AppConfigForm(forms.ModelForm):
             "community_url",
             "maintenance_mode",
             "ops_alert_telegram_username",
+            "order_notify_chat",
             "referral_enabled",
             "referral_referrer_percent",
             "referral_invitee_percent_1",
@@ -210,6 +211,11 @@ class AppConfigForm(forms.ModelForm):
             "Without @. This person receives bot alerts (order failures, etc.). "
             "They must open the bot once (/start). Changing the username immediately "
             "stops alerts to the previous person — only the current username is used."
+        )
+        self.fields["order_notify_chat"].help_text = _(
+            "Group or channel for successful-order messages. Add the bot, make it an "
+            "admin with permission to post, then paste @username, -100… id, or t.me link. "
+            "Use Verify after saving. Notifications stay off until verification succeeds."
         )
         secret_help = _("Leave empty to keep existing value. Stored encrypted in the database.")
         for field_name, _setter, prop_name in self._SECRET_SETTERS:
@@ -251,8 +257,14 @@ class AppConfigForm(forms.ModelForm):
 
         return normalize_ops_alert_username(self.cleaned_data.get("ops_alert_telegram_username"))
 
+    def clean_order_notify_chat(self):
+        from .order_notify import normalize_order_notify_chat
+
+        return normalize_order_notify_chat(self.cleaned_data.get("order_notify_chat"))
+
     def save(self, commit=True):
         from .ops_alerts import clear_ops_alert_binding, normalize_ops_alert_username
+        from .order_notify import clear_order_notify_binding, normalize_order_notify_chat
 
         obj = super().save(commit=False)
         token = (self.cleaned_data.get("bot_token") or "").strip()
@@ -280,6 +292,12 @@ class AppConfigForm(forms.ModelForm):
             # Drop cached chat id so we never keep messaging a previous recipient.
             clear_ops_alert_binding(obj)
 
+        new_chat = normalize_order_notify_chat(obj.order_notify_chat)
+        obj.order_notify_chat = new_chat
+        prev_chat = normalize_order_notify_chat(previous.order_notify_chat if previous else "")
+        if new_chat != prev_chat:
+            clear_order_notify_binding(obj)
+
         if commit:
             obj.save()
         return obj
@@ -300,13 +318,14 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     readonly_fields = (
         "bot_username",
         "ops_alert_binding_status",
+        "order_notify_status_display",
         "config_version",
         "updated_at",
         "bot_container_status",
     )
     # Changelist actions (onyxcs) + detail buttons for convenience.
     actions = ("action_start_bot", "action_stop_bot", "action_restart_bot", "action_bot_status")
-    actions_detail = ["bot_start", "bot_stop", "bot_restart", "bot_status"]
+    actions_detail = ["bot_start", "bot_stop", "bot_restart", "bot_status", "verify_order_chat"]
 
     fieldsets = (
         (
@@ -322,6 +341,17 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "description": _(
                     "Alerts (e.g. failed orders) are sent by the bot only to the username "
                     "saved here. Change it anytime — previous usernames stop receiving alerts."
+                ),
+            },
+        ),
+        (
+            _("Order notifications"),
+            {
+                "fields": ("order_notify_chat", "order_notify_status_display"),
+                "description": _(
+                    "Successful completed orders are posted here in Russian (Tashkent time). "
+                    "The bot must be an administrator with permission to post. "
+                    "Save the chat, then click Verify order chat."
                 ),
             },
         ),
@@ -363,7 +393,8 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "reward_withdraw_enabled",
                 ),
                 "description": _(
-                    "Percents are of purchased Stars (amount_crypto). "
+                    "Percents are of purchased Stars. For Premium buys, "
+                    "amount_usdt_charged is converted to a Stars equivalent. "
                     "Invitee bonuses apply only to the first 3 completed buys. "
                     "Withdraw min/max follow the STARS asset buy limits."
                 ),
@@ -414,6 +445,18 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             }
         return _("Waiting for @%(user)s to /start the bot (or public getChat)") % {"user": username}
 
+    @admin.display(description=_("Order notify status"))
+    def order_notify_status_display(self, obj=None):
+        if obj is None:
+            return "—"
+        chat = (obj.order_notify_chat or "").strip()
+        status = (obj.order_notify_status or "").strip()
+        if not chat:
+            return _("Not set — order notifications disabled")
+        if status:
+            return status
+        return _("Not verified — click Verify order chat")
+
     @admin.display(description=_("Bot container"), boolean=True)
     def bot_container_running(self, obj=None):
         return status().running
@@ -446,6 +489,19 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 if (obj.bot_username or "").strip():
                     obj.bot_username = ""
                     obj.save(update_fields=["bot_username", "updated_at"])
+                from .order_notify import clear_order_notify_binding
+
+                if (obj.order_notify_chat or "").strip() or obj.order_notify_chat_id:
+                    clear_order_notify_binding(obj)
+                    obj.order_notify_status = "No bot token"
+                    obj.save(
+                        update_fields=[
+                            "order_notify_chat_id",
+                            "order_notify_resolved_for",
+                            "order_notify_status",
+                            "updated_at",
+                        ]
+                    )
                 messages.warning(request, _("Bot token cleared — container removed."))
                 return
             token_changed = previous and previous.bot_token_encrypted != obj.bot_token_encrypted
@@ -454,6 +510,43 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 messages.success(request, _("Bot container restarted with updated config."))
         except BotDockerError as exc:
             messages.error(request, _("Bot docker control failed: %(error)s") % {"error": exc})
+
+        # Soft-verify order notify chat after save (never blocks Settings save).
+        chat = (obj.order_notify_chat or "").strip()
+        if chat and (obj.bot_token or "").strip():
+            try:
+                from .order_notify import verify_order_notify_chat
+
+                result = verify_order_notify_chat(obj, persist=True)
+                if result.get("ok"):
+                    messages.success(
+                        request,
+                        _("Order notify chat verified: %(title)s")
+                        % {"title": result.get("title") or result.get("chat_id")},
+                    )
+                else:
+                    messages.warning(
+                        request,
+                        _("Order notify chat not ready: %(reason)s")
+                        % {"reason": result.get("reason") or "—"},
+                    )
+            except Exception as exc:  # noqa: BLE001
+                messages.warning(
+                    request,
+                    _("Order notify verify failed: %(error)s") % {"error": exc},
+                )
+        elif not chat:
+            from .order_notify import clear_order_notify_binding
+
+            clear_order_notify_binding(obj)
+            obj.save(
+                update_fields=[
+                    "order_notify_chat_id",
+                    "order_notify_resolved_for",
+                    "order_notify_status",
+                    "updated_at",
+                ]
+            )
 
     @admin.action(description=_("Start bot container"))
     def action_start_bot(self, request, queryset):
@@ -531,6 +624,41 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     @action(description=_("Bot status"))
     def bot_status(self, request, object_id):
         messages.info(request, status_label())
+        return self._bot_change_redirect(object_id)
+
+    @action(description=_("Verify order chat"))
+    def verify_order_chat(self, request, object_id):
+        obj = self.get_object(request, object_id)
+        if not obj:
+            messages.error(request, _("Config not found"))
+            return self._bot_change_redirect(object_id)
+        if not (obj.bot_token or "").strip():
+            messages.error(request, _("Save a bot token first"))
+            return self._bot_change_redirect(object_id)
+        if not (obj.order_notify_chat or "").strip():
+            messages.error(request, _("Set an order notify chat first"))
+            return self._bot_change_redirect(object_id)
+        try:
+            from .order_notify import verify_order_notify_chat
+
+            result = verify_order_notify_chat(obj, persist=True)
+            if result.get("ok"):
+                messages.success(
+                    request,
+                    _("Order notify chat verified: %(title)s")
+                    % {"title": result.get("title") or result.get("chat_id")},
+                )
+            else:
+                messages.error(
+                    request,
+                    _("Order notify chat not ready: %(reason)s")
+                    % {"reason": result.get("reason") or "—"},
+                )
+        except Exception as exc:  # noqa: BLE001
+            messages.error(
+                request,
+                _("Order notify verify failed: %(error)s") % {"error": exc},
+            )
         return self._bot_change_redirect(object_id)
 
 

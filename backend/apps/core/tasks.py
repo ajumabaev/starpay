@@ -113,6 +113,14 @@ def send_ops_alert_task(text: str) -> dict:
     return send_ops_alert(text)
 
 
+@shared_task(acks_late=True)
+def send_order_completed_notify_task(order_id: str) -> dict:
+    """Post successful-order message to the configured Telegram chat."""
+    from .order_notify import send_order_completed_notify
+
+    return send_order_completed_notify(order_id)
+
+
 @shared_task(acks_late=True, bind=True, max_retries=5, default_retry_delay=30)
 def accrue_referral_rewards_task(self, order_id: str) -> dict:
     from .rewards import accrue_referral_rewards

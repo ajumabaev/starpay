@@ -33,6 +33,7 @@ from .services import (
     fulfill_order,
     get_or_create_app_config,
     list_stars_packages,
+    lookup_premium_recipient,
     lookup_stars_recipient,
     mock_pay_order,
     serialize_order,
@@ -80,6 +81,8 @@ class CreateOrderIn(Schema):
 
 class ValidateRecipientIn(Schema):
     username: str
+    asset: str = "STARS"
+    months: int | None = None
 
 
 class MockPayIn(Schema):
@@ -580,7 +583,12 @@ def list_packages(request):
 @router.post("/recipients/validate")
 def recipients_validate(request, payload: ValidateRecipientIn):
     _require_user(request, mutation=True)
-    info = lookup_stars_recipient(payload.username)
+    asset = (payload.asset or "STARS").strip().upper() or "STARS"
+    if asset == "PREMIUM":
+        months = int(payload.months or 3)
+        info = lookup_premium_recipient(payload.username, months=months)
+    else:
+        info = lookup_stars_recipient(payload.username)
     return {
         "ok": True,
         "username": str(info.get("username") or "").lstrip("@") or payload.username,

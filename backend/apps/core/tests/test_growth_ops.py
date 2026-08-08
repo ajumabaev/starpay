@@ -202,6 +202,43 @@ class ReferralAccrualTests(TestCase):
         ref_bal = RewardBalance.objects.get(user=self.referrer, asset_symbol=REWARD_ASSET)
         self.assertEqual(ref_bal.available, Decimal("20"))
 
+    @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("2.00"))
+    def test_premium_uses_usdt_stars_equivalent_not_months(self, _price):
+        """amount_crypto is months for Premium — must not be the referral base."""
+        premium = Asset.objects.update_or_create(
+            symbol="PREMIUM",
+            defaults={
+                "name": "Telegram Premium",
+                "is_enabled": True,
+                "min_buy_amount": Decimal("3"),
+                "max_buy_amount": Decimal("12"),
+                "metadata": {"product_type": "premium"},
+            },
+        )[0]
+        # 12 months in amount_crypto; USDT charged $20 → unit $0.02/star (100→$2) = 1000 stars base.
+        # Referrer 5% = 50; invitee stage1 1% = 10. Months*5% would ROUND_DOWN to 0.
+        order = BuyOrder.objects.create(
+            number=9101,
+            user=self.invitee,
+            asset=premium,
+            status=BuyOrder.STATUS_COMPLETED,
+            amount_crypto=Decimal("12"),
+            recipient="invitee",
+            destination_address="invitee",
+            fiat_currency="UZS",
+            amount_fiat=Decimal("250000"),
+            amount_usdt_cost=Decimal("18"),
+            amount_usdt_charged=Decimal("20"),
+            dry_run=False,
+            idempotency_key="ref-premium-1",
+            metadata={"product_type": "premium", "quantity": 12},
+        )
+        accrue_referral_rewards(str(order.id))
+        ref_bal = RewardBalance.objects.get(user=self.referrer, asset_symbol=REWARD_ASSET)
+        inv_bal = RewardBalance.objects.get(user=self.invitee, asset_symbol=REWARD_ASSET)
+        self.assertEqual(ref_bal.available, Decimal("50"))
+        self.assertEqual(inv_bal.available, Decimal("10"))
+
 
 class AdminMarkCompleteUnitTests(SimpleTestCase):
     def test_service_exported(self):

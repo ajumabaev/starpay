@@ -216,6 +216,8 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
         inputId="starpay-premium-username"
         forceError={submitAttempted}
         onStateChange={setRecipient}
+        asset="PREMIUM"
+        months={selectedMonths}
       />
 
       <section>

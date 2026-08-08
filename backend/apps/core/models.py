@@ -283,6 +283,17 @@ class AppConfigSingleton(models.Model):
     ops_alert_telegram_id = models.BigIntegerField(null=True, blank=True, default=None)
     ops_alert_resolved_for = models.CharField(max_length=64, blank=True, default="")
 
+    # Successful-order notifications to a group/channel (bot must be admin with post rights).
+    order_notify_chat = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        help_text="Telegram group/channel: @username, -100… id, or t.me link.",
+    )
+    order_notify_chat_id = models.BigIntegerField(null=True, blank=True, default=None)
+    order_notify_resolved_for = models.CharField(max_length=128, blank=True, default="")
+    order_notify_status = models.CharField(max_length=200, blank=True, default="")
+
     config_version = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -57,8 +57,11 @@ export type RecipientUsernameFieldHandle = {
   validate: (raw?: string) => void;
 };
 
-function recipientCacheKey(handle: string) {
-  return `recipients:validate:v2:${handle}`;
+function recipientCacheKey(handle: string, asset = "STARS", months?: number) {
+  if (asset.toUpperCase() === "PREMIUM") {
+    return `recipients:validate:v2:PREMIUM:${months ?? 3}:${handle}`;
+  }
+  return `recipients:validate:v2:STARS:${handle}`;
 }
 
 function formatPersonName(firstName: string, lastName: string, fallback = ""): string {
@@ -114,13 +117,25 @@ export const RecipientUsernameField = forwardRef<
     inputId?: string;
     forceError?: boolean;
     onStateChange?: (state: RecipientUsernameState) => void;
+    /** Catalog asset for Fragment recipient lookup (default STARS). */
+    asset?: "STARS" | "PREMIUM";
+    /** Premium gift months — used only when asset is PREMIUM. */
+    months?: number;
   }
 >(function RecipientUsernameField(
-  { inputId = "starpay-username", forceError = false, onStateChange },
+  {
+    inputId = "starpay-username",
+    forceError = false,
+    onStateChange,
+    asset = "STARS",
+    months = 3,
+  },
   ref,
 ) {
   const { locale, user } = useAuth();
   const t = dictionaries[locale];
+  const productAsset = asset.toUpperCase() === "PREMIUM" ? "PREMIUM" : "STARS";
+  const premiumMonths = productAsset === "PREMIUM" ? months : undefined;
 
   const [username, setUsername] = useState("");
   const [recipientState, setRecipientState] = useState<RecipientState>("idle");
@@ -211,7 +226,7 @@ export const RecipientUsernameField = forwardRef<
         return;
       }
 
-      const cacheKey = recipientCacheKey(handle);
+      const cacheKey = recipientCacheKey(handle, productAsset, premiumMonths);
       const cached = peekQueryCache<ValidateApiResult>(cacheKey);
       if (cached?.ok && isQueryCacheFresh(cacheKey, VALIDATE_STALE_MS)) {
         applyValidateResult(cached, handle);
@@ -221,10 +236,17 @@ export const RecipientUsernameField = forwardRef<
       const seq = ++validateSeq.current;
       setRecipientState("checking");
       try {
+        const body: { username: string; asset: string; months?: number } = {
+          username: handle,
+          asset: productAsset,
+        };
+        if (productAsset === "PREMIUM") {
+          body.months = premiumMonths ?? 3;
+        }
         const res = await fetchQueryCache(cacheKey, () =>
           apiFetch<ValidateApiResult>("/recipients/validate", {
             method: "POST",
-            body: JSON.stringify({ username: handle }),
+            body: JSON.stringify(body),
           }),
         );
         if (seq !== validateSeq.current) return;
@@ -237,8 +259,17 @@ export const RecipientUsernameField = forwardRef<
         showApiErrorToast(err, locale);
       }
     },
-    [applyValidateResult, locale],
+    [applyValidateResult, locale, productAsset, premiumMonths],
   );
+
+  // Premium months / product switch: Fragment eligibility may differ — re-check.
+  useEffect(() => {
+    lastValidatedHandle.current = "";
+    const handle = normalizeTelegramUsername(username);
+    if (!handle || !isValidTelegramUsername(handle)) return;
+    void validateRecipient(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- product axis only
+  }, [productAsset, premiumMonths]);
 
   useImperativeHandle(
     ref,

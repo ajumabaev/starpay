@@ -1,0 +1,375 @@
+"""Successful-order Telegram notifications to an admin-configured group/channel.
+
+Separate from ops_alerts (DM username for failures). Messages are always Russian;
+timestamps use Asia/Tashkent. Never raises into the order-completion path.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import timezone as dt_timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+from django.db import transaction
+from django.utils import timezone
+
+from .models import AppConfigSingleton, BuyOrder, Payment
+from .telegram_channel import resolve_telegram_chat_id
+
+logger = logging.getLogger(__name__)
+
+TG_API = "https://api.telegram.org"
+TASHKENT = ZoneInfo("Asia/Tashkent")
+_ADMIN_STATUSES = frozenset({"administrator", "creator"})
+_CHAT_TYPES = frozenset({"group", "supergroup", "channel"})
+_STATUS_OK_PREFIX = "ok:"
+
+
+def normalize_order_notify_chat(value: str | None) -> str:
+    """Normalize admin input to a stable cache key / API chat_id string."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    resolved = resolve_telegram_chat_id(raw)
+    if resolved:
+        return resolved
+    # Bare numeric id (with or without leading -).
+    if re.fullmatch(r"-?\d{5,20}", raw):
+        return raw
+    return raw[:128]
+
+
+def clear_order_notify_binding(cfg: AppConfigSingleton) -> None:
+    cfg.order_notify_chat_id = None
+    cfg.order_notify_resolved_for = ""
+    cfg.order_notify_status = ""
+
+
+def order_notify_is_ok(status: str | None) -> bool:
+    return str(status or "").startswith(_STATUS_OK_PREFIX)
+
+
+def _tg_api(token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with httpx.Client(timeout=15.0) as client:
+        response = client.post(f"{TG_API}/bot{token}/{method}", json=payload)
+        data = response.json()
+    if not data.get("ok"):
+        raise RuntimeError(str(data.get("description") or f"Telegram {method} failed"))
+    result = data.get("result")
+    return result if isinstance(result, dict) else {"value": result}
+
+
+def _member_can_post(*, chat_type: str, member: dict[str, Any]) -> bool:
+    status = str(member.get("status") or "").strip()
+    if status not in _ADMIN_STATUSES:
+        return False
+    if status == "creator":
+        return True
+    # Channels require explicit post permission; groups: admin implies send unless denied.
+    can_post = member.get("can_post_messages")
+    if chat_type == "channel":
+        return can_post is True
+    if can_post is False:
+        return False
+    return True
+
+
+def verify_order_notify_chat(
+    cfg: AppConfigSingleton | None = None,
+    *,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Validate bot is admin with write rights in the configured chat; persist status."""
+    from .services import get_or_create_app_config
+
+    cfg = cfg or get_or_create_app_config()
+    chat_key = normalize_order_notify_chat(cfg.order_notify_chat)
+    cfg.order_notify_chat = chat_key
+
+    def _fail(reason: str) -> dict[str, Any]:
+        if persist:
+            with transaction.atomic():
+                locked = (
+                    AppConfigSingleton.objects.select_for_update()
+                    .filter(pk=cfg.pk)
+                    .first()
+                )
+                if locked is not None:
+                    locked.order_notify_chat = chat_key
+                    locked.order_notify_chat_id = None
+                    locked.order_notify_resolved_for = ""
+                    locked.order_notify_status = reason[:200]
+                    locked.save(
+                        update_fields=[
+                            "order_notify_chat",
+                            "order_notify_chat_id",
+                            "order_notify_resolved_for",
+                            "order_notify_status",
+                            "updated_at",
+                        ]
+                    )
+        return {"ok": False, "reason": reason}
+
+    if not chat_key:
+        return _fail("Not set — order notifications disabled")
+
+    token = (cfg.bot_token or "").strip()
+    if not token:
+        return _fail("No bot token")
+
+    try:
+        me = _tg_api(token, "getMe", {})
+        bot_id = int(me.get("id") or 0)
+        if bot_id <= 0:
+            return _fail("getMe failed — invalid bot")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("order_notify getMe failed: %s", exc)
+        return _fail(f"getMe failed: {str(exc)[:120]}")
+
+    try:
+        chat = _tg_api(token, "getChat", {"chat_id": chat_key})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("order_notify getChat failed (%s): %s", chat_key, exc)
+        return _fail(f"Chat not found / bot not in chat: {str(exc)[:100]}")
+
+    chat_type = str(chat.get("type") or "").strip()
+    if chat_type not in _CHAT_TYPES:
+        return _fail(f"Unsupported chat type: {chat_type or '—'}")
+
+    try:
+        chat_id = int(chat["id"])
+    except (KeyError, TypeError, ValueError):
+        return _fail("Chat id missing from getChat")
+
+    try:
+        member = _tg_api(token, "getChatMember", {"chat_id": chat_id, "user_id": bot_id})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("order_notify getChatMember failed: %s", exc)
+        return _fail(f"Cannot check bot membership: {str(exc)[:100]}")
+
+    status = str(member.get("status") or "").strip()
+    if status in {"left", "kicked"}:
+        return _fail("Bot is not in the chat")
+    if status not in _ADMIN_STATUSES:
+        return _fail(f"Bot is not admin (status: {status or '—'})")
+    if not _member_can_post(chat_type=chat_type, member=member):
+        return _fail("Bot is admin but cannot post messages")
+
+    title = (chat.get("title") or chat.get("username") or str(chat_id)).strip()
+    ok_status = f"{_STATUS_OK_PREFIX} {title}"[:200]
+
+    if persist:
+        with transaction.atomic():
+            locked = (
+                AppConfigSingleton.objects.select_for_update()
+                .filter(pk=cfg.pk)
+                .first()
+            )
+            if locked is None:
+                return {"ok": False, "reason": "Config missing"}
+            current_key = normalize_order_notify_chat(locked.order_notify_chat)
+            if current_key and current_key != chat_key:
+                return {
+                    "ok": False,
+                    "reason": "Chat changed during verify — run Verify again",
+                }
+            locked.order_notify_chat = chat_key
+            locked.order_notify_chat_id = chat_id
+            locked.order_notify_resolved_for = chat_key
+            locked.order_notify_status = ok_status
+            locked.save(
+                update_fields=[
+                    "order_notify_chat",
+                    "order_notify_chat_id",
+                    "order_notify_resolved_for",
+                    "order_notify_status",
+                    "updated_at",
+                ]
+            )
+
+    return {"ok": True, "chat_id": chat_id, "title": title, "status": ok_status}
+
+
+def _buyer_display_name(user) -> str:
+    first = (getattr(user, "telegram_first_name", None) or "").strip()
+    last = (getattr(user, "telegram_last_name", None) or "").strip()
+    full = f"{first} {last}".strip()
+    if full:
+        return full
+    username = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if username:
+        return f"@{username}"
+    return "—"
+
+
+def _format_uzs_amount(amount) -> str:
+    try:
+        value = Decimal(str(amount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    except Exception:  # noqa: BLE001
+        return str(amount)
+    # Space as thousands separator: 11550 → "11 550"
+    negative = value < 0
+    digits = f"{abs(int(value))}"
+    parts: list[str] = []
+    while digits:
+        parts.append(digits[-3:])
+        digits = digits[:-3]
+    formatted = " ".join(reversed(parts))
+    return f"-{formatted}" if negative else formatted
+
+
+def payment_method_label_ru(provider: str | None) -> str:
+    key = (provider or "").strip().lower()
+    if key in {Payment.PROVIDER_INPAY_CLICK, "click"}:
+        return "Click"
+    if key in {Payment.PROVIDER_INPAY_PAYME, "payme"}:
+        return "Payme"
+    # card_tg, mock, whop, prime, unknown → card
+    return "Карта 💳"
+
+
+def _product_lines(order: BuyOrder) -> tuple[str, str]:
+    meta = order.metadata or {}
+    product = str(meta.get("product_type") or "").strip().lower()
+    qty = int(order.quantity) if order.amount_crypto is not None else 0
+    try:
+        if not product and order.asset_id:
+            symbol = str(getattr(order.asset, "symbol", "") or "").upper()
+            if symbol == "PREMIUM":
+                product = "premium"
+    except Exception:  # noqa: BLE001
+        pass
+
+    if product == "premium":
+        if qty == 12:
+            amount_line = "1 год"
+        elif qty == 6:
+            amount_line = "6 месяцев"
+        elif qty == 3:
+            amount_line = "3 месяца"
+        else:
+            amount_line = f"{qty} мес."
+        return "Premium 👑", amount_line
+
+    stars_word = "звезда" if qty == 1 else ("звезды" if 2 <= qty % 10 <= 4 and not 12 <= qty % 100 <= 14 else "звёзд")
+    return "Звёзды ⭐️", f"{qty} {stars_word}"
+
+
+def format_order_completed_message(order: BuyOrder) -> str:
+    """Russian plaintext for a completed buy order (Tashkent time)."""
+    user = order.user
+    buyer = _buyer_display_name(user)
+    when = order.completed_at or timezone.now()
+    if timezone.is_naive(when):
+        when = timezone.make_aware(when, timezone=dt_timezone.utc)
+    local = when.astimezone(TASHKENT)
+    time_str = local.strftime("%d-%m-%Y %H:%M:%S")
+
+    type_line, qty_line = _product_lines(order)
+
+    payment = (
+        Payment.objects.filter(order_id=order.id).order_by("-created_at", "-id").first()
+    )
+    pay_label = payment_method_label_ru(payment.provider if payment else None)
+
+    currency = (order.fiat_currency or "UZS").upper()
+    total = _format_uzs_amount(order.amount_fiat)
+
+    number = order.number if order.number is not None else order.id
+    return "\n".join(
+        [
+            f"Заказ №{number} 🆔",
+            f"Покупатель: {buyer}",
+            f"Время: {time_str}",
+            f"Тип: {type_line}",
+            f"Количество: {qty_line}",
+            f"Способ оплаты: {pay_label}",
+            f"Итого: {total} {currency} 🏷️",
+        ]
+    )
+
+
+def send_order_completed_notify(order_id: str) -> dict[str, Any]:
+    """Load order + config and sendMessage. Skips when chat unset / not verified."""
+    from .services import get_or_create_app_config
+
+    order = (
+        BuyOrder.objects.select_related("user", "asset")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        return {"sent": False, "reason": "not_found"}
+    if order.status != BuyOrder.STATUS_COMPLETED or order.dry_run:
+        return {"sent": False, "reason": "not_eligible"}
+
+    cfg = get_or_create_app_config()
+    chat_key = normalize_order_notify_chat(cfg.order_notify_chat)
+    if not chat_key:
+        return {"sent": False, "reason": "no_chat"}
+    if not order_notify_is_ok(cfg.order_notify_status):
+        return {"sent": False, "reason": "not_verified"}
+    if not cfg.order_notify_chat_id or normalize_order_notify_chat(cfg.order_notify_resolved_for) != chat_key:
+        return {"sent": False, "reason": "binding_stale"}
+
+    token = (cfg.bot_token or "").strip()
+    if not token:
+        return {"sent": False, "reason": "no_bot_token"}
+
+    text = format_order_completed_message(order)
+    chat_id = int(cfg.order_notify_chat_id)
+    try:
+        _tg_api(
+            token,
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "text": text[:4000],
+                "disable_web_page_preview": True,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("order_notify send failed (%s): %s", chat_id, exc)
+        desc = str(exc).lower()
+        if any(
+            x in desc
+            for x in (
+                "chat not found",
+                "blocked",
+                "deactivated",
+                "forbidden",
+                "bot was kicked",
+                "not enough rights",
+            )
+        ):
+            with transaction.atomic():
+                locked = (
+                    AppConfigSingleton.objects.select_for_update()
+                    .filter(pk=cfg.pk)
+                    .first()
+                )
+                if locked and locked.order_notify_chat_id == chat_id:
+                    locked.order_notify_chat_id = None
+                    locked.order_notify_resolved_for = ""
+                    locked.order_notify_status = f"Send failed: {str(exc)[:160]}"[:200]
+                    locked.save(
+                        update_fields=[
+                            "order_notify_chat_id",
+                            "order_notify_resolved_for",
+                            "order_notify_status",
+                            "updated_at",
+                        ]
+                    )
+        return {"sent": False, "reason": "send_failed", "error": str(exc)[:200]}
+
+    return {"sent": True, "chat_id": chat_id, "order_id": str(order.id)}
+
+
+def enqueue_order_completed_notify(order_id: str) -> None:
+    from .tasks import send_order_completed_notify_task
+
+    send_order_completed_notify_task.delay(str(order_id))

@@ -1,10 +1,12 @@
 """Pure unit tests for reward / subscription math (no DB)."""
 
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from apps.core.rewards import compute_reward_stars
+from apps.core.rewards import compute_reward_stars, referral_base_stars
 from apps.core.subscriptions import apply_subscription_discount
 
 
@@ -13,6 +15,26 @@ class RewardMathTests(SimpleTestCase):
         self.assertEqual(compute_reward_stars(Decimal("100"), Decimal("5")), Decimal("5"))
         self.assertEqual(compute_reward_stars(Decimal("50"), Decimal("5")), Decimal("2"))
         self.assertEqual(compute_reward_stars(Decimal("10"), Decimal("1")), Decimal("0"))
+
+    def test_referral_base_stars_uses_amount_crypto(self):
+        order = SimpleNamespace(
+            amount_crypto=Decimal("100"),
+            amount_usdt_charged=Decimal("1.03"),
+            metadata={},
+            asset_id=None,
+        )
+        self.assertEqual(referral_base_stars(order), Decimal("100"))
+
+    @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("2.00"))
+    def test_referral_base_premium_converts_usdt_not_months(self, _price):
+        order = SimpleNamespace(
+            amount_crypto=Decimal("12"),
+            amount_usdt_charged=Decimal("20"),
+            metadata={"product_type": "premium"},
+            asset_id=None,
+        )
+        # unit = 2/100 = 0.02 → 20/0.02 = 1000
+        self.assertEqual(referral_base_stars(order), Decimal("1000"))
 
     def test_subscription_discount_full_percent(self):
         charged = apply_subscription_discount(
