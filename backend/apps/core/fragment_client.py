@@ -27,6 +27,9 @@ TON_GAS_RESERVE = Decimal("0.05")
 STARS_MIN = 50
 STARS_MAX = 10_000_000
 PREMIUM_MONTHS = frozenset({3, 6, 12})
+# Official Tether USDT jetton on TON (TonAPI raw form). FragmentAPI matches
+# symbol.upper()=="USDT" and misses TonAPI's "USD₮" (U+20AE), reporting 0.
+USDT_JETTON_MASTER_RAW = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
 
 
 def _run(coro):
@@ -335,21 +338,83 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
     return cookies
 
 
+def _jetton_master_raw(address: str | None) -> str:
+    value = (address or "").strip().lower()
+    if value.startswith("0:"):
+        return value
+    return value
+
+
+def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
+    """Read official Tether USDT jetton balance via TonAPI (by master address)."""
+    addr = (wallet_address or "").strip()
+    api_key = (getattr(settings, "TONAPI_KEY", None) or "").strip()
+    if not addr or not api_key:
+        return None
+    try:
+        import httpx
+    except ImportError:  # pragma: no cover
+        return None
+
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    url = f"https://tonapi.io/v2/accounts/{addr}/jettons"
+    try:
+        with httpx.Client(timeout=20.0, headers=headers) as http:
+            response = http.get(url)
+            if response.status_code != 200:
+                logger.warning(
+                    "tonapi usdt balance HTTP %s for %s",
+                    response.status_code,
+                    addr[:12],
+                )
+                return None
+            payload = response.json()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("tonapi usdt balance failed: %s", exc)
+        return None
+
+    target = USDT_JETTON_MASTER_RAW.lower()
+    for item in payload.get("balances") or []:
+        jetton = item.get("jetton") or {}
+        master = _jetton_master_raw(jetton.get("address"))
+        if master != target:
+            continue
+        try:
+            raw_bal = Decimal(str(item.get("balance") or 0))
+            decimals = int(jetton.get("decimals") or 6)
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+        return (raw_bal / (Decimal(10) ** decimals)).quantize(Decimal("0.0001"))
+    return Decimal("0")
+
+
 def get_wallet_balances() -> dict[str, Decimal]:
     """Live Fragment wallet balances.
 
     ``balance_ton`` / ``balance_gram`` are the same native coin (TON rebranded to GRAM).
-    ``balance_usdt`` is the USDT jetton on that wallet.
+    ``balance_usdt`` is the official USDT jetton on that wallet (not ledger).
     """
 
     async def _fn(client):
         info = await client.get_wallet()
         native = Decimal(str(getattr(info, "balance_ton", 0) or 0))
         usdt = Decimal(str(getattr(info, "balance_usdt", 0) or 0))
+        address = str(getattr(info, "address", "") or "").strip()
+        # fragment-api-py only accepts symbol=="USDT"; TonAPI returns "USD₮".
+        corrected = _tonapi_official_usdt_balance(address) if address else None
+        if corrected is not None:
+            if corrected != usdt:
+                logger.info(
+                    "fragment usdt balance corrected via TonAPI master: lib=%s tonapi=%s",
+                    usdt,
+                    corrected,
+                )
+            usdt = corrected
         return {
             "balance_ton": native,
             "balance_gram": native,  # alias after TON→GRAM rebrand
             "balance_usdt": usdt,
+            "address": address,
         }
 
     try:
@@ -596,14 +661,17 @@ def payment_methods_to_try(
         methods.append(FRAGMENT_PAYMENT_TON)
 
     # Soft fallbacks when quotes/balances are borderline (race / dust / rebrand).
+    # Do NOT attempt a method that is clearly under the quoted need — that only
+    # produces opaque FRAGMENT_FULFILL_FAILED after a Fragment round-trip.
     if not methods:
-        if usdt > 0 and ton >= TON_GAS_RESERVE:
+        if need_u > 0 and usdt >= need_u and ton >= TON_GAS_RESERVE:
             methods.append(FRAGMENT_PAYMENT_USDT)
-        if ton >= TON_GAS_RESERVE:
+        elif usdt > 0 and ton >= TON_GAS_RESERVE and need_u <= 0:
+            methods.append(FRAGMENT_PAYMENT_USDT)
+        if need_t > 0 and ton >= need_t:
             methods.append(FRAGMENT_PAYMENT_TON)
-        elif usdt > 0:
-            # Last resort: try USDT even with low gas — Fragment will error clearly.
-            methods.append(FRAGMENT_PAYMENT_USDT)
+        elif need_t <= 0 and ton >= TON_GAS_RESERVE and usdt < need_u:
+            methods.append(FRAGMENT_PAYMENT_TON)
 
     if not methods:
         raise ClientError(
@@ -612,6 +680,7 @@ def payment_methods_to_try(
                 "Fragment wallet underfunded: "
                 f"USDT={usdt} (need {need_u}), GRAM/TON={ton}"
                 + (f" (need {need_t})" if need_t > 0 else "")
+                + " — fund the Fragment.com wallet (not only the app ledger)"
             ),
             503,
         )
