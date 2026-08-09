@@ -219,7 +219,8 @@ async def _download_with_ref_async(
                 raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift thumb unavailable", 404)
 
             if kind == "preview":
-                # Static stickers: full file (sharp). TGS: rasterize frame 0 at 512px.
+                # Static stickers: full file (sharp). TGS: download bytes; HQ rasterize
+                # happens AFTER the Telethon lock so thumbs/other media are not blocked.
                 if not is_tgs:
                     data = await client.download_media(doc, file=bytes)
                     if data:
@@ -231,19 +232,7 @@ async def _download_with_ref_async(
                 data = await client.download_media(doc, file=bytes)
                 if not data:
                     raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
-                from .gift_media import render_tgs_preview_webp
-
-                hq = render_tgs_preview_webp(bytes(data))
-                if hq:
-                    return hq, "image/webp"
-                # Fallback: Document thumb if rlottie missing.
-                try:
-                    thumb = await client.download_media(doc, thumb=-1, file=bytes)
-                    if thumb:
-                        return bytes(thumb), "image/webp"
-                except Exception:  # noqa: BLE001
-                    logger.debug("gift_preview_thumb_failed gift_id=%s", gift_id, exc_info=True)
-                raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
+                return bytes(data), "application/x-tgsticker"
 
             data = await client.download_media(doc, file=bytes)
             if not data:
@@ -343,6 +332,15 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
             return cached["content"], str(cached.get("content_type") or "application/octet-stream")
 
         content, content_type = _download_bytes(account, gift, kind=kind)
+        if kind == "preview" and content_type == "application/x-tgsticker":
+            from .gift_media import render_tgs_preview_webp
+
+            # CPU-heavy — run outside Telethon session lock.
+            hq = render_tgs_preview_webp(content)
+            if hq:
+                content, content_type = hq, "image/webp"
+            else:
+                content, content_type = _download_bytes(account, gift, kind="thumb")
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001

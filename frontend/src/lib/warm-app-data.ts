@@ -26,6 +26,9 @@ export type WarmAppDataOpts = {
   userId?: number | null;
 };
 
+/** Splash must not wait forever — home paints; heavy catalogs continue in background. */
+const SPLASH_WARM_BUDGET_MS = 2500;
+
 function nftsListCacheKey(userId: number | null | undefined): string {
   const priceUserKey = userId != null ? String(userId) : "anon";
   return `nfts:list:mix:${priceUserKey}`;
@@ -48,35 +51,103 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
   });
 }
 
+function withBudget<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(undefined);
+    }, ms);
+    promise
+      .then((value) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        resolve(undefined);
+      });
+  });
+}
+
 /**
- * Prefetch critical API payloads into the client query cache during splash,
- * so the first SPA screens paint without skeleton when possible.
- * Failures are ignored — pages fall back to their own skeleton loaders.
+ * Critical warm for splash: home buy flow only.
+ * Gifts/NFTs/Telethon catalogs are deferred — they can take seconds–minutes.
  */
 export async function warmAppData(opts: WarmAppDataOpts = {}): Promise<void> {
   const locale = (opts.locale || "en").slice(0, 2);
-  const userKey = opts.userId != null ? opts.userId : null;
 
   const packagesPromise = fetchQueryCache("home:packages", () =>
     apiFetch<PackagesPayload>("/packages"),
   ).catch(() => undefined);
 
-  const tasks: Promise<unknown>[] = [
+  const critical: Promise<unknown>[] = [
     fetchQueryCache("home:assets", () => apiFetch<AssetsPayload>("/assets")).catch(() => undefined),
     packagesPromise,
+    fetchQueryCache("subscriptions:me", () => apiFetch<SubscriptionsMe>("/subscriptions/me")).catch(
+      () => undefined,
+    ),
+    fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")).catch(
+      () => undefined,
+    ),
+    ...PREMIUM_QUOTE_MONTHS.map((months) =>
+      fetchQueryCache(premiumQuoteCacheKey(months), () =>
+        apiFetch<Quote>("/orders/quote", {
+          method: "POST",
+          body: JSON.stringify({
+            asset: "PREMIUM",
+            fiat_currency: "UZS",
+            quantity: months,
+          }),
+        }),
+      ).catch(() => undefined),
+    ),
+    packagesPromise.then(async (packagesPayload) => {
+      if (!packagesPayload?.items?.length) return;
+      const def =
+        packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
+      const qty = Number(def?.quantity) || 50;
+      try {
+        await fetchQueryCache(starsQuoteCacheKey(qty), () =>
+          apiFetch<Quote>("/orders/quote", {
+            method: "POST",
+            body: JSON.stringify({
+              asset: "STARS",
+              fiat_currency: "UZS",
+              quantity: qty,
+            }),
+          }),
+        );
+      } catch {
+        /* ignore */
+      }
+    }),
+  ];
+
+  await withBudget(Promise.all(critical), SPLASH_WARM_BUDGET_MS);
+
+  // Heavy / non-blocking: catalogs + lists that may hit Telethon.
+  void warmAppDataBackground({ locale, userId: opts.userId });
+}
+
+/** Background warm after splash — safe to fail / take long. */
+export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
+  const locale = (opts.locale || "en").slice(0, 2);
+  const userKey = opts.userId != null ? opts.userId : null;
+
+  void Promise.all([
     fetchQueryCache("orders:list:all", async () => {
       const data = await apiFetch<OrdersPage>("/orders?page=1&page_size=20");
       return { items: data.items as Order[], total: data.total };
     }).catch(() => undefined),
-    fetchQueryCache("subscriptions:me", () => apiFetch<SubscriptionsMe>("/subscriptions/me")).catch(
-      () => undefined,
-    ),
     fetchQueryCache("subscriptions:plans", () =>
       apiFetch<SubscriptionPlansResponse>("/subscriptions/plans"),
     ).catch(() => undefined),
-    fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")).catch(
-      () => undefined,
-    ),
     fetchQueryCache("tasks:list:special", async () => {
       const data = await apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=5");
       return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
@@ -98,53 +169,11 @@ export async function warmAppData(opts: WarmAppDataOpts = {}): Promise<void> {
     fetchQueryCache("home:leaderboards", () =>
       apiFetch<LeaderboardsPayload>("/leaderboards"),
     ).catch(() => undefined),
-    // Premium quotes — all package rows need a price.
-    ...PREMIUM_QUOTE_MONTHS.map((months) =>
-      fetchQueryCache(premiumQuoteCacheKey(months), () =>
-        apiFetch<Quote>("/orders/quote", {
-          method: "POST",
-          body: JSON.stringify({
-            asset: "PREMIUM",
-            fiat_currency: "UZS",
-            quantity: months,
-          }),
-        }),
-      ).catch(() => undefined),
-    ),
-  ];
-
-  // Stars default-package quote after packages resolve (needs default qty).
-  tasks.push(
-    packagesPromise.then(async (packagesPayload) => {
-      if (!packagesPayload?.items?.length) return;
-      const def =
-        packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
-      const qty = Number(def?.quantity) || 50;
-      try {
-        await fetchQueryCache(starsQuoteCacheKey(qty), () =>
-          apiFetch<Quote>("/orders/quote", {
-            method: "POST",
-            body: JSON.stringify({
-              asset: "STARS",
-              fiat_currency: "UZS",
-              quantity: qty,
-            }),
-          }),
-        );
-      } catch {
-        /* ignore */
-      }
-    }),
-  );
-
-  await Promise.all(tasks);
+  ]);
 }
 
 /** Idle/hover prefetch for a primary app route (API payloads, not just JS). */
-export function warmRouteData(
-  href: string,
-  opts: WarmAppDataOpts = {},
-): void {
+export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   const locale = (opts.locale || "en").slice(0, 2);
   const userKey = opts.userId != null ? opts.userId : null;
   const path = href.split("?")[0].replace(/\/$/, "") || "/";
