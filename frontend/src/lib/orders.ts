@@ -105,6 +105,23 @@ export type Order = {
     animated_url?: string;
     thumb_url?: string;
   };
+  nft?: {
+    slug?: string;
+    num?: number;
+    title?: string;
+    collection_name?: string;
+    name?: string;
+    model?: string;
+    backdrop?: string;
+    symbol?: string;
+    stars_price?: number;
+    telegram_url?: string;
+    media_revision_id?: string;
+    preview_url?: string;
+    animated_url?: string;
+    thumb_url?: string;
+    is_animated?: boolean;
+  };
 };
 
 export type OrdersPage = {

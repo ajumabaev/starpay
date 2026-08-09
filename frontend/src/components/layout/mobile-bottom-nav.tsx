@@ -44,7 +44,12 @@ const NAV = [
     id: "gifts",
     href: "/gifts",
     labelKey: "navGifts" as const,
-    match: (p: string) => p === "/gifts" || p.startsWith("/gifts/"),
+    // Gifts bottom tab covers Telegram gifts + NFT catalog (header tabs switch).
+    match: (p: string) =>
+      p === "/gifts" ||
+      p.startsWith("/gifts/") ||
+      p === "/nfts" ||
+      p.startsWith("/nfts/"),
     Icon: Gift,
     brand: false,
   },
@@ -66,12 +71,14 @@ const NAV = [
   },
 ];
 
-/** Default home/gifts/orders/tasks chrome — nowhere else. */
+/** Default home/gifts(+nfts)/orders/tasks chrome — nowhere else. */
 function isDefaultNavPath(pathname: string): boolean {
   return (
     pathname === "/" ||
     pathname === "/gifts" ||
     pathname.startsWith("/gifts/") ||
+    pathname === "/nfts" ||
+    pathname.startsWith("/nfts/") ||
     ORDERS_LIST_PATHS.has(pathname) ||
     pathname === "/tasks" ||
     pathname.startsWith("/tasks/")

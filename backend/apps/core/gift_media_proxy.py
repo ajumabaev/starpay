@@ -1,0 +1,330 @@
+"""On-demand Telegram gift sticker proxy (MTProto → HTTP, Redis byte cache)."""
+
+from __future__ import annotations
+
+import base64
+import logging
+import time
+from typing import Any
+
+from django.core.cache import cache
+
+from .exceptions import ClientError
+from .models import TelegramGift
+from .telethon_gifts import _client_for, _gift_ops_account, _is_catalog_gift, _run
+
+logger = logging.getLogger(__name__)
+
+# Browser + Redis: stickers rarely change; prefer longer TTL to spare Telethon.
+MEDIA_CACHE_TTL = 3600  # 1 hour
+STICKER_MAP_CACHE_KEY = "gift_star_gifts_sticker_map_v1"
+STICKER_MAP_TTL = 300
+STICKER_MAP_LOCK_KEY = "gift_star_gifts_sticker_map_lock_v1"
+STICKER_MAP_LOCK_TTL = 40
+MEDIA_LOCK_TTL = 30
+
+# Process-local Document objects (have thumbs) — Redis only stores InputDocument refs.
+_DOCUMENT_BY_GIFT_ID: dict[str, Any] = {}
+
+
+def gift_proxy_preview_path(gift_id: str) -> str:
+    return f"/api/gifts/{gift_id}/preview"
+
+
+def gift_proxy_animated_path(gift_id: str) -> str:
+    return f"/api/gifts/{gift_id}/animated"
+
+
+def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:
+    gid = gift.gift_id
+    preview = gift_proxy_preview_path(gid)
+    animated = gift_proxy_animated_path(gid) if gift.is_animated else ""
+    return {
+        "preview_url": preview,
+        "thumb_url": preview,
+        "animated_url": animated,
+    }
+
+
+def _media_cache_key(kind: str, gift_id: str) -> str:
+    # v3: sharper previews (full raster / Document thumbs), bust muddy v2 thumbs.
+    return f"gift_media_proxy_v3:{kind}:{gift_id}"
+
+
+def _media_lock_key(kind: str, gift_id: str) -> str:
+    return f"gift_media_lock_v3:{kind}:{gift_id}"
+
+
+def _sticker_ref_from_document(sticker) -> dict[str, Any]:
+    ref_bytes = getattr(sticker, "file_reference", None) or b""
+    return {
+        "id": int(getattr(sticker, "id", 0) or 0),
+        "access_hash": int(getattr(sticker, "access_hash", 0) or 0),
+        "file_reference": base64.b64encode(bytes(ref_bytes)).decode("ascii"),
+        "dc_id": int(getattr(sticker, "dc_id", 0) or 0),
+        "mime_type": str(getattr(sticker, "mime_type", "") or ""),
+        "size": int(getattr(sticker, "size", 0) or 0),
+    }
+
+
+def _input_document_from_ref(ref: dict[str, Any]):
+    from telethon.tl.types import InputDocument
+
+    file_ref = ref.get("file_reference") or ""
+    if isinstance(file_ref, str):
+        try:
+            raw = base64.b64decode(file_ref)
+        except Exception:  # noqa: BLE001
+            raw = b""
+    else:
+        raw = bytes(file_ref or b"")
+    return InputDocument(
+        id=int(ref.get("id") or 0),
+        access_hash=int(ref.get("access_hash") or 0),
+        file_reference=raw,
+    )
+
+
+def _valid_sticker_ref(ref: Any) -> dict[str, Any] | None:
+    if not isinstance(ref, dict):
+        return None
+    if int(ref.get("id") or 0) <= 0 or int(ref.get("access_hash") or 0) == 0:
+        return None
+    if not ref.get("file_reference"):
+        return None
+    return ref
+
+
+async def _fetch_sticker_map_async(account) -> dict[str, dict[str, Any]]:
+    """One GetStarGifts → gift_id → sticker_ref (shared across all media misses)."""
+    from telethon.tl.functions.payments import GetStarGiftsRequest
+    from .telethon_auth import exclusive_session_lock_yielding
+
+    client, session_path = _client_for(account)
+    out: dict[str, dict[str, Any]] = {}
+    with exclusive_session_lock_yielding(session_path, timeout=90):
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
+            result = await client(GetStarGiftsRequest(hash=0))
+            if result.__class__.__name__ == "StarGiftsNotModified":
+                return out
+            for gift in list(getattr(result, "gifts", None) or []):
+                if not _is_catalog_gift(gift):
+                    continue
+                sticker = getattr(gift, "sticker", None)
+                if sticker is None:
+                    continue
+                gid = str(getattr(gift, "id", "") or "")
+                if not gid:
+                    continue
+                _DOCUMENT_BY_GIFT_ID[gid] = sticker
+                out[gid] = _sticker_ref_from_document(sticker)
+        finally:
+            await client.disconnect()
+    return out
+
+
+def _load_shared_sticker_map(account) -> dict[str, dict[str, Any]]:
+    cached = cache.get(STICKER_MAP_CACHE_KEY)
+    if isinstance(cached, dict):
+        return cached
+
+    got_lock = cache.add(STICKER_MAP_LOCK_KEY, "1", timeout=STICKER_MAP_LOCK_TTL)
+    if not got_lock:
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            cached = cache.get(STICKER_MAP_CACHE_KEY)
+            if isinstance(cached, dict):
+                return cached
+            time.sleep(0.15)
+        # Last resort: try again without waiting forever.
+        got_lock = cache.add(STICKER_MAP_LOCK_KEY, "1", timeout=STICKER_MAP_LOCK_TTL)
+        if not got_lock:
+            return {}
+
+    try:
+        mapping = _run(_fetch_sticker_map_async(account)) or {}
+        if mapping:
+            cache.set(STICKER_MAP_CACHE_KEY, mapping, timeout=STICKER_MAP_TTL)
+        return mapping
+    except ClientError:
+        raise
+    except Exception:  # noqa: BLE001
+        logger.exception("gift_sticker_map_fetch_failed")
+        return {}
+    finally:
+        cache.delete(STICKER_MAP_LOCK_KEY)
+
+
+def _resolve_sticker_ref(gift: TelegramGift, account) -> dict[str, Any]:
+    ref = _valid_sticker_ref(getattr(gift, "sticker_ref", None))
+    if ref:
+        return ref
+
+    mapping = _load_shared_sticker_map(account)
+    refreshed = _valid_sticker_ref(mapping.get(str(gift.gift_id)))
+    if not refreshed:
+        raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404)
+
+    # Persist for next miss so we skip GetStarGifts entirely.
+    try:
+        TelegramGift.objects.filter(pk=gift.pk).update(sticker_ref=refreshed)
+        gift.sticker_ref = refreshed
+    except Exception:  # noqa: BLE001
+        logger.debug("gift_sticker_ref_persist_failed gift_id=%s", gift.gift_id, exc_info=True)
+    return refreshed
+
+
+async def _download_with_ref_async(
+    account,
+    ref: dict[str, Any],
+    *,
+    kind: str,
+    gift_id: str = "",
+) -> tuple[bytes, str]:
+    from .telethon_auth import exclusive_session_lock_yielding
+
+    client, session_path = _client_for(account)
+    doc = _DOCUMENT_BY_GIFT_ID.get(str(gift_id)) or _input_document_from_ref(ref)
+    mime = str(ref.get("mime_type") or getattr(doc, "mime_type", "") or "").lower()
+    is_tgs = "tgsticker" in mime or mime.endswith("gzip")
+
+    with exclusive_session_lock_yielding(session_path, timeout=90):
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
+
+            if kind == "preview":
+                # Static stickers: full file (sharp). TGS: largest Document thumb (not InputDocument).
+                if not is_tgs:
+                    data = await client.download_media(doc, file=bytes)
+                    if data:
+                        if mime.startswith("image/"):
+                            return bytes(data), mime
+                        return bytes(data), "image/webp"
+                try:
+                    thumb = await client.download_media(doc, thumb=-1, file=bytes)
+                    if thumb:
+                        return bytes(thumb), "image/webp"
+                except Exception:  # noqa: BLE001
+                    logger.debug("gift_preview_thumb_failed gift_id=%s", gift_id, exc_info=True)
+                # Last resort: still try full download (may be TGS — FE won't show as <img>).
+                data = await client.download_media(doc, file=bytes)
+                if not data:
+                    raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
+                if is_tgs:
+                    return bytes(data), "application/x-tgsticker"
+                return bytes(data), "image/webp"
+
+            data = await client.download_media(doc, file=bytes)
+            if not data:
+                raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift animation unavailable", 404)
+            if is_tgs:
+                return bytes(data), "application/x-tgsticker"
+            if mime.startswith("video/"):
+                return bytes(data), mime or "video/webm"
+            return bytes(data), mime or "application/octet-stream"
+        finally:
+            await client.disconnect()
+
+
+def _download_bytes(account, gift: TelegramGift, *, kind: str) -> tuple[bytes, str]:
+    ref = _resolve_sticker_ref(gift, account)
+    # Ensure process-local Document (with thumbs) for sharp previews.
+    if str(gift.gift_id) not in _DOCUMENT_BY_GIFT_ID:
+        try:
+            _load_shared_sticker_map(account)
+        except ClientError:
+            pass
+    try:
+        return _run(_download_with_ref_async(account, ref, kind=kind, gift_id=str(gift.gift_id)))
+    except ClientError:
+        raise
+    except Exception as first_exc:  # noqa: BLE001
+        # file_reference often expires — refresh once via shared catalog map.
+        logger.info(
+            "gift_media_ref_download_failed gift_id=%s kind=%s: %s — refreshing sticker map",
+            gift.gift_id,
+            kind,
+            first_exc,
+        )
+        cache.delete(STICKER_MAP_CACHE_KEY)
+        mapping = _load_shared_sticker_map(account)
+        refreshed = _valid_sticker_ref(mapping.get(str(gift.gift_id)))
+        if not refreshed:
+            raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from first_exc
+        try:
+            TelegramGift.objects.filter(pk=gift.pk).update(sticker_ref=refreshed)
+            gift.sticker_ref = refreshed
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return _run(
+                _download_with_ref_async(account, refreshed, kind=kind, gift_id=str(gift.gift_id))
+            )
+        except ClientError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from exc
+
+
+def _wait_for_media_cache(cache_key: str, *, timeout: float = 8.0) -> tuple[bytes, str] | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict) and cached.get("content"):
+            return cached["content"], str(cached.get("content_type") or "application/octet-stream")
+        time.sleep(0.12)
+    return None
+
+
+def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
+    gid = str(gift_id or "").strip()
+    kind = (kind or "preview").strip().lower()
+    if kind not in {"preview", "animated"}:
+        kind = "preview"
+    cache_key = _media_cache_key(kind, gid)
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("content"):
+        return cached["content"], str(cached.get("content_type") or "application/octet-stream")
+
+    gift = TelegramGift.objects.filter(gift_id=gid).first()
+    if not gift:
+        raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
+
+    account = _gift_ops_account()
+    if not account:
+        raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
+
+    lock_key = _media_lock_key(kind, gid)
+    got_lock = cache.add(lock_key, "1", timeout=MEDIA_LOCK_TTL)
+    if not got_lock:
+        waited = _wait_for_media_cache(cache_key)
+        if waited is not None:
+            return waited
+        # Avoid stampedes: one more try after wait.
+        got_lock = cache.add(lock_key, "1", timeout=MEDIA_LOCK_TTL)
+        if not got_lock:
+            raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is busy, retry shortly", 503)
+
+    try:
+        # Re-check after acquiring lock (winner may have finished).
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict) and cached.get("content"):
+            return cached["content"], str(cached.get("content_type") or "application/octet-stream")
+
+        content, content_type = _download_bytes(account, gift, kind=kind)
+    except ClientError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("gift_media_proxy_failed gift_id=%s kind=%s", gid, kind)
+        raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from exc
+    finally:
+        if got_lock:
+            cache.delete(lock_key)
+
+    cache.set(cache_key, {"content": content, "content_type": content_type}, timeout=MEDIA_CACHE_TTL)
+    return content, content_type

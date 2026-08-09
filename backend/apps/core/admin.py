@@ -24,6 +24,7 @@ from unfold.widgets import (
 from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
+from .admin_widgets import NftCollectionIdsField
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .masking import mask_card_number, mask_ton_address
 from .ton_addresses import address_choices, derive_addresses
@@ -34,6 +35,8 @@ from .models import (
     Asset,
     BuyOrder,
     ClaimableReward,
+    CollectibleGiftListing,
+    CollectibleMediaRevision,
     CryptoOperation,
     GiftMediaRevision,
     MediaAsset,
@@ -72,6 +75,8 @@ apply_admin_model_labels(
         StarsPackage,
         BuyOrder,
         ClaimableReward,
+        CollectibleGiftListing,
+        CollectibleMediaRevision,
         CryptoOperation,
         GiftMediaRevision,
         MediaAsset,
@@ -155,6 +160,14 @@ class AppConfigForm(forms.ModelForm):
         required=False,
         widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
     )
+    nft_collections = NftCollectionIdsField(
+        label=_("NFT gift IDs (optional override)"),
+        required=False,
+        help_text=_(
+            "Optional bootstrap IDs used only until auto-discovery fills Redis. "
+            "After sync, Telegram discovery wins. Not TON/Fragment contract addresses."
+        ),
+    )
 
     class Meta:
         model = AppConfigSingleton
@@ -162,6 +175,9 @@ class AppConfigForm(forms.ModelForm):
             "buy_margin_percent",
             "buy_margin_percent_premium",
             "buy_margin_percent_gifts",
+            "buy_margin_percent_nft",
+            "nft_catalog_enabled",
+            "nft_collections",
             "fragment_send_anonymous",
             "support_url",
             "community_url",
@@ -202,6 +218,9 @@ class AppConfigForm(forms.ModelForm):
         self.fields["buy_margin_percent"].help_text = margin_help
         self.fields["buy_margin_percent_premium"].help_text = margin_help
         self.fields["buy_margin_percent_gifts"].help_text = margin_help
+        self.fields["buy_margin_percent_nft"].help_text = _(
+            "Markup on collectible resale Stars cost (converted to USDT) for NFT catalog prices. 3 means +3%."
+        )
         self.fields["fragment_send_anonymous"].help_text = _(
             "When enabled, Fragment Stars and Premium gifts are sent anonymously "
             "(recipient does not see the store wallet as the sender). On by default."
@@ -238,6 +257,9 @@ class AppConfigForm(forms.ModelForm):
 
     def clean_buy_margin_percent_gifts(self):
         return self._clean_margin_percent("buy_margin_percent_gifts")
+
+    def clean_buy_margin_percent_nft(self):
+        return self._clean_margin_percent("buy_margin_percent_nft")
 
     def _clean_referral_percent(self, field: str):
         value = self.cleaned_data.get(field)
@@ -333,7 +355,14 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     )
     # Changelist actions (onyxcs) + detail buttons for convenience.
     actions = ("action_start_bot", "action_stop_bot", "action_restart_bot", "action_bot_status")
-    actions_detail = ["bot_start", "bot_stop", "bot_restart", "bot_status", "verify_order_chat"]
+    actions_detail = [
+        "bot_start",
+        "bot_stop",
+        "bot_restart",
+        "bot_status",
+        "verify_order_chat",
+        "sync_nft_collections",
+    ]
 
     fieldsets = (
         (
@@ -370,12 +399,24 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "buy_margin_percent",
                     "buy_margin_percent_premium",
                     "buy_margin_percent_gifts",
+                    "buy_margin_percent_nft",
                     "fragment_send_anonymous",
                 ),
                 "description": _(
                     "Separate markup for each product type. "
-                    "Stars uses «Buy margin», Premium and Gifts use their own fields. "
+                    "Stars uses «Buy margin», Premium / Gifts / NFT use their own fields. "
                     "«Send anonymously» applies to Fragment Stars/Premium purchases."
+                ),
+            },
+        ),
+        (
+            _("NFT catalog"),
+            {
+                "fields": ("nft_catalog_enabled", "nft_collections"),
+                "description": _(
+                    "Live Collectible Gift resale catalog from Telegram. "
+                    "Add one base gift type ID per row (Add / Remove). "
+                    "Buyers pay fiat; fulfillment purchases the resale gift for Stars."
                 ),
             },
         ),
@@ -440,9 +481,16 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     def get_actions_detail(self, request, object_id):
         obj = self.get_object(request, object_id)
-        if not obj or not (obj.bot_token or "").strip():
-            return []
-        return super().get_actions_detail(request, object_id)
+        actions = list(super().get_actions_detail(request, object_id))
+        if obj and (obj.bot_token or "").strip():
+            return actions
+        # Without bot token, keep NFT collection sync only.
+        return [
+            a
+            for a in actions
+            if getattr(a, "__name__", "") == "sync_nft_collections"
+            or getattr(getattr(a, "func", None), "__name__", "") == "sync_nft_collections"
+        ]
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -682,6 +730,33 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 request,
                 _("Order notify verify failed: %(error)s") % {"error": exc},
             )
+        return self._bot_change_redirect(object_id)
+
+    @action(description=_("Sync NFT collections from Telegram"))
+    def sync_nft_collections(self, request, object_id):
+        from .nft_sync import sync_collectible_nfts
+
+        try:
+            result = sync_collectible_nfts(force=True)
+        except Exception as exc:  # noqa: BLE001
+            messages.error(request, _("NFT sync failed: %(error)s") % {"error": exc})
+            return self._bot_change_redirect(object_id)
+        if result.get("skipped"):
+            messages.warning(
+                request,
+                _("NFT sync skipped: %(reason)s") % {"reason": result.get("reason") or result},
+            )
+        elif result.get("ok"):
+            messages.success(
+                request,
+                _("NFT collections synced: %(discovered)s discovered, %(items)s listings")
+                % {
+                    "discovered": result.get("discovered_count", result.get("ids_count", 0)),
+                    "items": result.get("items_count", 0),
+                },
+            )
+        else:
+            messages.warning(request, _("NFT sync: %(result)s") % {"result": result})
         return self._bot_change_redirect(object_id)
 
 
@@ -1521,17 +1596,21 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
 
     @admin.display(description=_("Preview"))
     def preview_html(self, obj=None):
-        if not obj or not obj.media_revision_id:
+        if not obj:
             return "—"
-        rev = obj.media_revision
-        url = ""
-        if rev and rev.preview_id:
-            url = rev.preview.url
-        elif rev and rev.thumb_id:
-            url = rev.thumb.url
-        if not url:
-            return "—"
-        return format_html('<img src="{}" alt="" style="max-height:96px;border-radius:8px;" />', url)
+        from .gift_media_proxy import gift_proxy_preview_path
+
+        url = gift_proxy_preview_path(obj.gift_id)
+        if obj.media_revision_id:
+            rev = obj.media_revision
+            if rev and rev.preview_id and rev.preview.url:
+                url = rev.preview.url
+            elif rev and rev.thumb_id and rev.thumb.url:
+                url = rev.thumb.url
+        return format_html(
+            '<img src="{}" alt="" style="max-height:96px;border-radius:8px;" loading="lazy" />',
+            url,
+        )
 
     def _run_gift_sync(self, request):
         from .gift_sync import sync_telegram_gifts
@@ -1555,6 +1634,101 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
     def sync_gifts_list(self, request):
         self._run_gift_sync(request)
         return HttpResponseRedirect(reverse("admin:core_telegramgift_changelist"))
+
+
+@admin.register(CollectibleGiftListing, site=admin_site)
+class CollectibleGiftListingAdmin(UnfoldModelAdmin):
+    list_display = (
+        "slug",
+        "title",
+        "num",
+        "stars_price",
+        "is_listed",
+        "base_gift_id",
+        "synced_at",
+    )
+    list_filter = ("is_listed",)
+    search_fields = ("slug", "title", "collection_name", "model", "backdrop", "symbol")
+    readonly_fields = (
+        "slug",
+        "base_gift_id",
+        "num",
+        "title",
+        "collection_name",
+        "stars_price",
+        "model",
+        "backdrop",
+        "symbol",
+        "attributes_json",
+        "telegram_url",
+        "media_revision",
+        "synced_at",
+        "created_at",
+        "updated_at",
+        "preview_html",
+    )
+    actions = ["sync_nfts_now"]
+    actions_list = ["sync_nfts_list"]
+    fieldsets = (
+        (
+            _("Listing"),
+            {
+                "fields": (
+                    "slug",
+                    "title",
+                    "collection_name",
+                    "num",
+                    "stars_price",
+                    "is_listed",
+                    "telegram_url",
+                    "preview_html",
+                )
+            },
+        ),
+        (
+            _("Attributes"),
+            {"fields": ("model", "backdrop", "symbol", "base_gift_id", "attributes_json")},
+        ),
+        (
+            _("Media"),
+            {"fields": ("media_revision", "synced_at", "created_at", "updated_at")},
+        ),
+    )
+
+    @admin.display(description=_("Preview"))
+    def preview_html(self, obj=None):
+        if not obj:
+            return "—"
+        from .telethon_nft import fragment_nft_preview_url
+
+        url = fragment_nft_preview_url(obj.slug)
+        return format_html(
+            '<img src="{}" alt="" style="max-height:96px;border-radius:8px;" loading="lazy" referrerpolicy="no-referrer" />',
+            url,
+        )
+
+    def _run_nft_sync(self, request):
+        from .nft_sync import sync_collectible_nfts
+
+        try:
+            result = sync_collectible_nfts(force=True)
+        except Exception as exc:  # noqa: BLE001
+            messages.error(request, _("Sync failed: %(error)s") % {"error": exc})
+            return
+        if not result.get("ok"):
+            messages.warning(request, _("Sync skipped: %(reason)s") % {"reason": result})
+            return
+        messages.success(request, _("NFT catalog synced: %(result)s") % {"result": result})
+
+    @admin.action(description=_("Sync NFT catalog from Telegram"))
+    def sync_nfts_now(self, request, queryset):
+        del queryset
+        self._run_nft_sync(request)
+
+    @action(description=_("Sync NFT catalog from Telegram"))
+    def sync_nfts_list(self, request):
+        self._run_nft_sync(request)
+        return HttpResponseRedirect(reverse("admin:core_collectiblegiftlisting_changelist"))
 
 
 class WalletForm(forms.ModelForm):

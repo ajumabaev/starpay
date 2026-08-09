@@ -6,13 +6,13 @@ import { useCallback, useEffect } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
 import { LocalizedLink } from "@/components/ui/localized-link";
+import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
-import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { type TelegramGift } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
@@ -66,16 +66,18 @@ export default function GiftsPage() {
           <p className="text-center text-sm text-muted-foreground">{t.giftsEmpty}</p>
         </div>
       ) : (
-        <div className="relative grid grid-cols-2 gap-3">
-          {items.map((gift) => (
-            <GiftCard key={gift.gift_id} gift={gift} />
-          ))}
-          {loadingMore ? (
-            <>
-              <Skeleton className="aspect-[5/6] w-full rounded-[14px]" />
-              <Skeleton className="aspect-[5/6] w-full rounded-[14px]" />
-            </>
-          ) : null}
+        <div className="relative">
+          <div className="grid grid-cols-2 gap-3">
+            {items.map((gift) => (
+              <GiftCard key={gift.gift_id} gift={gift} />
+            ))}
+            {loadingMore ? (
+              <>
+                <Skeleton className="aspect-[5/6] w-full rounded-[14px]" />
+                <Skeleton className="aspect-[5/6] w-full rounded-[14px]" />
+              </>
+            ) : null}
+          </div>
           <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
         </div>
       )}
@@ -86,7 +88,7 @@ export default function GiftsPage() {
 function GiftCard({ gift }: { gift: TelegramGift }) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
-  const thumb = ensureHttpsMediaUrl(gift.thumb_url || gift.preview_url);
+  const thumb = gift.thumb_url || gift.preview_url || "";
   // amount_fiat is post-discount; no badge on the list (detail shows -N%).
   const price =
     gift.amount_fiat != null
@@ -104,12 +106,13 @@ function GiftCard({ gift }: { gift: TelegramGift }) {
       )}
     >
       <div className="flex flex-1 items-center justify-center">
-        {thumb ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={thumb} alt="" className="h-20 w-20 object-contain" />
-        ) : (
-          <Gift size={40} className="text-muted-foreground" aria-hidden />
-        )}
+        <CatalogMediaImage
+          src={thumb}
+          variant="gift"
+          fit="contain"
+          className="h-20 w-20 rounded-lg bg-transparent"
+          loading="lazy"
+        />
       </div>
       <div className="flex w-full flex-col items-center gap-0.5 text-center">
         <span className="w-full truncate text-xs font-medium text-muted-foreground">

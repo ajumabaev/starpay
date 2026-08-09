@@ -65,6 +65,9 @@ function recipientCacheKey(handle: string, asset = "STARS", months?: number) {
   if (upper === "GIFTS") {
     return `recipients:validate:v2:GIFTS:${handle}`;
   }
+  if (upper === "NFT") {
+    return `recipients:validate:v2:NFT:${handle}`;
+  }
   return `recipients:validate:v2:STARS:${handle}`;
 }
 
@@ -122,7 +125,7 @@ export const RecipientUsernameField = forwardRef<
     forceError?: boolean;
     onStateChange?: (state: RecipientUsernameState) => void;
     /** Catalog asset for Fragment/Telethon recipient lookup (default STARS). */
-    asset?: "STARS" | "PREMIUM" | "GIFTS";
+    asset?: "STARS" | "PREMIUM" | "GIFTS" | "NFT";
     /** Premium gift months — used only when asset is PREMIUM. */
     months?: number;
   }

@@ -12,7 +12,9 @@ import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
 import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
-import { formatCrypto, formatFiat, shortUsername } from "@/lib/format";
+import { formatCrypto, shortUsername } from "@/lib/format";
+import { formatUzsAsDisplay } from "@/lib/fx-display";
+import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
@@ -31,7 +33,8 @@ function DetailRow({ label, value }: { label: string; value: ReactNode }) {
 export default function OrderSuccessPage() {
   const params = useParams<{ id: string }>();
   const orderId = params?.id;
-  const { locale, user } = useAuth();
+  const { locale, user, publicConfig } = useAuth();
+  const { currencyId } = useAppCurrency();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
 
@@ -72,7 +75,10 @@ export default function OrderSuccessPage() {
 
   const awaiting = isOrderAwaitingPayment(order);
   const amountToPay = order?.payment?.amount_to_pay || order?.amount_fiat;
-  const payCurrency = order?.payment?.fiat_currency || order?.fiat_currency;
+  const totalDisplay =
+    amountToPay != null && String(amountToPay).length > 0
+      ? formatUzsAsDisplay(amountToPay, currencyId, publicConfig)
+      : "—";
   const recipientFull = String(order?.recipient || order?.destination_address || "").replace(
     /^@/,
     "",
@@ -140,15 +146,14 @@ export default function OrderSuccessPage() {
               value={
                 order.asset?.toUpperCase() === "GIFTS" || order.product_type === "gifts"
                   ? t.giftQuantityOne
-                  : order.asset?.toUpperCase() === "PREMIUM" || order.product_type === "premium"
-                    ? premiumPeriodLabel(t, Number(orderQuantity(order)))
-                    : `${formatCrypto(orderQuantity(order))} ${t.starsUnit}`
+                  : order.asset?.toUpperCase() === "NFT" || order.product_type === "nft"
+                    ? t.nftQuantityOne
+                    : order.asset?.toUpperCase() === "PREMIUM" || order.product_type === "premium"
+                      ? premiumPeriodLabel(t, Number(orderQuantity(order)))
+                      : `${formatCrypto(orderQuantity(order))} ${t.starsUnit}`
               }
             />
-            <DetailRow
-              label={t.total}
-              value={`${formatFiat(amountToPay, payCurrency)} ${payCurrency}`}
-            />
+            <DetailRow label={t.total} value={totalDisplay} />
           </div>
         </div>
       )}

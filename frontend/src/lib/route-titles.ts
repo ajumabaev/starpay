@@ -12,6 +12,8 @@ export function resolveAppHeaderTitle(
   if (path === "/premium") return t.productPremium;
   if (path === "/gifts") return t.productGifts;
   if (/^\/gifts\/[^/]+$/.test(path)) return t.productGifts;
+  if (path === "/nfts") return t.productNfts;
+  if (/^\/nfts\/[^/]+$/.test(path)) return t.productNfts;
   if (
     path === "/orders" ||
     path === "/orders/all" ||

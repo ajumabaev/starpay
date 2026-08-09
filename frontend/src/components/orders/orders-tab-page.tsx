@@ -1,12 +1,12 @@
 "use client";
 
 import { Package } from "@phosphor-icons/react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
 import { OrderListItem } from "@/components/orders/order-list-item";
-import { SegmentedTabNav } from "@/components/ui/segmented-tab-nav";
+import { UnderlineTabNav } from "@/components/ui/underline-tab-nav";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { OrderListItemSkeleton, OrdersListSkeleton } from "@/components/ui/skeleton";
 import { showApiErrorToast } from "@/lib/api-errors";
@@ -51,6 +51,7 @@ export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
   const { locale, user } = useAuth();
   const t = dictionaries[locale];
   const active = TABS.find((row) => row.id === tab) || TABS[0];
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
   const {
     items,
@@ -72,11 +73,16 @@ export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
     if (error) showApiErrorToast(error, locale);
   }, [error, locale]);
 
+  // Switching tabs should collapse any open gift/nft panel.
+  useEffect(() => {
+    setExpandedOrderId(null);
+  }, [tab]);
+
   const emptyCopy = t[active.emptyKey] || t.emptyOrders;
 
   return (
-    <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
-      <SegmentedTabNav
+    <PageContainer className="flex min-h-0 flex-1 flex-col gap-3 !pt-0">
+      <UnderlineTabNav
         ariaLabel={t.navOrders}
         activeId={tab}
         items={TABS.map((row) => ({
@@ -108,6 +114,10 @@ export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
               locale={locale}
               timeZone={user?.timezone}
               onChanged={reload}
+              detailsExpanded={expandedOrderId === order.id}
+              onDetailsExpandedChange={(open) => {
+                setExpandedOrderId(open ? order.id : null);
+              }}
             />
           ))}
           <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />

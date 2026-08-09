@@ -78,8 +78,8 @@ export default function GiftDetailPage() {
     }
   }, [error, gift, giftId, loading, router]);
 
-  const title = giftDisplayTitle(gift, locale) || t.productGifts;
-  usePageHeaderTitle(gift ? title : null);
+  const title = giftDisplayTitle(gift, locale);
+  usePageHeaderTitle(gift ? title : null, { loading: Boolean(giftId) && !gift && loading });
 
   // amount_fiat is already post-subscription-discount from the API.
   const price =
@@ -155,34 +155,68 @@ export default function GiftDetailPage() {
 
   return (
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
-      {/* Bleed under transparent header so scroll-start isn't a solid header bar. */}
+      {/* Bleed under transparent header. Fade only the surface color — never the gift layer. */}
       <div
         className={cn(
-          "relative flex aspect-[4/5] max-h-[min(62vh,420px)] flex-col items-center justify-center gap-3 bg-surface",
-          "-mt-[var(--mobile-top-clearance)] px-[var(--space-page-x)]",
-          "pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-4",
+          "relative aspect-[4/5] max-h-[min(56vh,360px)] w-full",
+          "-mt-[var(--mobile-top-clearance)]",
         )}
       >
-        <div className="flex flex-1 items-center justify-center">
+        <div
+          className="absolute inset-0 bg-surface"
+          style={{
+            maskImage:
+              "linear-gradient(to bottom, #000 42%, rgba(0,0,0,0.85) 62%, transparent 100%)",
+            WebkitMaskImage:
+              "linear-gradient(to bottom, #000 42%, rgba(0,0,0,0.85) 62%, transparent 100%)",
+          }}
+          aria-hidden
+        />
+
+        <div
+          className={cn(
+            "relative flex h-full flex-col items-center justify-center",
+            "px-[var(--space-page-x)] pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-14",
+          )}
+        >
           <GiftAnimation
             previewUrl={gift.preview_url || gift.thumb_url}
             animatedUrl={gift.animated_url}
             isAnimated={gift.is_animated}
+            size={200}
+            variant="gift"
           />
         </div>
-        <div className="flex flex-col items-center gap-2 pb-4 text-center">
+
+        {/* Soft page blend under the gift (same language as NFT detail). */}
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[42%]"
+          style={{
+            background:
+              "linear-gradient(to top, var(--background) 0%, color-mix(in srgb, var(--background) 65%, transparent) 32%, color-mix(in srgb, var(--background) 22%, transparent) 62%, transparent 100%)",
+          }}
+          aria-hidden
+        />
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] flex justify-center px-[var(--space-page-x)] pb-4">
           {price ? (
-            <p className="text-[26px] font-medium tabular-nums leading-none text-foreground">
+            <span
+              className={cn(
+                "rounded-full bg-black/45 px-3.5 py-1.5 text-white backdrop-blur-sm",
+                "text-[18px] font-semibold tabular-nums leading-none",
+              )}
+            >
               {price}
-            </p>
+            </span>
           ) : (
-            <Skeleton className="h-7 w-28" />
+            <Skeleton className="h-8 w-28 rounded-full bg-black/45" />
           )}
         </div>
+
         {discountBadge ? (
           <span
             className={cn(
-              "absolute bottom-3 right-[var(--space-page-x)] shrink-0 rounded-full bg-red-600 px-2 py-0.5",
+              "absolute bottom-3 right-[var(--space-page-x)] z-10 shrink-0 rounded-full bg-red-600 px-2 py-0.5",
               "text-[11px] font-semibold tabular-nums leading-none text-white",
             )}
           >

@@ -45,9 +45,11 @@ DEFAULT_QUOTE_TTL_SECONDS = 60
 DEFAULT_STARS_ASSET = "STARS"
 DEFAULT_PREMIUM_ASSET = "PREMIUM"
 DEFAULT_GIFTS_ASSET = "GIFTS"
+DEFAULT_NFT_ASSET = "NFT"
 PRODUCT_STARS = "stars"
 PRODUCT_PREMIUM = "premium"
 PRODUCT_GIFTS = "gifts"
+PRODUCT_NFT = "nft"
 
 
 def normalize_buy_margin_percent(value: int | None) -> int:
@@ -59,12 +61,14 @@ def normalize_buy_margin_percent(value: int | None) -> int:
 
 
 def buy_margin_for_product(config: AppConfigSingleton | None, product: str) -> int:
-    """Per-product markup from App Config (Stars / Premium / Gifts)."""
+    """Per-product markup from App Config (Stars / Premium / Gifts / NFT)."""
     cfg = config or get_or_create_app_config()
     if product == PRODUCT_PREMIUM:
         return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent_premium", None))
     if product == PRODUCT_GIFTS:
         return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent_gifts", None))
+    if product == PRODUCT_NFT:
+        return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent_nft", None))
     return normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent", None))
 
 
@@ -250,13 +254,15 @@ def validate_stars_quantity(quantity: int, asset: Asset | None = None) -> int:
 
 def asset_product_type(asset: Asset) -> str:
     meta_type = str((asset.metadata or {}).get("product_type") or asset.product_type or "").strip().lower()
-    if meta_type in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS}:
+    if meta_type in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS, PRODUCT_NFT}:
         return meta_type
     symbol = asset.symbol.upper()
     if symbol == DEFAULT_PREMIUM_ASSET:
         return PRODUCT_PREMIUM
     if symbol == DEFAULT_GIFTS_ASSET:
         return PRODUCT_GIFTS
+    if symbol == DEFAULT_NFT_ASSET:
+        return PRODUCT_NFT
     return PRODUCT_STARS
 
 
@@ -471,6 +477,13 @@ def fiat_amounts_for_gift_stars(
     return out
 
 
+def nft_purchase_available(*, config: AppConfigSingleton | None = None) -> bool:
+    cfg = config or get_or_create_app_config()
+    if not getattr(cfg, "nft_catalog_enabled", True):
+        return False
+    return get_gift_ops_account() is not None
+
+
 def build_quote(
     *,
     asset_symbol: str,
@@ -480,12 +493,13 @@ def build_quote(
     quantity: int | None = None,
     user: User | None = None,
     gift_id: str | None = None,
+    nft_slug: str | None = None,
 ) -> dict[str, Any]:
     config = get_or_create_app_config()
     fiat = assert_fiat_enabled(fiat_currency, config)
     asset = get_enabled_asset(asset_symbol or DEFAULT_STARS_ASSET)
     product = asset_product_type(asset)
-    if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS}:
+    if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS, PRODUCT_NFT}:
         raise ClientError("ASSET_UNAVAILABLE", "This product is not available for purchase", 400)
 
     margin = buy_margin_for_product(config, product)
@@ -497,7 +511,38 @@ def build_quote(
 
     qty: int | None = None
     gift_snapshot: dict[str, Any] | None = None
-    if product == PRODUCT_GIFTS:
+    nft_snapshot: dict[str, Any] | None = None
+    if product == PRODUCT_NFT:
+        from .telethon_nft import fetch_live_nft_by_slug, fragment_nft_media
+
+        if not getattr(config, "nft_catalog_enabled", True):
+            raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
+        slug = (nft_slug or "").strip()
+        if not slug:
+            raise ClientError("INVALID_AMOUNT", "Provide nft_slug", 400)
+        listing = fetch_live_nft_by_slug(slug)
+        if not listing or int(listing.get("stars_price") or 0) <= 0:
+            raise ClientError("NFT_UNAVAILABLE", "This NFT is not available", 404)
+        qty = int(listing["stars_price"])
+        usdt_cost = stars_usdt_cost_linear(qty)
+        media = fragment_nft_media(slug)
+        nft_snapshot = {
+            "slug": listing.get("slug") or slug,
+            "num": int(listing.get("num") or 0),
+            "title": listing.get("title") or "",
+            "collection_name": listing.get("collection_name") or "",
+            "name": listing.get("name") or slug,
+            "model": listing.get("model") or "",
+            "backdrop": listing.get("backdrop") or "",
+            "symbol": listing.get("symbol") or "",
+            "stars_price": qty,
+            "telegram_url": listing.get("telegram_url") or f"https://t.me/nft/{slug}",
+            "preview_url": listing.get("preview_url") or media["preview_url"],
+            "thumb_url": listing.get("thumb_url") or media["thumb_url"],
+            "animated_url": listing.get("animated_url") or media["animated_url"],
+            "is_animated": True,
+        }
+    elif product == PRODUCT_GIFTS:
         from .models import TelegramGift
 
         gid = (gift_id or "").strip()
@@ -517,15 +562,18 @@ def build_quote(
             raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
         qty = int(gift_row.star_count)
         usdt_cost = stars_usdt_cost_linear(qty)
+        from .gift_media_proxy import gift_public_media_urls
+
+        media = gift_public_media_urls(gift_row)
         rev = gift_row.media_revision
-        preview = None
-        thumb = None
-        animated = None
-        if rev:
+        preview = media["preview_url"]
+        thumb = media["thumb_url"]
+        animated = media["animated_url"]
+        if not preview and rev:
             preview_asset = rev.thumb or rev.preview
             preview = preview_asset.url if preview_asset else None
             thumb = rev.thumb.url if rev.thumb else preview
-            animated = rev.animated.url if rev.animated else None
+            animated = rev.animated.url if rev.animated else animated
         gift_snapshot = {
             "telegram_gift_id": gift_row.gift_id,
             "star_count": int(gift_row.star_count),
@@ -618,7 +666,9 @@ def build_quote(
         "subscription_plan_code": sub_plan.code if sub_plan else None,
         "expires_at": expires_at.isoformat(),
         "fragment": {
-            "provider": "telethon+fragment" if product == PRODUCT_GIFTS else "fragment",
+            "provider": (
+                "telethon+fragment" if product in {PRODUCT_GIFTS, PRODUCT_NFT} else "fragment"
+            ),
             "product_type": product,
             "payment_method": "auto",
             "payment_methods": [
@@ -633,6 +683,10 @@ def build_quote(
         out["gift_id"] = gift_snapshot["telegram_gift_id"]
         out["gift"] = gift_snapshot
         out["fragment"]["gift"] = gift_snapshot
+    if nft_snapshot is not None:
+        out["nft_slug"] = nft_snapshot["slug"]
+        out["nft"] = nft_snapshot
+        out["fragment"]["nft"] = nft_snapshot
     return out
 
 
@@ -649,6 +703,10 @@ def serialize_quote_public(quote: dict[str, Any]) -> dict[str, Any]:
         out["gift_id"] = quote["gift_id"]
     if quote.get("gift"):
         out["gift"] = quote["gift"]
+    if quote.get("nft_slug"):
+        out["nft_slug"] = quote["nft_slug"]
+    if quote.get("nft"):
+        out["nft"] = quote["nft"]
     if quote.get("product_type"):
         out["product_type"] = quote["product_type"]
     disc = Decimal(str(quote.get("subscription_discount_percent") or "0"))
@@ -705,6 +763,7 @@ def create_buy_order(
     gift_id: str | None = None,
     gift_anonymous: bool = False,
     gift_message: str = "",
+    nft_slug: str | None = None,
 ) -> BuyOrder:
     key = (idempotency_key or "").strip()
     if not key or len(key) > 128:
@@ -725,15 +784,18 @@ def create_buy_order(
         quantity=quantity,
         user=user,
         gift_id=gift_id,
+        nft_slug=nft_slug,
     )
     asset = get_enabled_asset(quote["asset"])
     product = str(quote.get("product_type") or asset_product_type(asset))
+    if product == PRODUCT_NFT and not nft_purchase_available():
+        raise ClientError("NFT_UNAVAILABLE", "NFT purchases are temporarily unavailable", 503)
     qty = int(quote["quantity"])
     recipient_telegram_id = 0
     if validate_recipient_live:
         if product == PRODUCT_PREMIUM:
             fragment_client.validate_premium_recipient(handle, months=qty)
-        elif product == PRODUCT_GIFTS:
+        elif product in {PRODUCT_GIFTS, PRODUCT_NFT}:
             from .telethon_gifts import resolve_gift_recipient
 
             info = resolve_gift_recipient(handle)
@@ -786,6 +848,28 @@ def create_buy_order(
                 },
                 "preview_url": gift_snap.get("preview_url"),
                 "animated_url": gift_snap.get("animated_url"),
+            }
+        )
+    if product == PRODUCT_NFT:
+        nft_snap = dict(quote.get("nft") or {})
+        nft_snap["recipient_telegram_id"] = recipient_telegram_id
+        fragment_snap["nft"] = nft_snap
+        meta.update(
+            {
+                "nft_slug": nft_snap.get("slug") or nft_slug,
+                "stars_price": nft_snap.get("stars_price") or qty,
+                "recipient_telegram_id": recipient_telegram_id,
+                "media_revision_id": nft_snap.get("media_revision_id"),
+                "title": nft_snap.get("title") or "",
+                "collection_name": nft_snap.get("collection_name") or "",
+                "name": nft_snap.get("name") or "",
+                "model": nft_snap.get("model") or "",
+                "backdrop": nft_snap.get("backdrop") or "",
+                "symbol": nft_snap.get("symbol") or "",
+                "preview_url": nft_snap.get("preview_url"),
+                "thumb_url": nft_snap.get("thumb_url"),
+                "animated_url": nft_snap.get("animated_url"),
+                "telegram_url": nft_snap.get("telegram_url"),
             }
         )
     order = BuyOrder.objects.create(
@@ -945,6 +1029,32 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
             "preview_url": gift.get("preview_url") or meta.get("preview_url") or "",
             "animated_url": gift.get("animated_url") or meta.get("animated_url") or "",
             "thumb_url": gift.get("thumb_url") or meta.get("thumb_url") or "",
+        }
+    if product == PRODUCT_NFT:
+        snap = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
+        nft = dict(snap.get("nft") or {})
+        out["nft"] = {
+            "slug": nft.get("slug") or meta.get("nft_slug") or "",
+            "num": int(nft.get("num") or meta.get("num") or 0),
+            "title": nft.get("title") or meta.get("title") or "",
+            "collection_name": nft.get("collection_name") or meta.get("collection_name") or "",
+            "name": nft.get("name") or meta.get("name") or "",
+            "model": nft.get("model") or meta.get("model") or "",
+            "backdrop": nft.get("backdrop") or meta.get("backdrop") or "",
+            "symbol": nft.get("symbol") or meta.get("symbol") or "",
+            "stars_price": int(nft.get("stars_price") or meta.get("stars_price") or order.quantity or 0),
+            "telegram_url": nft.get("telegram_url") or meta.get("telegram_url") or "",
+            "media_revision_id": str(
+                nft.get("media_revision_id") or meta.get("media_revision_id") or ""
+            ),
+            "preview_url": nft.get("preview_url") or meta.get("preview_url") or "",
+            "animated_url": nft.get("animated_url") or meta.get("animated_url") or "",
+            "thumb_url": nft.get("thumb_url") or meta.get("thumb_url") or "",
+            "is_animated": bool(
+                nft.get("is_animated")
+                if "is_animated" in nft
+                else (nft.get("animated_url") or meta.get("animated_url"))
+            ),
         }
     return out
 
@@ -1495,6 +1605,22 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
                 "attempted_methods": [fragment_client.FRAGMENT_PAYMENT_USDT],
                 "gift": gift_result,
             }
+        elif product == PRODUCT_NFT:
+            from .nft_fulfillment import fulfill_nft_order
+
+            order_row = (
+                BuyOrder.objects.select_related("asset", "user").filter(id=order_id_str).first()
+            )
+            if not order_row:
+                return {"ok": False, "error": "not_found"}
+            nft_result = fulfill_nft_order(order_row)
+            tx_id = f"nft:{order_id_str}:{nft_result.get('slug') or quantity}"
+            result = {
+                "transaction_id": tx_id,
+                "payment_method": fragment_client.FRAGMENT_PAYMENT_USDT,
+                "attempted_methods": [fragment_client.FRAGMENT_PAYMENT_USDT],
+                "nft": nft_result,
+            }
         elif product == PRODUCT_PREMIUM:
             result = fragment_client.purchase_premium(
                 username=username,
@@ -1565,7 +1691,9 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         raw = dict(order.stonfi_raw or {})
         raw.update(
             {
-                "provider": "telethon+fragment" if product == PRODUCT_GIFTS else "fragment",
+                "provider": (
+                    "telethon+fragment" if product in {PRODUCT_GIFTS, PRODUCT_NFT} else "fragment"
+                ),
                 "product_type": product,
                 "payment_method": paid_with,
                 "attempted_methods": result.get("attempted_methods") or [paid_with],
@@ -1575,6 +1703,8 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         )
         if product == PRODUCT_GIFTS and isinstance(result.get("gift"), dict):
             raw["gift_fulfillment"] = result["gift"]
+        if product == PRODUCT_NFT and isinstance(result.get("nft"), dict):
+            raw["nft_fulfillment"] = result["nft"]
         order.stonfi_raw = raw
         order.save(update_fields=["stonfi_raw", "updated_at"])
 
@@ -1657,7 +1787,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         try:
             meta = order.metadata if isinstance(order.metadata, dict) else {}
             product = str(meta.get("product_type") or asset_product_type(order.asset)).strip().lower()
-            if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS}:
+            if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS, PRODUCT_NFT}:
                 product = PRODUCT_STARS
 
             need_usdt = Decimal(order.amount_usdt_cost or 0)
@@ -1729,11 +1859,17 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 treasury_reason = "fragment_gifts_buy"
                 treasury_key = f"fragment_gifts:{order.id}"
                 product_label = "gifts"
+            elif product == PRODUCT_NFT:
+                treasury_reason = "fragment_nft_buy"
+                treasury_key = f"fragment_nft:{order.id}"
+                product_label = "nft"
             else:
                 treasury_reason = "fragment_stars_buy"
                 treasury_key = f"fragment_stars:{order.id}"
                 product_label = "stars"
-            provider_label = "telethon+fragment" if product == PRODUCT_GIFTS else "fragment"
+            provider_label = (
+                "telethon+fragment" if product in {PRODUCT_GIFTS, PRODUCT_NFT} else "fragment"
+            )
             treasury_row = apply_treasury_entry(
                 entry_type=TreasuryLedgerEntry.DEBIT,
                 amount=need_usdt,
@@ -1780,7 +1916,13 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "status": OnChainTransfer.STATUS_SUBMITTED,
                     "asset_symbol": order.asset.symbol,
                     "amount": order.amount_crypto,
-                    "from_address": "fragment:wallet" if product != PRODUCT_GIFTS else "telethon:gifts",
+                    "from_address": (
+                        "telethon:gifts"
+                        if product == PRODUCT_GIFTS
+                        else "telethon:nft"
+                        if product == PRODUCT_NFT
+                        else "fragment:wallet"
+                    ),
                     "to_address": username,
                     "tx_hash": "",
                     "treasury_entry": treasury_row,

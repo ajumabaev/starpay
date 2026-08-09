@@ -156,6 +156,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.sync_telegram_gifts_task",
         "schedule": 3600.0,
     },
+    "sync-collectible-nfts-every-30-min": {
+        "task": "apps.core.tasks.sync_collectible_nfts_task",
+        "schedule": 1800.0,
+    },
 }
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

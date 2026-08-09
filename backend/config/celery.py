@@ -12,7 +12,8 @@ app.autodiscover_tasks()
 
 @worker_ready.connect
 def _enqueue_gift_catalog_sync_on_boot(**_kwargs) -> None:
-    """Kick gift catalog sync as soon as a worker is up (hourly beat continues after)."""
-    from apps.core.tasks import sync_telegram_gifts_task
+    """Kick gift + NFT catalog sync as soon as a worker is up."""
+    from apps.core.tasks import sync_collectible_nfts_task, sync_telegram_gifts_task
 
     sync_telegram_gifts_task.delay()
+    sync_collectible_nfts_task.delay()

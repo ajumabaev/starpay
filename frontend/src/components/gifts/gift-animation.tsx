@@ -3,14 +3,27 @@
 import { useEffect, useState } from "react";
 
 import { GiftLottiePlayer } from "@/components/gifts/gift-lottie-player";
+import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
 import { ensureHttpsMediaUrl, getCachedLottieData } from "@/lib/gift-assets";
 
 type Props = {
   previewUrl?: string | null;
+  /** Same-origin fallback if CDN preview fails (Telegram WebView). */
+  fallbackPreviewUrl?: string | null;
   animatedUrl?: string | null;
+  fallbackAnimatedUrl?: string | null;
   isAnimated?: boolean;
   className?: string;
+  /** CSS px box size when not filling parent. */
+  size?: number;
+  /** Soft radial dissolve at edges (NFT heroes). */
+  edgeFade?: boolean;
+  /** Hide bitmap until parent allows (e.g. wait for hero bg). */
+  reveal?: boolean;
+  variant?: "nft" | "gift";
+  onPreviewReady?: () => void;
+  onPreviewError?: () => void;
 };
 
 function isWebmUrl(url: string | null): boolean {
@@ -18,110 +31,181 @@ function isWebmUrl(url: string | null): boolean {
   return url.split("?")[0].toLowerCase().endsWith(".webm");
 }
 
-function isTgsUrl(url: string | null): boolean {
+/** TGS (gzip), Fragment Lottie JSON, or same-origin gift/nft media proxy. */
+function isLottieUrl(url: string | null): boolean {
   if (!url) return false;
   const path = url.split("?")[0].toLowerCase();
-  return path.endsWith(".tgs") || path.includes("gift_animated");
+  return (
+    path.endsWith(".tgs") ||
+    path.endsWith(".lottie.json") ||
+    path.endsWith("/lottie") ||
+    path.endsWith("/animated") ||
+    path.includes("gift_animated") ||
+    path.includes(".lottie.")
+  );
 }
 
-/** Detail hero: TGS/WebM loop with raster preview underneath until ready. */
-export function GiftAnimation({ previewUrl, animatedUrl, isAnimated, className }: Props) {
+const EDGE_FADE_MASK =
+  // Soft vignette: keep the subject solid, dissolve the outer card into hero bg.
+  "radial-gradient(ellipse 92% 92% at 50% 46%, #000 34%, rgba(0,0,0,0.88) 52%, rgba(0,0,0,0.35) 68%, transparent 82%)";
+
+/** Detail/list hero: TGS/WebM/Lottie loop with raster preview underneath until ready. */
+export function GiftAnimation({
+  previewUrl,
+  fallbackPreviewUrl,
+  animatedUrl,
+  fallbackAnimatedUrl,
+  isAnimated,
+  className,
+  size = 200,
+  edgeFade = false,
+  reveal = true,
+  variant = "gift",
+  onPreviewReady,
+  onPreviewError,
+}: Props) {
   const preview = ensureHttpsMediaUrl(previewUrl);
-  const animated = ensureHttpsMediaUrl(animatedUrl);
+  const previewFallback = ensureHttpsMediaUrl(fallbackPreviewUrl);
+  const animatedPrimary = ensureHttpsMediaUrl(animatedUrl);
+  const animatedFallback = ensureHttpsMediaUrl(fallbackAnimatedUrl);
+  const [animated, setAnimated] = useState<string | null>(animatedPrimary);
   const [lottieData, setLottieData] = useState<object | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [overlayReady, setOverlayReady] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
+  const box = Math.max(64, Math.round(size));
+  const boxStyle = { width: box, height: box };
 
-  const playTgs = Boolean(isAnimated && isTgsUrl(animated));
-  const playWebm = Boolean(isAnimated && isWebmUrl(animated));
+  useEffect(() => {
+    setAnimated(animatedPrimary);
+    setLottieData(null);
+    setLoadFailed(false);
+    setOverlayReady(false);
+  }, [animatedPrimary]);
+
+  const playTgs = Boolean(isAnimated && animated && isLottieUrl(animated));
+  const playWebm = Boolean(isAnimated && animated && isWebmUrl(animated));
   const playRaster =
     Boolean(isAnimated && animated && !playTgs && !playWebm && !loadFailed);
 
   useEffect(() => {
-    if (!playTgs || !animated) {
-      setLottieData(null);
-      setLoadFailed(false);
+    setPreviewReady(false);
+  }, [preview]);
+
+  useEffect(() => {
+    if (!playTgs || !animated || !previewReady) {
+      if (!playTgs) {
+        setLottieData(null);
+        setLoadFailed(false);
+      }
       return;
     }
     let cancelled = false;
     setLoadFailed(false);
     void getCachedLottieData(animated).then((json) => {
       if (cancelled) return;
-      if (json) setLottieData(json);
-      else setLoadFailed(true);
+      if (json) {
+        setLottieData(json);
+        return;
+      }
+      if (animatedFallback && animated === animatedPrimary && animatedFallback !== animatedPrimary) {
+        setAnimated(animatedFallback);
+        return;
+      }
+      setLoadFailed(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [animated, playTgs]);
+  }, [animated, animatedFallback, animatedPrimary, playTgs, previewReady]);
 
   const showLottie = playTgs && Boolean(lottieData) && !loadFailed;
   const anyOverlay = Boolean(showLottie || playWebm || playRaster);
+  // NFT JPEG already includes the backdrop — keep it under Lottie (Telegram-style).
+  // Gifts: hide static preview once the animation layer is ready.
+  const hidePreviewWhenReady = variant !== "nft" && anyOverlay && overlayReady;
 
   useEffect(() => {
     if (!anyOverlay) setOverlayReady(false);
   }, [anyOverlay]);
 
+  const handlePreviewReady = () => {
+    setPreviewReady(true);
+    onPreviewReady?.();
+  };
+
   return (
     <div
       className={cn("relative mx-auto flex items-center justify-center", className)}
-      style={{ width: 200, height: 200 }}
+      style={{
+        ...boxStyle,
+        ...(edgeFade
+          ? { maskImage: EDGE_FADE_MASK, WebkitMaskImage: EDGE_FADE_MASK }
+          : null),
+      }}
     >
       <div
-        className="absolute inset-0 flex items-center justify-center transition-opacity"
-        style={{ opacity: anyOverlay && overlayReady ? 0 : 1 }}
+        className="absolute inset-0 transition-opacity duration-200"
+        style={{ opacity: hidePreviewWhenReady ? 0 : 1 }}
       >
-        {preview ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={preview}
-            alt=""
-            width={200}
-            height={200}
-            decoding="async"
-            className="h-[200px] w-[200px] object-contain"
-          />
-        ) : null}
+        <CatalogMediaImage
+          src={preview}
+          fallbackSrc={previewFallback}
+          variant={variant}
+          fit="contain"
+          priority
+          loading="eager"
+          reveal={reveal}
+          className="h-full w-full bg-transparent"
+          onLoad={handlePreviewReady}
+          onError={() => {
+            setPreviewReady(false);
+            onPreviewError?.();
+          }}
+        />
       </div>
 
-      {playWebm && animated ? (
+      {playWebm && animated && previewReady ? (
         <video
           src={animated}
-          className="absolute inset-0 m-auto h-[200px] w-[200px] object-contain"
+          className="absolute inset-0 m-auto h-full w-full object-contain"
           autoPlay
           loop
           muted
           playsInline
           onCanPlayThrough={() => setOverlayReady(true)}
           onLoadedData={() => setOverlayReady(true)}
-          style={{ opacity: overlayReady ? 1 : 0 }}
+          style={{ opacity: overlayReady && reveal ? 1 : 0 }}
         />
       ) : null}
 
-      {playTgs ? (
+      {playTgs && previewReady ? (
         <div
           className="absolute inset-0 flex items-center justify-center"
-          style={{ opacity: showLottie && overlayReady ? 1 : 0 }}
+          style={{ opacity: showLottie && overlayReady && reveal ? 1 : 0 }}
         >
           {lottieData ? (
             <GiftLottiePlayer
               animationData={lottieData}
-              className="h-[200px] w-[200px]"
+              className="!h-full !w-full"
               onReady={() => setOverlayReady(true)}
             />
           ) : null}
         </div>
       ) : null}
 
-      {playRaster && animated ? (
+      {playRaster && animated && previewReady ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={animated}
           alt=""
-          className="absolute inset-0 m-auto h-[200px] w-[200px] object-contain"
+          width={box}
+          height={box}
           decoding="async"
+          draggable={false}
+          className="absolute inset-0 m-auto h-full w-full object-contain"
           onLoad={() => setOverlayReady(true)}
-          style={{ opacity: overlayReady ? 1 : 0 }}
+          style={{ opacity: overlayReady && reveal ? 1 : 0 }}
         />
       ) : null}
     </div>

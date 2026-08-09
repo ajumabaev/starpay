@@ -176,3 +176,15 @@ def sync_telegram_gifts_task() -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.exception("sync_telegram_gifts_failed")
         return {"ok": False, "error": str(exc)[:200]}
+
+
+@shared_task(acks_late=True)
+def sync_collectible_nfts_task() -> dict:
+    """Every 30 min: discover resale gift IDs + warm NFT catalog cache."""
+    from .nft_sync import sync_collectible_nfts
+
+    try:
+        return sync_collectible_nfts()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("sync_collectible_nfts_failed")
+        return {"ok": False, "error": str(exc)[:200]}

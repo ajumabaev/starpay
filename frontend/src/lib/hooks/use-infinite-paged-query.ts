@@ -121,16 +121,21 @@ export function useInfinitePagedQuery<T>({
     try {
       const next = pageRef.current + 1;
       const data = await fetchRef.current(next, pageSizeRef.current);
+      // Empty page ⇒ stop paging even if total was optimistic/stale.
+      const nextTotal =
+        data.items.length === 0
+          ? itemsLenRef.current
+          : Number(data.total) || itemsLenRef.current;
       setItems((prev) => {
         const seen = new Set(prev.map((row) => String(idRef.current(row))));
         const merged = [
           ...prev,
           ...data.items.filter((row) => !seen.has(String(idRef.current(row)))),
         ];
-        writeCache(keyNow, { items: merged, total: data.total, page: next });
+        writeCache(keyNow, { items: merged, total: nextTotal, page: next });
         return merged;
       });
-      setTotal(data.total);
+      setTotal(nextTotal);
       setPage(next);
     } catch (err) {
       setError(err);
@@ -174,16 +179,16 @@ export function useInfinitePagedQuery<T>({
 
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore) return;
+    if (!el || !hasMore || loading || loadingMore) return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) void loadMore();
       },
-      { rootMargin: "240px" },
+      { root: null, rootMargin: "320px 0px", threshold: 0 },
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [hasMore, loadMore, items.length]);
+  }, [hasMore, loadMore, items.length, loading, loadingMore]);
 
   return {
     items,

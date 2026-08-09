@@ -133,40 +133,31 @@ async def _fetch_catalog_rows_async(account: Account) -> list[dict[str, Any]]:
                 if not _is_catalog_gift(gift):
                     continue
                 sticker = getattr(gift, "sticker", None)
-                is_animated = bool(getattr(sticker, "mime_type", "") and "tgsticker" in str(getattr(sticker, "mime_type", "")).lower())
-                # Also treat application/x-tgsticker
                 mime = str(getattr(sticker, "mime_type", "") or "").lower()
-                if "tgs" in mime or "tgsticker" in mime:
-                    is_animated = True
-                media: dict[str, Any] = {}
+                is_animated = "tgs" in mime or "tgsticker" in mime
                 file_unique = ""
+                sticker_ref: dict[str, Any] = {}
                 if sticker is not None:
-                    try:
-                        content, ext, file_unique = await _download_sticker_bytes(client, sticker)
-                        media["sticker"] = {"content": content, "ext": ext, "file_unique_id": file_unique}
-                        # Thumb if present on document
-                        thumbs = getattr(sticker, "thumbs", None) or []
-                        if thumbs:
-                            try:
-                                thumb_bytes = await client.download_media(sticker, thumb=-1, file=bytes)
-                                if thumb_bytes:
-                                    media["thumb"] = {
-                                        "content": bytes(thumb_bytes),
-                                        "ext": "webp",
-                                        "file_unique_id": f"{file_unique}:thumb",
-                                    }
-                            except Exception:  # noqa: BLE001
-                                logger.debug("gift_thumb_download_failed", exc_info=True)
-                        await asyncio.sleep(MEDIA_DOWNLOAD_DELAY_SECONDS)
-                    except Exception:  # noqa: BLE001
-                        logger.warning("gift_sticker_download_failed id=%s", getattr(gift, "id", None), exc_info=True)
+                    file_unique = str(getattr(sticker, "file_unique_id", None) or getattr(sticker, "id", "") or "")
+                    ref_bytes = getattr(sticker, "file_reference", None) or b""
+                    import base64
+
+                    sticker_ref = {
+                        "id": int(getattr(sticker, "id", 0) or 0),
+                        "access_hash": int(getattr(sticker, "access_hash", 0) or 0),
+                        "file_reference": base64.b64encode(bytes(ref_bytes)).decode("ascii"),
+                        "dc_id": int(getattr(sticker, "dc_id", 0) or 0),
+                        "mime_type": str(getattr(sticker, "mime_type", "") or ""),
+                        "size": int(getattr(sticker, "size", 0) or 0),
+                    }
                 rows.append(
                     {
                         "gift_id": str(gift.id),
                         "star_count": int(getattr(gift, "stars", 0) or 0),
                         "is_animated": is_animated,
                         "file_unique_id": file_unique,
-                        "media": media,
+                        "sticker_ref": sticker_ref,
+                        "media": {},
                     }
                 )
         finally:

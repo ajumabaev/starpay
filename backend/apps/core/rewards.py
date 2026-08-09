@@ -97,13 +97,15 @@ def _order_product_type(order: BuyOrder) -> str:
         return "premium"
     if symbol == "GIFTS":
         return "gifts"
+    if symbol == "NFT":
+        return "nft"
     return "stars"
 
 
 def referral_base_stars(order: BuyOrder) -> Decimal:
-    """Stars base for referral % — Stars qty, or Premium/Gifts USDT→Stars equivalent."""
+    """Stars base for referral % — Stars qty, or Premium/Gifts/NFT USDT→Stars equivalent."""
     product = _order_product_type(order)
-    if product not in {"premium", "gifts"}:
+    if product not in {"premium", "gifts", "nft"}:
         return Decimal(order.amount_crypto or 0)
 
     charged = Decimal(order.amount_usdt_charged or 0)

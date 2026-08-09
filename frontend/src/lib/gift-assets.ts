@@ -45,6 +45,16 @@ export async function getCachedLottieData(url: string): Promise<object | null> {
       });
       if (!res.ok) return null;
       const bytes = new Uint8Array(await res.arrayBuffer());
+      // Fragment gift animations are plain Lottie JSON (*.lottie.json).
+      // Telegram gift stickers use gzipped TGS (magic 1f 8b).
+      if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+        return decodeTgsJson(bytes);
+      }
+      const text = new TextDecoder().decode(bytes).trim();
+      if (text.startsWith("{") || text.startsWith("[")) {
+        return JSON.parse(text) as object;
+      }
+      // Some proxies strip gzip headers — last resort inflate.
       return decodeTgsJson(bytes);
     } catch {
       // Allow a later retry (don't poison the cache with a permanent null).

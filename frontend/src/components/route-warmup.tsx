@@ -15,6 +15,7 @@ export function RouteWarmup() {
     router.prefetch("/");
     router.prefetch("/stars");
     router.prefetch("/premium");
+    router.prefetch("/nfts");
     router.prefetch("/gifts");
     router.prefetch("/orders/all");
     router.prefetch("/orders/completed");

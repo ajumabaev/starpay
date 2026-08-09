@@ -38,12 +38,17 @@ from .services import (
     lookup_premium_recipient,
     lookup_stars_recipient,
     mock_pay_order,
+    nft_purchase_available,
     serialize_order,
     serialize_quote_public,
     stars_bounds,
     stars_usdt_cost_linear,
     treasury_balance,
     validate_recipient_username,
+    PRODUCT_NFT,
+    buy_margin_for_product,
+    apply_buy_margin,
+    usdt_to_fiat,
 )
 from .sse import iter_user_event_stream
 from .telegram_auth import verify_telegram_webapp_init_data
@@ -71,6 +76,7 @@ class QuoteIn(Schema):
     amount_crypto: str | None = None
     amount_fiat: str | None = None
     gift_id: str | None = None
+    nft_slug: str | None = None
 
 
 class CreateOrderIn(Schema):
@@ -84,6 +90,7 @@ class CreateOrderIn(Schema):
     gift_id: str | None = None
     gift_anonymous: bool = False
     gift_message: str = ""
+    nft_slug: str | None = None
 
 
 class ValidateRecipientIn(Schema):
@@ -595,7 +602,16 @@ def _media_url(asset) -> str:
 
 
 def _serialize_gift(gift: TelegramGift, *, locale: str = "en") -> dict[str, Any]:
+    from .gift_media_proxy import gift_public_media_urls
+
+    media = gift_public_media_urls(gift)
+    # Prefer live Telegram proxy; fall back to legacy MediaAsset revision if present.
     rev = gift.media_revision
+    preview = media["preview_url"] or _media_url(rev.preview if rev else None) or _media_url(
+        rev.thumb if rev else None
+    )
+    thumb = media["thumb_url"] or _media_url(rev.thumb if rev else None) or preview
+    animated = media["animated_url"] or _media_url(rev.animated if rev else None)
     return {
         "id": gift.gift_id,
         "gift_id": gift.gift_id,
@@ -606,12 +622,11 @@ def _serialize_gift(gift: TelegramGift, *, locale: str = "en") -> dict[str, Any]
         "title_ru": gift.title_ru,
         "title_uz": gift.title_uz,
         "media_revision_id": str(rev.id) if rev else "",
-        "preview_url": _media_url(rev.preview if rev else None)
-        or _media_url(rev.thumb if rev else None),
-        "thumb_url": _media_url(rev.thumb if rev else None)
-        or _media_url(rev.preview if rev else None),
-        "animated_url": _media_url(rev.animated if rev else None),
+        "preview_url": preview,
+        "thumb_url": thumb,
+        "animated_url": animated,
     }
+
 
 
 def _attach_gift_prices(
@@ -705,6 +720,315 @@ def gifts_detail(request, gift_id: str, locale: str = "en"):
     return payload
 
 
+@router.get("/gifts/{gift_id}/preview")
+def gifts_media_preview(request, gift_id: str):
+    """Public Telegram-backed sticker preview (no Mini App auth — used by <img> / admin)."""
+    from django.http import HttpResponse
+
+    from .gift_media_proxy import download_gift_media
+
+    content, content_type = download_gift_media(str(gift_id).strip(), kind="preview")
+    resp = HttpResponse(content, content_type=content_type)
+    # Stickers are stable; long browser cache avoids repeat proxy/Telethon hits.
+    resp["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
+    return resp
+
+
+@router.get("/gifts/{gift_id}/animated")
+def gifts_media_animated(request, gift_id: str):
+    """Public Telegram-backed animated sticker (TGS/WebM)."""
+    from django.http import HttpResponse
+
+    from .gift_media_proxy import download_gift_media
+
+    content, content_type = download_gift_media(str(gift_id).strip(), kind="animated")
+    resp = HttpResponse(content, content_type=content_type)
+    resp["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
+    return resp
+
+
+def _attach_nft_prices(payloads: list[dict[str, Any]], *, user=None) -> None:
+    from .subscriptions import apply_subscription_discount, subscription_discount_for_user
+
+    if not payloads:
+        return
+    cfg = get_or_create_app_config()
+    margin = buy_margin_for_product(cfg, PRODUCT_NFT)
+    sub_pct, _ = subscription_discount_for_user(user)
+    for payload in payloads:
+        stars = int(payload.get("stars_price") or 0)
+        if stars <= 0:
+            continue
+        usdt_cost = stars_usdt_cost_linear(stars)
+        usdt_full = apply_buy_margin(usdt_cost, margin)
+        usdt_charged = apply_subscription_discount(
+            usdt_charged=usdt_full,
+            usdt_cost_floor=usdt_cost,
+            discount_percent=sub_pct,
+        )
+        fiat_before = usdt_to_fiat(usdt_full, "UZS", cfg)
+        fiat_amount = usdt_to_fiat(usdt_charged, "UZS", cfg)
+        payload["amount_fiat"] = str(fiat_amount)
+        payload["fiat_currency"] = "UZS"
+        if sub_pct > 0:
+            payload["amount_fiat_before_discount"] = str(fiat_before)
+            payload["subscription_discount_percent"] = str(sub_pct)
+
+
+def _nft_collection_group_key(row: dict[str, Any]) -> str:
+    gid = row.get("base_gift_id")
+    if gid is not None and str(gid).strip() != "":
+        return f"id:{gid}"
+    name = (row.get("collection_name") or row.get("title") or "").strip().lower()
+    return f"name:{name}" if name else "other"
+
+
+def _mix_nft_rows_round_robin(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Interleave collections for browse (cheap-first within each group)."""
+    from collections import OrderedDict, deque
+
+    buckets: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
+    for row in rows:
+        key = _nft_collection_group_key(row)
+        buckets.setdefault(key, []).append(row)
+
+    queues: list[deque[dict[str, Any]]] = []
+    for items in buckets.values():
+        items.sort(key=lambda r: (int(r.get("stars_price") or 0), str(r.get("slug") or "")))
+        queues.append(deque(items))
+
+    mixed: list[dict[str, Any]] = []
+    while queues:
+        nxt: list[deque[dict[str, Any]]] = []
+        for q in queues:
+            if not q:
+                continue
+            mixed.append(q.popleft())
+            if q:
+                nxt.append(q)
+        queues = nxt
+    return mixed
+
+
+def _load_live_nft_catalog() -> list[dict[str, Any]]:
+    from .telethon_nft import fetch_live_resale_catalog, resolve_nft_gift_ids_for_catalog
+
+    cfg = get_or_create_app_config()
+    gift_ids = resolve_nft_gift_ids_for_catalog(cfg)
+    if not gift_ids:
+        return []
+    return fetch_live_resale_catalog(gift_ids, use_cache=True)
+
+
+@router.get("/nfts")
+def nfts_list(
+    request,
+    q: str = "",
+    collection: str = "",
+    sort: str = "price_asc",
+    page: int = 1,
+    page_size: int = 12,
+):
+    """Browse Collectible Gift resales live from Telegram (Fragment CDN media)."""
+    user = _require_user(request)
+    page = max(int(page or 1), 1)
+    page_size = min(clamp_page_size(page_size or 12), 48)
+    cfg = get_or_create_app_config()
+    purchase_ok = nft_purchase_available(config=cfg)
+
+    if not getattr(cfg, "nft_catalog_enabled", True):
+        return {
+            "page": page,
+            "page_size": page_size,
+            "total": 0,
+            "items": [],
+            "collections": [],
+            "purchase_available": False,
+        }
+
+    try:
+        rows = list(_load_live_nft_catalog())
+    except ClientError as exc:
+        if exc.code in {"GIFT_ACCOUNT_NOT_READY", "GIFT_ACCOUNT_UNAUTHORIZED"}:
+            return {
+                "page": page,
+                "page_size": page_size,
+                "total": 0,
+                "items": [],
+                "collections": [],
+                "purchase_available": False,
+            }
+        raise
+
+    query = (q or "").strip().lower()
+    coll = (collection or "").strip().lower()
+    if query:
+        rows = [
+            r
+            for r in rows
+            if query in (r.get("title") or "").lower()
+            or query in (r.get("collection_name") or "").lower()
+            or query in (r.get("slug") or "").lower()
+            or query in (r.get("model") or "").lower()
+            or query == str(r.get("num") or "")
+        ]
+    if coll:
+        rows = [
+            r
+            for r in rows
+            if coll == (r.get("collection_name") or "").lower() or coll == str(r.get("base_gift_id") or "")
+        ]
+
+    collections_map: dict[str, str] = {}
+    for r in rows:
+        key = str(r.get("base_gift_id") or r.get("collection_name") or "")
+        if key and key not in collections_map:
+            collections_map[key] = r.get("collection_name") or key
+
+    sort_key = (sort or "price_asc").strip().lower()
+    if sort_key == "mix":
+        rows = _mix_nft_rows_round_robin(rows)
+    elif sort_key == "price_desc":
+        rows.sort(key=lambda r: int(r.get("stars_price") or 0), reverse=True)
+    elif sort_key == "name":
+        rows.sort(key=lambda r: (r.get("name") or "").lower())
+    else:
+        rows.sort(key=lambda r: int(r.get("stars_price") or 0))
+
+    total = len(rows)
+    start = (page - 1) * page_size
+    page_rows = [dict(r) for r in rows[start : start + page_size]]
+    for item in page_rows:
+        item["purchase_available"] = purchase_ok
+    _attach_nft_prices(page_rows, user=user)
+
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": page_rows,
+        "collections": [{"address": addr, "name": name} for addr, name in collections_map.items()],
+        "purchase_available": purchase_ok,
+    }
+
+
+@router.get("/nfts/{slug}/preview-image")
+def nfts_preview_image(request, slug: str):
+    """Same-origin Fragment preview proxy (Telegram WebView + CORS-safe sampling)."""
+    return _proxy_fragment_nft_asset(slug, kind="preview")
+
+
+@router.get("/nfts/{slug}/lottie")
+def nfts_lottie(request, slug: str):
+    """Same-origin Fragment Lottie JSON proxy for NFT hero animation."""
+    return _proxy_fragment_nft_asset(slug, kind="lottie")
+
+
+def _proxy_fragment_nft_asset(slug: str, *, kind: str):
+    import re
+
+    import httpx
+    from django.core.cache import cache
+    from django.http import HttpResponse
+
+    from .telethon_nft import fragment_nft_animated_url, fragment_nft_preview_url
+
+    key = str(slug or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}", key):
+        raise ClientError("NFT_UNAVAILABLE", "Invalid NFT slug", 404)
+
+    if kind == "lottie":
+        urls = [fragment_nft_animated_url(key)]
+        cache_key = f"nft_frag_lottie_v1:{key}"
+        default_type = "application/json"
+        accept = "application/json,*/*;q=0.8"
+    else:
+        # Fragment occasionally 404s on .medium; try common variants.
+        base = f"https://nft.fragment.com/gift/{key}"
+        urls = [
+            fragment_nft_preview_url(key),
+            f"{base}.large.jpg",
+            f"{base}.jpg",
+        ]
+        cache_key = f"nft_frag_preview_v1:{key}"
+        default_type = "image/jpeg"
+        accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+
+    cached = cache.get(cache_key)
+    if isinstance(cached, (bytes, bytearray)) and cached:
+        resp = HttpResponse(bytes(cached), content_type=default_type)
+        resp["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
+        return resp
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; StarPay/1.0; +https://t.me)",
+        "Accept": accept,
+    }
+    content: bytes | None = None
+    content_type = default_type
+    last_status = 0
+    try:
+        # Short per-attempt timeout: Fragment sometimes hangs on a variant.
+        with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), follow_redirects=True, headers=headers) as client:
+            for url in urls:
+                try:
+                    upstream = client.get(url)
+                except Exception:  # noqa: BLE001
+                    continue
+                last_status = int(upstream.status_code)
+                if upstream.status_code != 200 or not upstream.content:
+                    continue
+                content = bytes(upstream.content)
+                content_type = (upstream.headers.get("content-type") or default_type).split(";")[0].strip()
+                break
+    except Exception as exc:  # noqa: BLE001
+        raise ClientError("NFT_UNAVAILABLE", "NFT media unavailable", 502) from exc
+
+    if not content:
+        # Brief negative cache so a flaky CDN miss does not stampede.
+        cache.set(cache_key + ":miss", "1", timeout=30)
+        raise ClientError(
+            "NFT_UNAVAILABLE",
+            f"NFT media unavailable ({last_status or 'error'})",
+            404,
+        )
+
+    if kind == "lottie":
+        if "json" not in content_type and not content_type.startswith("text/"):
+            content_type = "application/json"
+    elif not content_type.startswith("image/"):
+        content_type = "image/jpeg"
+
+    cache.set(cache_key, content, timeout=86400)
+    resp = HttpResponse(content, content_type=content_type)
+    resp["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
+    return resp
+
+
+@router.get("/nfts/{slug}")
+def nfts_detail(request, slug: str):
+    user = _require_user(request)
+    cfg = get_or_create_app_config()
+    if not getattr(cfg, "nft_catalog_enabled", True):
+        raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
+
+    from .telethon_nft import fetch_live_nft_by_slug
+
+    key = str(slug or "").strip()
+    try:
+        item = fetch_live_nft_by_slug(key)
+    except ClientError as exc:
+        if exc.code in {"GIFT_ACCOUNT_NOT_READY", "GIFT_ACCOUNT_UNAUTHORIZED"}:
+            raise ClientError("NFT_UNAVAILABLE", "NFT catalog is temporarily unavailable", 503) from exc
+        raise
+    if not item or int(item.get("stars_price") or 0) <= 0:
+        raise ClientError("NFT_UNAVAILABLE", "NFT not found", 404)
+    out = dict(item)
+    out["purchase_available"] = nft_purchase_available(config=cfg)
+    _attach_nft_prices([out], user=user)
+    return out
+
+
 @router.post("/recipients/validate")
 def recipients_validate(request, payload: ValidateRecipientIn):
     _require_user(request, mutation=True)
@@ -713,6 +1037,10 @@ def recipients_validate(request, payload: ValidateRecipientIn):
         months = int(payload.months or 3)
         info = lookup_premium_recipient(payload.username, months=months)
     elif asset == "GIFTS":
+        from .telethon_gifts import resolve_gift_recipient
+
+        info = resolve_gift_recipient(payload.username)
+    elif asset == "NFT":
         from .telethon_gifts import resolve_gift_recipient
 
         info = resolve_gift_recipient(payload.username)
@@ -738,6 +1066,7 @@ def orders_quote(request, payload: QuoteIn):
         amount_fiat=_parse_decimal(payload.amount_fiat, "amount_fiat"),
         user=user,
         gift_id=payload.gift_id,
+        nft_slug=payload.nft_slug,
     )
     return serialize_quote_public(quote)
 
@@ -760,6 +1089,7 @@ def orders_create(request, payload: CreateOrderIn):
         gift_id=payload.gift_id,
         gift_anonymous=bool(payload.gift_anonymous),
         gift_message=(payload.gift_message or "")[:200],
+        nft_slug=payload.nft_slug,
     )
     return serialize_order(order)
 

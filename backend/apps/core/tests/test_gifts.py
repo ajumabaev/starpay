@@ -79,44 +79,29 @@ class GiftCatalogSyncTests(TestCase):
         self.assertTrue(kept.telegram_present)
         self.assertFalse(kept.is_available)
 
-    def test_new_revision_when_file_unique_id_changes(self):
+    def test_sticker_ref_updated_without_media_revision(self):
         gift = TelegramGift.objects.create(gift_id="2002", star_count=30)
-        preview = MediaAsset.objects.create(
-            title="p1",
-            sha256="a" * 64,
-            mime_type="image/webp",
-            size_bytes=4,
-            is_validated=True,
-        )
-        rev1 = GiftMediaRevision.objects.create(
-            gift=gift,
-            preview=preview,
-            telegram_file_unique_id="uid-1",
-        )
-        gift.media_revision = rev1
-        gift.save(update_fields=["media_revision"])
-
         rows = [
             {
                 "gift_id": "2002",
                 "star_count": 30,
-                "is_animated": False,
+                "is_animated": True,
                 "file_unique_id": "uid-2",
-                "media": {
-                    "sticker": {
-                        "content": b"webp-bytes-here",
-                        "ext": "webp",
-                        "file_unique_id": "uid-2",
-                    }
+                "sticker_ref": {
+                    "id": 99,
+                    "access_hash": 1,
+                    "file_reference": "",
+                    "dc_id": 2,
+                    "mime_type": "application/x-tgsticker",
                 },
+                "media": {},
             }
         ]
         persist_gift_catalog(rows)
         gift.refresh_from_db()
-        self.assertIsNotNone(gift.media_revision_id)
-        self.assertNotEqual(gift.media_revision_id, rev1.id)
-        self.assertEqual(gift.media_revision.telegram_file_unique_id, "uid-2")
-        self.assertEqual(GiftMediaRevision.objects.filter(gift=gift).count(), 2)
+        self.assertEqual(gift.sticker_ref.get("id"), 99)
+        self.assertTrue(gift.is_animated)
+        self.assertEqual(GiftMediaRevision.objects.filter(gift=gift).count(), 0)
 
 
 class GiftQuoteSnapshotTests(TestCase):
@@ -174,10 +159,11 @@ class GiftQuoteSnapshotTests(TestCase):
         )()
         quote = build_quote(asset_symbol="GIFTS", fiat_currency="UZS", gift_id="555")
         self.assertEqual(quote["product_type"], PRODUCT_GIFTS)
-        self.assertEqual(quote["gift"]["media_revision_id"], self.rev_id)
         self.assertEqual(quote["gift"]["telegram_gift_id"], "555")
         self.assertEqual(int(quote["quantity"]), 50)
         self.assertEqual(int(quote["margin_percent"]), 5)
+        self.assertEqual(quote["gift"]["preview_url"], "/api/gifts/555/preview")
+        self.assertEqual(quote["gift"]["animated_url"], "")
 
     @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("1.00"))
     @patch("apps.core.services.get_or_create_app_config")
@@ -235,3 +221,72 @@ class GiftQuoteSnapshotTests(TestCase):
         )
         self.assertEqual(Decimal(quote["subscription_discount_percent"]), Decimal("15"))
         self.assertLess(Decimal(quote["amount_fiat"]), Decimal(quote["amount_fiat_before_discount"]))
+
+
+class GiftMediaProxyCacheTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.gift = TelegramGift.objects.create(
+            gift_id="777",
+            star_count=25,
+            title_en="Media",
+            title_ru="Media",
+            title_uz="Media",
+            is_available=True,
+            telegram_present=True,
+            is_animated=True,
+            sticker_ref={
+                "id": 111,
+                "access_hash": 222,
+                "file_reference": "AQID",  # base64
+                "mime_type": "application/x-tgsticker",
+            },
+        )
+
+    @patch("apps.core.gift_media_proxy._gift_ops_account")
+    @patch("apps.core.gift_media_proxy._load_shared_sticker_map")
+    @patch("apps.core.gift_media_proxy._run")
+    def test_uses_sticker_ref_without_star_gifts_catalog(self, run_mock, map_mock, account_mock):
+        from apps.core.gift_media_proxy import download_gift_media
+
+        account_mock.return_value = SimpleNamespace(id=1)
+        map_mock.return_value = {}
+        run_mock.return_value = (b"webp-bytes", "image/webp")
+
+        content, ctype = download_gift_media("777", kind="preview")
+        self.assertEqual(content, b"webp-bytes")
+        self.assertEqual(ctype, "image/webp")
+        # Download runs once; map warm-up does not call GetStarGifts via _run here.
+        self.assertEqual(run_mock.call_count, 1)
+
+        # Second hit is pure Redis.
+        run_mock.side_effect = AssertionError("cache miss should not hit Telethon")
+        content2, _ = download_gift_media("777", kind="preview")
+        self.assertEqual(content2, b"webp-bytes")
+
+    @patch("apps.core.gift_media_proxy._gift_ops_account")
+    @patch("apps.core.gift_media_proxy._load_shared_sticker_map")
+    @patch("apps.core.gift_media_proxy._run")
+    def test_refreshes_sticker_map_when_ref_missing(self, run_mock, map_mock, account_mock):
+        from apps.core.gift_media_proxy import download_gift_media
+
+        self.gift.sticker_ref = {}
+        self.gift.save(update_fields=["sticker_ref"])
+        account_mock.return_value = SimpleNamespace(id=1)
+        map_mock.return_value = {
+            "777": {
+                "id": 333,
+                "access_hash": 444,
+                "file_reference": "AQID",
+                "mime_type": "image/webp",
+            }
+        }
+        run_mock.return_value = (b"thumb", "image/webp")
+
+        content, _ = download_gift_media("777", kind="preview")
+        self.assertEqual(content, b"thumb")
+        map_mock.assert_called()
+        self.gift.refresh_from_db()
+        self.assertEqual(self.gift.sticker_ref.get("id"), 333)

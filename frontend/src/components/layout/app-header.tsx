@@ -3,15 +3,21 @@
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
+import {
+  CatalogHeaderPill,
+  isCatalogListPath,
+} from "@/components/layout/catalog-header-tabs";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { cn } from "@/lib/cn";
 import { formatCrypto } from "@/lib/format";
 import { dictionaries } from "@/lib/i18n";
+import { stripLocale } from "@/lib/i18n/locale";
 import { useRewardsBalance } from "@/lib/hooks/use-rewards-balance";
-import { useHeaderTitleOverride } from "@/lib/hooks/use-page-header-title";
+import { useHeaderTitleState } from "@/lib/hooks/use-page-header-title";
 import { resolveAppHeaderTitle } from "@/lib/route-titles";
+import { Skeleton } from "@/components/ui/skeleton";
 
 function displayNameFromAuth(user: {
   telegram_first_name?: string;
@@ -30,14 +36,17 @@ function displayNameFromAuth(user: {
 
 export function AppHeader() {
   const pathname = usePathname() || "/";
+  const path = stripLocale(pathname);
   const { user, locale, photoUrl } = useAuth();
   const t = dictionaries[locale];
   const routeTitle = resolveAppHeaderTitle(pathname, t);
-  const titleOverride = useHeaderTitleOverride();
-  const title = titleOverride || routeTitle;
+  const titleState = useHeaderTitleState();
+  const title = titleState.mode === "title" ? titleState.title : routeTitle;
+  const titleLoading = titleState.mode === "loading";
   const { data: rewards } = useRewardsBalance(Boolean(user));
   const available = rewards?.available ?? user?.reward_stars ?? "0";
   const name = displayNameFromAuth(user);
+  const showCatalogPill = isCatalogListPath(path);
 
   return (
     <header
@@ -63,9 +72,19 @@ export function AppHeader() {
           <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
         </LocalizedLink>
 
-        <h1 className="pointer-events-none absolute left-1/2 max-w-[45vw] -translate-x-1/2 truncate text-center text-base font-semibold tracking-tight text-foreground">
-          {title}
-        </h1>
+        {showCatalogPill ? (
+          <div className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
+            <CatalogHeaderPill />
+          </div>
+        ) : titleLoading ? (
+          <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
+            <Skeleton className="h-5 w-28 rounded-full" />
+          </div>
+        ) : (
+          <h1 className="pointer-events-none absolute left-1/2 max-w-[45vw] -translate-x-1/2 truncate text-center text-base font-semibold tracking-tight text-foreground">
+            {title}
+          </h1>
+        )}
 
         <LocalizedLink
           href="/rewards/withdraw"

@@ -1,0 +1,145 @@
+"use client";
+
+import { Cube, Gift } from "@phosphor-icons/react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import { cn } from "@/lib/cn";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
+
+type Variant = "nft" | "gift";
+
+type Props = {
+  src?: string | null;
+  /** Tried automatically if primary `src` fails (e.g. CDN → same-origin proxy). */
+  fallbackSrc?: string | null;
+  alt?: string;
+  className?: string;
+  imgClassName?: string;
+  fit?: "cover" | "contain";
+  variant?: Variant;
+  priority?: boolean;
+  loading?: "lazy" | "eager";
+  onLoad?: () => void;
+  onError?: () => void;
+  reveal?: boolean;
+  fallback?: ReactNode;
+};
+
+function DefaultFallback({ variant }: { variant: Variant }) {
+  if (variant === "gift") {
+    return <Gift size={40} weight="fill" className="text-muted-foreground" aria-hidden />;
+  }
+  return <Cube size={40} weight="duotone" className="text-muted-foreground" aria-hidden />;
+}
+
+/**
+ * Gray surface while loading / failed; fades the bitmap in on load.
+ * For NFT: prefer same-origin proxy `src` (Telegram blocks Fragment CDN).
+ */
+export function CatalogMediaImage({
+  src,
+  fallbackSrc,
+  alt = "",
+  className,
+  imgClassName,
+  fit = "cover",
+  variant = "nft",
+  priority = false,
+  loading,
+  onLoad,
+  onError,
+  reveal = true,
+  fallback,
+}: Props) {
+  const primary = ensureHttpsMediaUrl(src);
+  const secondary = ensureHttpsMediaUrl(fallbackSrc);
+  const [active, setActive] = useState<string | null>(primary || secondary);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const notifiedRef = useRef(false);
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">(
+    primary || secondary ? "loading" : "error",
+  );
+
+  useEffect(() => {
+    notifiedRef.current = false;
+    const next = primary || secondary;
+    setActive(next);
+    setStatus(next ? "loading" : "error");
+  }, [primary, secondary]);
+
+  const markReady = () => {
+    setStatus("ready");
+    if (!notifiedRef.current) {
+      notifiedRef.current = true;
+      onLoad?.();
+    }
+  };
+
+  const markError = () => {
+    if (active && secondary && active === primary && secondary !== primary) {
+      notifiedRef.current = false;
+      setActive(secondary);
+      setStatus("loading");
+      return;
+    }
+    setStatus("error");
+    if (!notifiedRef.current) {
+      notifiedRef.current = true;
+      onError?.();
+    }
+  };
+
+  useEffect(() => {
+    if (!active) return;
+    const id = window.requestAnimationFrame(() => {
+      const img = imgRef.current;
+      if (!img) return;
+      if (img.complete) {
+        if (img.naturalWidth > 0) markReady();
+        else markError();
+      }
+    });
+    return () => window.cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  const showImg = Boolean(active) && status !== "error";
+  const visible = showImg && status === "ready" && reveal;
+
+  return (
+    <div className={cn("relative overflow-hidden bg-surface", className)}>
+      {showImg ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          key={active}
+          ref={imgRef}
+          src={active!}
+          alt={alt}
+          decoding="async"
+          loading={loading ?? (priority ? "eager" : "lazy")}
+          fetchPriority={priority ? "high" : "auto"}
+          draggable={false}
+          className={cn(
+            "h-full w-full transition-opacity duration-200",
+            fit === "cover" ? "object-cover" : "object-contain",
+            visible ? "opacity-100" : "opacity-0",
+            imgClassName,
+          )}
+          onLoad={markReady}
+          onError={markError}
+        />
+      ) : null}
+
+      {!visible ? (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-0 flex items-center justify-center",
+            (status === "error" || !active) && "bg-surface",
+          )}
+        >
+          {status === "error" || !active ? fallback ?? <DefaultFallback variant={variant} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

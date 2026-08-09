@@ -23,7 +23,8 @@ const listeners = new Set<() => void>();
 function isTextField(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
   const tag = el.tagName;
-  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  // Native <select> uses the OS picker — no soft keyboard; do not hide bottom nav.
+  if (tag === "TEXTAREA") return true;
   if (tag === "INPUT") {
     const type = ((el as HTMLInputElement).type || "text").toLowerCase();
     return ![

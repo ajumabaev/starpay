@@ -4,19 +4,43 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import {
   clearHeaderTitleOverride,
-  getHeaderTitleOverride,
+  getHeaderTitleState,
+  setHeaderTitleLoading,
   setHeaderTitleOverride,
   subscribeHeaderTitle,
+  type HeaderTitleState,
 } from "@/lib/header-title-store";
 
 /** Read the page-owned header title override (for AppHeader). */
-export function useHeaderTitleOverride() {
-  return useSyncExternalStore(subscribeHeaderTitle, getHeaderTitleOverride, () => null);
+export function useHeaderTitleState(): HeaderTitleState {
+  return useSyncExternalStore(subscribeHeaderTitle, getHeaderTitleState, () => ({
+    mode: "idle" as const,
+  }));
 }
 
-/** While mounted, replace the AppHeader center title with `title`. */
-export function usePageHeaderTitle(title: string | null | undefined) {
+/** @deprecated Prefer useHeaderTitleState. */
+export function useHeaderTitleOverride() {
+  const state = useHeaderTitleState();
+  return state.mode === "title" ? state.title : null;
+}
+
+/**
+ * While mounted, replace the AppHeader center title.
+ * Pass `loading: true` to show a skeleton instead of the route fallback title.
+ */
+export function usePageHeaderTitle(
+  title: string | null | undefined,
+  opts?: { loading?: boolean },
+) {
+  const loading = Boolean(opts?.loading);
+
   useEffect(() => {
+    if (loading) {
+      setHeaderTitleLoading();
+      return () => {
+        clearHeaderTitleOverride();
+      };
+    }
     const next = (title || "").trim();
     if (!next) {
       clearHeaderTitleOverride();
@@ -26,5 +50,5 @@ export function usePageHeaderTitle(title: string | null | undefined) {
     return () => {
       clearHeaderTitleOverride();
     };
-  }, [title]);
+  }, [title, loading]);
 }

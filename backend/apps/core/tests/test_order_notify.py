@@ -168,15 +168,24 @@ class OrderNotifyFormatTests(SimpleTestCase):
         other = SimpleNamespace(
             status="completed",
             dry_run=False,
-            metadata={"product_type": "nft"},
+            metadata={"product_type": "wallet"},
             asset_id=3,
+            asset=SimpleNamespace(symbol="USDT"),
+        )
+        nft = SimpleNamespace(
+            status="completed",
+            dry_run=False,
+            metadata={"product_type": "nft"},
+            asset_id=4,
             asset=SimpleNamespace(symbol="NFT"),
         )
         self.assertEqual(catalog_product_type(stars), "stars")
         self.assertEqual(catalog_product_type(premium), "premium")
+        self.assertEqual(catalog_product_type(nft), "nft")
         self.assertEqual(catalog_product_type(other), "")
         self.assertTrue(is_order_notify_eligible(stars))
         self.assertTrue(is_order_notify_eligible(premium))
+        self.assertTrue(is_order_notify_eligible(nft))
         self.assertFalse(is_order_notify_eligible(other))
         dry = SimpleNamespace(
             status="completed",

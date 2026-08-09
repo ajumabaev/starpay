@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.core.models import Asset, PaymentCard, SubscriptionPlan, User, UserSubscription
 from apps.core.services import (
     PRODUCT_GIFTS,
+    PRODUCT_NFT,
     PRODUCT_PREMIUM,
     PRODUCT_STARS,
     build_quote,
@@ -183,10 +184,12 @@ class PerProductMarginTests(TestCase):
         cfg.buy_margin_percent = 3
         cfg.buy_margin_percent_premium = 7
         cfg.buy_margin_percent_gifts = 12
+        cfg.buy_margin_percent_nft = 9
         cfg.save()
         self.assertEqual(buy_margin_for_product(cfg, PRODUCT_STARS), 3)
         self.assertEqual(buy_margin_for_product(cfg, PRODUCT_PREMIUM), 7)
         self.assertEqual(buy_margin_for_product(cfg, PRODUCT_GIFTS), 12)
+        self.assertEqual(buy_margin_for_product(cfg, PRODUCT_NFT), 9)
 
     @patch("apps.core.services.fragment_client.get_premium_usd_price", return_value=Decimal("10"))
     def test_premium_quote_uses_premium_margin_only(self, _price):

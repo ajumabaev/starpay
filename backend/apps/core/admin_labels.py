@@ -17,6 +17,8 @@ MODEL_LABELS = {
     "ClaimableReward": ("Claimable reward", "Claimable rewards"),
     "CryptoOperation": ("Withdrawal", "Withdrawals"),
     "GiftMediaRevision": ("Gift media revision", "Gift media revisions"),
+    "CollectibleGiftListing": ("Collectible NFT listing", "Collectible NFT listings"),
+    "CollectibleMediaRevision": ("Collectible media revision", "Collectible media revisions"),
     "MediaAsset": ("Media asset", "Media assets"),
     "TelegramGift": ("Telegram gift", "Telegram gifts"),
     "Payment": ("Payment", "Payments"),
@@ -53,6 +55,9 @@ FIELD_LABELS = {
     "buy_margin_percent": "Stars margin, %",  # 3 = +3%
     "buy_margin_percent_premium": "Premium margin, %",
     "buy_margin_percent_gifts": "Gifts margin, %",
+    "buy_margin_percent_nft": "NFT margin, %",
+    "nft_catalog_enabled": "NFT catalog enabled",
+    "nft_collections": "NFT gift IDs (optional override)",
     "fragment_send_anonymous": "Send anonymously (Fragment)",
     "gifts_use_monitor_account": "Use monitor account for gifts",
     "buy_rub_enabled": "RUB purchases enabled",

@@ -222,6 +222,23 @@ class AppConfigSingleton(models.Model):
         default=3,
         help_text="Gifts markup on Fragment/Stars USDT cost. 3 = +3%.",
     )
+    buy_margin_percent_nft = models.PositiveSmallIntegerField(
+        default=3,
+        help_text="NFT catalog markup on collectible resale Stars→USDT cost. 3 = +3%.",
+    )
+    nft_catalog_enabled = models.BooleanField(
+        default=True,
+        help_text="When False, NFT list/detail API returns empty / unavailable.",
+    )
+    nft_collections = models.TextField(
+        blank=True,
+        default="",
+        help_text=(
+            "Optional bootstrap allowlist used only when auto-discovery cache is empty. "
+            "Once Telegram sync discovers collections, those IDs are used automatically. "
+            "One long integer per line. Not TON addresses."
+        ),
+    )
     fragment_send_anonymous = models.BooleanField(
         default=True,
         help_text="Hide sender on Fragment Stars/Premium purchases (show_sender=0).",
@@ -547,6 +564,8 @@ class TelegramGift(models.Model):
         blank=True,
         related_name="+",
     )
+    # Telethon Document location for on-demand Telegram CDN/MTProto proxy (no local files).
+    sticker_ref = models.JSONField(default=dict, blank=True)
     sort_order = models.PositiveIntegerField(default=0)
     synced_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -629,6 +648,90 @@ class GiftMediaRevision(models.Model):
 
     def __str__(self) -> str:
         return f"{self.gift_id}:{self.telegram_file_unique_id or self.id}"
+
+
+class CollectibleGiftListing(models.Model):
+    """On-sale Telegram Collectible Gift (resale) catalog row."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slug = models.CharField(max_length=128, unique=True, db_index=True)
+    base_gift_id = models.BigIntegerField(db_index=True, default=0)
+    num = models.PositiveIntegerField(default=0)
+    title = models.CharField(max_length=256, blank=True, default="")
+    collection_name = models.CharField(max_length=256, blank=True, default="")
+    stars_price = models.PositiveIntegerField(default=0)
+    model = models.CharField(max_length=128, blank=True, default="")
+    backdrop = models.CharField(max_length=128, blank=True, default="")
+    symbol = models.CharField(max_length=128, blank=True, default="")
+    attributes_json = models.JSONField(default=dict, blank=True)
+    telegram_url = models.URLField(blank=True, default="")
+    is_listed = models.BooleanField(default=True, db_index=True)
+    media_revision = models.ForeignKey(
+        "CollectibleMediaRevision",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    synced_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["stars_price", "slug"]
+        verbose_name = "Collectible gift listing"
+        verbose_name_plural = "Collectible gift listings"
+
+    def display_name(self) -> str:
+        title = (self.title or "").strip() or (self.collection_name or "").strip() or self.slug
+        if self.num:
+            return f"{title} #{self.num}"
+        return title
+
+    def __str__(self) -> str:
+        return self.display_name()
+
+
+class CollectibleMediaRevision(models.Model):
+    """Immutable media snapshot for a collectible listing."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    listing = models.ForeignKey(
+        CollectibleGiftListing,
+        on_delete=models.CASCADE,
+        related_name="media_revisions",
+    )
+    preview = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    thumb = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    animated = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    telegram_file_unique_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Collectible media revision"
+        verbose_name_plural = "Collectible media revisions"
+
+    def __str__(self) -> str:
+        return f"{self.listing_id}:{self.telegram_file_unique_id or self.id}"
 
 
 class Wallet(models.Model):

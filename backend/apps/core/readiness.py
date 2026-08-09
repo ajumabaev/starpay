@@ -7,9 +7,10 @@ stay cheap under load.
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
+from typing import Any, Callable
 
 from django.conf import settings
 from django.core.cache import cache
@@ -138,10 +139,80 @@ def _check_asset() -> dict[str, Any]:
         return _fail(str(exc.__class__.__name__))
 
 
+def _safe_check(name: str, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001
+        return _fail(str(exc.__class__.__name__))
+
+
+def _run_checkers_sequential(
+    checkers: dict[str, Callable[[], dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    return {name: _safe_check(name, fn) for name, fn in checkers.items()}
+
+
+def _is_executor_unavailable(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return (
+        "interpreter shutdown" in msg
+        or "cannot schedule new futures" in msg
+        or "cannot schedule new futures after" in msg
+    )
+
+
+def _run_checkers(
+    checkers: dict[str, Callable[[], dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    """Parallel when possible; sequential during reload/shutdown (Django autoreload)."""
+    if sys.is_finalizing():
+        return _run_checkers_sequential(checkers)
+
+    try:
+        with ThreadPoolExecutor(max_workers=min(6, max(1, len(checkers)))) as pool:
+            futures = {}
+            for name, fn in checkers.items():
+                futures[pool.submit(fn)] = name
+
+            checks: dict[str, dict[str, Any]] = {}
+            for future in as_completed(futures):
+                name = futures[future]
+                try:
+                    checks[name] = future.result()
+                except Exception as exc:  # noqa: BLE001
+                    if _is_executor_unavailable(exc):
+                        checks[name] = _safe_check(name, checkers[name])
+                    else:
+                        checks[name] = _fail(str(exc.__class__.__name__))
+            return checks
+    except RuntimeError as exc:
+        if _is_executor_unavailable(exc):
+            logger.warning("readiness_executor_unavailable — running checks sequentially")
+            return _run_checkers_sequential(checkers)
+        raise
+
+
+def _cached_report() -> dict[str, Any] | None:
+    try:
+        cached = cache.get(CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(cached, dict) and "ready" in cached:
+        return cached
+    return None
+
+
 def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
     if not force:
-        cached = cache.get(CACHE_KEY)
-        if isinstance(cached, dict) and "ready" in cached:
+        cached = _cached_report()
+        if cached is not None:
+            return cached
+
+    # During process teardown (runserver autoreload), prefer last cache over a false
+    # maintenance flip from a failed ThreadPoolExecutor.
+    if sys.is_finalizing():
+        cached = _cached_report()
+        if cached is not None:
             return cached
 
     started = time.monotonic()
@@ -154,22 +225,24 @@ def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
         "payment_card": _check_payment_card,
         "asset": _check_asset,
     }
-    checks: dict[str, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(fn): name for name, fn in checkers.items()}
-        for future in as_completed(futures):
-            name = futures[future]
-            try:
-                checks[name] = future.result()
-            except Exception as exc:  # noqa: BLE001
-                checks[name] = _fail(str(exc.__class__.__name__))
+
+    try:
+        checks = _run_checkers(checkers)
+    except RuntimeError as exc:
+        if _is_executor_unavailable(exc):
+            cached = _cached_report()
+            if cached is not None:
+                return cached
+            checks = _run_checkers_sequential(checkers)
+        else:
+            raise
 
     ready = all(bool(item.get("ok")) for item in checks.values())
     report = {
         "ready": ready,
         "checks": checks,
         "checked_at": time.time(),
-        "duration_ms": int((time.monotonic() * 1000) - (started * 1000)),
+        "duration_ms": int((time.monotonic() - started) * 1000),
     }
     try:
         cache.set(CACHE_KEY, report, timeout=CACHE_TTL_SECONDS)

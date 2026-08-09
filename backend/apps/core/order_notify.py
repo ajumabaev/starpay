@@ -29,7 +29,7 @@ _ADMIN_STATUSES = frozenset({"administrator", "creator"})
 _CHAT_TYPES = frozenset({"group", "supergroup", "channel"})
 _STATUS_OK_PREFIX = "ok:"
 # Notify only these BuyOrder product types (subscription plans use SubscriptionOrder).
-_NOTIFY_PRODUCTS = frozenset({"stars", "premium", "gifts"})
+_NOTIFY_PRODUCTS = frozenset({"stars", "premium", "gifts", "nft"})
 
 
 def normalize_order_notify_chat(value: str | None) -> str:
@@ -248,6 +248,8 @@ def catalog_product_type(order: BuyOrder) -> str:
                 return "premium"
             if symbol == "GIFTS":
                 return "gifts"
+            if symbol == "NFT":
+                return "nft"
             if symbol == "STARS":
                 return "stars"
     except Exception:  # noqa: BLE001
@@ -303,6 +305,9 @@ def _product_lines(order: BuyOrder) -> tuple[str, str, str]:
     if product == "gifts":
         # Always one gift per BuyOrder — never leak gift title / media into the log.
         return "Подарки 🎁", "Количество", "1 подарок"
+
+    if product == "nft":
+        return "NFT", "Количество", "1 подарок"
 
     stars_word = _ru_plural(qty, "звезда", "звезды", "звёзд")
     return "Звёзды ⭐", "Количество", f"{qty} {stars_word}"

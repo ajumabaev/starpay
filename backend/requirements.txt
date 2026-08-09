@@ -12,9 +12,9 @@ sentry-sdk==2.19.2
 cryptography==43.0.3
 python-dotenv==1.0.1
 PyJWT==2.10.1
-Pillow==11.0.0
+rlottie-python>=0.2.0
 httpx==0.28.1
-telethon==1.38.1
+telethon==1.44.0
 tonsdk==1.0.15
 tonutils==2.1.2
 fragment-api-py==8.1.0

@@ -23,6 +23,9 @@ const SUPPORT_ERROR_CODES = new Set([
   "GIFT_SEND_FAILED",
   "GIFT_STARS_TOPUP_TIMEOUT",
   "GIFT_USERNAME_MISSING",
+  "NFT_SEND_FAILED",
+  "NFT_FLOOD_WAIT",
+  "NFT_SNAPSHOT_INVALID",
 ]);
 
 export function isNotFoundError(error: unknown): boolean {
@@ -93,7 +96,8 @@ const ORDER_STATUS_TOAST: Record<
   swapping: null,
   sending: null,
   completed: { key: "orderToast_completed", type: "success", duration: 4000 },
-  cancelled: { key: "orderToast_cancelled", type: "success", duration: 3500 },
+  // Auto-cancel (e.g. superseded by a new order) must stay silent — user cancel toasts separately.
+  cancelled: null,
   expired: { key: "orderToast_expired", type: "warning", duration: 3500 },
   failed: null,
 };
