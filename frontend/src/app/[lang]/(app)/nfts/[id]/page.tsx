@@ -172,7 +172,7 @@ export default function NftDetailPage() {
           nft_slug: slug,
         }),
       });
-      noteLocalDomainMutation(["orders", "home", "nfts"]);
+      noteLocalDomainMutation(["orders", "home"]);
       showToast(t.orderCreated, "success");
       router.push(`/orders/${order.id}/success`);
     } catch (err) {
