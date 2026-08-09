@@ -25,7 +25,7 @@ import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
 import { dictionaries } from "@/lib/i18n";
-import { extractImageEdgeColor, HERO_FALLBACK_BG } from "@/lib/image-edge-color";
+import { extractImageEdgeColor, HERO_FALLBACK_BG, peekCachedEdgeColor } from "@/lib/image-edge-color";
 import {
   type NftListing,
   nftLottieProxyUrl,
@@ -36,6 +36,9 @@ import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders
 import { openTelegramContactLink } from "@/lib/telegram-channel";
 import { showToast } from "@/lib/toast-store";
 import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
+
+/** Prefer color-first; don't block media forever if thumb is slow. */
+const HERO_COLOR_WAIT_MS = 320;
 
 export default function NftDetailPage() {
   const params = useParams<{ id: string }>();
@@ -57,6 +60,7 @@ export default function NftDetailPage() {
   const [submitting, setSubmitting] = useState(false);
   const [forceError, setForceError] = useState(false);
   const [extractedBg, setExtractedBg] = useState<string | null>(null);
+  const [heroColorReady, setHeroColorReady] = useState(false);
   const [mediaSize, setMediaSize] = useState(300);
 
   const fetcher = useCallback(() => {
@@ -74,28 +78,30 @@ export default function NftDetailPage() {
   // Proxy-first — Telegram WebView blocks nft.fragment.com.
   const cdnPreview = (nft?.preview_url || nft?.image_url || nft?.thumb_url || "").trim();
   const cdnAnimated = (nft?.animated_url || nft?.lottie_url || "").trim();
-  const proxyPreview = routeSlug ? nftPreviewProxyUrl(routeSlug, { size: "large" }) : "";
+  const proxyLarge = routeSlug ? nftPreviewProxyUrl(routeSlug, { size: "large" }) : "";
   const proxyThumb = routeSlug ? nftPreviewProxyUrl(routeSlug, { size: "medium" }) : "";
   const proxyAnimated = routeSlug ? nftLottieProxyUrl(routeSlug) : "";
-  const previewUrl = proxyPreview || cdnPreview;
+  // Animated: medium under Lottie (usually cached from list). Static: large.
+  const useLargePreview = Boolean(nft && !nft.is_animated);
+  const previewUrl = (useLargePreview ? proxyLarge : proxyThumb) || proxyLarge || cdnPreview;
   const animatedUrl = proxyAnimated || cdnAnimated;
-  const colorSampleUrl = proxyThumb || proxyPreview || previewUrl;
+  const colorSampleUrl = proxyThumb || previewUrl;
 
-  // Fallback bg first; edge color updates in parallel while media mounts immediately.
   const heroBg = extractedBg ?? HERO_FALLBACK_BG;
 
   useEffect(() => {
+    setHeroColorReady(false);
     setExtractedBg(null);
   }, [routeSlug]);
 
   useEffect(() => {
     if (!previewUrl && !animatedUrl) return;
+    warmImageUrl(proxyThumb || colorSampleUrl);
     warmImageUrl(previewUrl);
-    warmImageUrl(proxyThumb);
     if (cdnPreview && cdnPreview !== previewUrl) warmImageUrl(cdnPreview);
     warmLottieUrl(animatedUrl);
     if (cdnAnimated && cdnAnimated !== animatedUrl) warmLottieUrl(cdnAnimated);
-  }, [animatedUrl, cdnAnimated, cdnPreview, previewUrl, proxyThumb]);
+  }, [animatedUrl, cdnAnimated, cdnPreview, colorSampleUrl, previewUrl, proxyThumb]);
 
   useEffect(() => {
     const el = heroRef.current;
@@ -103,7 +109,6 @@ export default function NftDetailPage() {
     const ro = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
       if (!box) return;
-      // Telegram-like: show more of the card backdrop (~90% of the shorter side).
       setMediaSize(Math.max(220, Math.round(Math.min(box.width, box.height) * 0.9)));
     });
     ro.observe(el);
@@ -113,15 +118,33 @@ export default function NftDetailPage() {
   useEffect(() => {
     if (!colorSampleUrl) {
       setExtractedBg(null);
+      setHeroColorReady(true);
       return;
     }
+
+    const cached = peekCachedEdgeColor(colorSampleUrl);
+    if (cached) {
+      setExtractedBg(cached === HERO_FALLBACK_BG ? null : cached);
+      setHeroColorReady(true);
+      return;
+    }
+
     let cancelled = false;
+    setHeroColorReady(false);
+    const timeout = window.setTimeout(() => {
+      if (!cancelled) setHeroColorReady(true);
+    }, HERO_COLOR_WAIT_MS);
+
     void extractImageEdgeColor(colorSampleUrl).then((color) => {
       if (cancelled) return;
       setExtractedBg(color === HERO_FALLBACK_BG ? null : color);
+      setHeroColorReady(true);
+      window.clearTimeout(timeout);
     });
+
     return () => {
       cancelled = true;
+      window.clearTimeout(timeout);
     };
   }, [colorSampleUrl]);
 
@@ -236,16 +259,18 @@ export default function NftDetailPage() {
           )}
         >
           <div className="relative">
-            <GiftAnimation
-              previewUrl={previewUrl}
-              fallbackPreviewUrl={cdnPreview || undefined}
-              animatedUrl={animatedUrl}
-              fallbackAnimatedUrl={cdnAnimated || undefined}
-              isAnimated={Boolean(nft.is_animated)}
-              size={mediaSize}
-              edgeFade
-              variant="nft"
-            />
+            {heroColorReady ? (
+              <GiftAnimation
+                previewUrl={previewUrl}
+                fallbackPreviewUrl={cdnPreview || undefined}
+                animatedUrl={animatedUrl}
+                fallbackAnimatedUrl={cdnAnimated || undefined}
+                isAnimated={Boolean(nft.is_animated)}
+                size={mediaSize}
+                edgeFade
+                variant="nft"
+              />
+            ) : null}
             {/* Extra soft blend into hero bg (works even if mask is harsh on some WebViews). */}
             <div
               className="pointer-events-none absolute inset-0"

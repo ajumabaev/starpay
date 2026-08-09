@@ -23,6 +23,7 @@ import {
   nftRouteId,
 } from "@/lib/nfts";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { extractImageEdgeColor } from "@/lib/image-edge-color";
 import { warmImageUrl, warmImageUrls, warmLottieUrl } from "@/lib/warm-media";
 import { seedNftDetailCache } from "@/lib/warm-app-data";
 
@@ -131,6 +132,8 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
     warmImageUrl(nftPreviewProxyUrl(id, { size: "large" }));
     if (id) warmLottieUrl(nftLottieProxyUrl(id));
     seedNftDetailCache(nft, { userId });
+    // Prefetch hero backdrop color so detail paints color → media cleanly.
+    if (proxy) void extractImageEdgeColor(proxy);
   };
 
   return (

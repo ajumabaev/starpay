@@ -27,6 +27,13 @@ function fromBucket(key: number): [number, number, number] {
   return [(rq << 3) + 4, (gq << 3) + 4, (bq << 3) + 4];
 }
 
+/** Sync peek — used to paint hero bg before mounting media. */
+export function peekCachedEdgeColor(url: string | null | undefined): string | null {
+  const safe = ensureHttpsMediaUrl(url);
+  if (!safe) return null;
+  return cache.get(safe) ?? null;
+}
+
 /**
  * Dominant color from the outer border of an NFT preview (Fragment card backdrop).
  * Uses a mode over the edge band — mean of corners alone often picks anti-aliased junk.

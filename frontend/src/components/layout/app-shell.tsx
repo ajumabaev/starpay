@@ -8,6 +8,7 @@ import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
 import { PaymentMethodSheet } from "@/components/payments/payment-method-sheet";
 import { RouteWarmup } from "@/components/route-warmup";
+import { ScrollToTopOnNavigate } from "@/components/scroll-to-top-on-navigate";
 import { TelegramBackButton } from "@/components/telegram-back-button";
 import { cn } from "@/lib/cn";
 import type { Locale } from "@/lib/i18n/locale";
@@ -46,6 +47,7 @@ export function AppShell({
   return (
     <div className="starpay-app-shell flex flex-col bg-background">
       <RouteWarmup />
+      <ScrollToTopOnNavigate />
       <TelegramBackButton />
       <AppHeader />
       <ChannelSubscribeSheet />
