@@ -42,9 +42,10 @@ export function RouteWarmup() {
       }
     };
 
-    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-      const id = window.requestIdleCallback(warm, { timeout: 2500 });
-      return () => window.cancelIdleCallback(id);
+    const ric = window.requestIdleCallback?.bind(window);
+    if (ric) {
+      const id = ric(warm, { timeout: 2500 });
+      return () => window.cancelIdleCallback?.(id);
     }
     const t = window.setTimeout(warm, 400);
     return () => window.clearTimeout(t);
