@@ -25,6 +25,9 @@ type Props = {
   fallback?: ReactNode;
 };
 
+/** URLs that already painted successfully this session — skip fade on remount. */
+const readyUrls = new Set<string>();
+
 function DefaultFallback({ variant }: { variant: Variant }) {
   if (variant === "gift") {
     return <Gift size={40} weight="fill" className="text-muted-foreground" aria-hidden />;
@@ -33,7 +36,7 @@ function DefaultFallback({ variant }: { variant: Variant }) {
 }
 
 /**
- * Gray surface while loading / failed; fades the bitmap in on load.
+ * Gray surface while loading / failed; fades the bitmap in on first load only.
  * For NFT: prefer same-origin proxy `src` (Telegram blocks Fragment CDN).
  */
 export function CatalogMediaImage({
@@ -53,21 +56,36 @@ export function CatalogMediaImage({
 }: Props) {
   const primary = ensureHttpsMediaUrl(src);
   const secondary = ensureHttpsMediaUrl(fallbackSrc);
-  const [active, setActive] = useState<string | null>(primary || secondary);
+  const initial = primary || secondary;
+  const [active, setActive] = useState<string | null>(initial);
   const imgRef = useRef<HTMLImageElement>(null);
   const notifiedRef = useRef(false);
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">(
-    primary || secondary ? "loading" : "error",
-  );
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">(() => {
+    if (!initial) return "error";
+    return readyUrls.has(initial) ? "ready" : "loading";
+  });
+  const [skipFade, setSkipFade] = useState(() => Boolean(initial && readyUrls.has(initial)));
 
   useEffect(() => {
     notifiedRef.current = false;
     const next = primary || secondary;
     setActive(next);
-    setStatus(next ? "loading" : "error");
+    if (!next) {
+      setStatus("error");
+      setSkipFade(false);
+      return;
+    }
+    if (readyUrls.has(next)) {
+      setStatus("ready");
+      setSkipFade(true);
+      return;
+    }
+    setSkipFade(false);
+    setStatus("loading");
   }, [primary, secondary]);
 
   const markReady = () => {
+    if (active) readyUrls.add(active);
     setStatus("ready");
     if (!notifiedRef.current) {
       notifiedRef.current = true;
@@ -79,7 +97,13 @@ export function CatalogMediaImage({
     if (active && secondary && active === primary && secondary !== primary) {
       notifiedRef.current = false;
       setActive(secondary);
-      setStatus("loading");
+      if (readyUrls.has(secondary)) {
+        setStatus("ready");
+        setSkipFade(true);
+      } else {
+        setSkipFade(false);
+        setStatus("loading");
+      }
       return;
     }
     setStatus("error");
@@ -95,8 +119,12 @@ export function CatalogMediaImage({
       const img = imgRef.current;
       if (!img) return;
       if (img.complete) {
-        if (img.naturalWidth > 0) markReady();
-        else markError();
+        if (img.naturalWidth > 0) {
+          markReady();
+          setSkipFade(true);
+        } else {
+          markError();
+        }
       }
     });
     return () => window.cancelAnimationFrame(id);
@@ -111,7 +139,6 @@ export function CatalogMediaImage({
       {showImg ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          key={active}
           ref={imgRef}
           src={active!}
           alt={alt}
@@ -120,7 +147,8 @@ export function CatalogMediaImage({
           fetchPriority={priority ? "high" : "auto"}
           draggable={false}
           className={cn(
-            "h-full w-full transition-opacity duration-200",
+            "h-full w-full",
+            !skipFade && "transition-opacity duration-200",
             fit === "cover" ? "object-cover" : "object-contain",
             visible ? "opacity-100" : "opacity-0",
             imgClassName,

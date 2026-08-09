@@ -49,10 +49,15 @@ export function nftRouteId(nft: Pick<NftListing, "slug" | "address" | "id">): st
 }
 
 /** Same-origin Fragment JPEG proxy — works inside Telegram WebView. */
-export function nftPreviewProxyUrl(slug: string): string {
+export function nftPreviewProxyUrl(
+  slug: string,
+  opts?: { size?: "medium" | "large" },
+): string {
   const key = (slug || "").trim();
   if (!key) return "";
-  return `/api/nfts/${encodeURIComponent(key)}/preview-image`;
+  const size = opts?.size === "large" ? "large" : "medium";
+  const qs = size === "large" ? "?size=large" : "";
+  return `/api/nfts/${encodeURIComponent(key)}/preview-image${qs}`;
 }
 
 /** Same-origin Fragment Lottie proxy. */

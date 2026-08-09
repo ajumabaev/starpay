@@ -92,8 +92,9 @@ export function GiftAnimation({
     setPreviewReady(false);
   }, [preview]);
 
+  // Start Lottie fetch immediately (parallel with preview); only gate *display* on previewReady.
   useEffect(() => {
-    if (!playTgs || !animated || !previewReady) {
+    if (!playTgs || !animated) {
       if (!playTgs) {
         setLottieData(null);
         setLoadFailed(false);
@@ -117,7 +118,7 @@ export function GiftAnimation({
     return () => {
       cancelled = true;
     };
-  }, [animated, animatedFallback, animatedPrimary, playTgs, previewReady]);
+  }, [animated, animatedFallback, animatedPrimary, playTgs]);
 
   const showLottie = playTgs && Boolean(lottieData) && !loadFailed;
   const anyOverlay = Boolean(showLottie || playWebm || playRaster);

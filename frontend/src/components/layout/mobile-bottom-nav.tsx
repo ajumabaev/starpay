@@ -28,6 +28,7 @@ import { copyWithFeedback } from "@/lib/copy";
 import { useBottomCtaState } from "@/lib/hooks/use-bottom-cta";
 import { useVirtualKeyboardOpen } from "@/lib/hooks/use-virtual-keyboard";
 import { getActiveOverlayHidesNav, subscribeOverlay } from "@/lib/overlay-store";
+import { warmRouteData } from "@/lib/warm-app-data";
 
 const ORDERS_LIST_PATHS = new Set(["/orders", "/orders/all", "/orders/completed", "/orders/cancelled"]);
 
@@ -134,7 +135,7 @@ function NavCtaFrame({
 }
 
 function DefaultNav({ pathname }: { pathname: string }) {
-  const { locale } = useAuth();
+  const { locale, user } = useAuth();
   const t = dictionaries[locale];
   const hidden = useNavHidden();
   if (hidden) return null;
@@ -163,7 +164,14 @@ function DefaultNav({ pathname }: { pathname: string }) {
 
           return (
             <li key={item.id} className="min-w-0">
-              <LocalizedLink href={item.href} prefetch className={itemClassName} aria-current={isActive ? "page" : undefined}>
+              <LocalizedLink
+                href={item.href}
+                prefetch
+                className={itemClassName}
+                aria-current={isActive ? "page" : undefined}
+                onPointerEnter={() => warmRouteData(item.href, { locale, userId: user?.id })}
+                onFocus={() => warmRouteData(item.href, { locale, userId: user?.id })}
+              >
                 {item.brand ? (
                   <StarPayLogo className="h-[22px] w-[22px]" />
                 ) : item.Icon ? (

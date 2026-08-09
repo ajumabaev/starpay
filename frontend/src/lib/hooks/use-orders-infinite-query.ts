@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { apiFetch } from "@/lib/api";
 import type { Order, OrdersPage } from "@/lib/orders";
-import { peekQueryCache, writeQueryCache } from "@/lib/query-cache";
+import { isQueryCacheFresh, peekQueryCache, writeQueryCache } from "@/lib/query-cache";
 
 const PAGE_SIZE = 20;
+const ORDERS_STALE_MS = 45_000;
 
 type OrdersCache = {
   items: Order[];
@@ -124,6 +125,7 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
       setTotal(hit.total);
       setPage(1);
       setLoading(false);
+      if (isQueryCacheFresh(key, ORDERS_STALE_MS)) return;
       void reload().catch(() => undefined);
       return;
     }

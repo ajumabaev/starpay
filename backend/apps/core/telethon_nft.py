@@ -236,8 +236,9 @@ def discover_resale_base_gift_ids(
     return ids
 
 
-def fragment_nft_preview_url(slug: str) -> str:
-    return f"https://nft.fragment.com/gift/{slug}.medium.jpg"
+def fragment_nft_preview_url(slug: str, *, size: str = "medium") -> str:
+    variant = "large" if str(size or "").lower() == "large" else "medium"
+    return f"https://nft.fragment.com/gift/{slug}.{variant}.jpg"
 
 
 def fragment_nft_animated_url(slug: str) -> str:
@@ -246,12 +247,13 @@ def fragment_nft_animated_url(slug: str) -> str:
 
 def fragment_nft_media(slug: str) -> dict[str, str]:
     s = (slug or "").strip()
-    preview = fragment_nft_preview_url(s)
+    preview = fragment_nft_preview_url(s, size="medium")
+    large = fragment_nft_preview_url(s, size="large")
     animated = fragment_nft_animated_url(s)
     return {
-        "preview_url": preview,
+        "preview_url": large,
         "thumb_url": preview,
-        "image_url": preview,
+        "image_url": large,
         "animated_url": animated,
         "lottie_url": animated,
     }

@@ -15,10 +15,21 @@ import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
 import { dictionaries } from "@/lib/i18n";
-import { type NftListing, type NftsPage, nftPreviewProxyUrl, nftRouteId } from "@/lib/nfts";
+import {
+  type NftListing,
+  type NftsPage,
+  nftLottieProxyUrl,
+  nftPreviewProxyUrl,
+  nftRouteId,
+} from "@/lib/nfts";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { warmImageUrl, warmImageUrls, warmLottieUrl } from "@/lib/warm-media";
+import { seedNftDetailCache } from "@/lib/warm-app-data";
 
 const NFTS_PAGE_SIZE = 12;
+const NFTS_WARM_LIMIT = 24;
+/** Keep mix order + scrolled pages; backend sticky session is 3h. */
+const NFTS_LIST_STALE_MS = 3 * 60 * 60 * 1000;
 
 export default function NftsPage() {
   const { locale, user } = useAuth();
@@ -37,12 +48,13 @@ export default function NftsPage() {
     return { items: data.items ?? [], total: Number(data.total) || 0 };
   }, []);
 
-    const { items, loading, loadingMore, hasMore, error, sentinelRef } =
+  const { items, loading, loadingMore, hasMore, error, sentinelRef } =
     useInfinitePagedQuery<NftListing>({
       key: listKey,
       pageSize: NFTS_PAGE_SIZE,
-      // Align with backend soft-fresh window (~90s) so remounts don't re-hit Telethon.
-      staleMs: 90_000,
+      staleMs: NFTS_LIST_STALE_MS,
+      // Never replace scrolled mix with a fresh page-1 refetch on remount.
+      refetchOnMount: false,
       fetchPage,
       getItemId: (n) => n.slug || n.address || n.id || "",
     });
@@ -50,6 +62,17 @@ export default function NftsPage() {
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);
   }, [error, locale]);
+
+  useEffect(() => {
+    if (!items.length) return;
+    warmImageUrls(
+      items.map((n) => {
+        const id = nftRouteId(n);
+        return id ? nftPreviewProxyUrl(id) : n.preview_url || n.image_url || n.thumb_url;
+      }),
+      NFTS_WARM_LIMIT,
+    );
+  }, [items]);
 
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
@@ -74,7 +97,7 @@ export default function NftsPage() {
         <div className="relative">
           <div className="grid grid-cols-2 gap-3">
             {items.map((nft) => (
-              <NftCard key={nftRouteId(nft)} nft={nft} />
+              <NftCard key={nftRouteId(nft)} nft={nft} userId={user?.id} />
             ))}
             {loadingMore ? (
               <>
@@ -90,7 +113,7 @@ export default function NftsPage() {
   );
 }
 
-function NftCard({ nft }: { nft: NftListing }) {
+function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
   const price =
@@ -103,10 +126,19 @@ function NftCard({ nft }: { nft: NftListing }) {
   const proxy = nftPreviewProxyUrl(id);
   const href = `/nfts/${encodeURIComponent(id)}`;
 
+  const warmDetail = () => {
+    warmImageUrl(proxy || cdn);
+    warmImageUrl(nftPreviewProxyUrl(id, { size: "large" }));
+    if (id) warmLottieUrl(nftLottieProxyUrl(id));
+    seedNftDetailCache(nft, { userId });
+  };
+
   return (
     <LocalizedLink
       href={href}
       prefetch
+      onPointerEnter={warmDetail}
+      onFocus={warmDetail}
       className={cn(
         "group flex flex-col overflow-hidden rounded-[14px] bg-surface",
         "transition hover:bg-surface-hover",

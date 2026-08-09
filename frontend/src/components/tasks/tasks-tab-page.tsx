@@ -59,12 +59,18 @@ export function TasksTabPage({ tab }: { tab: TasksTab }) {
 
   useEffect(() => {
     if (!user || tab !== "special") return;
-    void apiFetch("/tasks/bot-open", { method: "POST" })
-      .then(() => {
-        markQueryCacheStale("tasks:");
+    void apiFetch<{ claimable_ids?: number[]; touched?: boolean }>("/tasks/bot-open", {
+      method: "POST",
+    })
+      .then((res) => {
+        const unlocked = Array.isArray(res?.claimable_ids) && res.claimable_ids.length > 0;
+        if (unlocked || res?.touched) {
+          markQueryCacheStale("tasks:");
+          void reload();
+        }
       })
       .catch(() => undefined);
-  }, [user?.id, tab]);
+  }, [user?.id, tab, reload]);
 
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);

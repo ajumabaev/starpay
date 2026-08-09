@@ -44,7 +44,7 @@ export function HomeLeaderboardCard() {
 
   const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>("/leaderboards"), []);
   const { data, loading, reload } = useCachedQuery<LeaderboardsPayload>("home:leaderboards", fetcher, {
-    staleMs: 60_000,
+    staleMs: 120_000,
   });
   useDomainEventReload([ORDER_STATUS_CHANGED], reload, { invalidatePrefix: "home:leaderboards" });
 

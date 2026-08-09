@@ -16,7 +16,7 @@ from .telethon_gifts import _client_for, _gift_ops_account, _is_catalog_gift, _r
 logger = logging.getLogger(__name__)
 
 # Browser + Redis: stickers rarely change; prefer longer TTL to spare Telethon.
-MEDIA_CACHE_TTL = 3600  # 1 hour
+MEDIA_CACHE_TTL = 86400  # 24 hours
 STICKER_MAP_CACHE_KEY = "gift_star_gifts_sticker_map_v1"
 STICKER_MAP_TTL = 300
 STICKER_MAP_LOCK_KEY = "gift_star_gifts_sticker_map_lock_v1"
@@ -31,6 +31,10 @@ def gift_proxy_preview_path(gift_id: str) -> str:
     return f"/api/gifts/{gift_id}/preview"
 
 
+def gift_proxy_thumb_path(gift_id: str) -> str:
+    return f"/api/gifts/{gift_id}/thumb"
+
+
 def gift_proxy_animated_path(gift_id: str) -> str:
     return f"/api/gifts/{gift_id}/animated"
 
@@ -38,21 +42,22 @@ def gift_proxy_animated_path(gift_id: str) -> str:
 def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:
     gid = gift.gift_id
     preview = gift_proxy_preview_path(gid)
+    thumb = gift_proxy_thumb_path(gid)
     animated = gift_proxy_animated_path(gid) if gift.is_animated else ""
     return {
         "preview_url": preview,
-        "thumb_url": preview,
+        "thumb_url": thumb,
         "animated_url": animated,
     }
 
 
 def _media_cache_key(kind: str, gift_id: str) -> str:
-    # v3: sharper previews (full raster / Document thumbs), bust muddy v2 thumbs.
-    return f"gift_media_proxy_v3:{kind}:{gift_id}"
+    # v4: HQ TGS raster for preview; separate thumb for list.
+    return f"gift_media_proxy_v4:{kind}:{gift_id}"
 
 
 def _media_lock_key(kind: str, gift_id: str) -> str:
-    return f"gift_media_lock_v3:{kind}:{gift_id}"
+    return f"gift_media_lock_v4:{kind}:{gift_id}"
 
 
 def _sticker_ref_from_document(sticker) -> dict[str, Any]:
@@ -197,27 +202,48 @@ async def _download_with_ref_async(
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
 
-            if kind == "preview":
-                # Static stickers: full file (sharp). TGS: largest Document thumb (not InputDocument).
+            if kind == "thumb":
+                # List tiles: Telegram Document thumb (~128px) is enough.
+                try:
+                    thumb = await client.download_media(doc, thumb=-1, file=bytes)
+                    if thumb:
+                        return bytes(thumb), "image/webp"
+                except Exception:  # noqa: BLE001
+                    logger.debug("gift_thumb_failed gift_id=%s", gift_id, exc_info=True)
                 if not is_tgs:
                     data = await client.download_media(doc, file=bytes)
                     if data:
                         if mime.startswith("image/"):
                             return bytes(data), mime
                         return bytes(data), "image/webp"
+                raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift thumb unavailable", 404)
+
+            if kind == "preview":
+                # Static stickers: full file (sharp). TGS: rasterize frame 0 at 512px.
+                if not is_tgs:
+                    data = await client.download_media(doc, file=bytes)
+                    if data:
+                        if mime.startswith("image/"):
+                            return bytes(data), mime
+                        return bytes(data), "image/webp"
+                    raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
+
+                data = await client.download_media(doc, file=bytes)
+                if not data:
+                    raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
+                from .gift_media import render_tgs_preview_webp
+
+                hq = render_tgs_preview_webp(bytes(data))
+                if hq:
+                    return hq, "image/webp"
+                # Fallback: Document thumb if rlottie missing.
                 try:
                     thumb = await client.download_media(doc, thumb=-1, file=bytes)
                     if thumb:
                         return bytes(thumb), "image/webp"
                 except Exception:  # noqa: BLE001
                     logger.debug("gift_preview_thumb_failed gift_id=%s", gift_id, exc_info=True)
-                # Last resort: still try full download (may be TGS — FE won't show as <img>).
-                data = await client.download_media(doc, file=bytes)
-                if not data:
-                    raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
-                if is_tgs:
-                    return bytes(data), "application/x-tgsticker"
-                return bytes(data), "image/webp"
+                raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404)
 
             data = await client.download_media(doc, file=bytes)
             if not data:
@@ -284,7 +310,7 @@ def _wait_for_media_cache(cache_key: str, *, timeout: float = 8.0) -> tuple[byte
 def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     gid = str(gift_id or "").strip()
     kind = (kind or "preview").strip().lower()
-    if kind not in {"preview", "animated"}:
+    if kind not in {"preview", "thumb", "animated"}:
         kind = "preview"
     cache_key = _media_cache_key(kind, gid)
     cached = cache.get(cache_key)

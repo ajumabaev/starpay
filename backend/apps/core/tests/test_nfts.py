@@ -61,6 +61,61 @@ class NftMixSortTests(SimpleTestCase):
         alpha = [r for r in mixed if r["base_gift_id"] == 1]
         self.assertEqual([r["slug"] for r in alpha], ["A-1", "A-2", "A-3"])
 
+    def test_seeded_mix_is_stable_per_seed(self):
+        from apps.core.api import _mix_nft_rows_seeded
+
+        rows = [
+            {"slug": "A-1", "base_gift_id": 1, "collection_name": "Alpha", "stars_price": 10},
+            {"slug": "B-1", "base_gift_id": 2, "collection_name": "Beta", "stars_price": 20},
+            {"slug": "C-1", "base_gift_id": 3, "collection_name": "Gamma", "stars_price": 30},
+            {"slug": "D-1", "base_gift_id": 4, "collection_name": "Delta", "stars_price": 40},
+        ]
+        a = [r["slug"] for r in _mix_nft_rows_seeded(rows, seed=42)]
+        b = [r["slug"] for r in _mix_nft_rows_seeded(rows, seed=42)]
+        c = [r["slug"] for r in _mix_nft_rows_seeded(rows, seed=99)]
+        self.assertEqual(a, b)
+        self.assertEqual(set(a), set(c))
+        # Different seeds usually change bucket order (not guaranteed for tiny sets, but 4 buckets is enough).
+        self.assertNotEqual(a, c)
+
+
+@override_settings(CACHES=_LOC_MEM_CACHE)
+class NftStableMixSessionTests(SimpleTestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def test_user_mix_sticky_across_calls(self):
+        from apps.core.api import _stable_mix_nft_rows_for_user
+
+        rows = [
+            {"slug": "A-1", "base_gift_id": 1, "collection_name": "Alpha", "stars_price": 10},
+            {"slug": "B-1", "base_gift_id": 2, "collection_name": "Beta", "stars_price": 20},
+            {"slug": "C-1", "base_gift_id": 3, "collection_name": "Gamma", "stars_price": 30},
+        ]
+        first = [r["slug"] for r in _stable_mix_nft_rows_for_user(rows, user_id=7)]
+        second = [r["slug"] for r in _stable_mix_nft_rows_for_user(rows, user_id=7)]
+        other = [r["slug"] for r in _stable_mix_nft_rows_for_user(rows, user_id=8)]
+        self.assertEqual(first, second)
+        self.assertEqual(set(first), {"A-1", "B-1", "C-1"})
+        self.assertEqual(set(other), {"A-1", "B-1", "C-1"})
+
+    def test_user_mix_appends_new_slugs(self):
+        from apps.core.api import _stable_mix_nft_rows_for_user
+
+        base = [
+            {"slug": "A-1", "base_gift_id": 1, "collection_name": "Alpha", "stars_price": 10},
+            {"slug": "B-1", "base_gift_id": 2, "collection_name": "Beta", "stars_price": 20},
+        ]
+        first = [r["slug"] for r in _stable_mix_nft_rows_for_user(base, user_id=3)]
+        expanded = base + [
+            {"slug": "C-1", "base_gift_id": 3, "collection_name": "Gamma", "stars_price": 30},
+        ]
+        second = [r["slug"] for r in _stable_mix_nft_rows_for_user(expanded, user_id=3)]
+        self.assertEqual(second[: len(first)], first)
+        self.assertIn("C-1", second)
+
 
 @override_settings(CACHES=_LOC_MEM_CACHE)
 class NftAutoDiscoverTests(SimpleTestCase):

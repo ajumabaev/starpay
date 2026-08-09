@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import {
   isQueryCacheFresh,
   peekQueryCache,
+  fetchQueryCache,
   writeQueryCache,
 } from "@/lib/query-cache";
 
@@ -40,6 +41,11 @@ type Options<T> = {
   enabled?: boolean;
   /** Skip background refetch while cache is younger than this. Default 60s. */
   staleMs?: number;
+  /**
+   * When false, a cache hit never soft-refetches page 1 (order/pages stay put).
+   * New rows only arrive via loadMore. Default true.
+   */
+  refetchOnMount?: boolean;
   fetchPage: (page: number, pageSize: number) => Promise<PagedResult<T>>;
   getItemId: (item: T) => string | number;
 };
@@ -53,6 +59,7 @@ export function useInfinitePagedQuery<T>({
   pageSize = 20,
   enabled = true,
   staleMs = 60_000,
+  refetchOnMount = true,
   fetchPage,
   getItemId,
 }: Options<T>) {
@@ -74,6 +81,7 @@ export function useInfinitePagedQuery<T>({
   const idRef = useRef(getItemId);
   const pageSizeRef = useRef(pageSize);
   const staleMsRef = useRef(staleMs);
+  const refetchOnMountRef = useRef(refetchOnMount);
 
   pageRef.current = page;
   totalRef.current = total;
@@ -84,6 +92,7 @@ export function useInfinitePagedQuery<T>({
   idRef.current = getItemId;
   pageSizeRef.current = pageSize;
   staleMsRef.current = staleMs;
+  refetchOnMountRef.current = refetchOnMount;
 
   const hasMore = items.length < total;
 
@@ -96,7 +105,10 @@ export function useInfinitePagedQuery<T>({
     if (!hasItems) setLoading(true);
     setError(null);
     try {
-      const data = await fetchRef.current(1, pageSizeRef.current);
+      const data = await fetchQueryCache(keyNow, async () => {
+        const page = await fetchRef.current(1, pageSizeRef.current);
+        return { items: page.items, total: page.total, page: 1 };
+      });
       setItems(data.items);
       setTotal(data.total);
       setPage(1);
@@ -167,6 +179,7 @@ export function useInfinitePagedQuery<T>({
       setTotal(hit.total);
       setPage(hit.page ?? 1);
       setLoading(false);
+      if (!refetchOnMountRef.current) return;
       if (isQueryCacheFresh(key, staleMsRef.current)) return;
       void reload().catch(() => undefined);
       return;

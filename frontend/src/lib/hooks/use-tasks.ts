@@ -31,6 +31,7 @@ export function useTasksInfiniteQuery(tab: TasksTab, enabled = true) {
     key: enabled ? `tasks:list:${tab}` : null,
     enabled,
     pageSize: 5,
+    staleMs: 60_000,
     fetchPage,
     getItemId: (item) => item.code,
   });

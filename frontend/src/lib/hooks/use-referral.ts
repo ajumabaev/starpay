@@ -15,7 +15,7 @@ export function useReferralSummary(enabled = true) {
   const fetcher = useCallback(() => apiFetch<ReferralSummary>("/referral"), []);
   const query = useCachedQuery<ReferralSummary>("referral:summary", fetcher, {
     enabled,
-    staleMs: 45_000,
+    staleMs: 90_000,
   });
   useDomainEventReload(REFERRAL_DOMAIN_EVENTS, query.reload, {
     enabled,
@@ -32,7 +32,7 @@ export function useReferralInvitees(enabled = true) {
   );
   return useCachedQuery<ReferralInviteesPage>("referral:invitees", fetcher, {
     enabled,
-    staleMs: 45_000,
+    staleMs: 90_000,
   });
 }
 
@@ -50,7 +50,7 @@ export function useReferralInviteesInfinite(enabled = true) {
     key: enabled ? "referral:invitees:infinite" : null,
     enabled,
     pageSize: 5,
-    staleMs: 45_000,
+    staleMs: 90_000,
     fetchPage,
     getItemId: (row) =>
       `${row.display_name}-${row.completed_orders}-${row.earned_stars}`,

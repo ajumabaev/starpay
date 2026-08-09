@@ -18,8 +18,11 @@ import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
 import { dictionaries } from "@/lib/i18n";
 import { giftsListCacheKey } from "@/lib/quote-cache";
+import { seedGiftDetailCache } from "@/lib/warm-app-data";
+import { warmImageUrl, warmImageUrls, warmLottieUrl } from "@/lib/warm-media";
 
 const GIFTS_PAGE_SIZE = 12;
+const GIFTS_WARM_LIMIT = 24;
 
 export default function GiftsPage() {
   const { locale, user } = useAuth();
@@ -38,6 +41,7 @@ export default function GiftsPage() {
   const { items, loading, loadingMore, hasMore, error, sentinelRef } = useInfinitePagedQuery<TelegramGift>({
     key: giftsListCacheKey(locale, user?.id),
     pageSize: GIFTS_PAGE_SIZE,
+    staleMs: 90_000,
     fetchPage,
     getItemId: (g) => g.gift_id,
   });
@@ -45,6 +49,14 @@ export default function GiftsPage() {
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);
   }, [error, locale]);
+
+  useEffect(() => {
+    if (!items.length) return;
+    warmImageUrls(
+      items.map((g) => g.thumb_url || g.preview_url),
+      GIFTS_WARM_LIMIT,
+    );
+  }, [items]);
 
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
@@ -69,7 +81,7 @@ export default function GiftsPage() {
         <div className="relative">
           <div className="grid grid-cols-2 gap-3">
             {items.map((gift) => (
-              <GiftCard key={gift.gift_id} gift={gift} />
+              <GiftCard key={gift.gift_id} gift={gift} locale={locale} userId={user?.id} />
             ))}
             {loadingMore ? (
               <>
@@ -85,20 +97,38 @@ export default function GiftsPage() {
   );
 }
 
-function GiftCard({ gift }: { gift: TelegramGift }) {
+function GiftCard({
+  gift,
+  locale,
+  userId,
+}: {
+  gift: TelegramGift;
+  locale: string;
+  userId?: number | null;
+}) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
   const thumb = gift.thumb_url || gift.preview_url || "";
+  const animated = gift.animated_url || "";
   // amount_fiat is post-discount; no badge on the list (detail shows -N%).
   const price =
     gift.amount_fiat != null
       ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
       : null;
 
+  const warmDetail = () => {
+    warmImageUrl(thumb);
+    warmImageUrl(gift.preview_url);
+    if (gift.is_animated && animated) warmLottieUrl(animated);
+    seedGiftDetailCache(gift, { locale, userId });
+  };
+
   return (
     <LocalizedLink
       href={`/gifts/${encodeURIComponent(gift.gift_id)}`}
       prefetch
+      onPointerEnter={warmDetail}
+      onFocus={warmDetail}
       className={cn(
         "flex aspect-[5/6] flex-col items-center justify-center gap-2 rounded-[14px] bg-surface p-3",
         "transition hover:bg-surface-hover",

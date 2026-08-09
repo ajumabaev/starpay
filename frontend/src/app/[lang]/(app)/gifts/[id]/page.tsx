@@ -28,6 +28,7 @@ import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
 import { dictionaries } from "@/lib/i18n";
 import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders";
 import { showToast } from "@/lib/toast-store";
+import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
 
 const MESSAGE_MAX = 200;
 
@@ -40,6 +41,7 @@ export default function GiftDetailPage() {
   const router = useLocalizedRouter();
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
 
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
@@ -52,6 +54,7 @@ export default function GiftDetailPage() {
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [forceError, setForceError] = useState(false);
+  const [mediaSize, setMediaSize] = useState(260);
 
   useAutoResizeTextarea(messageRef, message, 4);
 
@@ -67,6 +70,24 @@ export default function GiftDetailPage() {
     giftFetcher,
     { staleMs: 60_000 },
   );
+
+  useEffect(() => {
+    if (!gift) return;
+    warmImageUrl(gift.preview_url || gift.thumb_url);
+    if (gift.is_animated) warmLottieUrl(gift.animated_url);
+  }, [gift]);
+
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect;
+      if (!box) return;
+      setMediaSize(Math.max(200, Math.round(Math.min(box.width, box.height) * 0.62)));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [Boolean(gift)]);
 
   useEffect(() => {
     if (!giftId || isNotFoundError(error) || (!loading && !gift && error)) {
@@ -157,6 +178,7 @@ export default function GiftDetailPage() {
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
       {/* Bleed under transparent header. Fade only the surface color — never the gift layer. */}
       <div
+        ref={heroRef}
         className={cn(
           "relative aspect-[4/5] max-h-[min(56vh,360px)] w-full",
           "-mt-[var(--mobile-top-clearance)]",
@@ -183,7 +205,7 @@ export default function GiftDetailPage() {
             previewUrl={gift.preview_url || gift.thumb_url}
             animatedUrl={gift.animated_url}
             isAnimated={gift.is_animated}
-            size={200}
+            size={mediaSize}
             variant="gift"
           />
         </div>

@@ -723,27 +723,68 @@ def gifts_detail(request, gift_id: str, locale: str = "en"):
 @router.get("/gifts/{gift_id}/preview")
 def gifts_media_preview(request, gift_id: str):
     """Public Telegram-backed sticker preview (no Mini App auth — used by <img> / admin)."""
-    from django.http import HttpResponse
-
     from .gift_media_proxy import download_gift_media
 
     content, content_type = download_gift_media(str(gift_id).strip(), kind="preview")
-    resp = HttpResponse(content, content_type=content_type)
-    # Stickers are stable; long browser cache avoids repeat proxy/Telethon hits.
-    resp["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
-    return resp
+    return _cached_media_response(
+        request,
+        content,
+        content_type=content_type,
+        cache_control="public, max-age=86400, stale-while-revalidate=604800",
+    )
+
+
+@router.get("/gifts/{gift_id}/thumb")
+def gifts_media_thumb(request, gift_id: str):
+    """Lightweight list thumb (Telegram Document thumb)."""
+    from .gift_media_proxy import download_gift_media
+
+    content, content_type = download_gift_media(str(gift_id).strip(), kind="thumb")
+    return _cached_media_response(
+        request,
+        content,
+        content_type=content_type,
+        cache_control="public, max-age=86400, stale-while-revalidate=604800",
+    )
 
 
 @router.get("/gifts/{gift_id}/animated")
 def gifts_media_animated(request, gift_id: str):
     """Public Telegram-backed animated sticker (TGS/WebM)."""
-    from django.http import HttpResponse
-
     from .gift_media_proxy import download_gift_media
 
     content, content_type = download_gift_media(str(gift_id).strip(), kind="animated")
+    return _cached_media_response(
+        request,
+        content,
+        content_type=content_type,
+        cache_control="public, max-age=86400, stale-while-revalidate=604800",
+    )
+
+
+def _media_etag(content: bytes) -> str:
+    import hashlib
+
+    return '"' + hashlib.sha1(content).hexdigest() + '"'
+
+
+def _cached_media_response(
+    request,
+    content: bytes,
+    *,
+    content_type: str,
+    cache_control: str,
+):
+    etag = _media_etag(content)
+    inm = (request.META.get("HTTP_IF_NONE_MATCH") or "").strip()
+    if inm and etag in inm:
+        resp = HttpResponse(status=304)
+        resp["ETag"] = etag
+        resp["Cache-Control"] = cache_control
+        return resp
     resp = HttpResponse(content, content_type=content_type)
-    resp["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
+    resp["ETag"] = etag
+    resp["Cache-Control"] = cache_control
     return resp
 
 
@@ -785,6 +826,12 @@ def _nft_collection_group_key(row: dict[str, Any]) -> str:
 
 def _mix_nft_rows_round_robin(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Interleave collections for browse (cheap-first within each group)."""
+    return _mix_nft_rows_seeded(rows, seed=None)
+
+
+def _mix_nft_rows_seeded(rows: list[dict[str, Any]], *, seed: int | None) -> list[dict[str, Any]]:
+    """Round-robin mix; optional seed shuffles collection order (per-user diversity)."""
+    import random
     from collections import OrderedDict, deque
 
     buckets: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
@@ -792,8 +839,14 @@ def _mix_nft_rows_round_robin(rows: list[dict[str, Any]]) -> list[dict[str, Any]
         key = _nft_collection_group_key(row)
         buckets.setdefault(key, []).append(row)
 
+    keys = list(buckets.keys())
+    if seed is not None and len(keys) > 1:
+        rng = random.Random(int(seed) & 0xFFFFFFFF)
+        rng.shuffle(keys)
+
     queues: list[deque[dict[str, Any]]] = []
-    for items in buckets.values():
+    for key in keys:
+        items = buckets[key]
         items.sort(key=lambda r: (int(r.get("stars_price") or 0), str(r.get("slug") or "")))
         queues.append(deque(items))
 
@@ -807,6 +860,47 @@ def _mix_nft_rows_round_robin(rows: list[dict[str, Any]]) -> list[dict[str, Any]
             if q:
                 nxt.append(q)
         queues = nxt
+    return mixed
+
+
+# Sticky per-user mix order so remount / pagination stays consistent for hours.
+NFT_MIX_SESSION_TTL = 3 * 3600
+
+
+def _stable_mix_nft_rows_for_user(rows: list[dict[str, Any]], *, user_id: int) -> list[dict[str, Any]]:
+    """Keep each user's mix slug order for NFT_MIX_SESSION_TTL; append new listings only."""
+    from django.core.cache import cache
+
+    by_slug: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        slug = str(row.get("slug") or "").strip()
+        if slug:
+            by_slug[slug] = row
+
+    cache_key = f"nft_user_mix_v1:{int(user_id)}"
+    packed = cache.get(cache_key)
+    if isinstance(packed, dict) and isinstance(packed.get("slugs"), list):
+        slugs = [str(s) for s in packed["slugs"] if str(s or "").strip()]
+        seed = int(packed.get("seed") or user_id)
+        ordered = [by_slug[s] for s in slugs if s in by_slug]
+        seen = set(slugs)
+        leftovers = [row for slug, row in by_slug.items() if slug not in seen]
+        if leftovers:
+            ordered.extend(_mix_nft_rows_seeded(leftovers, seed=seed ^ 0x9E3779B9))
+            cache.set(
+                cache_key,
+                {"slugs": [str(r.get("slug") or "") for r in ordered], "seed": seed},
+                timeout=NFT_MIX_SESSION_TTL,
+            )
+        return ordered
+
+    seed = (int(user_id) * 2654435761) & 0xFFFFFFFF
+    mixed = _mix_nft_rows_seeded(list(by_slug.values()) or rows, seed=seed)
+    cache.set(
+        cache_key,
+        {"slugs": [str(r.get("slug") or "") for r in mixed], "seed": seed},
+        timeout=NFT_MIX_SESSION_TTL,
+    )
     return mixed
 
 
@@ -887,7 +981,7 @@ def nfts_list(
 
     sort_key = (sort or "price_asc").strip().lower()
     if sort_key == "mix":
-        rows = _mix_nft_rows_round_robin(rows)
+        rows = _stable_mix_nft_rows_for_user(rows, user_id=int(getattr(user, "id", 0) or 0))
     elif sort_key == "price_desc":
         rows.sort(key=lambda r: int(r.get("stars_price") or 0), reverse=True)
     elif sort_key == "name":
@@ -913,23 +1007,23 @@ def nfts_list(
 
 
 @router.get("/nfts/{slug}/preview-image")
-def nfts_preview_image(request, slug: str):
+def nfts_preview_image(request, slug: str, size: str = "medium"):
     """Same-origin Fragment preview proxy (Telegram WebView + CORS-safe sampling)."""
-    return _proxy_fragment_nft_asset(slug, kind="preview")
+    variant = "large" if str(size or "").lower() == "large" else "medium"
+    return _proxy_fragment_nft_asset(request, slug, kind="preview", size=variant)
 
 
 @router.get("/nfts/{slug}/lottie")
 def nfts_lottie(request, slug: str):
     """Same-origin Fragment Lottie JSON proxy for NFT hero animation."""
-    return _proxy_fragment_nft_asset(slug, kind="lottie")
+    return _proxy_fragment_nft_asset(request, slug, kind="lottie", size="medium")
 
 
-def _proxy_fragment_nft_asset(slug: str, *, kind: str):
+def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "medium"):
     import re
 
     import httpx
     from django.core.cache import cache
-    from django.http import HttpResponse
 
     from .telethon_nft import fragment_nft_animated_url, fragment_nft_preview_url
 
@@ -937,28 +1031,37 @@ def _proxy_fragment_nft_asset(slug: str, *, kind: str):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}", key):
         raise ClientError("NFT_UNAVAILABLE", "Invalid NFT slug", 404)
 
+    size_key = "large" if str(size or "").lower() == "large" else "medium"
+
     if kind == "lottie":
         urls = [fragment_nft_animated_url(key)]
-        cache_key = f"nft_frag_lottie_v1:{key}"
+        cache_key = f"nft_frag_lottie_v2:{key}"
         default_type = "application/json"
         accept = "application/json,*/*;q=0.8"
     else:
-        # Fragment occasionally 404s on .medium; try common variants.
+        # Prefer requested size; fall back to the other Fragment variant.
+        primary = fragment_nft_preview_url(key, size=size_key)
+        fallback = fragment_nft_preview_url(key, size="medium" if size_key == "large" else "large")
         base = f"https://nft.fragment.com/gift/{key}"
-        urls = [
-            fragment_nft_preview_url(key),
-            f"{base}.large.jpg",
-            f"{base}.jpg",
-        ]
-        cache_key = f"nft_frag_preview_v1:{key}"
+        urls = [primary, fallback, f"{base}.jpg"]
+        cache_key = f"nft_frag_preview_v2:{key}:{size_key}"
         default_type = "image/jpeg"
         accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
 
+    cache_control = "public, max-age=86400, stale-while-revalidate=604800, immutable"
+    miss_key = cache_key + ":miss"
+
     cached = cache.get(cache_key)
     if isinstance(cached, (bytes, bytearray)) and cached:
-        resp = HttpResponse(bytes(cached), content_type=default_type)
-        resp["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
-        return resp
+        return _cached_media_response(
+            request,
+            bytes(cached),
+            content_type=default_type,
+            cache_control=cache_control,
+        )
+
+    if cache.get(miss_key):
+        raise ClientError("NFT_UNAVAILABLE", "NFT media unavailable", 404)
 
     headers = {
         "User-Agent": "Mozilla/5.0 (compatible; StarPay/1.0; +https://t.me)",
@@ -986,7 +1089,7 @@ def _proxy_fragment_nft_asset(slug: str, *, kind: str):
 
     if not content:
         # Brief negative cache so a flaky CDN miss does not stampede.
-        cache.set(cache_key + ":miss", "1", timeout=30)
+        cache.set(miss_key, "1", timeout=30)
         raise ClientError(
             "NFT_UNAVAILABLE",
             f"NFT media unavailable ({last_status or 'error'})",
@@ -1000,9 +1103,12 @@ def _proxy_fragment_nft_asset(slug: str, *, kind: str):
         content_type = "image/jpeg"
 
     cache.set(cache_key, content, timeout=86400)
-    resp = HttpResponse(content, content_type=content_type)
-    resp["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
-    return resp
+    return _cached_media_response(
+        request,
+        content,
+        content_type=content_type,
+        cache_control=cache_control,
+    )
 
 
 @router.get("/nfts/{slug}")

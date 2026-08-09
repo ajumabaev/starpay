@@ -7,6 +7,7 @@ import { LocalizedLink } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
 import { dictionaries } from "@/lib/i18n";
 import { stripLocale } from "@/lib/i18n/locale";
+import { warmRouteData } from "@/lib/warm-app-data";
 
 /** List routes that show NFT | Gifts center pill in the main header. */
 export function isCatalogListPath(pathname: string): boolean {
@@ -20,7 +21,7 @@ export function isCatalogListPath(pathname: string): boolean {
  */
 export function CatalogHeaderPill({ className }: { className?: string }) {
   const pathname = stripLocale(usePathname() || "/");
-  const { locale } = useAuth();
+  const { locale, user } = useAuth();
   const t = dictionaries[locale];
 
   if (!isCatalogListPath(pathname)) return null;
@@ -55,6 +56,8 @@ export function CatalogHeaderPill({ className }: { className?: string }) {
             prefetch
             role="tab"
             aria-selected={active}
+            onPointerEnter={() => warmRouteData(tab.href, { locale, userId: user?.id })}
+            onFocus={() => warmRouteData(tab.href, { locale, userId: user?.id })}
             className={cn(
               "flex w-full items-center justify-center rounded-full px-3 py-2",
               "text-xs font-semibold transition",
