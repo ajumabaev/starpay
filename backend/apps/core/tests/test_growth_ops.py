@@ -239,6 +239,33 @@ class ReferralAccrualTests(TestCase):
         self.assertEqual(ref_bal.available, Decimal("50"))
         self.assertEqual(inv_bal.available, Decimal("10"))
 
+    def test_organic_buyer_gets_no_invitee_or_referrer_reward(self):
+        """Stage bonuses require referred_by — organic buyers must not be credited."""
+        organic = User.objects.create_user(username="ref_organic", telegram_id=803)
+        order = BuyOrder.objects.create(
+            number=9201,
+            user=organic,
+            asset=self.asset,
+            status=BuyOrder.STATUS_COMPLETED,
+            amount_crypto=Decimal("100"),
+            recipient="organic",
+            destination_address="organic",
+            fiat_currency="UZS",
+            amount_fiat=Decimal("10000"),
+            amount_usdt_cost=Decimal("1"),
+            amount_usdt_charged=Decimal("1.03"),
+            dry_run=False,
+            idempotency_key="ref-organic-1",
+        )
+        result = accrue_referral_rewards(str(order.id))
+        self.assertEqual(result.get("created"), [])
+        self.assertFalse(
+            ReferralReward.objects.filter(order=order).exists(),
+        )
+        self.assertFalse(
+            RewardBalance.objects.filter(user=organic, asset_symbol=REWARD_ASSET).exists(),
+        )
+
 
 class AdminMarkCompleteUnitTests(SimpleTestCase):
     def test_service_exported(self):

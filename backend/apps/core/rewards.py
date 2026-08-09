@@ -535,37 +535,38 @@ def accrue_referral_rewards(order_id: str) -> dict[str, Any]:
     base = referral_base_stars(order)
     created: list[str] = []
 
-    # Invitee stages 1–3 (count prior invitee rewards excluding this order).
-    prior_stages = (
-        ReferralReward.objects.filter(
-            source_user_id=buyer.id,
-            kind=ReferralReward.KIND_INVITEE_STAGE,
-        )
-        .exclude(order_id=order.id)
-        .count()
-    )
-    if prior_stages < 3:
-        stage = prior_stages + 1
-        percent_map = {
-            1: cfg.referral_invitee_percent_1,
-            2: cfg.referral_invitee_percent_2,
-            3: cfg.referral_invitee_percent_3,
-        }
-        pct = _clamp_percent(percent_map[stage], Decimal("0"))
-        if pct > 0:
-            row = _credit_referral_reward(
-                beneficiary=buyer,
-                source_user=buyer,
-                order=order,
-                kind=ReferralReward.KIND_INVITEE_STAGE,
-                stage=stage,
-                percent=pct,
-                base_amount=base,
-            )
-            if row:
-                created.append(f"invitee_stage_{stage}")
-
+    # Invitee stages 1–3 + referrer % only when buyer was invited.
+    # Existing orphan stage rows are not clawed back — gate applies to future accruals only.
     if referrer is not None and referrer.id != buyer.id:
+        prior_stages = (
+            ReferralReward.objects.filter(
+                source_user_id=buyer.id,
+                kind=ReferralReward.KIND_INVITEE_STAGE,
+            )
+            .exclude(order_id=order.id)
+            .count()
+        )
+        if prior_stages < 3:
+            stage = prior_stages + 1
+            percent_map = {
+                1: cfg.referral_invitee_percent_1,
+                2: cfg.referral_invitee_percent_2,
+                3: cfg.referral_invitee_percent_3,
+            }
+            pct = _clamp_percent(percent_map[stage], Decimal("0"))
+            if pct > 0:
+                row = _credit_referral_reward(
+                    beneficiary=buyer,
+                    source_user=buyer,
+                    order=order,
+                    kind=ReferralReward.KIND_INVITEE_STAGE,
+                    stage=stage,
+                    percent=pct,
+                    base_amount=base,
+                )
+                if row:
+                    created.append(f"invitee_stage_{stage}")
+
         pct = _clamp_percent(cfg.referral_referrer_percent, Decimal("5"))
         if pct > 0:
             row = _credit_referral_reward(

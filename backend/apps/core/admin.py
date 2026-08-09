@@ -9,7 +9,8 @@ from django import forms
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.decorators import action
@@ -695,6 +696,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "telegram_username",
         "telegram_first_name",
         "telegram_last_name",
+        "referred_by_list",
         "locale",
         "preferred_currency",
         "is_blocked",
@@ -702,6 +704,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "is_staff",
         "date_joined",
     )
+    list_select_related = ("referred_by",)
     list_filter = ("is_blocked", "is_active", "is_staff", "locale", "preferred_currency")
     search_fields = (
         "username",
@@ -723,6 +726,11 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "preferred_currency",
         "date_joined",
         "last_login",
+        "referred_by_display",
+        "reward_balance_summary",
+        "invitee_stages_summary",
+        "referrer_earnings_summary",
+        "tasks_progress_summary",
     )
     fieldsets = (
         (
@@ -749,6 +757,18 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 "fields": ("is_blocked", "is_active", "is_staff"),
             },
         ),
+        (
+            _("Growth / rewards"),
+            {
+                "fields": (
+                    "referred_by_display",
+                    "reward_balance_summary",
+                    "invitee_stages_summary",
+                    "referrer_earnings_summary",
+                    "tasks_progress_summary",
+                ),
+            },
+        ),
         (_("Dates"), {"fields": ("last_login", "date_joined")}),
     )
     actions_detail = ["adjust_reward", "manage_subscription"]
@@ -758,6 +778,158 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    @staticmethod
+    def _user_admin_link(user: User | None) -> str:
+        if user is None:
+            return "—"
+        label_parts = [f"#{user.pk}"]
+        if user.telegram_username:
+            label_parts.append(f"@{user.telegram_username}")
+        elif user.telegram_id:
+            label_parts.append(f"tg:{user.telegram_id}")
+        label = " ".join(label_parts)
+        url = reverse("admin:core_user_change", args=[user.pk])
+        return format_html('<a href="{}">{}</a>', url, label)
+
+    @staticmethod
+    def _order_admin_link(order_id) -> str:
+        if not order_id:
+            return "—"
+        url = reverse("admin:core_buyorder_change", args=[order_id])
+        short = str(order_id)[:8]
+        return format_html('<a href="{}">{}…</a>', url, short)
+
+    @admin.display(description=_("Referred by"), ordering="referred_by")
+    def referred_by_list(self, obj: User):
+        ref = obj.referred_by
+        if ref is None:
+            return "—"
+        if ref.telegram_username:
+            return f"@{ref.telegram_username}"
+        return f"#{ref.pk}"
+
+    @admin.display(description=_("Referred by"))
+    def referred_by_display(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        return self._user_admin_link(obj.referred_by)
+
+    @admin.display(description=_("Reward balance"))
+    def reward_balance_summary(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from .rewards import REWARD_ASSET, get_or_create_reward_balance
+
+        bal = get_or_create_reward_balance(obj)
+        return format_html(
+            "<div>available: <strong>{}</strong> {}</div>"
+            "<div>lifetime earned: {} {}</div>"
+            "<div>lifetime withdrawn: {} {}</div>",
+            bal.available,
+            REWARD_ASSET,
+            bal.lifetime_earned,
+            REWARD_ASSET,
+            bal.lifetime_withdrawn,
+            REWARD_ASSET,
+        )
+
+    @admin.display(description=_("Invitee stages (first 3 buys)"))
+    def invitee_stages_summary(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        rows = list(
+            ReferralReward.objects.filter(
+                source_user_id=obj.pk,
+                kind=ReferralReward.KIND_INVITEE_STAGE,
+            )
+            .order_by("stage", "created_at")
+            .select_related("order")[:3]
+        )
+        header = (
+            _("Invitee (referred by someone)")
+            if obj.referred_by_id
+            else _("Not an invitee (no referred_by) — stage bonuses gated for future buys")
+        )
+        if not rows:
+            return format_html("<div>{}</div><div>—</div>", header)
+        body = format_html_join(
+            "",
+            "<div>stage {}: {}% → {} STARS · order {} · {}</div>",
+            (
+                (
+                    row.stage or "?",
+                    row.percent,
+                    row.amount_stars,
+                    mark_safe(self._order_admin_link(row.order_id)),
+                    row.created_at.strftime("%Y-%m-%d %H:%M") if row.created_at else "",
+                )
+                for row in rows
+            ),
+        )
+        return format_html("<div><strong>{}</strong></div>{}", header, body)
+
+    @admin.display(description=_("Referrer earnings (from invitees)"))
+    def referrer_earnings_summary(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from django.db.models import Sum
+
+        qs = ReferralReward.objects.filter(
+            beneficiary_id=obj.pk,
+            kind=ReferralReward.KIND_REFERRER,
+        )
+        total = qs.aggregate(v=Sum("amount_stars"))["v"] or Decimal("0")
+        recent = list(qs.order_by("-created_at").select_related("source_user")[:10])
+        invitee_count = User.objects.filter(referred_by_id=obj.pk).count()
+        head = format_html(
+            "<div>invitees: <strong>{}</strong> · lifetime referrer earned: <strong>{}</strong> STARS</div>",
+            invitee_count,
+            total,
+        )
+        if not recent:
+            return format_html("{}{}", head, format_html("<div>—</div>"))
+        body = format_html_join(
+            "",
+            "<div>{} → {} STARS ({}%) · order {} · {}</div>",
+            (
+                (
+                    mark_safe(self._user_admin_link(row.source_user)),
+                    row.amount_stars,
+                    row.percent,
+                    mark_safe(self._order_admin_link(row.order_id)),
+                    row.created_at.strftime("%Y-%m-%d %H:%M") if row.created_at else "",
+                )
+                for row in recent
+            ),
+        )
+        return format_html("{}{}", head, body)
+
+    @admin.display(description=_("Tasks progress"))
+    def tasks_progress_summary(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        rows = list(
+            obj.task_progress.select_related("definition").order_by("-updated_at")[:30]
+        )
+        if not rows:
+            return "—"
+        return format_html_join(
+            "",
+            "<div><code>{}</code> · {} · progress {}</div>",
+            (
+                (
+                    getattr(row.definition, "code", None) or row.definition_id,
+                    row.status,
+                    (
+                        f"{row.progress}/{row.definition.target_count}"
+                        if getattr(row.definition, "target_count", None) is not None
+                        else str(row.progress)
+                    ),
+                )
+                for row in rows
+            ),
+        )
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
