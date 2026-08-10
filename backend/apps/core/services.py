@@ -590,9 +590,9 @@ def build_quote(
                 soft_delist_listing(db_listing)
             raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
 
-        # Persist fresh price/attrs so catalog stays coherent.
+        # Persist fresh price/attrs for this slug only — never full-sync delist.
         try:
-            persist_collectible_catalog([listing])
+            persist_collectible_catalog([listing], deactivate_missing=False)
         except Exception:  # noqa: BLE001
             logger.exception("nft_quote_persist_failed slug=%s", slug)
 

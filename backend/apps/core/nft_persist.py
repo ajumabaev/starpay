@@ -15,8 +15,17 @@ logger = logging.getLogger(__name__)
 LAZY_PURGE_AFTER = timedelta(hours=6)
 
 
-def persist_collectible_catalog(rows: list[dict[str, Any]]) -> dict[str, int]:
-    """Upsert resale listings. Soft-delist missing slugs. Never hard-delete here."""
+def persist_collectible_catalog(
+    rows: list[dict[str, Any]],
+    *,
+    deactivate_missing: bool = True,
+) -> dict[str, int]:
+    """Upsert resale listings. Soft-delist missing slugs when ``deactivate_missing``.
+
+    Full catalog sync (Celery) should keep ``deactivate_missing=True``.
+    Single-row updates (quote / live peek) must pass ``deactivate_missing=False``
+    or every other listed NFT is wiped from the browse catalog.
+    """
     from .nft_catalog import ensure_facet_links
     from .nft_media import ensure_collectible_media_revision
 
@@ -98,18 +107,16 @@ def persist_collectible_catalog(rows: list[dict[str, Any]]) -> dict[str, int]:
         except Exception:  # noqa: BLE001
             logger.exception("nft_media_persist_failed slug=%s", slug)
 
-    missing = (
-        CollectibleGiftListing.objects.exclude(slug__in=seen).filter(is_listed=True)
-        if seen
-        else CollectibleGiftListing.objects.none()
-    )
-    deactivated = missing.update(
-        is_listed=False,
-        delisted_at=now,
-        purge_after=now + LAZY_PURGE_AFTER,
-        stars_price=0,
-        updated_at=now,
-    )
+    deactivated = 0
+    if deactivate_missing and seen:
+        missing = CollectibleGiftListing.objects.exclude(slug__in=seen).filter(is_listed=True)
+        deactivated = missing.update(
+            is_listed=False,
+            delisted_at=now,
+            purge_after=now + LAZY_PURGE_AFTER,
+            stars_price=0,
+            updated_at=now,
+        )
     return {
         "created": created,
         "updated": updated,

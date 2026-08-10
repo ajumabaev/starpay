@@ -132,8 +132,8 @@ def ensure_collectible_media_revision(
     return rev
 
 
-def persist_collectible_catalog(rows: list[dict[str, Any]]) -> dict[str, int]:
+def persist_collectible_catalog(rows: list[dict[str, Any]], *, deactivate_missing: bool = True) -> dict[str, int]:
     """Back-compat re-export — implementation lives in nft_persist."""
     from .nft_persist import persist_collectible_catalog as _persist
 
-    return _persist(rows)
+    return _persist(rows, deactivate_missing=deactivate_missing)
