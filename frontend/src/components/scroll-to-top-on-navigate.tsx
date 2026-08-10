@@ -7,9 +7,8 @@ import {
   clearGiftsListScroll,
   isGiftDetailPath,
   isGiftsListPath,
+  isGiftsListReturnPending,
   markGiftsListReturnPending,
-  readGiftsListScroll,
-  restoreGiftsListScroll,
   saveGiftsListScroll,
 } from "@/lib/gifts-scroll";
 import {
@@ -17,21 +16,19 @@ import {
   clearNftsListSession,
   isNftDetailPath,
   isNftsListPath,
+  isNftsListReturnPending,
   markNftsListReturnPending,
-  readNftsListScroll,
-  restoreNftsListScroll,
   saveNftsListScroll,
 } from "@/lib/nfts-scroll";
 
 /**
- * Reset document scroll on client navigations so header scroll-timeline
- * starts fresh — except when returning from catalog detail → list
- * (NFT or Gifts), where we restore the previous scroll position.
+ * Reset document scroll on client navigations — except when returning from
+ * catalog detail → list. In that case we skip the reset; the list page restores
+ * scroll after its rows are painted (pixel + card anchor).
  */
 export function ScrollToTopOnNavigate() {
   const pathname = usePathname();
   const prevPathRef = useRef(pathname);
-  const restoreCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     try {
@@ -44,9 +41,6 @@ export function ScrollToTopOnNavigate() {
   }, []);
 
   useLayoutEffect(() => {
-    restoreCleanupRef.current?.();
-    restoreCleanupRef.current = null;
-
     const prev = prevPathRef.current;
     prevPathRef.current = pathname;
 
@@ -55,57 +49,38 @@ export function ScrollToTopOnNavigate() {
     const onGifts = isGiftsListPath(pathname) || isGiftDetailPath(pathname);
     const wasOnGifts = isGiftsListPath(prev) || isGiftDetailPath(prev);
 
-    // Left the NFT section — drop scroll + filters.
-    if (wasOnNft && !onNft) {
-      clearNftsListSession();
-    }
-    // Left the gifts section — drop scroll.
-    if (wasOnGifts && !onGifts) {
-      clearGiftsListScroll();
-    }
+    if (wasOnNft && !onNft) clearNftsListSession();
+    if (wasOnGifts && !onGifts) clearGiftsListScroll();
 
-    // NFT list → detail
     if (isNftsListPath(prev) && isNftDetailPath(pathname)) {
       saveNftsListScroll();
       markNftsListReturnPending();
     }
 
-    // Gifts list → detail
     if (isGiftsListPath(prev) && isGiftDetailPath(pathname)) {
       saveGiftsListScroll();
       markGiftsListReturnPending();
     }
 
-    // NFT detail → list: restore
-    if (isNftsListPath(pathname) && isNftDetailPath(prev)) {
-      const saved = readNftsListScroll();
-      if (saved && (saved.windowY > 0 || saved.mainY > 0)) {
-        restoreCleanupRef.current = restoreNftsListScroll(saved);
-        return () => {
-          restoreCleanupRef.current?.();
-          restoreCleanupRef.current = null;
-        };
-      }
+    // Detail → list: do NOT reset to top — list page owns restore after paint.
+    if (
+      (isNftsListPath(pathname) && isNftDetailPath(prev)) ||
+      (isGiftsListPath(pathname) && isGiftDetailPath(prev))
+    ) {
+      return;
     }
 
-    // Gifts detail → list: restore
-    if (isGiftsListPath(pathname) && isGiftDetailPath(prev)) {
-      const saved = readGiftsListScroll();
-      if (saved && (saved.windowY > 0 || saved.mainY > 0)) {
-        restoreCleanupRef.current = restoreGiftsListScroll(saved);
-        return () => {
-          restoreCleanupRef.current?.();
-          restoreCleanupRef.current = null;
-        };
-      }
+    // Still returning (pending flag) and landing on list — never reset.
+    if (
+      (isNftsListPath(pathname) && isNftsListReturnPending()) ||
+      (isGiftsListPath(pathname) && isGiftsListReturnPending())
+    ) {
+      return;
     }
 
-    // Fresh entry to NFT list from outside detail
     if (isNftsListPath(pathname) && !isNftDetailPath(prev) && !isNftsListPath(prev)) {
       clearNftsListScroll();
     }
-
-    // Fresh entry to gifts list from outside detail
     if (isGiftsListPath(pathname) && !isGiftDetailPath(prev) && !isGiftsListPath(prev)) {
       clearGiftsListScroll();
     }

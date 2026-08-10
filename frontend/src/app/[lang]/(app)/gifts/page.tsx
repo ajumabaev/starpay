@@ -15,6 +15,7 @@ import { cn } from "@/lib/cn";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
 import {
   consumeGiftsListReturnPending,
+  giftCatalogAnchorId,
   isGiftsListReturnPending,
   markGiftsListReturnPending,
   readGiftsListScroll,
@@ -57,7 +58,7 @@ export default function GiftsPage() {
     getItemId: (g) => g.gift_id,
   });
 
-  // Remount after detail: re-apply scroll once cached rows paint.
+  // Remount after detail: restore once rows exist (anchor + pixel).
   useLayoutEffect(() => {
     if (restoreRanRef.current) return;
     if (!isGiftsListReturnPending() && scrollReady) return;
@@ -67,18 +68,20 @@ export default function GiftsPage() {
     consumeGiftsListReturnPending();
     restoreRanRef.current = true;
 
-    if (!saved || (saved.windowY <= 0 && saved.mainY <= 0)) {
+    if (!saved || (saved.windowY <= 0 && saved.mainY <= 0 && !saved.anchorId)) {
       setScrollReady(true);
       return;
     }
 
     const stop = restoreGiftsListScroll(saved);
-    const done = window.setTimeout(() => setScrollReady(true), 520);
+    const done = window.setTimeout(() => setScrollReady(true), 600);
     return () => {
-      stop();
       window.clearTimeout(done);
+      stop();
     };
-  }, [items.length, loading, scrollReady]);
+    // Boolean length: ignore loadMore growth so we don't cancel mid-restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per remount
+  }, [items.length > 0, loading]);
 
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);
@@ -144,6 +147,7 @@ function GiftCard({
   const { currencyId } = useAppCurrency();
   const thumb = gift.thumb_url || gift.preview_url || "";
   const animated = gift.animated_url || "";
+  const anchorId = giftCatalogAnchorId(String(gift.gift_id));
   // amount_fiat is post-discount; no badge on the list (detail shows -N%).
   const price =
     gift.amount_fiat != null
@@ -151,7 +155,7 @@ function GiftCard({
       : null;
 
   const warmDetail = () => {
-    saveGiftsListScroll();
+    saveGiftsListScroll(anchorId);
     warmImageUrl(thumb);
     warmImageUrl(gift.preview_url);
     if (gift.is_animated && animated) warmLottieUrl(animated);
@@ -160,12 +164,13 @@ function GiftCard({
 
   return (
     <LocalizedLink
+      id={anchorId}
       href={`/gifts/${encodeURIComponent(gift.gift_id)}`}
       prefetch
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       onClick={() => {
-        saveGiftsListScroll();
+        saveGiftsListScroll(anchorId);
         markGiftsListReturnPending();
       }}
       className={cn(

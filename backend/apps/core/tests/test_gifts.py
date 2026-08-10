@@ -290,3 +290,50 @@ class GiftMediaProxyCacheTests(TestCase):
         map_mock.assert_called()
         self.gift.refresh_from_db()
         self.assertEqual(self.gift.sticker_ref.get("id"), 333)
+
+    @patch("apps.core.gift_media_proxy._gift_ops_account")
+    @patch("apps.core.gift_media_proxy._refresh_sticker_ref")
+    @patch("apps.core.gift_media_proxy._load_shared_sticker_map")
+    @patch("apps.core.gift_media_proxy._run")
+    def test_retries_when_preview_empty_then_succeeds(self, run_mock, map_mock, refresh_mock, account_mock):
+        from apps.core.exceptions import ClientError
+        from apps.core.gift_media_proxy import download_gift_media
+
+        account_mock.return_value = SimpleNamespace(id=1)
+        map_mock.return_value = {}
+        refresh_mock.return_value = {
+            "id": 555,
+            "access_hash": 666,
+            "file_reference": "AQID",
+            "mime_type": "image/webp",
+        }
+        run_mock.side_effect = [
+            ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404),
+            (b"ok-preview", "image/webp"),
+        ]
+
+        content, ctype = download_gift_media("777", kind="preview")
+        self.assertEqual(content, b"ok-preview")
+        self.assertEqual(ctype, "image/webp")
+        self.assertEqual(run_mock.call_count, 2)
+        refresh_mock.assert_called_once()
+
+    @patch("apps.core.gift_media_proxy._gift_ops_account")
+    @patch("apps.core.gift_media_proxy._download_bytes")
+    def test_preview_falls_back_to_thumb(self, download_mock, account_mock):
+        from apps.core.exceptions import ClientError
+        from apps.core.gift_media_proxy import download_gift_media
+
+        account_mock.return_value = SimpleNamespace(id=1)
+        download_mock.side_effect = [
+            ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift preview unavailable", 404),
+            (b"thumb-bytes", "image/webp"),
+        ]
+
+        content, ctype = download_gift_media("777", kind="preview")
+        self.assertEqual(content, b"thumb-bytes")
+        self.assertEqual(ctype, "image/webp")
+        self.assertEqual(
+            [call.kwargs.get("kind") for call in download_mock.call_args_list],
+            ["preview", "thumb"],
+        )

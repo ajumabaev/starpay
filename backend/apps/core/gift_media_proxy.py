@@ -16,7 +16,7 @@ from django.core.cache import cache
 
 from .exceptions import ClientError
 from .models import TelegramGift
-from .telethon_gifts import _client_for, _gift_ops_account, _is_catalog_gift, _run
+from .telethon_gifts import _client_for, _gift_ops_account, _run
 
 logger = logging.getLogger(__name__)
 
@@ -106,8 +106,14 @@ def _valid_sticker_ref(ref: Any) -> dict[str, Any] | None:
 
 
 async def _fetch_sticker_map_async(account) -> dict[str, dict[str, Any]]:
-    """One GetStarGifts → gift_id → sticker_ref (shared across all media misses)."""
+    """One GetStarGifts → gift_id → sticker_ref (shared across all media misses).
+
+    Include any StarGift with a sticker — not only ``_is_catalog_gift`` rows. Media
+    must still resolve for gifts that briefly look sold-out / limited while they
+    remain in our DB catalog.
+    """
     from telethon.tl.functions.payments import GetStarGiftsRequest
+    from telethon.tl.types import StarGift
     from .telethon_auth import exclusive_session_lock_yielding
 
     client, session_path = _client_for(account)
@@ -119,9 +125,11 @@ async def _fetch_sticker_map_async(account) -> dict[str, dict[str, Any]]:
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
             result = await client(GetStarGiftsRequest(hash=0))
             if result.__class__.__name__ == "StarGiftsNotModified":
+                # hash=0 should always return gifts; treat NotModified as empty miss.
+                logger.warning("gift_sticker_map_not_modified unexpected for hash=0")
                 return out
             for gift in list(getattr(result, "gifts", None) or []):
-                if not _is_catalog_gift(gift):
+                if not isinstance(gift, StarGift):
                     continue
                 sticker = getattr(gift, "sticker", None)
                 if sticker is None:
@@ -251,6 +259,28 @@ async def _download_with_ref_async(
             await client.disconnect()
 
 
+def _refresh_sticker_ref(account, gift: TelegramGift) -> dict[str, Any] | None:
+    """Invalidate shared map cache and pull a fresh sticker_ref for this gift."""
+    cache.delete(STICKER_MAP_CACHE_KEY)
+    # Drop process-local Document so the next map load rebinds thumbs/file_ref.
+    _DOCUMENT_BY_GIFT_ID.pop(str(gift.gift_id), None)
+    mapping = _load_shared_sticker_map(account)
+    refreshed = _valid_sticker_ref(mapping.get(str(gift.gift_id)))
+    if not refreshed:
+        return None
+    try:
+        TelegramGift.objects.filter(pk=gift.pk).update(sticker_ref=refreshed)
+        gift.sticker_ref = refreshed
+    except Exception:  # noqa: BLE001
+        logger.debug("gift_sticker_ref_persist_failed gift_id=%s", gift.gift_id, exc_info=True)
+    return refreshed
+
+
+def _try_download(account, ref: dict[str, Any], *, kind: str, gift_id: str) -> tuple[bytes, str]:
+    """Download once; empty/ClientError bubble up for refresh+retry policy."""
+    return _run(_download_with_ref_async(account, ref, kind=kind, gift_id=gift_id))
+
+
 def _download_bytes(account, gift: TelegramGift, *, kind: str) -> tuple[bytes, str]:
     ref = _resolve_sticker_ref(gift, account)
     # Ensure process-local Document (with thumbs) for sharp previews.
@@ -259,36 +289,44 @@ def _download_bytes(account, gift: TelegramGift, *, kind: str) -> tuple[bytes, s
             _load_shared_sticker_map(account)
         except ClientError:
             pass
-    try:
-        return _run(_download_with_ref_async(account, ref, kind=kind, gift_id=str(gift.gift_id)))
-    except ClientError:
-        raise
-    except Exception as first_exc:  # noqa: BLE001
-        # file_reference often expires — refresh once via shared catalog map.
-        logger.info(
-            "gift_media_ref_download_failed gift_id=%s kind=%s: %s — refreshing sticker map",
-            gift.gift_id,
-            kind,
-            first_exc,
-        )
-        cache.delete(STICKER_MAP_CACHE_KEY)
-        mapping = _load_shared_sticker_map(account)
-        refreshed = _valid_sticker_ref(mapping.get(str(gift.gift_id)))
-        if not refreshed:
-            raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from first_exc
+
+    last_exc: BaseException | None = None
+    for attempt in range(2):
         try:
-            TelegramGift.objects.filter(pk=gift.pk).update(sticker_ref=refreshed)
-            gift.sticker_ref = refreshed
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            return _run(
-                _download_with_ref_async(account, refreshed, kind=kind, gift_id=str(gift.gift_id))
+            return _try_download(account, ref, kind=kind, gift_id=str(gift.gift_id))
+        except ClientError as exc:
+            # Empty bytes / thumb miss after a DC hop — refresh file_reference once.
+            if getattr(exc, "code", "") != "GIFT_MEDIA_UNAVAILABLE" or attempt >= 1:
+                raise
+            last_exc = exc
+            logger.info(
+                "gift_media_empty_retry gift_id=%s kind=%s — refreshing sticker map",
+                gift.gift_id,
+                kind,
             )
-        except ClientError:
-            raise
         except Exception as exc:  # noqa: BLE001
-            raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from exc
+            # file_reference often expires — refresh once via shared catalog map.
+            last_exc = exc
+            logger.info(
+                "gift_media_ref_download_failed gift_id=%s kind=%s: %s — refreshing sticker map",
+                gift.gift_id,
+                kind,
+                exc,
+            )
+            if attempt >= 1:
+                break
+
+        refreshed = _refresh_sticker_ref(account, gift)
+        if not refreshed:
+            if isinstance(last_exc, ClientError):
+                raise last_exc
+            raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from last_exc
+        ref = refreshed
+        time.sleep(0.2)
+
+    if isinstance(last_exc, ClientError):
+        raise last_exc
+    raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from last_exc
 
 
 def _wait_for_media_cache(cache_key: str, *, timeout: float = 8.0) -> tuple[bytes, str] | None:
@@ -346,8 +384,15 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
                 content, content_type = hq, "image/webp"
             else:
                 content, content_type = _download_bytes(account, gift, kind="thumb")
-    except ClientError:
-        raise
+    except ClientError as exc:
+        # Preview is the hottest path: if HQ fails after retries, serve list thumb.
+        if kind == "preview" and getattr(exc, "code", "") == "GIFT_MEDIA_UNAVAILABLE":
+            try:
+                content, content_type = _download_bytes(account, gift, kind="thumb")
+            except ClientError:
+                raise exc
+        else:
+            raise
     except Exception as exc:  # noqa: BLE001
         logger.exception("gift_media_proxy_failed gift_id=%s kind=%s", gid, kind)
         raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is not available", 404) from exc

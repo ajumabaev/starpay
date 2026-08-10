@@ -39,6 +39,7 @@ import {
   consumeNftsListReturnPending,
   isNftsListReturnPending,
   markNftsListReturnPending,
+  nftCatalogAnchorId,
   readNftsListFilters,
   readNftsListScroll,
   restoreNftsListScroll,
@@ -225,7 +226,7 @@ export default function NftsPage() {
       getItemId: (n) => n.slug || n.address || n.id || "",
     });
 
-  // Remount after detail: re-apply scroll once cached rows paint (height exists).
+  // Remount after detail: restore once rows exist (anchor + pixel). Do not cancel on scrollReady.
   useLayoutEffect(() => {
     if (restoreRanRef.current) return;
     if (!isNftsListReturnPending() && scrollReady) return;
@@ -235,18 +236,22 @@ export default function NftsPage() {
     consumeNftsListReturnPending();
     restoreRanRef.current = true;
 
-    if (!saved || (saved.windowY <= 0 && saved.mainY <= 0)) {
+    if (!saved || (saved.windowY <= 0 && saved.mainY <= 0 && !saved.anchorId)) {
       setScrollReady(true);
       return;
     }
 
     const stop = restoreNftsListScroll(saved);
-    const done = window.setTimeout(() => setScrollReady(true), 520);
+    // Enable load-more after restore window; keep restore running (no cleanup cancel).
+    const done = window.setTimeout(() => setScrollReady(true), 600);
     return () => {
-      stop();
       window.clearTimeout(done);
+      // Only abort if unmounting mid-restore (navigating away).
+      stop();
     };
-  }, [items.length, loading, scrollReady]);
+    // Boolean length: ignore loadMore growth so we don't cancel mid-restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per remount
+  }, [items.length > 0, loading]);
 
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);
@@ -332,12 +337,13 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
       ? formatUzsAsDisplay(nft.amount_fiat, currencyId, publicConfig)
       : null;
   const id = nftRouteId(nft);
+  const anchorId = id ? nftCatalogAnchorId(id) : "";
   const cdn = (nft.preview_url || nft.image_url || nft.thumb_url || "").trim();
   const proxy = nftPreviewProxyUrl(id);
   const href = `/nfts/${encodeURIComponent(id)}`;
 
   const warmDetail = () => {
-    saveNftsListScroll();
+    saveNftsListScroll(anchorId || undefined);
     warmImageUrl(proxy || cdn);
     warmImageUrl(nftPreviewProxyUrl(id, { size: "large" }));
     if (id) warmLottieUrl(nftLottieProxyUrl(id));
@@ -347,12 +353,13 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
 
   return (
     <LocalizedLink
+      id={anchorId || undefined}
       href={href}
       prefetch
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       onClick={() => {
-        saveNftsListScroll();
+        saveNftsListScroll(anchorId || undefined);
         markNftsListReturnPending();
       }}
       className={cn(
