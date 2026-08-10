@@ -1086,6 +1086,8 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
     content: bytes | None = None
     content_type = default_type
     last_status = 0
+    attempts = 0
+    hard_404s = 0
     try:
         # Short per-attempt timeout: Fragment sometimes hangs on a variant.
         # Direct CDN — trust_env=False + empty mounts (never DataImpulse).
@@ -1101,7 +1103,10 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
                     upstream = client.get(url)
                 except Exception:  # noqa: BLE001
                     continue
+                attempts += 1
                 last_status = int(upstream.status_code)
+                if last_status == 404:
+                    hard_404s += 1
                 if upstream.status_code != 200 or not upstream.content:
                     continue
                 content = bytes(upstream.content)
@@ -1111,8 +1116,17 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
         raise ClientError("NFT_UNAVAILABLE", "NFT media unavailable", 502) from exc
 
     if not content:
-        # Brief negative cache so a flaky CDN miss does not stampede.
-        cache.set(miss_key, "1", timeout=30)
+        # Hard Fragment 404s are sticky (hours). Transient/network misses stay short.
+        permanent_miss = attempts > 0 and hard_404s == attempts
+        cache.set(miss_key, "1", timeout=6 * 3600 if permanent_miss else 120)
+        if permanent_miss and kind == "preview":
+            # Broken CDN asset → drop from browse so list/detail stop thrashing.
+            try:
+                from .nft_catalog import soft_delist_by_slug
+
+                soft_delist_by_slug(key)
+            except Exception:  # noqa: BLE001
+                pass
         raise ClientError(
             "NFT_UNAVAILABLE",
             f"NFT media unavailable ({last_status or 'error'})",
@@ -1141,12 +1155,19 @@ def nfts_detail(request, slug: str):
     if not getattr(cfg, "nft_catalog_enabled", True):
         raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
+    from django.core.cache import cache
+
     from .models import CollectibleGiftListing
-    from .nft_catalog import listing_to_api_dict
+    from .nft_catalog import listing_to_api_dict, soft_delist_listing
 
     key = str(slug or "").strip()
     listing = CollectibleGiftListing.objects.filter(slug=key, is_listed=True, stars_price__gt=0).first()
     if not listing:
+        # Stale client cards after catalog sync — remember miss briefly.
+        cache.set(f"nft_detail_miss:{key}", "1", timeout=300)
+        orphan = CollectibleGiftListing.objects.filter(slug=key, is_listed=True).first()
+        if orphan:
+            soft_delist_listing(orphan)
         raise ClientError("NFT_UNAVAILABLE", "NFT not found", 404)
     out = listing_to_api_dict(listing)
     out["purchase_available"] = nft_purchase_available(config=cfg)

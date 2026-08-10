@@ -534,6 +534,33 @@ class NftShardedFetchTests(SimpleTestCase):
         found = fetch_live_nft_by_slug("slug-hit")
         self.assertEqual(found["slug"], "slug-hit")
 
+    @patch("apps.core.telethon_nft.resolve_nft_gift_ids_for_catalog", return_value=[42])
+    @patch("apps.core.telethon_nft._gift_ops_account")
+    @patch("apps.core.telethon_nft._run")
+    @patch("apps.core.telethon_nft.fetch_live_resale_catalog")
+    def test_slug_allow_refresh_skips_full_catalog_telethon(
+        self, catalog_mock, run_mock, account_mock, _ids
+    ):
+        """Quote path must never trigger allow_refresh=True full-catalog sync."""
+        from apps.core.telethon_nft import fetch_live_nft_by_slug
+
+        account_mock.return_value = SimpleNamespace(id=1)
+        catalog_mock.return_value = []
+        unique_row = {
+            "slug": "live-only",
+            "stars_price": 50,
+            "title": "Live",
+            "name": "Live #1",
+        }
+        run_mock.return_value = unique_row
+
+        found = fetch_live_nft_by_slug("live-only", allow_refresh=True)
+        self.assertEqual(found["slug"], "live-only")
+        catalog_mock.assert_called()
+        # Catalog lookup is cache-only (no Telethon refresh).
+        self.assertFalse(catalog_mock.call_args.kwargs.get("allow_refresh", True))
+        run_mock.assert_called_once()
+
 
 class NftQuoteOrderTests(TestCase):
     def setUp(self):

@@ -484,7 +484,7 @@ async def _fetch_resale_catalog_async(account: Account, gift_ids: list[int]) -> 
                             )
                         )
                     except FloodWaitError as exc:
-                        wait_s = min(int(getattr(exc, "seconds", 5) or 5), 45)
+                        wait_s = min(int(getattr(exc, "seconds", 5) or 5), 15)
                         logger.warning(
                             "nft_resale_flood_wait gift_id=%s sleep=%ss rows=%s",
                             gift_id,
@@ -833,8 +833,10 @@ def fetch_resale_catalog_sharded(
 
 
 async def _fetch_unique_by_slug_async(account: Account, slug: str) -> dict[str, Any] | None:
+    from telethon.errors import FloodWaitError
     from telethon.tl.functions.payments import GetUniqueStarGiftRequest
     from .telethon_auth import exclusive_session_lock_yielding
+    from .services import mark_nft_parse_account_busy
 
     client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=60):
@@ -842,7 +844,17 @@ async def _fetch_unique_by_slug_async(account: Account, slug: str) -> dict[str, 
         try:
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
-            result = await client(GetUniqueStarGiftRequest(slug=str(slug)))
+            try:
+                result = await client(GetUniqueStarGiftRequest(slug=str(slug)))
+            except FloodWaitError as exc:
+                wait_s = int(getattr(exc, "seconds", 0) or 0)
+                mark_nft_parse_account_busy(account, seconds=min(max(wait_s, 5), 120))
+                # Never sleep FloodWait on the request path — fail fast for the UI.
+                raise ClientError(
+                    "NFT_BUSY",
+                    "NFT verification is briefly busy, retry in a moment",
+                    503,
+                ) from exc
             gift = getattr(result, "gift", None)
             return _normalize_unique_gift(gift)
         finally:
@@ -872,7 +884,9 @@ def fetch_live_nft_by_slug(
             return None
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
 
-    # Prefer aggregated catalog cache (browse: never refresh Telethon).
+    # Prefer Redis catalog only — never refresh the full catalog on this path.
+    # Quote/purchase used to call allow_refresh=True here and could sleep tens of
+    # seconds on FloodWait while refreshing ~100 collections on a gunicorn thread.
     try:
         from .services import get_or_create_app_config
 
@@ -883,14 +897,14 @@ def fetch_live_nft_by_slug(
                 gift_ids,
                 account=acc,
                 use_cache=True,
-                allow_refresh=allow_refresh,
+                allow_refresh=False,
             )
             for row in rows:
                 if row.get("slug") == key:
                     cache.set(slug_key, row, timeout=SLUG_CACHE_TTL)
                     return row
             # Fresh catalog miss → do not hammer GetUnique for sold-out spam.
-            if _catalog_is_fresh(gift_ids) or not allow_refresh:
+            if _catalog_is_fresh(gift_ids) and not allow_refresh:
                 cache.set(slug_key, "__missing__", timeout=SLUG_NEGATIVE_TTL)
                 return None
     except ClientError:
@@ -904,6 +918,7 @@ def fetch_live_nft_by_slug(
     if not allow_refresh:
         return None
 
+    # Purchase / live verify: single GetUniqueStarGift only (not full catalog).
     try:
         item = _run(_fetch_unique_by_slug_async(acc, key))
     except ClientError:
@@ -1182,7 +1197,7 @@ async def _expand_search_async(account: Account, gift_ids: list[int], query: str
                             )
                         )
                     except FloodWaitError as exc:
-                        wait_s = min(int(getattr(exc, "seconds", 5) or 5), 20)
+                        wait_s = min(int(getattr(exc, "seconds", 5) or 5), 5)
                         logger.info("nft_search_expand_flood gift_id=%s sleep=%s", gift_id, wait_s)
                         await asyncio.sleep(wait_s)
                         continue

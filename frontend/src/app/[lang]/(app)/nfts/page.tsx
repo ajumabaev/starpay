@@ -261,7 +261,7 @@ export default function NftsPage() {
     warmImageUrls(
       items.map((n) => {
         const id = nftRouteId(n);
-        return id ? nftPreviewProxyUrl(id) : n.preview_url || n.image_url || n.thumb_url;
+        return id ? nftPreviewProxyUrl(id) : "";
       }),
       NFTS_WARM_LIMIT,
     );
@@ -337,13 +337,12 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
       : null;
   const id = nftRouteId(nft);
   const anchorId = id ? nftCatalogAnchorId(id) : "";
-  const cdn = (nft.preview_url || nft.image_url || nft.thumb_url || "").trim();
   const proxy = nftPreviewProxyUrl(id);
   const href = `/nfts/${encodeURIComponent(id)}`;
 
   const warmDetail = () => {
     saveNftsListScroll(anchorId || undefined);
-    warmImageUrl(proxy || cdn);
+    warmImageUrl(proxy);
     warmImageUrl(nftPreviewProxyUrl(id, { size: "large" }));
     if (id) warmLottieUrl(nftLottieProxyUrl(id));
     seedNftDetailCache(nft, { userId });
@@ -368,8 +367,7 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
       )}
     >
       <CatalogMediaImage
-        src={proxy || cdn}
-        fallbackSrc={proxy && cdn ? cdn : undefined}
+        src={proxy}
         variant="nft"
         fit="cover"
         className="aspect-square w-full"

@@ -38,6 +38,7 @@ import {
   nftRouteId,
 } from "@/lib/nfts";
 import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders";
+import { invalidateQueryCache } from "@/lib/query-cache";
 import { openTelegramContactLink } from "@/lib/telegram-channel";
 import { showToast } from "@/lib/toast-store";
 import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
@@ -90,16 +91,14 @@ export default function NftDetailPage() {
   );
 
   const routeSlug = nft ? nftRouteId(nft) || slug : slug;
-  // Proxy-first — Telegram WebView blocks nft.fragment.com.
-  const cdnPreview = (nft?.preview_url || nft?.image_url || nft?.thumb_url || "").trim();
-  const cdnAnimated = (nft?.animated_url || nft?.lottie_url || "").trim();
+  // Same-origin proxy only — never hit nft.fragment.com (no CORS / blocked in TG WebView).
   const proxyLarge = routeSlug ? nftPreviewProxyUrl(routeSlug, { size: "large" }) : "";
   const proxyThumb = routeSlug ? nftPreviewProxyUrl(routeSlug, { size: "medium" }) : "";
   const proxyAnimated = routeSlug ? nftLottieProxyUrl(routeSlug) : "";
   // Animated: medium under Lottie (usually cached from list). Static: large.
   const useLargePreview = Boolean(nft && !nft.is_animated);
-  const previewUrl = (useLargePreview ? proxyLarge : proxyThumb) || proxyLarge || cdnPreview;
-  const animatedUrl = proxyAnimated || cdnAnimated;
+  const previewUrl = (useLargePreview ? proxyLarge : proxyThumb) || proxyLarge;
+  const animatedUrl = proxyAnimated;
   const colorSampleUrl = proxyThumb || previewUrl;
 
   const heroBg = extractedBg ?? HERO_FALLBACK_BG;
@@ -119,10 +118,8 @@ export default function NftDetailPage() {
     if (!previewUrl && !animatedUrl) return;
     warmImageUrl(proxyThumb || colorSampleUrl);
     warmImageUrl(previewUrl);
-    if (cdnPreview && cdnPreview !== previewUrl) warmImageUrl(cdnPreview);
     warmLottieUrl(animatedUrl);
-    if (cdnAnimated && cdnAnimated !== animatedUrl) warmLottieUrl(cdnAnimated);
-  }, [animatedUrl, cdnAnimated, cdnPreview, colorSampleUrl, previewUrl, proxyThumb]);
+  }, [animatedUrl, colorSampleUrl, previewUrl, proxyThumb]);
 
   useLayoutEffect(() => {
     const el = heroRef.current;
@@ -186,6 +183,8 @@ export default function NftDetailPage() {
       return;
     }
     if (isNotFoundError(error) || (!loading && !nft && error)) {
+      // Drop stale list/detail seeds so sold/delisted cards don't keep thrashing.
+      invalidateQueryCache("nfts:");
       showApiErrorToast(error, locale);
       router.replace("/nfts");
     }
@@ -300,9 +299,8 @@ export default function NftDetailPage() {
             {heroColorReady && mediaSize > 0 ? (
               <GiftAnimation
                 previewUrl={previewUrl}
-                fallbackPreviewUrl={cdnPreview || undefined}
+                fallbackPreviewUrl={useLargePreview ? proxyThumb : undefined}
                 animatedUrl={animatedUrl}
-                fallbackAnimatedUrl={cdnAnimated || undefined}
                 isAnimated={Boolean(nft.is_animated)}
                 size={mediaSize}
                 edgeFade

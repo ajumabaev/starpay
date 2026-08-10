@@ -2,6 +2,8 @@ import { inflate } from "pako";
 
 const lottieCache = new Map<string, Promise<object | null>>();
 const lottieResolved = new Map<string, object>();
+/** Permanent upstream 404s — do not refetch this session. */
+const lottieGone = new Set<string>();
 
 /** Upgrade http→https and keep absolute / same-origin relative media URLs fetchable. */
 export function ensureHttpsMediaUrl(url: string | null | undefined): string | null {
@@ -40,6 +42,7 @@ export function peekCachedLottieData(url: string | null | undefined): object | n
 export async function getCachedLottieData(url: string): Promise<object | null> {
   const safeUrl = ensureHttpsMediaUrl(url);
   if (!safeUrl) return null;
+  if (lottieGone.has(safeUrl)) return null;
 
   const resolved = lottieResolved.get(safeUrl);
   if (resolved) return resolved;
@@ -54,7 +57,12 @@ export async function getCachedLottieData(url: string): Promise<object | null> {
         credentials: "omit",
         cache: "force-cache",
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 410) {
+          lottieGone.add(safeUrl);
+        }
+        return null;
+      }
       const bytes = new Uint8Array(await res.arrayBuffer());
       // Fragment gift animations are plain Lottie JSON (*.lottie.json).
       // Telegram gift stickers use gzipped TGS (magic 1f 8b).

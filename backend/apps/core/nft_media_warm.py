@@ -61,6 +61,8 @@ def warm_fragment_nft_previews(rows: list[dict[str, Any]], *, limit: int = WARM_
                     break
                 if not content:
                     failed += 1
+                    # Sticky miss so browse proxy does not stampede Fragment.
+                    cache.set(f"{cache_key}:miss", "1", timeout=6 * 3600)
                     continue
                 cache.set(cache_key, content, timeout=PREVIEW_CACHE_TTL)
                 warmed += 1

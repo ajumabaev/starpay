@@ -17,7 +17,7 @@ from .models import (
     NftGiftModel,
     NftGiftSymbol,
 )
-from .telethon_nft import fragment_nft_media, row_search_score
+from .telethon_nft import row_search_score
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +95,10 @@ def ensure_facet_links(listing: CollectibleGiftListing) -> None:
 
 def listing_to_api_dict(listing: CollectibleGiftListing) -> dict[str, Any]:
     slug = listing.slug
-    media = fragment_nft_media(slug)
+    # Same-origin proxy URLs — Fragment CDN has no CORS and is blocked in Telegram WebView.
+    preview = f"/api/nfts/{slug}/preview-image"
+    large = f"{preview}?size=large"
+    animated = f"/api/nfts/{slug}/lottie"
     name = listing.display_name()
     return {
         "id": slug,
@@ -117,7 +120,11 @@ def listing_to_api_dict(listing: CollectibleGiftListing) -> dict[str, Any]:
         "is_animated": True,
         "is_listed": bool(listing.is_listed),
         "first_seen_at": listing.first_seen_at.timestamp() if listing.first_seen_at else None,
-        **media,
+        "preview_url": large,
+        "thumb_url": preview,
+        "image_url": large,
+        "animated_url": animated,
+        "lottie_url": animated,
     }
 
 

@@ -26,6 +26,7 @@ from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .admin_widgets import NftCollectionIdsField
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
+from .decimal_fmt import format_stars_amount
 from .masking import mask_card_number, mask_ton_address
 from .ton_addresses import address_choices, derive_addresses
 from .models import (
@@ -915,11 +916,11 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             "<div>available: <strong>{}</strong> {}</div>"
             "<div>lifetime earned: {} {}</div>"
             "<div>lifetime withdrawn: {} {}</div>",
-            bal.available,
+            format_stars_amount(bal.available),
             REWARD_ASSET,
-            bal.lifetime_earned,
+            format_stars_amount(bal.lifetime_earned),
             REWARD_ASSET,
-            bal.lifetime_withdrawn,
+            format_stars_amount(bal.lifetime_withdrawn),
             REWARD_ASSET,
         )
 
@@ -949,7 +950,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 (
                     row.stage or "?",
                     row.percent,
-                    row.amount_stars,
+                    format_stars_amount(row.amount_stars),
                     mark_safe(self._order_admin_link(row.order_id)),
                     row.created_at.strftime("%Y-%m-%d %H:%M") if row.created_at else "",
                 )
@@ -974,7 +975,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         head = format_html(
             "<div>invitees: <strong>{}</strong> · lifetime referrer earned: <strong>{}</strong> STARS</div>",
             invitee_count,
-            total,
+            format_stars_amount(total),
         )
         if not recent:
             return format_html("{}{}", head, format_html("<div>—</div>"))
@@ -984,7 +985,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             (
                 (
                     mark_safe(self._user_admin_link(row.source_user)),
-                    row.amount_stars,
+                    format_stars_amount(row.amount_stars),
                     row.percent,
                     mark_safe(self._order_admin_link(row.order_id)),
                     row.created_at.strftime("%Y-%m-%d %H:%M") if row.created_at else "",
@@ -1194,9 +1195,9 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                         )
                         % {
                             "verb": verb,
-                            "amount": amount,
+                            "amount": format_stars_amount(amount),
                             "asset": REWARD_ASSET,
-                            "available": bal.available,
+                            "available": format_stars_amount(bal.available),
                         },
                     )
                     return self._user_change_redirect(obj)
@@ -1208,12 +1209,12 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         else:
             form = AdminRewardAdjustForm(
                 initial={
-                    "available": f"{available.normalize()} {REWARD_ASSET}",
+                    "available": f"{format_stars_amount(available)} {REWARD_ASSET}",
                     "direction": "increase",
                 }
             )
 
-        form.fields["available"].initial = f"{available.normalize()} {REWARD_ASSET}"
+        form.fields["available"].initial = f"{format_stars_amount(available)} {REWARD_ASSET}"
 
         admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
         context = {
@@ -1444,7 +1445,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "number",
         "user",
         "asset",
-        "amount_crypto",
+        "amount_crypto_display",
         "recipient",
         "amount_fiat",
         "fiat_currency",
@@ -1550,6 +1551,10 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     @admin.display(description=_("Status"))
     def colored_status(self, obj):
         return status_badge(obj.status, label=obj.get_status_display())
+
+    @admin.display(description=_("Crypto amount"), ordering="amount_crypto")
+    def amount_crypto_display(self, obj: BuyOrder):
+        return format_stars_amount(obj.amount_crypto)
 
     def get_actions_detail(self, request, object_id):
         obj = self.get_object(request, object_id)
@@ -2166,7 +2171,7 @@ class ReferralRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "source_user",
         "order",
         "percent",
-        "amount_stars",
+        "amount_stars_display",
         "created_at",
     )
     list_filter = ("kind", "stage")
@@ -2178,21 +2183,48 @@ class ReferralRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "order__number",
     )
 
+    @admin.display(description=_("Amount (STARS)"), ordering="amount_stars")
+    def amount_stars_display(self, obj: ReferralReward):
+        return format_stars_amount(obj.amount_stars)
+
 
 @admin.register(RewardBalance, site=admin_site)
 class RewardBalanceAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
-    list_display = ("user", "asset_symbol", "available", "lifetime_earned", "lifetime_withdrawn", "updated_at")
+    list_display = (
+        "user",
+        "asset_symbol",
+        "available_display",
+        "lifetime_earned_display",
+        "lifetime_withdrawn_display",
+        "updated_at",
+    )
     list_filter = ("asset_symbol",)
     search_fields = ("user__telegram_id", "user__username")
     date_hierarchy = "updated_at"
 
+    @admin.display(description=_("Available"), ordering="available")
+    def available_display(self, obj: RewardBalance):
+        return format_stars_amount(obj.available)
+
+    @admin.display(description=_("Lifetime earned"), ordering="lifetime_earned")
+    def lifetime_earned_display(self, obj: RewardBalance):
+        return format_stars_amount(obj.lifetime_earned)
+
+    @admin.display(description=_("Lifetime withdrawn"), ordering="lifetime_withdrawn")
+    def lifetime_withdrawn_display(self, obj: RewardBalance):
+        return format_stars_amount(obj.lifetime_withdrawn)
+
 
 @admin.register(RewardLedgerEntry, site=admin_site)
 class RewardLedgerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
-    list_display = ("id", "user", "entry_type", "asset_symbol", "amount", "reason", "created_at")
+    list_display = ("id", "user", "entry_type", "asset_symbol", "amount_display", "reason", "created_at")
     list_filter = ("entry_type", "asset_symbol", "reason")
     search_fields = ("idempotency_key", "user__telegram_id", "user__username")
     date_hierarchy = "created_at"
+
+    @admin.display(description=_("Amount"), ordering="amount")
+    def amount_display(self, obj: RewardLedgerEntry):
+        return format_stars_amount(obj.amount)
 
 
 @admin.register(CryptoOperation, site=admin_site)
@@ -2203,7 +2235,7 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "status",
         "user",
         "asset_symbol",
-        "amount",
+        "amount_display",
         "provider",
         "destination_address",
         "external_id",
@@ -2214,6 +2246,10 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     search_fields = ("id", "number", "external_id", "user__telegram_id", "destination_address", "failure_code")
     date_hierarchy = "created_at"
     actions_detail = ["cancel_operation", "mark_complete"]
+
+    @admin.display(description=_("Amount"), ordering="amount")
+    def amount_display(self, obj: CryptoOperation):
+        return format_stars_amount(obj.amount)
 
     def get_actions_detail(self, request, object_id):
         obj = self.get_object(request, object_id)
@@ -2273,9 +2309,22 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
 @admin.register(ClaimableReward, site=admin_site)
 class ClaimableRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
-    list_display = ("id", "user", "source_type", "amount", "asset_symbol", "status", "created_at", "claimed_at")
+    list_display = (
+        "id",
+        "user",
+        "source_type",
+        "amount_display",
+        "asset_symbol",
+        "status",
+        "created_at",
+        "claimed_at",
+    )
     list_filter = ("status", "source_type", "asset_symbol")
     search_fields = ("idempotency_key", "user__telegram_id", "title")
+
+    @admin.display(description=_("Amount"), ordering="amount")
+    def amount_display(self, obj: ClaimableReward):
+        return format_stars_amount(obj.amount)
 
 
 @admin.register(SubscriptionPlan, site=admin_site)
