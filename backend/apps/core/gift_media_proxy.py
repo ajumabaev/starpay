@@ -1,4 +1,9 @@
-"""On-demand Telegram gift sticker proxy (MTProto → HTTP, Redis byte cache)."""
+"""On-demand Telegram gift sticker proxy (MTProto → HTTP, Redis byte cache).
+
+Heavy bytes (TGS / WebM / thumbs / previews) are downloaded via the gift-ops
+Telethon account. That role stays **off** DataImpulse by default
+(``TELETHON_PROXY_ROLES=nft_parse``) so animations do not burn residential GB.
+"""
 
 from __future__ import annotations
 
