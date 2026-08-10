@@ -7,6 +7,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # Headroom for gunicorn threads + celery + beat + monitor + bot.
+    command: ["postgres", "-c", "max_connections=200"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -50,6 +52,16 @@ services:
       FRAGMENT_DISABLE_STATS: "1"
       # TonAPI / tonconsole — required for reliable GRAM+USDT wallet balance reads.
       TONAPI_KEY: ${TONAPI_KEY:-}
+      # DataImpulse residential (optional). Same login; Fragment uses rotating :823,
+      # Telethon uses sticky ports 10000+ (one IP per Account). Leave empty to stay direct.
+      DATAIMPULSE_LOGIN: ${DATAIMPULSE_LOGIN:-}
+      DATAIMPULSE_PASSWORD: ${DATAIMPULSE_PASSWORD:-}
+      DATAIMPULSE_HOST: ${DATAIMPULSE_HOST:-gw.dataimpulse.com}
+      DATAIMPULSE_COUNTRY: ${DATAIMPULSE_COUNTRY:-}
+      FRAGMENT_HTTP_PROXY: ${FRAGMENT_HTTP_PROXY:-}
+      FRAGMENT_PROXY_ENABLED: ${FRAGMENT_PROXY_ENABLED:-}
+      TELETHON_PROXY_ENABLED: ${TELETHON_PROXY_ENABLED:-}
+      TELETHON_PROXY_SESSTTL: ${TELETHON_PROXY_SESSTTL:-60}
       # Stamped into /static/ URLs so image upgrades bust browser/CDN caches.
       STATIC_ASSET_VERSION: ${STATIC_ASSET_VERSION:-}
       # Admin Start bot creates a container from this image (must match deploy/images.env on VPS).
@@ -64,7 +76,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - backend_media:/app/media
       - backend_sessions:/app/sessions
-    command: sh -c "python manage.py migrate --noinput && python manage.py seed_assets && python manage.py sync_bot && (python manage.py sync_telegram_gifts || true) && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 3 --threads 8 --worker-class gthread --timeout 120"
+    # 2×4 gthread ≈ 8 request slots; with CONN_MAX_AGE stays well under Postgres limits.
+    command: sh -c "python manage.py migrate --noinput && python manage.py seed_assets && python manage.py sync_bot && (python manage.py sync_telegram_gifts || true) && python manage.py collectstatic --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 2 --threads 4 --worker-class gthread --timeout 120"
     expose:
       - "8000"
     healthcheck:
@@ -89,7 +102,8 @@ services:
     volumes:
       - backend_media:/app/media
       - backend_sessions:/app/sessions
-    command: celery -A config worker -l INFO
+    # Cap prefork children so NFT sync + fulfill cannot exhaust DB connections.
+    command: celery -A config worker -l INFO --concurrency=2 -Ofair
     restart: unless-stopped
 
   celery_beat:

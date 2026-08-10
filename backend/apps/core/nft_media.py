@@ -133,72 +133,7 @@ def ensure_collectible_media_revision(
 
 
 def persist_collectible_catalog(rows: list[dict[str, Any]]) -> dict[str, int]:
-    """Upsert resale listings. Soft-deactivate missing slugs. Never hard-delete."""
-    seen: set[str] = set()
-    created = 0
-    updated = 0
-    now = timezone.now()
-    for row in rows:
-        slug = str(row.get("slug") or "").strip()
-        if not slug:
-            continue
-        seen.add(slug)
-        stars_price = int(row.get("stars_price") or 0)
-        defaults = {
-            "base_gift_id": int(row.get("base_gift_id") or 0),
-            "num": int(row.get("num") or 0),
-            "title": str(row.get("title") or "")[:256],
-            "collection_name": str(row.get("collection_name") or row.get("title") or "")[:256],
-            "stars_price": stars_price,
-            "model": str(row.get("model") or "")[:128],
-            "backdrop": str(row.get("backdrop") or "")[:128],
-            "symbol": str(row.get("symbol") or "")[:128],
-            "attributes_json": row.get("attributes_json") or {},
-            "telegram_url": str(row.get("telegram_url") or f"https://t.me/nft/{slug}")[:200],
-            "is_listed": stars_price > 0,
-            "synced_at": now,
-        }
-        listing, was_created = CollectibleGiftListing.objects.get_or_create(
-            slug=slug,
-            defaults=defaults,
-        )
-        if was_created:
-            created += 1
-        else:
-            for key, value in defaults.items():
-                setattr(listing, key, value)
-            listing.save(
-                update_fields=[
-                    "base_gift_id",
-                    "num",
-                    "title",
-                    "collection_name",
-                    "stars_price",
-                    "model",
-                    "backdrop",
-                    "symbol",
-                    "attributes_json",
-                    "telegram_url",
-                    "is_listed",
-                    "synced_at",
-                    "updated_at",
-                ]
-            )
-            updated += 1
-        try:
-            ensure_collectible_media_revision(listing, row)
-        except Exception:  # noqa: BLE001
-            logger.exception("nft_media_persist_failed slug=%s", slug)
+    """Back-compat re-export — implementation lives in nft_persist."""
+    from .nft_persist import persist_collectible_catalog as _persist
 
-    missing = (
-        CollectibleGiftListing.objects.exclude(slug__in=seen)
-        if seen
-        else CollectibleGiftListing.objects.all()
-    )
-    deactivated = missing.filter(is_listed=True).update(is_listed=False, updated_at=now)
-    return {
-        "created": created,
-        "updated": updated,
-        "deactivated": int(deactivated),
-        "seen": len(seen),
-    }
+    return _persist(rows)

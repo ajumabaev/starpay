@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 
 from django.conf import settings
@@ -20,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # Short TTL: recovers quickly, avoids per-request fan-out.
 CACHE_KEY = "core:readiness:v5"
-CACHE_TTL_SECONDS = 5
+CACHE_TTL_SECONDS = 20
 CELERY_TIMEOUT_SECONDS = 0.8
 
 
@@ -81,7 +80,8 @@ def _check_fragment() -> dict[str, Any]:
     """Live fulfill provider: Fragment wallet seed + session + kill-switch.
 
     Zero/low balances must NOT fail readiness (unfunded is handled at fulfill time).
-    Fulfill tries USDT first, then native TON on the same Fragment wallet.
+    Skip live get_wallet_balances here — it hits Fragment + TonAPI and was
+    hammering both under /ready/ and public-config polling.
     """
     try:
         from . import fragment_client
@@ -93,23 +93,7 @@ def _check_fragment() -> dict[str, Any]:
             return _fail("execution_disabled")
         if not fragment_client.has_session():
             return _fail("session_missing")
-        try:
-            balances = fragment_client.get_wallet_balances()
-            usdt = balances.get("balance_usdt")
-            ton = balances.get("balance_ton")
-            detail = f"usdt={usdt} ton={ton}"
-            usdt_empty = usdt is not None and usdt <= 0
-            ton_empty = ton is not None and ton <= 0
-            if usdt_empty and ton_empty:
-                detail += " unfunded"
-            elif usdt_empty:
-                detail += " usdt_empty(ton_ok)"
-            elif ton_empty:
-                detail += " ton_empty(usdt_ok)"
-            return _ok(detail)
-        except Exception as exc:  # noqa: BLE001
-            # Seed present + cookies present is enough for readiness; balance is best-effort.
-            return _ok(f"session_ok balance_probe={exc.__class__.__name__}")
+        return _ok("session_ok")
     except Exception as exc:  # noqa: BLE001
         return _fail(str(exc.__class__.__name__))
 
@@ -152,44 +136,16 @@ def _run_checkers_sequential(
     return {name: _safe_check(name, fn) for name, fn in checkers.items()}
 
 
-def _is_executor_unavailable(exc: BaseException) -> bool:
-    msg = str(exc).lower()
-    return (
-        "interpreter shutdown" in msg
-        or "cannot schedule new futures" in msg
-        or "cannot schedule new futures after" in msg
-    )
-
-
 def _run_checkers(
     checkers: dict[str, Callable[[], dict[str, Any]]],
 ) -> dict[str, dict[str, Any]]:
-    """Parallel when possible; sequential during reload/shutdown (Django autoreload)."""
-    if sys.is_finalizing():
-        return _run_checkers_sequential(checkers)
+    """Always sequential.
 
-    try:
-        with ThreadPoolExecutor(max_workers=min(6, max(1, len(checkers)))) as pool:
-            futures = {}
-            for name, fn in checkers.items():
-                futures[pool.submit(fn)] = name
-
-            checks: dict[str, dict[str, Any]] = {}
-            for future in as_completed(futures):
-                name = futures[future]
-                try:
-                    checks[name] = future.result()
-                except Exception as exc:  # noqa: BLE001
-                    if _is_executor_unavailable(exc):
-                        checks[name] = _safe_check(name, checkers[name])
-                    else:
-                        checks[name] = _fail(str(exc.__class__.__name__))
-            return checks
-    except RuntimeError as exc:
-        if _is_executor_unavailable(exc):
-            logger.warning("readiness_executor_unavailable — running checks sequentially")
-            return _run_checkers_sequential(checkers)
-        raise
+    Parallel ThreadPoolExecutor previously opened one Postgres connection per
+    checker thread under gthread workers and contributed to
+    ``too many clients already``.
+    """
+    return _run_checkers_sequential(checkers)
 
 
 def _cached_report() -> dict[str, Any] | None:
@@ -228,14 +184,11 @@ def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
 
     try:
         checks = _run_checkers(checkers)
-    except RuntimeError as exc:
-        if _is_executor_unavailable(exc):
-            cached = _cached_report()
-            if cached is not None:
-                return cached
-            checks = _run_checkers_sequential(checkers)
-        else:
-            raise
+    except RuntimeError:
+        cached = _cached_report()
+        if cached is not None:
+            return cached
+        raise
 
     ready = all(bool(item.get("ok")) for item in checks.values())
     report = {

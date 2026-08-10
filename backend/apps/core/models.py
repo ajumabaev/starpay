@@ -390,13 +390,14 @@ class AppConfigSingleton(models.Model):
 
 
 class Account(models.Model):
-    """Telethon session(s): HUMO payment monitor and/or gift ops.
+    """Telethon session(s): HUMO payment monitor, gift ops, and NFT parse pool.
 
-    Up to two phones. API id/hash are shared — set once on the first account;
-    additional phones reuse those credentials.
+    API id/hash are shared — set once on the first account; additional phones reuse them.
+    Cap allows 1 monitor + 1 gift-ops + up to 10 NFT parse workers.
     """
 
-    MAX_ACCOUNTS = 2
+    MAX_ACCOUNTS = 12
+    MAX_NFT_PARSE_ACCOUNTS = 10
 
     # Recoverable secrets — Fernet encrypt (must send plaintext to Telethon). Never hash.
     phone_encrypted = models.TextField(blank=True, default="")
@@ -412,6 +413,10 @@ class Account(models.Model):
     gift_ops = models.BooleanField(
         default=False,
         help_text="Use this session for Telegram gift catalog sync and gift sends.",
+    )
+    nft_parse = models.BooleanField(
+        default=False,
+        help_text="Use this session in the NFT resale catalog parse pool (Celery background).",
     )
     telegram_username = models.CharField(
         max_length=64,
@@ -488,6 +493,26 @@ class Account(models.Model):
             raise ValidationError(
                 f"At most {self.MAX_ACCOUNTS} Telethon accounts are allowed."
             )
+        if self.nft_parse:
+            parse_qs = Account.objects.filter(nft_parse=True)
+            if self.pk:
+                parse_qs = parse_qs.exclude(pk=self.pk)
+            if parse_qs.count() >= self.MAX_NFT_PARSE_ACCOUNTS:
+                raise ValidationError(
+                    f"At most {self.MAX_NFT_PARSE_ACCOUNTS} NFT parse accounts are allowed."
+                )
+        if self.monitor_enabled:
+            mon = Account.objects.filter(monitor_enabled=True)
+            if self.pk:
+                mon = mon.exclude(pk=self.pk)
+            if mon.exists():
+                raise ValidationError("Only one payment monitor account is allowed.")
+        if self.gift_ops:
+            gifts = Account.objects.filter(gift_ops=True)
+            if self.pk:
+                gifts = gifts.exclude(pk=self.pk)
+            if gifts.exists():
+                raise ValidationError("Only one dedicated gift-ops account is allowed.")
 
     def save(self, *args, **kwargs):
         from django.core.exceptions import ValidationError
@@ -650,6 +675,69 @@ class GiftMediaRevision(models.Model):
         return f"{self.gift_id}:{self.telegram_file_unique_id or self.id}"
 
 
+class NftGiftCollection(models.Model):
+    """Normalized collectible collection (base Telegram gift id)."""
+
+    base_gift_id = models.BigIntegerField(unique=True, db_index=True)
+    name = models.CharField(max_length=256, blank=True, default="")
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "base_gift_id"]
+        verbose_name = "NFT gift collection"
+        verbose_name_plural = "NFT gift collections"
+
+    def __str__(self) -> str:
+        return self.name or str(self.base_gift_id)
+
+
+class NftGiftModel(models.Model):
+    name = models.CharField(max_length=128, unique=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "NFT gift model"
+        verbose_name_plural = "NFT gift models"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class NftGiftBackdrop(models.Model):
+    name = models.CharField(max_length=128, unique=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "NFT gift backdrop"
+        verbose_name_plural = "NFT gift backdrops"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class NftGiftSymbol(models.Model):
+    name = models.CharField(max_length=128, unique=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "NFT gift symbol"
+        verbose_name_plural = "NFT gift symbols"
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class CollectibleGiftListing(models.Model):
     """On-sale Telegram Collectible Gift (resale) catalog row."""
 
@@ -663,9 +751,40 @@ class CollectibleGiftListing(models.Model):
     model = models.CharField(max_length=128, blank=True, default="")
     backdrop = models.CharField(max_length=128, blank=True, default="")
     symbol = models.CharField(max_length=128, blank=True, default="")
+    collection_ref = models.ForeignKey(
+        NftGiftCollection,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="listings",
+    )
+    model_ref = models.ForeignKey(
+        NftGiftModel,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="listings",
+    )
+    backdrop_ref = models.ForeignKey(
+        NftGiftBackdrop,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="listings",
+    )
+    symbol_ref = models.ForeignKey(
+        NftGiftSymbol,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="listings",
+    )
     attributes_json = models.JSONField(default=dict, blank=True)
     telegram_url = models.URLField(blank=True, default="")
     is_listed = models.BooleanField(default=True, db_index=True)
+    first_seen_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    delisted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    purge_after = models.DateTimeField(null=True, blank=True, db_index=True)
     media_revision = models.ForeignKey(
         "CollectibleMediaRevision",
         on_delete=models.SET_NULL,
@@ -681,6 +800,16 @@ class CollectibleGiftListing(models.Model):
         ordering = ["stars_price", "slug"]
         verbose_name = "Collectible gift listing"
         verbose_name_plural = "Collectible gift listings"
+        indexes = [
+            models.Index(fields=["is_listed", "stars_price"]),
+            models.Index(fields=["is_listed", "num"]),
+            models.Index(fields=["is_listed", "first_seen_at"]),
+            models.Index(fields=["is_listed", "base_gift_id", "stars_price"]),
+            models.Index(fields=["is_listed", "model"]),
+            models.Index(fields=["is_listed", "backdrop"]),
+            models.Index(fields=["is_listed", "symbol"]),
+            models.Index(fields=["is_listed", "collection_name"]),
+        ]
 
     def display_name(self) -> str:
         title = (self.title or "").strip() or (self.collection_name or "").strip() or self.slug

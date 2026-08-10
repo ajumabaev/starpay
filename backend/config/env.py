@@ -82,6 +82,13 @@ def redis_url() -> str:
 
 
 def database_settings() -> dict:
+    # CONN_MAX_AGE: reuse sockets under gthread/celery without holding forever.
+    # Keep pool small — default Postgres max_connections is ~100 and we run
+    # gunicorn + celery + beat + monitor + bot against the same instance.
+    try:
+        conn_max_age = int(env("DJANGO_CONN_MAX_AGE", "60") or "60")
+    except ValueError:
+        conn_max_age = 60
     return {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": env("POSTGRES_DB", "starpay"),
@@ -89,6 +96,11 @@ def database_settings() -> dict:
         "PASSWORD": env("POSTGRES_PASSWORD", "starpay"),
         "HOST": env("POSTGRES_HOST", "db"),
         "PORT": env("POSTGRES_PORT", "5432"),
+        "CONN_MAX_AGE": max(0, conn_max_age),
+        "CONN_HEALTH_CHECKS": True,
+        "OPTIONS": {
+            "connect_timeout": 5,
+        },
     }
 
 

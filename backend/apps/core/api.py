@@ -1,4 +1,4 @@
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from django.conf import settings
@@ -813,11 +813,20 @@ def _attach_nft_prices(payloads: list[dict[str, Any]], *, user=None) -> None:
     cfg = get_or_create_app_config()
     margin = buy_margin_for_product(cfg, PRODUCT_NFT)
     sub_pct, _ = subscription_discount_for_user(user)
+    # One Fragment sample (Redis-cached) for the whole page — not N live quotes.
+    try:
+        sample = stars_usdt_cost_linear(fragment_client.STARS_MIN)
+        per_star = sample / Decimal(fragment_client.STARS_MIN)
+    except ClientError:
+        # Catalog still useful without fiat; FE can fall back to stars_price.
+        return
     for payload in payloads:
         stars = int(payload.get("stars_price") or 0)
         if stars <= 0:
             continue
-        usdt_cost = stars_usdt_cost_linear(stars)
+        usdt_cost = (per_star * Decimal(stars)).quantize(
+            Decimal("0.000001"), rounding=ROUND_HALF_UP
+        )
         usdt_full = apply_buy_margin(usdt_cost, margin)
         usdt_charged = apply_subscription_discount(
             usdt_charged=usdt_full,
@@ -833,92 +842,36 @@ def _attach_nft_prices(payloads: list[dict[str, Any]], *, user=None) -> None:
             payload["subscription_discount_percent"] = str(sub_pct)
 
 
-def _nft_collection_group_key(row: dict[str, Any]) -> str:
-    gid = row.get("base_gift_id")
-    if gid is not None and str(gid).strip() != "":
-        return f"id:{gid}"
-    name = (row.get("collection_name") or row.get("title") or "").strip().lower()
-    return f"name:{name}" if name else "other"
-
-
 def _mix_nft_rows_round_robin(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Interleave collections for browse (cheap-first within each group)."""
+    from .nft_catalog import _mix_nft_rows_seeded
+
     return _mix_nft_rows_seeded(rows, seed=None)
 
 
 def _mix_nft_rows_seeded(rows: list[dict[str, Any]], *, seed: int | None) -> list[dict[str, Any]]:
-    """Round-robin mix; optional seed shuffles collection order (per-user diversity)."""
-    import random
-    from collections import OrderedDict, deque
+    from .nft_catalog import _mix_nft_rows_seeded as _impl
 
-    buckets: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
-    for row in rows:
-        key = _nft_collection_group_key(row)
-        buckets.setdefault(key, []).append(row)
-
-    keys = list(buckets.keys())
-    if seed is not None and len(keys) > 1:
-        rng = random.Random(int(seed) & 0xFFFFFFFF)
-        rng.shuffle(keys)
-
-    queues: list[deque[dict[str, Any]]] = []
-    for key in keys:
-        items = buckets[key]
-        items.sort(key=lambda r: (int(r.get("stars_price") or 0), str(r.get("slug") or "")))
-        queues.append(deque(items))
-
-    mixed: list[dict[str, Any]] = []
-    while queues:
-        nxt: list[deque[dict[str, Any]]] = []
-        for q in queues:
-            if not q:
-                continue
-            mixed.append(q.popleft())
-            if q:
-                nxt.append(q)
-        queues = nxt
-    return mixed
+    return _impl(rows, seed=seed)
 
 
 # Sticky per-user mix order so remount / pagination stays consistent for hours.
 NFT_MIX_SESSION_TTL = 3 * 3600
 
 
-def _stable_mix_nft_rows_for_user(rows: list[dict[str, Any]], *, user_id: int) -> list[dict[str, Any]]:
-    """Keep each user's mix slug order for NFT_MIX_SESSION_TTL; append new listings only."""
-    from django.core.cache import cache
+def _stable_mix_nft_rows_for_user(
+    rows: list[dict[str, Any]],
+    *,
+    user_id: int,
+    context: str = "default",
+) -> list[dict[str, Any]]:
+    """Backward-compatible wrapper — prefer ``nft_catalog.sticky_listing_order``."""
+    from .nft_catalog import NFT_MIX_SESSION_TTL as _ttl
+    from .nft_catalog import sticky_listing_order
 
-    by_slug: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        slug = str(row.get("slug") or "").strip()
-        if slug:
-            by_slug[slug] = row
-
-    cache_key = f"nft_user_mix_v1:{int(user_id)}"
-    packed = cache.get(cache_key)
-    if isinstance(packed, dict) and isinstance(packed.get("slugs"), list):
-        slugs = [str(s) for s in packed["slugs"] if str(s or "").strip()]
-        seed = int(packed.get("seed") or user_id)
-        ordered = [by_slug[s] for s in slugs if s in by_slug]
-        seen = set(slugs)
-        leftovers = [row for slug, row in by_slug.items() if slug not in seen]
-        if leftovers:
-            ordered.extend(_mix_nft_rows_seeded(leftovers, seed=seed ^ 0x9E3779B9))
-            cache.set(
-                cache_key,
-                {"slugs": [str(r.get("slug") or "") for r in ordered], "seed": seed},
-                timeout=NFT_MIX_SESSION_TTL,
-            )
-        return ordered
-
-    seed = (int(user_id) * 2654435761) & 0xFFFFFFFF
-    mixed = _mix_nft_rows_seeded(list(by_slug.values()) or rows, seed=seed)
-    cache.set(
-        cache_key,
-        {"slugs": [str(r.get("slug") or "") for r in mixed], "seed": seed},
-        timeout=NFT_MIX_SESSION_TTL,
-    )
-    return mixed
+    global NFT_MIX_SESSION_TTL
+    NFT_MIX_SESSION_TTL = _ttl
+    return sticky_listing_order(rows, user_id=user_id, context=context, mode="mix")
 
 
 def _load_live_nft_catalog() -> list[dict[str, Any]]:
@@ -944,155 +897,88 @@ def nfts_list(
     page: int = 1,
     page_size: int = 12,
 ):
-    """Browse Collectible Gift resales from Redis catalog (Celery-warmed)."""
+    """Browse Collectible Gift resales from PostgreSQL (Celery-synced)."""
     user = _require_user(request)
     page = max(int(page or 1), 1)
     page_size = min(clamp_page_size(page_size or 12), 48)
     cfg = get_or_create_app_config()
     purchase_ok = nft_purchase_available(config=cfg)
 
+    from .nft_catalog import (
+        active_listings_qs,
+        apply_facet_filters,
+        browse_context_key,
+        db_search_prefilter,
+        facets_payload,
+        filter_listings_by_query,
+        listing_to_api_dict,
+        sort_listing_rows,
+    )
+
+    facets = facets_payload()
     empty = {
         "page": page,
         "page_size": page_size,
         "total": 0,
         "items": [],
-        "collections": [],
-        "facets": {"collections": [], "models": [], "backdrops": [], "symbols": []},
-        "purchase_available": False,
+        "collections": facets["collections"],
+        "facets": facets,
+        "purchase_available": purchase_ok,
         "expanding": False,
     }
 
     if not getattr(cfg, "nft_catalog_enabled", True):
+        empty["purchase_available"] = False
         return empty
 
-    try:
-        rows = list(_load_live_nft_catalog())
-    except ClientError as exc:
-        if exc.code in {"GIFT_ACCOUNT_NOT_READY", "GIFT_ACCOUNT_UNAUTHORIZED"}:
-            return empty
-        raise
-
-    from .telethon_nft import (
-        get_search_overlay_rows,
-        maybe_enqueue_nft_search_expand,
-        row_search_score,
-        _stamp_first_seen,
-    )
-
     def _csv_values(raw: str) -> list[str]:
-        return [part.strip().lower() for part in (raw or "").split(",") if part.strip()]
+        return [part.strip() for part in (raw or "").split(",") if part.strip()]
 
     query = (q or "").strip()
-    coll_set = set(_csv_values(collection))
-    model_set = set(_csv_values(model))
-    backdrop_set = set(_csv_values(backdrop))
-    symbol_set = set(_csv_values(symbol))
+    coll_vals = _csv_values(collection)
+    model_vals = _csv_values(model)
+    backdrop_vals = _csv_values(backdrop)
+    symbol_vals = _csv_values(symbol)
+    sort_key = (sort or "mix").strip().lower() or "mix"
+    ctx = browse_context_key(
+        sort=sort_key,
+        q=query,
+        collections=coll_vals,
+        models=model_vals,
+        backdrops=backdrop_vals,
+        symbols=symbol_vals,
+    )
 
-    # Facets from the full cached catalog (before filters) so pickers stay stable.
-    collections_map: dict[str, str] = {}
-    models: set[str] = set()
-    backdrops: set[str] = set()
-    symbols: set[str] = set()
-    for r in rows:
-        key = str(r.get("base_gift_id") or r.get("collection_name") or "")
-        if key and key not in collections_map:
-            collections_map[key] = r.get("collection_name") or key
-        m = (r.get("model") or "").strip()
-        b = (r.get("backdrop") or "").strip()
-        s = (r.get("symbol") or "").strip()
-        if m:
-            models.add(m)
-        if b:
-            backdrops.add(b)
-        if s:
-            symbols.add(s)
-
+    qs = active_listings_qs()
+    qs = apply_facet_filters(
+        qs,
+        collections=coll_vals,
+        models=model_vals,
+        backdrops=backdrop_vals,
+        symbols=symbol_vals,
+    )
     if query:
-        # Soft background expand when the warm catalog is thin for this query.
-        overlay = get_search_overlay_rows(query)
-        if overlay:
-            seen = {str(r.get("slug") or "") for r in rows}
-            for item in overlay:
-                slug = str(item.get("slug") or "")
-                if slug and slug not in seen:
-                    rows.append(item)
-                    seen.add(slug)
+        qs = db_search_prefilter(qs, query)
 
+    # Cap candidates for in-memory fuzzy + mix (catalog is Celery-bounded).
+    candidates = list(qs[:2500])
+    score_by_slug: dict[str, float] = {}
     if query:
-        scored: list[tuple[float, dict]] = []
-        for r in rows:
-            score = row_search_score(r, query)
-            if score > 0:
-                scored.append((score, r))
-        # Keep score for recommended ranking when sort=mix.
-        rows = [r for _, r in scored]
-        score_by_slug = {str(r.get("slug") or ""): sc for sc, r in scored}
-    else:
-        score_by_slug = {}
+        scored = filter_listings_by_query(candidates, query)
+        candidates = [row for _, row in scored]
+        score_by_slug = {row.slug: sc for sc, row in scored}
 
-    if coll_set:
-        rows = [
-            r
-            for r in rows
-            if (r.get("collection_name") or "").lower() in coll_set
-            or str(r.get("base_gift_id") or "") in coll_set
-        ]
-    if model_set:
-        rows = [r for r in rows if (r.get("model") or "").strip().lower() in model_set]
-    if backdrop_set:
-        rows = [r for r in rows if (r.get("backdrop") or "").strip().lower() in backdrop_set]
-    if symbol_set:
-        rows = [r for r in rows if (r.get("symbol") or "").strip().lower() in symbol_set]
+    candidates = sort_listing_rows(
+        candidates,
+        sort=sort_key,
+        score_by_slug=score_by_slug if query else None,
+        user_id=int(getattr(user, "id", 0) or 0),
+        context=ctx,
+    )
 
-    # Ensure first_seen for newest/oldest without blocking on missing keys.
-    try:
-        _stamp_first_seen(rows)
-    except Exception:  # noqa: BLE001
-        pass
-
-    def _num_key(r: dict) -> int:
-        return int(r.get("num") or r.get("display_number") or r.get("index") or 0)
-
-    def _seen_key(r: dict) -> float:
-        raw = r.get("first_seen_at")
-        if isinstance(raw, (int, float)):
-            return float(raw)
-        # Fallback: higher edition numbers tend to be newer mints.
-        return float(_num_key(r))
-
-    sort_key = (sort or "mix").strip().lower()
-    if sort_key == "price_desc":
-        rows.sort(key=lambda r: int(r.get("stars_price") or 0), reverse=True)
-    elif sort_key == "price_asc":
-        rows.sort(key=lambda r: int(r.get("stars_price") or 0))
-    elif sort_key == "newest":
-        rows.sort(key=_seen_key, reverse=True)
-    elif sort_key == "oldest":
-        rows.sort(key=_seen_key)
-    elif sort_key == "num_asc":
-        rows.sort(key=_num_key)
-    elif sort_key == "num_desc":
-        rows.sort(key=_num_key, reverse=True)
-    elif sort_key == "mix" and query:
-        # Google-like: relevance first, then cheaper as a soft tie-break.
-        rows.sort(
-            key=lambda r: (
-                -(score_by_slug.get(str(r.get("slug") or ""), 0.0)),
-                int(r.get("stars_price") or 0),
-            )
-        )
-    elif sort_key == "mix":
-        rows = _stable_mix_nft_rows_for_user(rows, user_id=int(getattr(user, "id", 0) or 0))
-    else:
-        rows.sort(key=lambda r: int(r.get("stars_price") or 0))
-
-    total = len(rows)
-    expanding = False
-    if query and not (model_set or backdrop_set or symbol_set or coll_set):
-        expanding = maybe_enqueue_nft_search_expand(query=query, hit_count=total)
-
+    total = len(candidates)
     start = (page - 1) * page_size
-    page_rows = [dict(r) for r in rows[start : start + page_size]]
+    page_rows = [listing_to_api_dict(r) for r in candidates[start : start + page_size]]
     for item in page_rows:
         item["purchase_available"] = purchase_ok
     _attach_nft_prices(page_rows, user=user)
@@ -1102,15 +988,10 @@ def nfts_list(
         "page_size": page_size,
         "total": total,
         "items": page_rows,
-        "collections": [{"address": addr, "name": name} for addr, name in collections_map.items()],
-        "facets": {
-            "collections": [{"address": addr, "name": name} for addr, name in collections_map.items()],
-            "models": sorted(models, key=str.lower)[:80],
-            "backdrops": sorted(backdrops, key=str.lower)[:80],
-            "symbols": sorted(symbols, key=str.lower)[:80],
-        },
+        "collections": facets["collections"],
+        "facets": facets,
         "purchase_available": purchase_ok,
-        "expanding": expanding,
+        "expanding": False,
     }
 
 
@@ -1181,6 +1062,7 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
     try:
         # Short per-attempt timeout: Fragment sometimes hangs on a variant.
         with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), follow_redirects=True, headers=headers) as client:
+            # Direct CDN (nft.fragment.com) — never route through DataImpulse.
             for url in urls:
                 try:
                     upstream = client.get(url)
@@ -1226,18 +1108,14 @@ def nfts_detail(request, slug: str):
     if not getattr(cfg, "nft_catalog_enabled", True):
         raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
-    from .telethon_nft import fetch_live_nft_by_slug
+    from .models import CollectibleGiftListing
+    from .nft_catalog import listing_to_api_dict
 
     key = str(slug or "").strip()
-    try:
-        item = fetch_live_nft_by_slug(key, allow_refresh=False)
-    except ClientError as exc:
-        if exc.code in {"GIFT_ACCOUNT_NOT_READY", "GIFT_ACCOUNT_UNAUTHORIZED"}:
-            raise ClientError("NFT_UNAVAILABLE", "NFT catalog is temporarily unavailable", 503) from exc
-        raise
-    if not item or int(item.get("stars_price") or 0) <= 0:
+    listing = CollectibleGiftListing.objects.filter(slug=key, is_listed=True, stars_price__gt=0).first()
+    if not listing:
         raise ClientError("NFT_UNAVAILABLE", "NFT not found", 404)
-    out = dict(item)
+    out = listing_to_api_dict(listing)
     out["purchase_available"] = nft_purchase_available(config=cfg)
     _attach_nft_prices([out], user=user)
     return out

@@ -47,6 +47,13 @@ def _gift_ops_account() -> Account | None:
     return get_gift_ops_account()
 
 
+def _nft_catalog_account() -> Account | None:
+    """Prefer NFT parse pool; fall back to gift-ops / monitor session."""
+    from .services import get_nft_parse_account
+
+    return get_nft_parse_account()
+
+
 def parse_collectible_gift_ids(raw: str | None) -> list[int]:
     """Parse AppConfig nft_collections as base gift type IDs (one long per line)."""
     out: list[int] = []
@@ -228,7 +235,7 @@ def discover_resale_base_gift_ids(
     force: bool = False,
 ) -> list[int]:
     """Discover collectible base gift IDs via GetStarGifts and cache them in Redis."""
-    acc = account or _gift_ops_account()
+    acc = account or _nft_catalog_account()
     if not acc:
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
     ids = _run(_discover_resale_ids_async(acc, force=force)) or []
@@ -545,7 +552,7 @@ def fetch_live_resale_catalog(
         if packed is not None:
             stale_items = packed
 
-    acc = account or _gift_ops_account()
+    acc = account or _nft_catalog_account()
     if not acc:
         if stale_items is not None:
             if use_cache and got_lock:
@@ -555,7 +562,11 @@ def fetch_live_resale_catalog(
 
     try:
         rows = _run(_fetch_resale_catalog_async(acc, gift_ids)) or []
-    except ClientError:
+    except ClientError as exc:
+        from .services import mark_nft_parse_account_busy
+
+        if "FLOOD" in str(exc.code or "").upper() or "flood" in str(exc).lower():
+            mark_nft_parse_account_busy(acc, seconds=45)
         if stale_items is not None:
             # Avoid stampeding Telethon on persistent errors.
             if use_cache:
@@ -980,7 +991,7 @@ def expand_catalog_for_search(query: str) -> dict[str, Any]:
                 # All IDs already active — soft-skip Telethon.
                 return {"ok": True, "items": 0, "skipped": "no_extra_ids"}
             candidates = candidates[:SEARCH_EXPAND_MAX_GIFTS]
-        acc = _gift_ops_account()
+        acc = _nft_catalog_account()
         if not acc:
             return {"ok": False, "reason": "no_account"}
         try:

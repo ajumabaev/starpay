@@ -89,6 +89,22 @@ STATIC_ASSET_VERSION = envcfg.env("STATIC_ASSET_VERSION", "")
 # TonAPI key from https://tonconsole.com — without it wallet balances often read as 0.
 TONAPI_KEY = envcfg.env("TONAPI_KEY", "")
 
+# DataImpulse residential proxies (optional). Login+password enable both profiles
+# unless FRAGMENT_PROXY_ENABLED / TELETHON_PROXY_ENABLED explicitly disable them.
+# Fragment = rotating HTTP :823; Telethon = sticky SOCKS ports 10000–20000 per account.
+DATAIMPULSE_LOGIN = envcfg.env("DATAIMPULSE_LOGIN", "")
+DATAIMPULSE_PASSWORD = envcfg.env("DATAIMPULSE_PASSWORD", "")
+DATAIMPULSE_HOST = envcfg.env("DATAIMPULSE_HOST", "gw.dataimpulse.com")
+DATAIMPULSE_COUNTRY = envcfg.env("DATAIMPULSE_COUNTRY", "")
+FRAGMENT_HTTP_PROXY = envcfg.env("FRAGMENT_HTTP_PROXY", "")
+FRAGMENT_PROXY_ENABLED = envcfg.env("FRAGMENT_PROXY_ENABLED", "")
+FRAGMENT_PROXY_PORT = envcfg.env("FRAGMENT_PROXY_PORT", "823")
+FRAGMENT_CURL_IMPERSONATE = envcfg.env("FRAGMENT_CURL_IMPERSONATE", "chrome120")
+TELETHON_PROXY_ENABLED = envcfg.env("TELETHON_PROXY_ENABLED", "")
+TELETHON_PROXY_PORT_BASE = envcfg.env("TELETHON_PROXY_PORT_BASE", "10000")
+TELETHON_PROXY_SESSTTL = envcfg.env("TELETHON_PROXY_SESSTTL", "60")
+TELETHON_PROXY_PROTOCOL = envcfg.env("TELETHON_PROXY_PROTOCOL", "socks5")
+
 # External fiat payment providers (optional — methods disabled when unset).
 INPAY_MERCHANT_ID = envcfg.env("INPAY_MERCHANT_ID", "")
 INPAY_MERCHANT_TOKEN = envcfg.env("INPAY_MERCHANT_TOKEN", "")
@@ -159,6 +175,14 @@ CELERY_BEAT_SCHEDULE = {
     "sync-collectible-nfts-every-10-min": {
         "task": "apps.core.tasks.sync_collectible_nfts_task",
         "schedule": 600.0,
+    },
+    "sync-nft-facets-hourly": {
+        "task": "apps.core.tasks.sync_nft_facets_task",
+        "schedule": 3600.0,
+    },
+    "purge-delisted-nfts-every-30-min": {
+        "task": "apps.core.tasks.purge_delisted_nfts_task",
+        "schedule": 1800.0,
     },
 }
 

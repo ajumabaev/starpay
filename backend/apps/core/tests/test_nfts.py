@@ -116,6 +116,27 @@ class NftStableMixSessionTests(SimpleTestCase):
         self.assertEqual(second[: len(first)], first)
         self.assertIn("C-1", second)
 
+    def test_contexts_do_not_overwrite_each_other(self):
+        from apps.core.nft_catalog import browse_context_key, sticky_listing_order
+
+        rows = [
+            {"slug": "A-1", "base_gift_id": 1, "collection_name": "Alpha", "stars_price": 10},
+            {"slug": "B-1", "base_gift_id": 2, "collection_name": "Beta", "stars_price": 20},
+            {"slug": "C-1", "base_gift_id": 3, "collection_name": "Gamma", "stars_price": 30},
+        ]
+        default_ctx = browse_context_key(sort="mix")
+        filter_ctx = browse_context_key(sort="mix", collections=["Alpha"])
+        default = [r["slug"] for r in sticky_listing_order(rows, user_id=9, context=default_ctx)]
+        filtered_rows = [r for r in rows if r["collection_name"] == "Alpha"]
+        filtered = [
+            r["slug"]
+            for r in sticky_listing_order(filtered_rows, user_id=9, context=filter_ctx)
+        ]
+        again = [r["slug"] for r in sticky_listing_order(rows, user_id=9, context=default_ctx)]
+        self.assertEqual(default, again)
+        self.assertEqual(filtered, ["A-1"])
+        self.assertNotEqual(default_ctx, filter_ctx)
+
 
 @override_settings(CACHES=_LOC_MEM_CACHE)
 class NftAutoDiscoverTests(SimpleTestCase):

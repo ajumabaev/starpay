@@ -180,7 +180,7 @@ def sync_telegram_gifts_task() -> dict:
 
 @shared_task(acks_late=True)
 def sync_collectible_nfts_task() -> dict:
-    """Every 10 min: discover resale gift IDs + warm NFT catalog cache."""
+    """Every 10 min: discover resale gift IDs + persist NFT catalog to DB."""
     from .nft_sync import sync_collectible_nfts
 
     try:
@@ -190,13 +190,31 @@ def sync_collectible_nfts_task() -> dict:
         return {"ok": False, "error": str(exc)[:200]}
 
 
-@shared_task(acks_late=True, soft_time_limit=100, time_limit=120)
-def expand_nft_search_task(query: str) -> dict:
-    """Background: soft Telethon peek for thin search results (never on request path)."""
-    from .telethon_nft import expand_catalog_for_search
+@shared_task(acks_late=True)
+def sync_nft_facets_task() -> dict:
+    """Hourly: refresh normalized NFT facet tables from active listings."""
+    from .nft_catalog import sync_nft_facets_from_listings
 
     try:
-        return expand_catalog_for_search(query)
+        return {"ok": True, **sync_nft_facets_from_listings()}
     except Exception as exc:  # noqa: BLE001
-        logger.exception("expand_nft_search_failed")
+        logger.exception("sync_nft_facets_failed")
         return {"ok": False, "error": str(exc)[:200]}
+
+
+@shared_task(acks_late=True)
+def purge_delisted_nfts_task() -> dict:
+    """Every 30 min: lazy-clear caches then hard-delete past purge_after."""
+    from .nft_catalog import purge_delisted_listings
+
+    try:
+        return {"ok": True, **purge_delisted_listings()}
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("purge_delisted_nfts_failed")
+        return {"ok": False, "error": str(exc)[:200]}
+
+
+@shared_task(acks_late=True, soft_time_limit=100, time_limit=120)
+def expand_nft_search_task(query: str) -> dict:
+    """Deprecated: search expand no longer enqueued from request path."""
+    return {"ok": False, "skipped": True, "reason": "disabled"}

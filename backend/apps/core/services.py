@@ -189,6 +189,53 @@ def get_gift_ops_account() -> Account | None:
         .first()
     )
 
+
+def get_nft_parse_accounts() -> list[Account]:
+    """Authorized NFT parse-pool accounts (may be empty)."""
+    return list(
+        Account.objects.filter(nft_parse=True, is_authorized=True).order_by("id")
+    )
+
+
+def get_nft_parse_account() -> Account | None:
+    """Round-robin pick from NFT parse pool; fallback to gift-ops session.
+
+    Skips accounts currently marked FloodWait-busy in Redis.
+    """
+    from django.core.cache import cache
+
+    accounts = get_nft_parse_accounts()
+    if not accounts:
+        return get_gift_ops_account()
+
+    cursor_key = "nft_parse_rr_cursor_v1"
+    try:
+        start = int(cache.get(cursor_key) or 0)
+    except (TypeError, ValueError):
+        start = 0
+    n = len(accounts)
+    for i in range(n):
+        idx = (start + i) % n
+        acc = accounts[idx]
+        busy_key = f"nft_parse_busy_v1:{acc.pk}"
+        if cache.get(busy_key):
+            continue
+        cache.set(cursor_key, (idx + 1) % n, timeout=86400)
+        return acc
+    # All busy — still return next in rotation (caller handles FloodWait).
+    acc = accounts[start % n]
+    cache.set(cursor_key, (start + 1) % n, timeout=86400)
+    return acc
+
+
+def mark_nft_parse_account_busy(account: Account | None, *, seconds: int = 30) -> None:
+    if not account:
+        return
+    from django.core.cache import cache
+
+    cache.set(f"nft_parse_busy_v1:{account.pk}", "1", timeout=max(5, min(int(seconds), 300)))
+
+
 def get_wallet() -> Wallet | None:
     return Wallet.objects.order_by("id").first()
 
@@ -513,6 +560,9 @@ def build_quote(
     gift_snapshot: dict[str, Any] | None = None
     nft_snapshot: dict[str, Any] | None = None
     if product == PRODUCT_NFT:
+        from .models import CollectibleGiftListing
+        from .nft_catalog import soft_delist_listing
+        from .nft_persist import persist_collectible_catalog
         from .telethon_nft import fetch_live_nft_by_slug, fragment_nft_media
 
         if not getattr(config, "nft_catalog_enabled", True):
@@ -520,10 +570,33 @@ def build_quote(
         slug = (nft_slug or "").strip()
         if not slug:
             raise ClientError("INVALID_AMOUNT", "Provide nft_slug", 400)
-        listing = fetch_live_nft_by_slug(slug)
-        if not listing or int(listing.get("stars_price") or 0) <= 0:
-            raise ClientError("NFT_UNAVAILABLE", "This NFT is not available", 404)
-        qty = int(listing["stars_price"])
+
+        db_listing = CollectibleGiftListing.objects.filter(slug=slug).first()
+        if db_listing and not db_listing.is_listed:
+            raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
+
+        # Purchase path: one live Telethon peek (browse never does this).
+        try:
+            listing = fetch_live_nft_by_slug(slug, allow_refresh=True)
+        except ClientError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("nft_live_verify_failed slug=%s", slug)
+            raise ClientError("NFT_UNAVAILABLE", "Could not verify NFT listing", 503) from exc
+
+        live_price = int((listing or {}).get("stars_price") or 0) if listing else 0
+        if not listing or live_price <= 0:
+            if db_listing and db_listing.is_listed:
+                soft_delist_listing(db_listing)
+            raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
+
+        # Persist fresh price/attrs so catalog stays coherent.
+        try:
+            persist_collectible_catalog([listing])
+        except Exception:  # noqa: BLE001
+            logger.exception("nft_quote_persist_failed slug=%s", slug)
+
+        qty = live_price
         usdt_cost = stars_usdt_cost_linear(qty)
         media = fragment_nft_media(slug)
         nft_snapshot = {
@@ -542,6 +615,8 @@ def build_quote(
             "animated_url": listing.get("animated_url") or media["animated_url"],
             "is_animated": True,
         }
+        if db_listing and int(db_listing.stars_price or 0) != qty:
+            nft_snapshot["price_changed"] = True
     elif product == PRODUCT_GIFTS:
         from .models import TelegramGift
 

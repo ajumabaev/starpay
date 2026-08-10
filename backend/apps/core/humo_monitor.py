@@ -114,13 +114,14 @@ async def _backfill_since(client, bot_entity, *, since: datetime) -> int:
     return scanned
 
 
-async def _run_monitor(*, api_id: int, api_hash: str, session_path: str) -> None:
+async def _run_monitor(*, api_id: int, api_hash: str, session_path: str, account_id: int | None = None) -> None:
     from telethon import events
 
     client = build_telegram_client(
         session_path,
         api_id,
         api_hash,
+        account_id=account_id,
         connection_retries=15,
         retry_delay=10,
     )
@@ -237,6 +238,7 @@ def run_humo_monitor(*, wait: bool = False) -> None:
                         api_id=int(account.api_id.strip()),
                         api_hash=account.api_hash.strip(),
                         session_path=session_path,
+                        account_id=int(account.pk),
                     )
                 )
             if not wait:

@@ -64,7 +64,15 @@ def _client_for(account: Account):
     session_path = account.resolved_session_path()
     if not api_id or not api_hash or not session_path:
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
-    return build_telegram_client(session_path, api_id, api_hash), session_path
+    return (
+        build_telegram_client(
+            session_path,
+            api_id,
+            api_hash,
+            account_id=int(account.pk),
+        ),
+        session_path,
+    )
 
 
 def _is_catalog_gift(gift) -> bool:

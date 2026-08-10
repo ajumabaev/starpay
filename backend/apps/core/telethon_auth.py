@@ -66,8 +66,36 @@ def _tolerant_session_class():
     return TolerantSQLiteSession
 
 
-def build_telegram_client(session_path: str, api_id: int, api_hash: str, **kwargs):
+def build_telegram_client(
+    session_path: str,
+    api_id: int,
+    api_hash: str,
+    *,
+    account_id: int | None = None,
+    use_proxy: bool = True,
+    **kwargs,
+):
+    """Build a TelegramClient.
+
+    When DataImpulse (or TELETHON_PROXY_*) is configured, attaches a **sticky**
+    SOCKS proxy keyed by ``account_id`` so MTProto does not rotate IPs mid-session.
+    Pass ``use_proxy=False`` only for rare direct connections (never mix with a
+    session that was authorized through a proxy).
+    """
     from telethon import TelegramClient
+
+    if use_proxy and "proxy" not in kwargs:
+        from .outbound_proxy import telethon_proxy_dict
+
+        proxy = telethon_proxy_dict(account_id)
+        if proxy:
+            kwargs["proxy"] = proxy
+            logger.info(
+                "telethon_sticky_proxy account_id=%s port=%s host=%s",
+                account_id,
+                proxy.get("port"),
+                proxy.get("addr"),
+            )
 
     session = _tolerant_session_class()(session_path)
     return TelegramClient(session, api_id, api_hash, **kwargs)
@@ -136,8 +164,8 @@ def exclusive_session_lock_yielding(session_path: str, *, timeout: float = 120.0
     finally:
         clear_session_yield(session_path)
 
-async def _client(api_id: int, api_hash: str, session_path: str):
-    client = build_telegram_client(session_path, api_id, api_hash)
+async def _client(api_id: int, api_hash: str, session_path: str, *, account_id: int | None = None):
+    client = build_telegram_client(session_path, api_id, api_hash, account_id=account_id)
     await client.connect()
     return client
 
@@ -150,7 +178,7 @@ def send_login_code(*, account_id: int, phone: str, api_id: str, api_hash: str, 
     api_hash = (api_hash or "").strip()
 
     async def _send():
-        client = await _client(api_id_int, api_hash, session_path)
+        client = await _client(api_id_int, api_hash, session_path, account_id=account_id)
         try:
             last_exc: Exception | None = None
             for attempt in range(3):
@@ -189,7 +217,7 @@ def confirm_login_code(
     code = (code or "").strip()
 
     async def _sign():
-        client = await _client(api_id_int, api_hash, session_path)
+        client = await _client(api_id_int, api_hash, session_path, account_id=account_id)
         try:
             await client.sign_in(phone, code, phone_code_hash=phone_code_hash)
         finally:
@@ -207,12 +235,13 @@ def confirm_login_password(
     api_hash: str,
     session_path: str,
     password: str,
+    account_id: int | None = None,
 ) -> None:
     api_id_int = int(str(api_id).strip())
     api_hash = (api_hash or "").strip()
 
     async def _sign():
-        client = await _client(api_id_int, api_hash, session_path)
+        client = await _client(api_id_int, api_hash, session_path, account_id=account_id)
         try:
             await client.sign_in(password=password)
         finally:
@@ -222,7 +251,13 @@ def confirm_login_password(
         _run(_sign())
 
 
-def is_session_authorized(*, api_id: str, api_hash: str, session_path: str) -> bool | None:
+def is_session_authorized(
+    *,
+    api_id: str,
+    api_hash: str,
+    session_path: str,
+    account_id: int | None = None,
+) -> bool | None:
     """Live Telethon check.
 
     Returns:
@@ -234,7 +269,12 @@ def is_session_authorized(*, api_id: str, api_hash: str, session_path: str) -> b
         return False
 
     async def _check() -> bool:
-        client = await _client(int(str(api_id).strip()), (api_hash or "").strip(), session_path)
+        client = await _client(
+            int(str(api_id).strip()),
+            (api_hash or "").strip(),
+            session_path,
+            account_id=account_id,
+        )
         try:
             return bool(await client.is_user_authorized())
         finally:
@@ -252,9 +292,20 @@ def is_session_authorized(*, api_id: str, api_hash: str, session_path: str) -> b
         return None
 
 
-def logout_session(*, api_id: str, api_hash: str, session_path: str) -> None:
+def logout_session(
+    *,
+    api_id: str,
+    api_hash: str,
+    session_path: str,
+    account_id: int | None = None,
+) -> None:
     async def _logout():
-        client = await _client(int(str(api_id).strip()), (api_hash or "").strip(), session_path)
+        client = await _client(
+            int(str(api_id).strip()),
+            (api_hash or "").strip(),
+            session_path,
+            account_id=account_id,
+        )
         try:
             if await client.is_user_authorized():
                 await client.log_out()

@@ -31,6 +31,14 @@ PREMIUM_MONTHS = frozenset({3, 6, 12})
 # symbol.upper()=="USDT" and misses TonAPI's "USD₮" (U+20AE), reporting 0.
 USDT_JETTON_MASTER_RAW = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
 
+# Redis TTL for live Fragment quotes / wallet probes (seconds).
+STARS_PRICE_CACHE_TTL = 300
+WALLET_BALANCE_CACHE_TTL = 45
+TONAPI_USDT_CACHE_TTL = 120
+STARS_PRICE_CACHE_KEY = "fragment:stars_price_v1:{qty}"
+WALLET_BALANCE_CACHE_KEY = "fragment:wallet_balances_v2"
+TONAPI_USDT_CACHE_KEY = "fragment:tonapi_usdt_v1:{addr}"
+
 
 def _run(coro):
     """Run an async coroutine from sync Django/Celery code safely."""
@@ -56,6 +64,30 @@ def _run(coro):
     return result.get("value")
 
 
+def _is_fragment_auth_expiry(exc: BaseException) -> bool:
+    name = exc.__class__.__name__
+    if name in {"CookieError", "VerificationError"}:
+        return True
+    message = (str(exc) or "").lower()
+    if "403" in message and (
+        "fragment" in message or "cookie" in message or "http" in message or "bad_status" in message
+    ):
+        return True
+    if "cookies may be invalid" in message:
+        return True
+    if "cookie" in message and "expired" in message:
+        return True
+    if name in {"FragmentPageError"} and "403" in message:
+        return True
+    # Already-mapped ClientError from a nested call.
+    code = getattr(exc, "code", None)
+    if code in {"FRAGMENT_AUTH_REQUIRED", "FRAGMENT_AUTH_FAILED"}:
+        return True
+    if code == "FRAGMENT_ERROR" and ("403" in message or "cookie" in message):
+        return True
+    return False
+
+
 def _map_fragment_error(exc: BaseException) -> ClientError:
     name = exc.__class__.__name__
     message = str(exc) or name
@@ -67,7 +99,7 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
         )
     if name in {"UserNotFoundError"}:
         return ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
-    if name in {"CookieError", "VerificationError"}:
+    if _is_fragment_auth_expiry(exc) or name in {"CookieError", "VerificationError"}:
         return ClientError("FRAGMENT_AUTH_REQUIRED", "Fragment session expired — re-authenticate in admin", 503)
     if name in {"ConfigError"}:
         return ClientError("FRAGMENT_CONFIG", message[:200], 400)
@@ -176,14 +208,72 @@ def _client_kwargs(*, require_cookies: bool = False) -> dict[str, Any]:
 async def _with_client(fn, *, client_kwargs: dict[str, Any]):
     from FragmentAPI import FragmentClient
 
-    async with FragmentClient(**client_kwargs) as client:
-        return await fn(client)
+    from .outbound_proxy import fragment_http_proxy_patch
+
+    # Patch must wrap the whole client lifetime (hash fetch + POSTs).
+    with fragment_http_proxy_patch():
+        async with FragmentClient(**client_kwargs) as client:
+            return await fn(client)
 
 
 def _run_with_client(fn, *, require_cookies: bool = False):
-    """Build Fragment client kwargs in sync context, then run ``fn(client)`` async."""
+    """Build Fragment client kwargs in sync context, then run ``fn(client)`` async.
+
+    On cookie/HTTP 403 auth expiry: one full ``authenticate()`` then a single retry
+    whenever cookies were required *or* a session already existed (purchase paths
+    historically passed require_cookies=False but still need valid cookies).
+    """
     kwargs = _client_kwargs(require_cookies=require_cookies)
-    return _run(_with_client(fn, client_kwargs=kwargs))
+    allow_auth_retry = require_cookies or bool(kwargs.get("cookies"))
+    try:
+        return _run(_with_client(fn, client_kwargs=kwargs))
+    except ClientError as exc:
+        if not allow_auth_retry or not _is_fragment_auth_expiry(exc):
+            raise
+        logger.warning("fragment_auth_expired_retrying reason=%s", str(exc)[:160])
+        try:
+            authenticate()
+        except ClientError:
+            raise
+        except Exception as auth_exc:  # noqa: BLE001
+            raise _map_fragment_error(auth_exc) from auth_exc
+        kwargs = _client_kwargs(require_cookies=True)
+        try:
+            return _run(_with_client(fn, client_kwargs=kwargs))
+        except ClientError:
+            raise
+        except Exception as retry_exc:  # noqa: BLE001
+            if _is_fragment_auth_expiry(retry_exc):
+                raise ClientError(
+                    "FRAGMENT_AUTH_REQUIRED",
+                    "Fragment session expired — re-authenticate in admin",
+                    503,
+                ) from retry_exc
+            raise _map_fragment_error(retry_exc) from retry_exc
+    except Exception as exc:  # noqa: BLE001
+        if not allow_auth_retry or not _is_fragment_auth_expiry(exc):
+            raise _map_fragment_error(exc) from exc
+        logger.warning("fragment_auth_expired_retrying reason=%s", str(exc)[:160])
+        try:
+            authenticate()
+        except ClientError:
+            raise
+        except Exception as auth_exc:  # noqa: BLE001
+            raise _map_fragment_error(auth_exc) from auth_exc
+        kwargs = _client_kwargs(require_cookies=True)
+        try:
+            return _run(_with_client(fn, client_kwargs=kwargs))
+        except ClientError:
+            raise
+        except Exception as retry_exc:  # noqa: BLE001
+            # Still auth-broken after re-auth — surface as auth required.
+            if _is_fragment_auth_expiry(retry_exc):
+                raise ClientError(
+                    "FRAGMENT_AUTH_REQUIRED",
+                    "Fragment session expired — re-authenticate in admin",
+                    503,
+                ) from retry_exc
+            raise _map_fragment_error(retry_exc) from retry_exc
 
 
 @contextmanager
@@ -312,7 +402,10 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
             )
 
     try:
-        cookies = _run(_auth())
+        from .outbound_proxy import fragment_http_proxy_patch
+
+        with fragment_http_proxy_patch():
+            cookies = _run(_auth())
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -335,6 +428,12 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
             "updated_at",
         ]
     )
+    try:
+        from django.core.cache import cache
+
+        cache.delete(WALLET_BALANCE_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        pass
     return cookies
 
 
@@ -351,6 +450,17 @@ def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
     api_key = (getattr(settings, "TONAPI_KEY", None) or "").strip()
     if not addr or not api_key:
         return None
+
+    from django.core.cache import cache
+
+    cache_key = TONAPI_USDT_CACHE_KEY.format(addr=addr[:48])
+    cached = cache.get(cache_key)
+    if cached is not None:
+        try:
+            return Decimal(str(cached))
+        except (InvalidOperation, ValueError, TypeError):
+            pass
+
     try:
         import httpx
     except ImportError:  # pragma: no cover
@@ -361,6 +471,9 @@ def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
     try:
         with httpx.Client(timeout=20.0, headers=headers) as http:
             response = http.get(url)
+            if response.status_code == 429:
+                logger.warning("tonapi usdt balance HTTP 429 for %s", addr[:12])
+                return None
             if response.status_code != 200:
                 logger.warning(
                     "tonapi usdt balance HTTP %s for %s",
@@ -374,6 +487,7 @@ def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
         return None
 
     target = USDT_JETTON_MASTER_RAW.lower()
+    result: Decimal | None = None
     for item in payload.get("balances") or []:
         jetton = item.get("jetton") or {}
         master = _jetton_master_raw(jetton.get("address"))
@@ -384,8 +498,12 @@ def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
             decimals = int(jetton.get("decimals") or 6)
         except (InvalidOperation, ValueError, TypeError):
             continue
-        return (raw_bal / (Decimal(10) ** decimals)).quantize(Decimal("0.0001"))
-    return Decimal("0")
+        result = (raw_bal / (Decimal(10) ** decimals)).quantize(Decimal("0.0001"))
+        break
+    if result is None:
+        result = Decimal("0")
+    cache.set(cache_key, str(result), timeout=TONAPI_USDT_CACHE_TTL)
+    return result
 
 
 def get_wallet_balances() -> dict[str, Decimal]:
@@ -394,6 +512,19 @@ def get_wallet_balances() -> dict[str, Decimal]:
     ``balance_ton`` / ``balance_gram`` are the same native coin (TON rebranded to GRAM).
     ``balance_usdt`` is the official USDT jetton on that wallet (not ledger).
     """
+    from django.core.cache import cache
+
+    cached = cache.get(WALLET_BALANCE_CACHE_KEY)
+    if isinstance(cached, dict) and "balance_usdt" in cached:
+        try:
+            return {
+                "balance_ton": Decimal(str(cached.get("balance_ton") or 0)),
+                "balance_gram": Decimal(str(cached.get("balance_gram") or cached.get("balance_ton") or 0)),
+                "balance_usdt": Decimal(str(cached.get("balance_usdt") or 0)),
+                "address": str(cached.get("address") or ""),
+            }
+        except (InvalidOperation, ValueError, TypeError):
+            pass
 
     async def _fn(client):
         info = await client.get_wallet()
@@ -418,11 +549,23 @@ def get_wallet_balances() -> dict[str, Decimal]:
         }
 
     try:
-        return _run_with_client(_fn, require_cookies=False)
+        result = _run_with_client(_fn, require_cookies=False)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
+
+    cache.set(
+        WALLET_BALANCE_CACHE_KEY,
+        {
+            "balance_ton": str(result["balance_ton"]),
+            "balance_gram": str(result["balance_gram"]),
+            "balance_usdt": str(result["balance_usdt"]),
+            "address": result.get("address") or "",
+        },
+        timeout=WALLET_BALANCE_CACHE_TTL,
+    )
+    return result
 
 
 # Fragment HTML historically used icon-ton + $; now often icon-usd + icon-ton/gram.
@@ -518,6 +661,19 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
             f"Stars amount must be between {STARS_MIN} and {STARS_MAX}",
             400,
         )
+
+    from django.core.cache import cache
+
+    cache_key = STARS_PRICE_CACHE_KEY.format(qty=qty)
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("usd") is not None:
+        try:
+            return {
+                "usd": Decimal(str(cached["usd"])),
+                "ton": Decimal(str(cached.get("ton") or 0)),
+            }
+        except (InvalidOperation, ValueError, TypeError):
+            pass
 
     async def _fn(client):
         import httpx
@@ -620,7 +776,13 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
 
-    return {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
+    out = {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
+    cache.set(
+        cache_key,
+        {"usd": str(out["usd"]), "ton": str(out["ton"])},
+        timeout=STARS_PRICE_CACHE_TTL,
+    )
+    return out
 
 
 def get_stars_usd_price(quantity: int) -> Decimal:
@@ -880,7 +1042,7 @@ def _purchase_stars_once(
         }
 
     try:
-        return _run_with_client(_fn, require_cookies=False)
+        return _run_with_client(_fn, require_cookies=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1162,7 +1324,7 @@ def _purchase_premium_once(
         }
 
     try:
-        return _run_with_client(_fn, require_cookies=False)
+        return _run_with_client(_fn, require_cookies=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001

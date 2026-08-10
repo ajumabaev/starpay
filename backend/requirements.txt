@@ -16,6 +16,9 @@ rlottie-python>=0.2.0
 Pillow>=10.4.0,<12
 httpx==0.28.1
 telethon==1.44.0
+PySocks==1.7.1
+python-socks[asyncio]>=2.4.3,<3
+curl_cffi>=0.7.0,<0.15
 tonsdk==1.0.15
 tonutils==2.1.2
 fragment-api-py==8.1.0

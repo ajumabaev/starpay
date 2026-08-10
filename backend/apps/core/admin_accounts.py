@@ -99,6 +99,25 @@ class GiftsUseMonitorForm(forms.Form):
     )
 
 
+class ParsePhoneForm(forms.Form):
+    phone = forms.CharField(
+        label=_("Phone"),
+        required=True,
+        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+    )
+
+
+def _ensure_parse_account() -> Account:
+    parse_count = Account.objects.filter(nft_parse=True).count()
+    if parse_count >= Account.MAX_NFT_PARSE_ACCOUNTS:
+        raise ValueError(
+            f"At most {Account.MAX_NFT_PARSE_ACCOUNTS} NFT parse accounts are allowed"
+        )
+    if Account.objects.count() >= Account.MAX_ACCOUNTS:
+        raise ValueError(f"At most {Account.MAX_ACCOUNTS} Telethon accounts are allowed")
+    return Account.objects.create(nft_parse=True, gift_ops=False, monitor_enabled=False)
+
+
 class TelethonApiForm(forms.Form):
     api_id = forms.CharField(
         label=_("API ID"),
@@ -165,6 +184,7 @@ class AccountAdmin(UnfoldModelAdmin):
         "is_authorized",
         "monitor_enabled",
         "gift_ops",
+        "nft_parse",
         "telegram_username",
         "updated_at",
     )
@@ -197,6 +217,11 @@ class AccountAdmin(UnfoldModelAdmin):
                 "gifts/",
                 self.admin_site.admin_view(self.gifts_view),
                 name="core_account_gifts",
+            ),
+            path(
+                "nft-parse/",
+                self.admin_site.admin_view(self.nft_parse_view),
+                name="core_account_nft_parse",
             ),
             path(
                 "api/",
@@ -233,6 +258,8 @@ class AccountAdmin(UnfoldModelAdmin):
     def _role_redirect(self, next_role: str | None):
         if next_role == "gifts":
             return HttpResponseRedirect(reverse("admin:core_account_gifts"))
+        if next_role == "nft_parse":
+            return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
         if next_role == "api":
             return HttpResponseRedirect(reverse("admin:core_account_api"))
         if next_role == "hub":
@@ -241,7 +268,7 @@ class AccountAdmin(UnfoldModelAdmin):
 
     def _next_role(self, request) -> str:
         role = (request.GET.get("next") or request.POST.get("next") or "monitor").strip()
-        if role in {"monitor", "gifts", "api", "hub"}:
+        if role in {"monitor", "gifts", "nft_parse", "api", "hub"}:
             return role
         return "monitor"
 
@@ -265,6 +292,7 @@ class AccountAdmin(UnfoldModelAdmin):
         cfg = get_or_create_app_config()
         monitor = get_monitor_account()
         gift = get_dedicated_gift_account()
+        parse_accounts = list(Account.objects.filter(nft_parse=True).order_by("id"))
         api_id, api_hash = shared_telethon_api_credentials()
         context = {
             **self.admin_site.each_context(request),
@@ -272,6 +300,9 @@ class AccountAdmin(UnfoldModelAdmin):
             "opts": self.model._meta,
             "monitor": monitor,
             "gift": gift,
+            "parse_accounts": parse_accounts,
+            "parse_count": len(parse_accounts),
+            "parse_authorized": sum(1 for a in parse_accounts if a.is_authorized),
             "use_monitor_for_gifts": bool(cfg.gifts_use_monitor_account),
             "api_configured": bool(api_id and api_hash),
             "monitor_phone": mask_phone(monitor.phone) if monitor else "",
@@ -395,6 +426,67 @@ class AccountAdmin(UnfoldModelAdmin):
         }
         return TemplateResponse(request, "admin/core/account/gifts.html", context)
 
+    def nft_parse_view(self, request):
+        accounts = list(Account.objects.filter(nft_parse=True).order_by("id"))
+        if request.method == "POST":
+            action_name = (request.POST.get("action") or "").strip()
+            if action_name == "add":
+                form = ParsePhoneForm(request.POST)
+                if form.is_valid():
+                    phone = (form.cleaned_data.get("phone") or "").strip()
+                    try:
+                        row = _ensure_parse_account()
+                        row.phone = phone
+                        row.nft_parse = True
+                        row.gift_ops = False
+                        row.monitor_enabled = False
+                        row.save()
+                        messages.success(request, _("NFT parse account added"))
+                    except ValueError as exc:
+                        messages.error(request, str(exc))
+                    return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
+            account_id = (request.POST.get("account_id") or "").strip()
+            account = Account.objects.filter(pk=account_id, nft_parse=True).first()
+            if account:
+                if action_name == "auth":
+                    return HttpResponseRedirect(
+                        reverse("admin:core_account_telethon_auth", args=[account.pk])
+                        + "?next=nft_parse"
+                    )
+                if action_name == "check":
+                    return self.telethon_check_view(
+                        request, str(account.pk), next_role="nft_parse"
+                    )
+                if action_name == "logout":
+                    return self.telethon_logout_view(
+                        request, str(account.pk), next_role="nft_parse"
+                    )
+                if action_name == "remove":
+                    account.nft_parse = False
+                    account.save(update_fields=["nft_parse", "updated_at"])
+                    # Soft-remove from pool; keep row if also used elsewhere.
+                    if not account.monitor_enabled and not account.gift_ops and not account.phone:
+                        account.delete()
+                    messages.success(request, _("Removed from NFT parse pool"))
+                    return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("NFT parse pool"),
+            "opts": self.model._meta,
+            "accounts": accounts,
+            "add_form": ParsePhoneForm(),
+            "hub_url": reverse("admin:core_account_hub"),
+            "api_ready": bool(
+                shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]
+            ),
+            "max_parse": Account.MAX_NFT_PARSE_ACCOUNTS,
+            "fallback_note": _(
+                "If the pool is empty, catalog sync uses the gifts/monitor Telethon session."
+            ),
+        }
+        return TemplateResponse(request, "admin/core/account/nft_parse.html", context)
+
     def api_view(self, request):
         home = _api_home_account()
         if request.method == "POST":
@@ -481,6 +573,7 @@ class AccountAdmin(UnfoldModelAdmin):
                             api_hash=api_hash,
                             session_path=obj.resolved_session_path(),
                             password=form.cleaned_data["password"],
+                            account_id=obj.pk,
                         )
                     else:
                         confirm_login_code(
@@ -590,6 +683,7 @@ class AccountAdmin(UnfoldModelAdmin):
             api_id=api_id,
             api_hash=api_hash,
             session_path=obj.resolved_session_path(),
+            account_id=obj.pk,
         )
         if ok is True:
             obj.is_authorized = True
@@ -623,6 +717,7 @@ class AccountAdmin(UnfoldModelAdmin):
             api_id=api_id,
             api_hash=api_hash,
             session_path=obj.resolved_session_path(),
+            account_id=obj.pk,
         )
         obj.is_authorized = False
         obj.save(update_fields=["is_authorized", "updated_at"])
