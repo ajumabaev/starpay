@@ -349,10 +349,36 @@ def _slug_cache_key(slug: str) -> str:
     return f"{SLUG_CACHE_PREFIX}{slug}"
 
 
+FIRST_SEEN_PREFIX = "nft_first_seen_v1:"
+FIRST_SEEN_TTL = 45 * 24 * 3600
+
+
+def _stamp_first_seen(rows: list[dict[str, Any]]) -> None:
+    """Remember when a listing first appeared in our catalog (for newest/oldest sort)."""
+    if not rows:
+        return
+    now = time.time()
+    for row in rows:
+        slug = str(row.get("slug") or "").strip()
+        if not slug:
+            continue
+        key = f"{FIRST_SEEN_PREFIX}{slug}"
+        prev = cache.get(key)
+        if isinstance(prev, (int, float)) and float(prev) > 0:
+            row["first_seen_at"] = float(prev)
+            continue
+        try:
+            cache.set(key, now, timeout=FIRST_SEEN_TTL)
+        except Exception:  # noqa: BLE001
+            pass
+        row["first_seen_at"] = now
+
+
 def _index_slug_cache(rows: list[dict[str, Any]]) -> None:
     """Write per-slug entries so detail/quote avoid another Telethon round-trip."""
     if not rows:
         return
+    _stamp_first_seen(rows)
     mapping = {_slug_cache_key(str(r["slug"])): r for r in rows if r.get("slug")}
     if not mapping:
         return
@@ -716,3 +742,265 @@ def send_collectible_resale_via_telethon(
             raise ClientError("NFT_SOLD_OUT", msg, 409) from exc
         logger.exception("send_collectible_resale_failed slug=%s", slug)
         raise ClientError("NFT_SEND_FAILED", msg, 502) from exc
+
+
+# ── Soft search expand (background only; never on browse request path) ──────
+
+SEARCH_OVERLAY_PREFIX = "nft_search_overlay_v1:"
+SEARCH_EXPAND_LOCK_KEY = "nft_search_expand_lock_v1"
+SEARCH_EXPAND_LOCK_TTL = 90
+SEARCH_OVERLAY_TTL = 15 * 60
+SEARCH_EXPAND_MAX_GIFTS = 6
+SEARCH_EXPAND_PAGE_LIMIT = 40
+
+
+def _search_overlay_key(query: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha1((query or "").strip().lower().encode("utf-8")).hexdigest()[:24]
+    return f"{SEARCH_OVERLAY_PREFIX}{digest}"
+
+
+def get_search_overlay_rows(query: str) -> list[dict[str, Any]]:
+    key = _search_overlay_key(query)
+    packed = cache.get(key)
+    if isinstance(packed, dict) and isinstance(packed.get("items"), list):
+        return list(packed["items"])
+    if isinstance(packed, list):
+        return list(packed)
+    return []
+
+
+def _fold_text(value: Any) -> str:
+    import re
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.lower().replace("#", " ").replace("-", " ").replace("_", " ")
+    text = re.sub(r"[^\w\s]+", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _row_search_fields(row: dict[str, Any]) -> list[str]:
+    attrs = row.get("attributes_json") if isinstance(row.get("attributes_json"), dict) else {}
+    raw_attrs = attrs.get("attributes") if isinstance(attrs, dict) else None
+    extra: list[str] = []
+    if isinstance(raw_attrs, list):
+        for item in raw_attrs:
+            if isinstance(item, dict):
+                extra.append(str(item.get("name") or ""))
+                extra.append(str(item.get("value") or ""))
+            else:
+                extra.append(str(item))
+    values = [
+        row.get("title"),
+        row.get("name"),
+        row.get("collection_name"),
+        row.get("slug"),
+        row.get("address"),
+        row.get("id"),
+        row.get("model"),
+        row.get("backdrop"),
+        row.get("symbol"),
+        row.get("description"),
+        row.get("num"),
+        row.get("display_number"),
+        row.get("index"),
+        row.get("base_gift_id"),
+        *extra,
+    ]
+    fields = [_fold_text(v) for v in values if v is not None and str(v).strip()]
+    return [f for f in fields if f]
+
+
+def _token_fuzzy_hit(token: str, field: str) -> float:
+    """Score a query token against one field. Typo-tolerant, Google-ish."""
+    import difflib
+
+    if not token or not field:
+        return 0.0
+    if token == field:
+        return 1.0
+    if token in field:
+        # Prefer earlier / tighter substring matches.
+        idx = field.find(token)
+        return 0.92 - min(idx, 40) * 0.001
+    # Prefix / camel-ish: "lol" ~ "lollipop"
+    if field.startswith(token) and len(token) >= 2:
+        return 0.88
+    # Compact compare (ignore spaces): "durovscap" ~ "durovs cap"
+    compact_field = field.replace(" ", "")
+    compact_token = token.replace(" ", "")
+    if compact_token and compact_token in compact_field:
+        return 0.86
+    # Edit-distance style via SequenceMatcher (stdlib, no extra deps).
+    ratio = difflib.SequenceMatcher(None, token, field).ratio()
+    # Also compare against each word in the field.
+    best = ratio
+    for word in field.split():
+        if not word:
+            continue
+        if token in word or word.startswith(token):
+            best = max(best, 0.84)
+        best = max(best, difflib.SequenceMatcher(None, token, word).ratio())
+    # Threshold: short tokens need higher similarity; longer tolerate more typos.
+    need = 0.78 if len(token) <= 3 else 0.68 if len(token) <= 6 else 0.62
+    return best if best >= need else 0.0
+
+
+def row_search_score(row: dict[str, Any], query: str) -> float:
+    """Relevance score for ranking. 0 = no match."""
+    q = _fold_text(query)
+    if not q:
+        return 1.0
+    fields = _row_search_fields(row)
+    if not fields:
+        return 0.0
+    hay = " ".join(fields)
+    tokens = [t for t in q.split() if t]
+    if not tokens:
+        return 0.0
+
+    # Exact full-query substring is a strong hit.
+    if q in hay:
+        return 120.0 + max(0, 20 - hay.find(q))
+
+    token_scores: list[float] = []
+    for token in tokens:
+        best = 0.0
+        for field in fields:
+            best = max(best, _token_fuzzy_hit(token, field))
+        # Whole-haystack fallback for multi-word fields.
+        best = max(best, _token_fuzzy_hit(token, hay))
+        if best <= 0:
+            return 0.0
+        token_scores.append(best)
+
+    # All tokens must hit something; average keeps typo-tolerance ranking soft.
+    return 40.0 + (sum(token_scores) / len(token_scores)) * 60.0
+
+
+def row_matches_search_query(row: dict[str, Any], query: str) -> bool:
+    return row_search_score(row, query) > 0
+
+
+def maybe_enqueue_nft_search_expand(*, query: str, hit_count: int) -> bool:
+    """Kick a background Telethon peek when cache search is thin. Non-blocking."""
+    q = (query or "").strip()
+    if len(q) < 2 or hit_count >= 12:
+        return False
+    # Dedupe identical expands for a few minutes.
+    marker = f"{_search_overlay_key(q)}:queued"
+    if not cache.add(marker, "1", timeout=120):
+        return False
+    try:
+        from .tasks import expand_nft_search_task
+
+        expand_nft_search_task.delay(q)
+        return True
+    except Exception:  # noqa: BLE001
+        cache.delete(marker)
+        logger.debug("nft_search_expand_enqueue_failed", exc_info=True)
+        return False
+
+
+async def _expand_search_async(account: Account, gift_ids: list[int], query: str) -> list[dict[str, Any]]:
+    """Fetch one shallow page per gift id; filter locally. Soft on FloodWait."""
+    import asyncio
+
+    from telethon.errors import FloodWaitError
+    from telethon.tl.functions.payments import GetResaleStarGiftsRequest
+
+    from .telethon_auth import exclusive_session_lock_yielding
+
+    client, session_path = _client_for(account)
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    # Short lock timeout — if catalog sync owns the session, bail (don't fight users).
+    try:
+        with exclusive_session_lock_yielding(session_path, timeout=8):
+            await client.connect()
+            try:
+                if not await client.is_user_authorized():
+                    return []
+                for gift_id in gift_ids:
+                    try:
+                        result = await client(
+                            GetResaleStarGiftsRequest(
+                                gift_id=int(gift_id),
+                                offset="",
+                                limit=SEARCH_EXPAND_PAGE_LIMIT,
+                                sort_by_price=True,
+                                stars_only=True,
+                            )
+                        )
+                    except FloodWaitError as exc:
+                        wait_s = min(int(getattr(exc, "seconds", 5) or 5), 20)
+                        logger.info("nft_search_expand_flood gift_id=%s sleep=%s", gift_id, wait_s)
+                        await asyncio.sleep(wait_s)
+                        continue
+                    for gift in list(getattr(result, "gifts", None) or []):
+                        item = _normalize_unique_gift(gift, fallback_gift_id=int(gift_id))
+                        if not item:
+                            continue
+                        slug = item["slug"]
+                        if slug in seen:
+                            continue
+                        if not row_matches_search_query(item, query):
+                            continue
+                        seen.add(slug)
+                        rows.append(item)
+            finally:
+                await client.disconnect()
+    except TimeoutError:
+        logger.info("nft_search_expand_skipped reason=session_busy")
+        return []
+    return rows
+
+
+def expand_catalog_for_search(query: str) -> dict[str, Any]:
+    """Background: peek inactive gift IDs for query matches; store overlay in Redis."""
+    q = (query or "").strip()
+    if len(q) < 2:
+        return {"ok": False, "reason": "short"}
+    if not cache.add(SEARCH_EXPAND_LOCK_KEY, q, timeout=SEARCH_EXPAND_LOCK_TTL):
+        return {"ok": False, "reason": "busy"}
+    try:
+        from .services import get_or_create_app_config
+
+        cfg = get_or_create_app_config()
+        active = set(resolve_nft_gift_ids_for_catalog(cfg))
+        auto = get_cached_auto_gift_ids()
+        candidates = [gid for gid in auto if gid not in active][:SEARCH_EXPAND_MAX_GIFTS]
+        if not candidates:
+            # Rotate: take from full auto list beyond active window.
+            candidates = [gid for gid in auto if gid not in active]
+            if not candidates and auto:
+                # All IDs already active — soft-skip Telethon.
+                return {"ok": True, "items": 0, "skipped": "no_extra_ids"}
+            candidates = candidates[:SEARCH_EXPAND_MAX_GIFTS]
+        acc = _gift_ops_account()
+        if not acc:
+            return {"ok": False, "reason": "no_account"}
+        try:
+            rows = _run(_expand_search_async(acc, candidates, q)) or []
+        except Exception:  # noqa: BLE001
+            logger.exception("nft_search_expand_failed q=%s", q[:40])
+            return {"ok": False, "reason": "telethon"}
+        cache.set(
+            _search_overlay_key(q),
+            {"items": rows, "query": q, "fetched_at": time.time()},
+            timeout=SEARCH_OVERLAY_TTL,
+        )
+        if rows:
+            _index_slug_cache(rows)
+        logger.info(
+            "nft_search_expand_ok q=%s gifts=%s hits=%s",
+            q[:40],
+            len(candidates),
+            len(rows),
+        )
+        return {"ok": True, "items": len(rows), "gifts": len(candidates)}
+    finally:
+        cache.delete(SEARCH_EXPAND_LOCK_KEY)

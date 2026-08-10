@@ -41,7 +41,14 @@ export type NftsPage = {
   total: number;
   items: NftListing[];
   collections: NftCollectionOption[];
-  purchase_available: boolean;
+  facets?: {
+    collections?: NftCollectionOption[];
+    models?: string[];
+    backdrops?: string[];
+    symbols?: string[];
+  };
+  purchase_available?: boolean;
+  expanding?: boolean;
 };
 
 export function nftRouteId(nft: Pick<NftListing, "slug" | "address" | "id">): string {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "@phosphor-icons/react";
@@ -22,9 +22,38 @@ type ActionSheetProps = {
   title?: string;
   children: ReactNode;
   className?: string;
+  /**
+   * Panel max-height. Prefer % of the viewport so the sheet never fully covers
+   * the device (e.g. "72%"). Falls back to the default capped height.
+   */
+  maxHeight?: string;
+  /**
+   * Stretch the panel to `maxHeight` (or `height`) even when content is short,
+   * so the scroll viewport stays stable.
+   */
+  fill?: boolean;
+  /** Explicit height when `fill` is true. Defaults to `maxHeight`. */
+  height?: string;
+  /**
+   * When false, the body wrapper does not scroll — children own scrolling
+   * (useful for sticky footers inside the sheet). Default true.
+   */
+  bodyScroll?: boolean;
+  bodyClassName?: string;
 };
 
-export function ActionSheet({ open, onClose, title, children, className }: ActionSheetProps) {
+export function ActionSheet({
+  open,
+  onClose,
+  title,
+  children,
+  className,
+  maxHeight,
+  fill = false,
+  height,
+  bodyScroll = true,
+  bodyClassName,
+}: ActionSheetProps) {
   const { locale } = useAuth();
   const t = dictionaries[locale];
   const overlayId = useId();
@@ -57,6 +86,11 @@ export function ActionSheet({ open, onClose, title, children, className }: Actio
 
   if (typeof document === "undefined") return null;
 
+  const panelStyle: CSSProperties = {};
+  if (maxHeight) panelStyle.maxHeight = maxHeight;
+  if (fill) panelStyle.height = height || maxHeight || "78%";
+  else if (height) panelStyle.height = height;
+
   return createPortal(
     <AnimatePresence>
       {open ? (
@@ -72,14 +106,17 @@ export function ActionSheet({ open, onClose, title, children, className }: Actio
             onClick={onClose}
           />
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center">
+          {/* Full-height dock so % height/max-height resolve against the viewport. */}
+          <div className="pointer-events-none absolute inset-0 flex items-end justify-center">
             <motion.div
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+              style={panelStyle}
               className={cn(
-                "pointer-events-auto flex w-full max-w-[var(--app-shell-max-width)] max-h-[min(88dvh,720px)]",
+                "pointer-events-auto flex w-full max-w-[var(--app-shell-max-width)]",
+                !maxHeight && !fill && "max-h-[min(88dvh,720px)]",
                 "transform-gpu flex-col rounded-t-[12px] bg-surface px-3.5 pb-8 pt-3 will-change-transform",
                 className,
               )}
@@ -104,7 +141,15 @@ export function ActionSheet({ open, onClose, title, children, className }: Actio
                 </button>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
+              <div
+                className={cn(
+                  "min-h-0 flex-1",
+                  bodyScroll &&
+                    "overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]",
+                  !bodyScroll && "flex flex-col overflow-hidden",
+                  bodyClassName,
+                )}
+              >
                 {children}
               </div>
             </motion.div>
