@@ -369,9 +369,85 @@ class NftShardedFetchTests(SimpleTestCase):
         self.assertEqual(len({r["slug"] for r in rows}), 4)
         self.assertEqual(RESALE_MAX_ITEMS_TOTAL, 400)
 
+    def test_failed_shard_redistributed_to_healthy(self):
+        import asyncio
 
-@override_settings(CACHES=_LOC_MEM_CACHE)
-class NftCatalogCacheTests(SimpleTestCase):
+        from apps.core.telethon_nft import fetch_resale_catalog_sharded
+
+        calls: list[tuple[int, tuple[int, ...]]] = []
+
+        def _run_exec(coro):
+            return asyncio.run(coro)
+
+        with patch("apps.core.telethon_nft._run", side_effect=_run_exec):
+            with patch("apps.core.telethon_nft._fetch_resale_catalog_async") as fetch_async:
+                with patch("apps.core.services.mark_nft_parse_account_busy"):
+
+                    async def _fake(acc, gids):
+                        pk = int(acc.pk)
+                        calls.append((pk, tuple(gids)))
+                        if pk == 2 and set(gids) == {20, 40}:
+                            raise ConnectionError("Proxy connection timed out: 10")
+                        return [
+                            {
+                                "slug": f"a{pk}-g{gid}",
+                                "stars_price": 10 + int(gid),
+                                "base_gift_id": int(gid),
+                            }
+                            for gid in gids
+                        ]
+
+                    fetch_async.side_effect = _fake
+                    rows = fetch_resale_catalog_sharded(
+                        [10, 20, 30, 40],
+                        accounts=[SimpleNamespace(pk=1), SimpleNamespace(pk=2)],
+                    )
+
+        # First wave: both accounts; second wave: leftovers {20,40} on healthy pk=1.
+        self.assertGreaterEqual(len(calls), 3)
+        first_by_acc = {}
+        for pk, gids in calls[:2]:
+            first_by_acc[pk] = set(gids)
+        self.assertEqual(first_by_acc[1], {10, 30})
+        self.assertEqual(first_by_acc[2], {20, 40})
+        retry_calls = [(pk, set(gids)) for pk, gids in calls[2:]]
+        self.assertTrue(any(pk == 1 and gids == {20, 40} for pk, gids in retry_calls))
+        self.assertEqual({r["slug"] for r in rows}, {"a1-g10", "a1-g30", "a1-g20", "a1-g40"})
+
+    def test_transient_shard_error_no_exception_log(self):
+        import asyncio
+        import logging
+
+        from apps.core.telethon_nft import fetch_resale_catalog_sharded
+
+        def _run_exec(coro):
+            return asyncio.run(coro)
+
+        with patch("apps.core.telethon_nft._run", side_effect=_run_exec):
+            with patch("apps.core.telethon_nft._fetch_resale_catalog_async") as fetch_async:
+                with patch("time.sleep"):
+                    with patch("apps.core.services.mark_nft_parse_account_busy"):
+
+                        async def _always_fail(acc, gids):
+                            raise ConnectionError("Connection to Telegram failed 5 time(s)")
+
+                        fetch_async.side_effect = _always_fail
+                        with self.assertLogs("apps.core.telethon_nft", level="WARNING") as cm:
+                            with self.assertRaises(Exception) as raised:
+                                fetch_resale_catalog_sharded(
+                                    [1, 2],
+                                    accounts=[SimpleNamespace(pk=1), SimpleNamespace(pk=2)],
+                                )
+        from apps.core.exceptions import ClientError
+
+        self.assertIsInstance(raised.exception, ClientError)
+        self.assertEqual(raised.exception.code, "NFT_SYNC_FAILED")
+        joined = "\n".join(cm.output)
+        self.assertIn("nft_catalog_shard_transient", joined)
+        self.assertNotIn("nft_catalog_shard_crashed", joined)
+        self.assertFalse(
+            any(r.levelno >= logging.ERROR and "shard_crashed" in r.getMessage() for r in cm.records)
+        )
     def setUp(self):
         from django.core.cache import cache
 

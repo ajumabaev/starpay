@@ -642,6 +642,23 @@ def fetch_live_resale_catalog(
     return rows
 
 
+def _is_transient_shard_error(exc: BaseException) -> bool:
+    """Proxy blips / Telegram connect flakes — retry elsewhere, don't spam traceback."""
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
+        return True
+    msg = str(exc).lower()
+    needles = (
+        "proxy",
+        "timed out",
+        "timeout",
+        "connection to telegram failed",
+        "connectionerror",
+        "server closed",
+        "network is unreachable",
+    )
+    return any(n in msg for n in needles)
+
+
 def fetch_resale_catalog_sharded(
     gift_ids: list[int],
     *,
@@ -652,6 +669,9 @@ def fetch_resale_catalog_sharded(
     Each account gets a disjoint gift-id shard and its own ``RESALE_MAX_ITEMS_TOTAL``
     cap (~400). Results are merged by slug. One worker / empty pool keeps the
     legacy single-session path.
+
+    Failed shards: leftovers are redistributed onto healthy workers once. If every
+    worker fails the first wave, the original pairs get one short retry.
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -688,10 +708,12 @@ def fetch_resale_catalog_sharded(
     if not pairs:
         return []
 
-    def _fetch_one(acc: Account, gids: list[int]) -> tuple[Account, list[dict[str, Any]], str | None]:
+    def _fetch_one(
+        acc: Account, gids: list[int]
+    ) -> tuple[Account, list[int], list[dict[str, Any]], str | None]:
         try:
             rows = _run(_fetch_resale_catalog_async(acc, gids)) or []
-            return acc, list(rows), None
+            return acc, list(gids), list(rows), None
         except ClientError as exc:
             code = str(getattr(exc, "code", "") or "")
             if "FLOOD" in code.upper() or "flood" in str(exc).lower():
@@ -702,40 +724,110 @@ def fetch_resale_catalog_sharded(
                 len(gids),
                 code or exc,
             )
-            return acc, [], code or "ClientError"
+            return acc, list(gids), [], code or "ClientError"
         except Exception as exc:  # noqa: BLE001
-            logger.exception(
-                "nft_catalog_shard_crashed account=%s gifts=%s",
-                getattr(acc, "pk", None),
-                len(gids),
-            )
-            return acc, [], str(exc)[:120]
+            if _is_transient_shard_error(exc):
+                mark_nft_parse_account_busy(acc, seconds=30)
+                logger.warning(
+                    "nft_catalog_shard_transient account=%s gifts=%s err=%s",
+                    getattr(acc, "pk", None),
+                    len(gids),
+                    str(exc)[:160],
+                )
+            else:
+                logger.exception(
+                    "nft_catalog_shard_crashed account=%s gifts=%s",
+                    getattr(acc, "pk", None),
+                    len(gids),
+                )
+            return acc, list(gids), [], str(exc)[:120]
+
+    def _run_pairs(
+        work: list[tuple[Account, list[int]]],
+    ) -> list[tuple[Account, list[int], list[dict[str, Any]], str | None]]:
+        if not work:
+            return []
+        out: list[tuple[Account, list[int], list[dict[str, Any]], str | None]] = []
+        with ThreadPoolExecutor(max_workers=len(work)) as pool:
+            futures = [pool.submit(_fetch_one, acc, gids) for acc, gids in work]
+            for fut in as_completed(futures):
+                out.append(fut.result())
+        return out
 
     merged: list[dict[str, Any]] = []
     seen_slugs: set[str] = set()
     ok_shards = 0
-    with ThreadPoolExecutor(max_workers=len(pairs)) as pool:
-        futures = [pool.submit(_fetch_one, acc, gids) for acc, gids in pairs]
-        for fut in as_completed(futures):
-            _acc, rows, err = fut.result()
+    retry_ok = 0
+
+    def _absorb(rows: list[dict[str, Any]]) -> None:
+        for row in rows:
+            slug = str(row.get("slug") or "").strip()
+            if not slug or slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            merged.append(row)
+
+    results = _run_pairs(pairs)
+    healthy: list[Account] = []
+    leftover: list[int] = []
+    for acc, gids, rows, err in results:
+        if err is None:
+            ok_shards += 1
+            healthy.append(acc)
+            _absorb(rows)
+        else:
+            leftover.extend(gids)
+
+    if leftover and healthy:
+        retry_shards = shard_gift_ids(leftover, len(healthy))
+        retry_pairs = [(acc, shard) for acc, shard in zip(healthy, retry_shards) if shard]
+        logger.info(
+            "nft_catalog_shard_retry gifts=%s via_healthy=%s",
+            len(leftover),
+            len(retry_pairs),
+        )
+        still: list[int] = []
+        for acc, gids, rows, err in _run_pairs(retry_pairs):
             if err is None:
-                ok_shards += 1
-            for row in rows:
-                slug = str(row.get("slug") or "").strip()
-                if not slug or slug in seen_slugs:
-                    continue
-                seen_slugs.add(slug)
-                merged.append(row)
+                retry_ok += 1
+                _absorb(rows)
+            else:
+                still.extend(gids)
+        leftover = still
+    elif leftover and not healthy:
+        # Flaky proxies sometimes recover on a second connect.
+        logger.warning(
+            "nft_catalog_shard_all_failed_retry gifts=%s workers=%s",
+            len(leftover),
+            len(pairs),
+        )
+        time.sleep(2)
+        leftover = []
+        for acc, gids, rows, err in _run_pairs(pairs):
+            if err is None:
+                retry_ok += 1
+                healthy.append(acc)
+                _absorb(rows)
+            else:
+                leftover.extend(gids)
+
+    if leftover:
+        logger.warning(
+            "nft_catalog_shard_unrecovered gifts=%s remaining=%s",
+            len(leftover),
+            leftover[:12],
+        )
 
     merged.sort(key=lambda r: (int(r.get("stars_price") or 0), str(r.get("slug") or "")))
     logger.info(
-        "nft_catalog_sharded workers=%s shards_ok=%s gift_ids=%s items=%s",
+        "nft_catalog_sharded workers=%s shards_ok=%s retry_ok=%s gift_ids=%s items=%s",
         len(pairs),
         ok_shards,
+        retry_ok,
         len(gift_ids),
         len(merged),
     )
-    if not merged and ok_shards == 0:
+    if not merged and ok_shards == 0 and retry_ok == 0:
         raise ClientError("NFT_SYNC_FAILED", "Failed to load collectible gifts", 502)
     return merged
 
