@@ -1,6 +1,7 @@
 import { inflate } from "pako";
 
 const lottieCache = new Map<string, Promise<object | null>>();
+const lottieResolved = new Map<string, object>();
 
 /** Upgrade http→https and keep absolute / same-origin relative media URLs fetchable. */
 export function ensureHttpsMediaUrl(url: string | null | undefined): string | null {
@@ -29,9 +30,19 @@ function decodeTgsJson(bytes: Uint8Array): object {
   return JSON.parse(jsonStr) as object;
 }
 
+/** Sync peek of already-decoded Lottie JSON (avoids remount flash). */
+export function peekCachedLottieData(url: string | null | undefined): object | null {
+  const safeUrl = ensureHttpsMediaUrl(url);
+  if (!safeUrl) return null;
+  return lottieResolved.get(safeUrl) ?? null;
+}
+
 export async function getCachedLottieData(url: string): Promise<object | null> {
   const safeUrl = ensureHttpsMediaUrl(url);
   if (!safeUrl) return null;
+
+  const resolved = lottieResolved.get(safeUrl);
+  if (resolved) return resolved;
 
   const existing = lottieCache.get(safeUrl);
   if (existing) return existing;
@@ -65,6 +76,10 @@ export async function getCachedLottieData(url: string): Promise<object | null> {
 
   lottieCache.set(safeUrl, promise);
   const result = await promise;
-  if (result == null) lottieCache.delete(safeUrl);
+  if (result == null) {
+    lottieCache.delete(safeUrl);
+  } else {
+    lottieResolved.set(safeUrl, result);
+  }
   return result;
 }

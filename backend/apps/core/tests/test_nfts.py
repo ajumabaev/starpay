@@ -290,6 +290,24 @@ class NftCatalogCacheTests(SimpleTestCase):
 
     @patch("apps.core.telethon_nft._gift_ops_account")
     @patch("apps.core.telethon_nft._run")
+    def test_catalog_allow_refresh_false_skips_telethon(self, run_mock, account_mock):
+        from django.core.cache import cache
+        from apps.core.telethon_nft import _gift_ids_cache_key, fetch_live_resale_catalog
+
+        account_mock.return_value = SimpleNamespace(id=1)
+        run_mock.return_value = [{"slug": "warm-1", "stars_price": 3, "title": "W", "name": "W"}]
+        fetch_live_resale_catalog([55], use_cache=False)
+        self.assertEqual(run_mock.call_count, 1)
+
+        # Expire soft-fresh — browse path must still serve stale without Telethon.
+        cache.delete(f"{_gift_ids_cache_key([55])}:fresh")
+        rows = fetch_live_resale_catalog([55], allow_refresh=False)
+        self.assertEqual(rows[0]["slug"], "warm-1")
+        self.assertEqual(run_mock.call_count, 1)
+        self.assertEqual(fetch_live_resale_catalog([999], allow_refresh=False), [])
+
+    @patch("apps.core.telethon_nft._gift_ops_account")
+    @patch("apps.core.telethon_nft._run")
     def test_catalog_serves_stale_on_error(self, run_mock, account_mock):
         from apps.core.exceptions import ClientError
         from apps.core.telethon_nft import fetch_live_resale_catalog

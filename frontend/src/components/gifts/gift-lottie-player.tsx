@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 
 type LottieAnimation = {
   destroy: () => void;
+  resize?: () => void;
   addEventListener?: (eventName: string, callback: () => void) => void;
 };
 
@@ -35,12 +36,22 @@ export function GiftLottiePlayer({ animationData, className, onReady }: Props) {
         loop: true,
         autoplay: true,
         animationData,
-      }) as LottieAnimation;
+        rendererSettings: {
+          preserveAspectRatio: "xMidYMid meet",
+          progressiveLoad: true,
+        },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) as LottieAnimation;
 
       animationRef.current = animation;
+      // Match parent box after SVG mounts (avoids intrinsic JSON size flash).
+      animation.resize?.();
 
       const handleReady = () => {
-        if (!cancelled) onReady?.();
+        if (!cancelled) {
+          animation.resize?.();
+          onReady?.();
+        }
       };
       animation.addEventListener?.("DOMLoaded", handleReady);
       animation.addEventListener?.("data_ready", handleReady);
@@ -57,5 +68,12 @@ export function GiftLottiePlayer({ animationData, className, onReady }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animationData]);
 
-  return <div ref={containerRef} className={cn("h-[200px] w-[200px]", className)} />;
+  // Always fill the GiftAnimation box — never a hardcoded 200px that fights `size`.
+  return (
+    <div
+      ref={containerRef}
+      className={cn("h-full w-full", className)}
+      style={{ width: "100%", height: "100%" }}
+    />
+  );
 }

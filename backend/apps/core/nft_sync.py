@@ -9,12 +9,12 @@ logger = logging.getLogger(__name__)
 
 def sync_collectible_nfts(*, force: bool = False) -> dict:
     """Discover resale base gift IDs (gift ops) and warm the live catalog cache."""
+    from .nft_media_warm import warm_fragment_nft_previews
     from .services import get_or_create_app_config
     from .telethon_nft import (
         discover_resale_base_gift_ids,
         fetch_live_resale_catalog,
         get_cached_auto_gift_ids,
-        invalidate_nft_catalog_cache,
         refresh_catalog_gift_id_selection,
     )
 
@@ -38,16 +38,18 @@ def sync_collectible_nfts(*, force: bool = False) -> dict:
             "using_auto": False,
         }
 
-    invalidate_nft_catalog_cache(gift_ids)
-    rows = fetch_live_resale_catalog(gift_ids, use_cache=True) or []
+    # Write-through refresh: do NOT delete Redis first (avoids empty catalog for users).
+    rows = fetch_live_resale_catalog(gift_ids, use_cache=False) or []
+    media = warm_fragment_nft_previews(rows)
     logger.info(
-        "nft_catalog_sync_ok discovered=%s catalog_ids=%s auto=%s items=%s force=%s using_auto=%s",
+        "nft_catalog_sync_ok discovered=%s catalog_ids=%s auto=%s items=%s force=%s using_auto=%s media=%s",
         len(discovered),
         len(gift_ids),
         len(auto),
         len(rows),
         force,
         using_auto,
+        media,
     )
     return {
         "ok": True,
@@ -56,4 +58,5 @@ def sync_collectible_nfts(*, force: bool = False) -> dict:
         "auto_count": len(auto),
         "items_count": len(rows),
         "using_auto": using_auto,
+        "media": media,
     }

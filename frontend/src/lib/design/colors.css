@@ -80,7 +80,8 @@
 .starpay-header-scroll-bg {
   border-bottom: 1px solid transparent;
   animation: starpay-header-bg-scroll linear both;
-  animation-timeline: scroll();
+  /* Explicit document root — nearest scroller can stick after SPA navigations. */
+  animation-timeline: scroll(root);
   animation-range: 0 150px;
   will-change: background-color, border-color;
 }

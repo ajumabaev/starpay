@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
+import { isMediaUrlReady, markMediaUrlReady } from "@/lib/media-ready";
 
 type Variant = "nft" | "gift";
 
@@ -23,10 +24,12 @@ type Props = {
   onError?: () => void;
   reveal?: boolean;
   fallback?: ReactNode;
+  /** When false, no gray plate under the bitmap (NFT/gift heroes). Default true for list cards. */
+  surface?: boolean;
 };
 
 /** URLs that already painted successfully this session — skip fade on remount. */
-const readyUrls = new Set<string>();
+export { isMediaUrlReady, markMediaUrlReady } from "@/lib/media-ready";
 
 function DefaultFallback({ variant }: { variant: Variant }) {
   if (variant === "gift") {
@@ -53,6 +56,7 @@ export function CatalogMediaImage({
   onError,
   reveal = true,
   fallback,
+  surface = true,
 }: Props) {
   const primary = ensureHttpsMediaUrl(src);
   const secondary = ensureHttpsMediaUrl(fallbackSrc);
@@ -60,11 +64,16 @@ export function CatalogMediaImage({
   const [active, setActive] = useState<string | null>(initial);
   const imgRef = useRef<HTMLImageElement>(null);
   const notifiedRef = useRef(false);
+  const onLoadRef = useRef(onLoad);
+  const onErrorRef = useRef(onError);
+  onLoadRef.current = onLoad;
+  onErrorRef.current = onError;
+
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">(() => {
     if (!initial) return "error";
-    return readyUrls.has(initial) ? "ready" : "loading";
+    return isMediaUrlReady(initial) ? "ready" : "loading";
   });
-  const [skipFade, setSkipFade] = useState(() => Boolean(initial && readyUrls.has(initial)));
+  const [skipFade, setSkipFade] = useState(() => Boolean(initial && isMediaUrlReady(initial)));
 
   useEffect(() => {
     notifiedRef.current = false;
@@ -75,9 +84,13 @@ export function CatalogMediaImage({
       setSkipFade(false);
       return;
     }
-    if (readyUrls.has(next)) {
+    if (isMediaUrlReady(next)) {
       setStatus("ready");
       setSkipFade(true);
+      if (!notifiedRef.current) {
+        notifiedRef.current = true;
+        onLoadRef.current?.();
+      }
       return;
     }
     setSkipFade(false);
@@ -85,11 +98,11 @@ export function CatalogMediaImage({
   }, [primary, secondary]);
 
   const markReady = () => {
-    if (active) readyUrls.add(active);
+    markMediaUrlReady(active);
     setStatus("ready");
     if (!notifiedRef.current) {
       notifiedRef.current = true;
-      onLoad?.();
+      onLoadRef.current?.();
     }
   };
 
@@ -97,9 +110,13 @@ export function CatalogMediaImage({
     if (active && secondary && active === primary && secondary !== primary) {
       notifiedRef.current = false;
       setActive(secondary);
-      if (readyUrls.has(secondary)) {
+      if (isMediaUrlReady(secondary)) {
         setStatus("ready");
         setSkipFade(true);
+        if (!notifiedRef.current) {
+          notifiedRef.current = true;
+          onLoadRef.current?.();
+        }
       } else {
         setSkipFade(false);
         setStatus("loading");
@@ -109,7 +126,7 @@ export function CatalogMediaImage({
     setStatus("error");
     if (!notifiedRef.current) {
       notifiedRef.current = true;
-      onError?.();
+      onErrorRef.current?.();
     }
   };
 
@@ -135,7 +152,13 @@ export function CatalogMediaImage({
   const visible = showImg && status === "ready" && reveal;
 
   return (
-    <div className={cn("relative overflow-hidden bg-surface", className)}>
+    <div
+      className={cn(
+        "relative overflow-hidden",
+        surface && "bg-surface",
+        className,
+      )}
+    >
       {showImg ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -162,7 +185,7 @@ export function CatalogMediaImage({
         <div
           className={cn(
             "pointer-events-none absolute inset-0 flex items-center justify-center",
-            (status === "error" || !active) && "bg-surface",
+            (status === "error" || !active) && surface && "bg-surface",
           )}
         >
           {status === "error" || !active ? fallback ?? <DefaultFallback variant={variant} /> : null}

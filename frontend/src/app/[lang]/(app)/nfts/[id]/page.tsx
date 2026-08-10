@@ -1,7 +1,7 @@
 "use client";
 
 import { TelegramLogo } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
@@ -25,7 +25,12 @@ import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
 import { dictionaries } from "@/lib/i18n";
-import { extractImageEdgeColor, HERO_FALLBACK_BG, peekCachedEdgeColor } from "@/lib/image-edge-color";
+import {
+  extractImageEdgeColor,
+  HERO_FALLBACK_BG,
+  peekCachedEdgeColor,
+  peekCachedEdgeColorForKey,
+} from "@/lib/image-edge-color";
 import {
   type NftListing,
   nftLottieProxyUrl,
@@ -39,6 +44,15 @@ import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
 
 /** Prefer color-first; don't block media forever if thumb is slow. */
 const HERO_COLOR_WAIT_MS = 320;
+
+function initialHeroColor(slug: string): string | null {
+  const fromKey = peekCachedEdgeColorForKey(slug);
+  if (fromKey && fromKey !== HERO_FALLBACK_BG) return fromKey;
+  const thumb = slug ? nftPreviewProxyUrl(slug, { size: "medium" }) : "";
+  const fromUrl = peekCachedEdgeColor(thumb);
+  if (fromUrl && fromUrl !== HERO_FALLBACK_BG) return fromUrl;
+  return null;
+}
 
 export default function NftDetailPage() {
   const params = useParams<{ id: string }>();
@@ -59,9 +73,10 @@ export default function NftDetailPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [forceError, setForceError] = useState(false);
-  const [extractedBg, setExtractedBg] = useState<string | null>(null);
-  const [heroColorReady, setHeroColorReady] = useState(false);
-  const [mediaSize, setMediaSize] = useState(300);
+  const [extractedBg, setExtractedBg] = useState<string | null>(() => initialHeroColor(slug));
+  const [heroColorReady, setHeroColorReady] = useState(() => Boolean(initialHeroColor(slug)));
+  // 0 until first layout measure — avoids preview@300 → lottie@measured size jump.
+  const [mediaSize, setMediaSize] = useState(0);
 
   const fetcher = useCallback(() => {
     if (!slug) return Promise.reject(new Error("missing nft"));
@@ -90,9 +105,15 @@ export default function NftDetailPage() {
   const heroBg = extractedBg ?? HERO_FALLBACK_BG;
 
   useEffect(() => {
+    const cached = initialHeroColor(slug);
+    if (cached) {
+      setExtractedBg(cached);
+      setHeroColorReady(true);
+      return;
+    }
     setHeroColorReady(false);
     setExtractedBg(null);
-  }, [routeSlug]);
+  }, [slug]);
 
   useEffect(() => {
     if (!previewUrl && !animatedUrl) return;
@@ -103,13 +124,19 @@ export default function NftDetailPage() {
     if (cdnAnimated && cdnAnimated !== animatedUrl) warmLottieUrl(cdnAnimated);
   }, [animatedUrl, cdnAnimated, cdnPreview, colorSampleUrl, previewUrl, proxyThumb]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = heroRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
+    const apply = (width: number, height: number) => {
+      const next = Math.max(220, Math.round(Math.min(width, height) * 0.9));
+      setMediaSize((prev) => (prev === next ? prev : next));
+    };
+    apply(el.clientWidth, el.clientHeight);
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
       if (!box) return;
-      setMediaSize(Math.max(220, Math.round(Math.min(box.width, box.height) * 0.9)));
+      apply(box.width, box.height);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -117,12 +144,12 @@ export default function NftDetailPage() {
 
   useEffect(() => {
     if (!colorSampleUrl) {
-      setExtractedBg(null);
-      setHeroColorReady(true);
+      if (!extractedBg) setHeroColorReady(true);
       return;
     }
 
-    const cached = peekCachedEdgeColor(colorSampleUrl);
+    const cached =
+      peekCachedEdgeColorForKey(routeSlug || slug) || peekCachedEdgeColor(colorSampleUrl);
     if (cached) {
       setExtractedBg(cached === HERO_FALLBACK_BG ? null : cached);
       setHeroColorReady(true);
@@ -130,12 +157,12 @@ export default function NftDetailPage() {
     }
 
     let cancelled = false;
-    setHeroColorReady(false);
+    if (!extractedBg) setHeroColorReady(false);
     const timeout = window.setTimeout(() => {
       if (!cancelled) setHeroColorReady(true);
     }, HERO_COLOR_WAIT_MS);
 
-    void extractImageEdgeColor(colorSampleUrl).then((color) => {
+    void extractImageEdgeColor(colorSampleUrl, { key: routeSlug || slug }).then((color) => {
       if (cancelled) return;
       setExtractedBg(color === HERO_FALLBACK_BG ? null : color);
       setHeroColorReady(true);
@@ -146,7 +173,8 @@ export default function NftDetailPage() {
       cancelled = true;
       window.clearTimeout(timeout);
     };
-  }, [colorSampleUrl]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- extractedBg init only gates first paint
+  }, [colorSampleUrl, routeSlug, slug]);
 
   useEffect(() => {
     if (!slug) {
@@ -232,7 +260,10 @@ export default function NftDetailPage() {
   if (loading && !nft) {
     return (
       <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
-        <div className="aspect-square w-full bg-surface" />
+        <div
+          className="aspect-square w-full"
+          style={{ backgroundColor: extractedBg ?? HERO_FALLBACK_BG }}
+        />
         <div className="flex flex-col gap-3 px-[var(--space-page-x)] py-[var(--space-page-y)]">
           <Skeleton className="h-12 w-full rounded-[16px]" />
           <Skeleton className="h-12 w-full rounded-[16px]" />
@@ -249,7 +280,10 @@ export default function NftDetailPage() {
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
       <div
         ref={heroRef}
-        className="relative aspect-square w-full overflow-hidden transition-colors duration-300"
+        className={cn(
+          "relative aspect-square w-full overflow-hidden",
+          !extractedBg && "transition-colors duration-300",
+        )}
         style={{ backgroundColor: heroBg }}
       >
         <div
@@ -259,7 +293,7 @@ export default function NftDetailPage() {
           )}
         >
           <div className="relative">
-            {heroColorReady ? (
+            {heroColorReady && mediaSize > 0 ? (
               <GiftAnimation
                 previewUrl={previewUrl}
                 fallbackPreviewUrl={cdnPreview || undefined}

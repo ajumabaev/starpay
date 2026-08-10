@@ -50,6 +50,7 @@ export function AppHeader() {
 
   return (
     <header
+      key={pathname}
       className={cn(
         "starpay-fixed-frame starpay-header-scroll-bg fixed top-0 z-40 flex w-full shrink-0 flex-col",
       )}

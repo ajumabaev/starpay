@@ -5,7 +5,12 @@ import { useEffect, useState } from "react";
 import { GiftLottiePlayer } from "@/components/gifts/gift-lottie-player";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
-import { ensureHttpsMediaUrl, getCachedLottieData } from "@/lib/gift-assets";
+import {
+  ensureHttpsMediaUrl,
+  getCachedLottieData,
+  peekCachedLottieData,
+} from "@/lib/gift-assets";
+import { isMediaUrlReady } from "@/lib/media-ready";
 
 type Props = {
   previewUrl?: string | null;
@@ -68,19 +73,26 @@ export function GiftAnimation({
   const previewFallback = ensureHttpsMediaUrl(fallbackPreviewUrl);
   const animatedPrimary = ensureHttpsMediaUrl(animatedUrl);
   const animatedFallback = ensureHttpsMediaUrl(fallbackAnimatedUrl);
+  const cachedLottie = peekCachedLottieData(animatedPrimary);
   const [animated, setAnimated] = useState<string | null>(animatedPrimary);
-  const [lottieData, setLottieData] = useState<object | null>(null);
+  const [lottieData, setLottieData] = useState<object | null>(() => cachedLottie);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [overlayReady, setOverlayReady] = useState(false);
-  const [previewReady, setPreviewReady] = useState(false);
+  const [overlayReady, setOverlayReady] = useState(() => Boolean(cachedLottie));
+  const [previewReady, setPreviewReady] = useState(() =>
+    Boolean(
+      (preview && isMediaUrlReady(preview)) ||
+        (previewFallback && isMediaUrlReady(previewFallback)),
+    ),
+  );
   const box = Math.max(64, Math.round(size));
   const boxStyle = { width: box, height: box };
 
   useEffect(() => {
     setAnimated(animatedPrimary);
-    setLottieData(null);
+    const peek = peekCachedLottieData(animatedPrimary);
+    setLottieData(peek);
     setLoadFailed(false);
-    setOverlayReady(false);
+    setOverlayReady(Boolean(peek));
   }, [animatedPrimary]);
 
   const playTgs = Boolean(isAnimated && animated && isLottieUrl(animated));
@@ -89,8 +101,15 @@ export function GiftAnimation({
     Boolean(isAnimated && animated && !playTgs && !playWebm && !loadFailed);
 
   useEffect(() => {
+    if (
+      (preview && isMediaUrlReady(preview)) ||
+      (previewFallback && isMediaUrlReady(previewFallback))
+    ) {
+      setPreviewReady(true);
+      return;
+    }
     setPreviewReady(false);
-  }, [preview]);
+  }, [preview, previewFallback]);
 
   // Start Lottie fetch immediately (parallel with preview); only gate *display* on previewReady.
   useEffect(() => {
@@ -101,6 +120,13 @@ export function GiftAnimation({
       }
       return;
     }
+    const peek = peekCachedLottieData(animated);
+    if (peek) {
+      setLottieData(peek);
+      setOverlayReady(true);
+      setLoadFailed(false);
+      return;
+    }
     let cancelled = false;
     setLoadFailed(false);
     void getCachedLottieData(animated).then((json) => {
@@ -109,7 +135,11 @@ export function GiftAnimation({
         setLottieData(json);
         return;
       }
-      if (animatedFallback && animated === animatedPrimary && animatedFallback !== animatedPrimary) {
+      if (
+        animatedFallback &&
+        animated === animatedPrimary &&
+        animatedFallback !== animatedPrimary
+      ) {
         setAnimated(animatedFallback);
         return;
       }
@@ -127,13 +157,21 @@ export function GiftAnimation({
   const hidePreviewWhenReady = variant !== "nft" && anyOverlay && overlayReady;
 
   useEffect(() => {
-    if (!anyOverlay) setOverlayReady(false);
-  }, [anyOverlay]);
+    if (!anyOverlay) {
+      setOverlayReady(false);
+      return;
+    }
+    if (lottieData) setOverlayReady(true);
+  }, [anyOverlay, lottieData]);
 
   const handlePreviewReady = () => {
     setPreviewReady(true);
     onPreviewReady?.();
   };
+
+  // Shared layer box — preview / lottie / video must share identical geometry
+  // so the first paint and the animation never jump size.
+  const layerClass = "absolute inset-0 flex items-center justify-center overflow-hidden";
 
   return (
     <div
@@ -146,7 +184,7 @@ export function GiftAnimation({
       }}
     >
       <div
-        className="absolute inset-0 transition-opacity duration-200"
+        className={layerClass}
         style={{ opacity: hidePreviewWhenReady ? 0 : 1 }}
       >
         <CatalogMediaImage
@@ -157,7 +195,9 @@ export function GiftAnimation({
           priority
           loading="eager"
           reveal={reveal}
-          className="h-full w-full bg-transparent"
+          surface={false}
+          className="h-full w-full"
+          imgClassName="h-full w-full"
           onLoad={handlePreviewReady}
           onError={() => {
             setPreviewReady(false);
@@ -167,28 +207,32 @@ export function GiftAnimation({
       </div>
 
       {playWebm && animated && previewReady ? (
-        <video
-          src={animated}
-          className="absolute inset-0 m-auto h-full w-full object-contain"
-          autoPlay
-          loop
-          muted
-          playsInline
-          onCanPlayThrough={() => setOverlayReady(true)}
-          onLoadedData={() => setOverlayReady(true)}
+        <div
+          className={layerClass}
           style={{ opacity: overlayReady && reveal ? 1 : 0 }}
-        />
+        >
+          <video
+            src={animated}
+            className="h-full w-full object-contain"
+            autoPlay
+            loop
+            muted
+            playsInline
+            onCanPlayThrough={() => setOverlayReady(true)}
+            onLoadedData={() => setOverlayReady(true)}
+          />
+        </div>
       ) : null}
 
       {playTgs && previewReady ? (
         <div
-          className="absolute inset-0 flex items-center justify-center"
+          className={layerClass}
           style={{ opacity: showLottie && overlayReady && reveal ? 1 : 0 }}
         >
           {lottieData ? (
             <GiftLottiePlayer
               animationData={lottieData}
-              className="!h-full !w-full"
+              className="h-full w-full"
               onReady={() => setOverlayReady(true)}
             />
           ) : null}
@@ -196,18 +240,22 @@ export function GiftAnimation({
       ) : null}
 
       {playRaster && animated && previewReady ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={animated}
-          alt=""
-          width={box}
-          height={box}
-          decoding="async"
-          draggable={false}
-          className="absolute inset-0 m-auto h-full w-full object-contain"
-          onLoad={() => setOverlayReady(true)}
+        <div
+          className={layerClass}
           style={{ opacity: overlayReady && reveal ? 1 : 0 }}
-        />
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={animated}
+            alt=""
+            width={box}
+            height={box}
+            decoding="async"
+            draggable={false}
+            className="h-full w-full object-contain"
+            onLoad={() => setOverlayReady(true)}
+          />
+        </div>
       ) : null}
     </div>
   );

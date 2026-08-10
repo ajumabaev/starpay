@@ -73,6 +73,12 @@ export default function NftsPage() {
       }),
       NFTS_WARM_LIMIT,
     );
+    // Prefetch hero colors for the first screenful (not only on hover).
+    for (const n of items.slice(0, NFTS_PAGE_SIZE)) {
+      const id = nftRouteId(n);
+      const proxy = id ? nftPreviewProxyUrl(id) : "";
+      if (proxy) void extractImageEdgeColor(proxy, { key: id });
+    }
   }, [items]);
 
   return (
@@ -133,7 +139,7 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
     if (id) warmLottieUrl(nftLottieProxyUrl(id));
     seedNftDetailCache(nft, { userId });
     // Prefetch hero backdrop color so detail paints color → media cleanly.
-    if (proxy) void extractImageEdgeColor(proxy);
+    if (proxy) void extractImageEdgeColor(proxy, { key: id });
   };
 
   return (

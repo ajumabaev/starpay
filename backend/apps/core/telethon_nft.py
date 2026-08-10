@@ -15,17 +15,18 @@ from .telethon_gifts import _client_for, _run
 logger = logging.getLogger(__name__)
 
 RESALE_PAGE_LIMIT = 100
-# Soft TTL: serve from cache without Telethon.
-RESALE_CACHE_TTL_SECONDS = 90
+# Soft TTL: Celery sync owns refreshes; browse serves Redis only.
+# Keep fresh ≈ beat interval so request-path refresh (if enabled) is rare.
+RESALE_CACHE_TTL_SECONDS = 20 * 60
 # Keep a stale copy longer so a Telethon blip does not empty the catalog.
-RESALE_STALE_TTL_SECONDS = 600
+RESALE_STALE_TTL_SECONDS = 60 * 60
 # Cap Telethon work per gift type / overall (browse does not need the entire market).
 RESALE_MAX_PAGES_PER_GIFT = 2  # ≤200 listings per base gift id
 RESALE_MAX_ITEMS_TOTAL = 400
 RESALE_CACHE_KEY = "nft_resale_catalog_v2"
 RESALE_LOCK_KEY = "nft_resale_catalog_lock_v2"
 RESALE_LOCK_TTL = 45
-SLUG_CACHE_TTL = 90
+SLUG_CACHE_TTL = 20 * 60
 SLUG_NEGATIVE_TTL = 20
 SLUG_CACHE_PREFIX = "nft_resale_slug_v2:"
 # Auto-discovered collectible base gift IDs (from GetStarGifts availability_resale).
@@ -364,7 +365,11 @@ def _index_slug_cache(rows: list[dict[str, Any]]) -> None:
 
 async def _fetch_resale_catalog_async(account: Account, gift_ids: list[int]) -> list[dict[str, Any]]:
     """Round-robin pages across gift IDs so the 400-item cap is not mono-collection."""
+    import asyncio
+
+    from telethon.errors import FloodWaitError
     from telethon.tl.functions.payments import GetResaleStarGiftsRequest
+
     from .telethon_auth import exclusive_session_lock_yielding
 
     client, session_path = _client_for(account)
@@ -390,15 +395,28 @@ async def _fetch_resale_catalog_async(account: Account, gift_ids: list[int]) -> 
                     st = states[int(gift_id)]
                     if st["done"] or int(st["pages"]) >= RESALE_MAX_PAGES_PER_GIFT:
                         continue
-                    result = await client(
-                        GetResaleStarGiftsRequest(
-                            gift_id=int(gift_id),
-                            offset=str(st["offset"] or ""),
-                            limit=page_limit,
-                            sort_by_price=True,
-                            stars_only=True,
+                    try:
+                        result = await client(
+                            GetResaleStarGiftsRequest(
+                                gift_id=int(gift_id),
+                                offset=str(st["offset"] or ""),
+                                limit=page_limit,
+                                sort_by_price=True,
+                                stars_only=True,
+                            )
                         )
-                    )
+                    except FloodWaitError as exc:
+                        wait_s = min(int(getattr(exc, "seconds", 5) or 5), 45)
+                        logger.warning(
+                            "nft_resale_flood_wait gift_id=%s sleep=%ss rows=%s",
+                            gift_id,
+                            wait_s,
+                            len(rows),
+                        )
+                        await asyncio.sleep(wait_s)
+                        # Skip this gift for this sync wave; keep what we have.
+                        st["done"] = True
+                        continue
                     st["pages"] = int(st["pages"]) + 1
                     progressed = True
                     batch = list(getattr(result, "gifts", None) or [])
@@ -456,11 +474,13 @@ def fetch_live_resale_catalog(
     *,
     account: Account | None = None,
     use_cache: bool = True,
+    allow_refresh: bool = True,
 ) -> list[dict[str, Any]]:
     """Live resale listings with soft-TTL cache + single-flight Telethon refresh.
 
-    Fresh window (~90s): serve Redis only.
-    Soft-stale (~10m): one worker refreshes; others keep serving the last good catalog.
+    Fresh window: serve Redis only.
+    Soft-stale: one worker refreshes; others keep serving the last good catalog.
+    ``allow_refresh=False`` (browse API): never call Telethon — Redis only.
     On Telethon errors: prefer stale over empty/fail for browse.
     """
     if not gift_ids:
@@ -474,6 +494,9 @@ def fetch_live_resale_catalog(
         stale_items = _unpack_catalog(cache.get(cache_key))
         if stale_items is not None and cache.get(fresh_key):
             return stale_items
+        if not allow_refresh:
+            # Browse path: never contend on Telethon / flood waits.
+            return list(stale_items) if stale_items is not None else []
 
     # Single-flight: only one Telethon refresh at a time for this key.
     got_lock = cache.add(lock_key, "1", timeout=RESALE_LOCK_TTL) if use_cache else True
@@ -526,14 +549,14 @@ def fetch_live_resale_catalog(
         if use_cache and got_lock:
             cache.delete(lock_key)
 
-    if use_cache:
-        cache.set(
-            cache_key,
-            {"items": rows, "fetched_at": time.time()},
-            timeout=RESALE_STALE_TTL_SECONDS,
-        )
-        cache.set(fresh_key, "1", timeout=RESALE_CACHE_TTL_SECONDS)
-        _index_slug_cache(rows)
+    # Always persist after a successful Telethon pull (including forced sync).
+    cache.set(
+        cache_key,
+        {"items": rows, "fetched_at": time.time()},
+        timeout=RESALE_STALE_TTL_SECONDS,
+    )
+    cache.set(fresh_key, "1", timeout=RESALE_CACHE_TTL_SECONDS)
+    _index_slug_cache(rows)
     return rows
 
 
@@ -554,7 +577,12 @@ async def _fetch_unique_by_slug_async(account: Account, slug: str) -> dict[str, 
             await client.disconnect()
 
 
-def fetch_live_nft_by_slug(slug: str, *, account: Account | None = None) -> dict[str, Any] | None:
+def fetch_live_nft_by_slug(
+    slug: str,
+    *,
+    account: Account | None = None,
+    allow_refresh: bool = True,
+) -> dict[str, Any] | None:
     key = (slug or "").strip()
     if not key:
         return None
@@ -568,29 +596,41 @@ def fetch_live_nft_by_slug(slug: str, *, account: Account | None = None) -> dict
 
     acc = account or _gift_ops_account()
     if not acc:
+        if not allow_refresh:
+            return None
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
 
-    # Prefer aggregated catalog cache (may refresh under single-flight).
+    # Prefer aggregated catalog cache (browse: never refresh Telethon).
     try:
         from .services import get_or_create_app_config
 
         cfg = get_or_create_app_config()
         gift_ids = resolve_nft_gift_ids_for_catalog(cfg)
         if gift_ids:
-            # If catalog is fresh, only scan memory; if stale/missing, refresh once.
-            rows = fetch_live_resale_catalog(gift_ids, account=acc, use_cache=True)
+            rows = fetch_live_resale_catalog(
+                gift_ids,
+                account=acc,
+                use_cache=True,
+                allow_refresh=allow_refresh,
+            )
             for row in rows:
                 if row.get("slug") == key:
                     cache.set(slug_key, row, timeout=SLUG_CACHE_TTL)
                     return row
             # Fresh catalog miss → do not hammer GetUnique for sold-out spam.
-            if _catalog_is_fresh(gift_ids):
+            if _catalog_is_fresh(gift_ids) or not allow_refresh:
                 cache.set(slug_key, "__missing__", timeout=SLUG_NEGATIVE_TTL)
                 return None
     except ClientError:
-        pass
+        if not allow_refresh:
+            return None
     except Exception:  # noqa: BLE001
         logger.debug("nft_catalog_cache_lookup_failed", exc_info=True)
+        if not allow_refresh:
+            return None
+
+    if not allow_refresh:
+        return None
 
     try:
         item = _run(_fetch_unique_by_slug_async(acc, key))

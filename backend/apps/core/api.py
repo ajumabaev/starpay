@@ -518,6 +518,23 @@ def public_channel_photo(request):
     return response
 
 
+@router.get("/recipients/photo/{telegram_id}")
+def recipients_photo(request, telegram_id: int):
+    """Cached Telethon profile photo for gift/NFT recipient avatars (img-tag safe)."""
+    from .telethon_gifts import recipient_profile_photo_bytes
+
+    tid = int(telegram_id or 0)
+    if tid <= 0:
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
+    payload = recipient_profile_photo_bytes(tid)
+    if not payload:
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
+    body, content_type = payload
+    response = HttpResponse(body, content_type=content_type)
+    response["Cache-Control"] = "public, max-age=21600"
+    return response
+
+
 @router.get("/me")
 def me(request):
     user = _require_user(request)
@@ -911,7 +928,8 @@ def _load_live_nft_catalog() -> list[dict[str, Any]]:
     gift_ids = resolve_nft_gift_ids_for_catalog(cfg)
     if not gift_ids:
         return []
-    return fetch_live_resale_catalog(gift_ids, use_cache=True)
+    # Browse is cache-only — Celery sync_collectible_nfts refreshes Redis.
+    return fetch_live_resale_catalog(gift_ids, use_cache=True, allow_refresh=False)
 
 
 @router.get("/nfts")
@@ -1122,7 +1140,7 @@ def nfts_detail(request, slug: str):
 
     key = str(slug or "").strip()
     try:
-        item = fetch_live_nft_by_slug(key)
+        item = fetch_live_nft_by_slug(key, allow_refresh=False)
     except ClientError as exc:
         if exc.code in {"GIFT_ACCOUNT_NOT_READY", "GIFT_ACCOUNT_UNAUTHORIZED"}:
             raise ClientError("NFT_UNAVAILABLE", "NFT catalog is temporarily unavailable", 503) from exc
@@ -1138,27 +1156,33 @@ def nfts_detail(request, slug: str):
 @router.post("/recipients/validate")
 def recipients_validate(request, payload: ValidateRecipientIn):
     _require_user(request, mutation=True)
-    asset = (payload.asset or "STARS").strip().upper() or "STARS"
-    if asset == "PREMIUM":
-        months = int(payload.months or 3)
-        info = lookup_premium_recipient(payload.username, months=months)
-    elif asset == "GIFTS":
-        from .telethon_gifts import resolve_gift_recipient
+    from django.core.cache import cache
 
-        info = resolve_gift_recipient(payload.username)
-    elif asset == "NFT":
+    asset = (payload.asset or "STARS").strip().upper() or "STARS"
+    handle = (payload.username or "").strip().lstrip("@").lower()
+    months = int(payload.months or 3) if asset == "PREMIUM" else 0
+    cache_key = f"recipient_validate_v2:{asset}:{handle}:{months}"
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("ok"):
+        return cached
+
+    if asset == "PREMIUM":
+        info = lookup_premium_recipient(payload.username, months=months or 3)
+    elif asset in {"GIFTS", "NFT"}:
         from .telethon_gifts import resolve_gift_recipient
 
         info = resolve_gift_recipient(payload.username)
     else:
         info = lookup_stars_recipient(payload.username)
-    return {
+    out = {
         "ok": True,
         "username": str(info.get("username") or "").lstrip("@") or payload.username,
         "name": info.get("name") or "",
         "photo_url": info.get("photo_url") or None,
         "telegram_id": info.get("telegram_id"),
     }
+    cache.set(cache_key, out, timeout=300)
+    return out
 
 
 @router.post("/orders/quote")

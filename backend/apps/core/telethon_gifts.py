@@ -218,12 +218,15 @@ async def _resolve_username_async(account: Account, username: str) -> dict[str, 
         await client.connect()
         try:
             entity = await client.get_entity(handle)
+            telegram_id = int(getattr(entity, "id", 0) or 0)
             return {
                 "username": getattr(entity, "username", None) or handle,
-                "telegram_id": int(getattr(entity, "id", 0) or 0),
+                "telegram_id": telegram_id,
                 "name": (
                     f"{getattr(entity, 'first_name', '') or ''} {getattr(entity, 'last_name', '') or ''}"
                 ).strip(),
+                # Lazy same-origin proxy — bytes fetched on GET, not during validate.
+                "photo_url": f"/api/recipients/photo/{telegram_id}" if telegram_id else None,
             }
         finally:
             await client.disconnect()
@@ -243,6 +246,54 @@ def resolve_gift_recipient(username: str, account: Account | None = None) -> dic
     if not info or not info.get("telegram_id"):
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
     return info
+
+
+RECIPIENT_PHOTO_CACHE_TTL = 6 * 3600
+RECIPIENT_PHOTO_NEGATIVE_TTL = 3600
+
+
+async def _download_profile_photo_async(account: Account, telegram_id: int) -> bytes | None:
+    client, session_path = _client_for(account)
+    with exclusive_session_lock_yielding(session_path, timeout=60):
+        await client.connect()
+        try:
+            entity = await client.get_entity(int(telegram_id))
+            data = await client.download_profile_photo(entity, file=bytes)
+            if isinstance(data, (bytes, bytearray)) and data:
+                return bytes(data)
+            return None
+        finally:
+            await client.disconnect()
+
+
+def recipient_profile_photo_bytes(telegram_id: int, account: Account | None = None) -> tuple[bytes, str] | None:
+    """Return (bytes, content_type) for a Telegram user avatar, cached in Redis."""
+    from django.core.cache import cache
+
+    tid = int(telegram_id or 0)
+    if tid <= 0:
+        return None
+    cache_key = f"recipient_photo_v1:{tid}"
+    cached = cache.get(cache_key)
+    if cached == "__missing__":
+        return None
+    if isinstance(cached, (bytes, bytearray)) and cached:
+        return bytes(cached), "image/jpeg"
+
+    acc = account or _gift_ops_account()
+    if not acc:
+        return None
+    try:
+        data = _run(_download_profile_photo_async(acc, tid))
+    except Exception as exc:  # noqa: BLE001
+        logger.info("recipient_photo_failed id=%s: %s", tid, exc)
+        cache.set(cache_key, "__missing__", timeout=RECIPIENT_PHOTO_NEGATIVE_TTL)
+        return None
+    if not data:
+        cache.set(cache_key, "__missing__", timeout=RECIPIENT_PHOTO_NEGATIVE_TTL)
+        return None
+    cache.set(cache_key, data, timeout=RECIPIENT_PHOTO_CACHE_TTL)
+    return data, "image/jpeg"
 
 
 async def _send_gift_async(

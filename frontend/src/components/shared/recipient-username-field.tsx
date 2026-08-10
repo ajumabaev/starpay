@@ -143,7 +143,13 @@ export const RecipientUsernameField = forwardRef<
   const t = dictionaries[locale];
   const upper = asset.toUpperCase();
   const productAsset =
-    upper === "PREMIUM" ? "PREMIUM" : upper === "GIFTS" ? "GIFTS" : "STARS";
+    upper === "PREMIUM"
+      ? "PREMIUM"
+      : upper === "GIFTS"
+        ? "GIFTS"
+        : upper === "NFT"
+          ? "NFT"
+          : "STARS";
   const premiumMonths = productAsset === "PREMIUM" ? months : undefined;
 
   const [username, setUsername] = useState("");

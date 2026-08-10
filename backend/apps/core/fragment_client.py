@@ -685,7 +685,11 @@ def payment_methods_to_try(
             503,
         )
 
-    # Prefer native when USDT on-chain cannot cover the quote.
+    # Prefer native only when USDT on-chain cannot cover the quote AND native
+    # actually covers need_ton. Never append a TON retry that is already known
+    # to be underfunded — that yields opaque FRAGMENT_FULFILL_FAILED after a
+    # Fragment round-trip (e.g. "1.82 TON available, 2.26 required") even when
+    # USDT would have paid the order.
     if (
         usdt < need_u
         and FRAGMENT_PAYMENT_TON in methods
@@ -693,10 +697,11 @@ def payment_methods_to_try(
     ):
         methods = [FRAGMENT_PAYMENT_TON] + [m for m in methods if m != FRAGMENT_PAYMENT_TON]
 
-    # If USDT path is first, keep TON as retry when native is present.
     if (
-        methods[0] == FRAGMENT_PAYMENT_USDT
-        and ton >= TON_GAS_RESERVE
+        methods
+        and methods[0] == FRAGMENT_PAYMENT_USDT
+        and need_t > 0
+        and ton >= need_t
         and FRAGMENT_PAYMENT_TON not in methods
     ):
         methods.append(FRAGMENT_PAYMENT_TON)
@@ -784,9 +789,13 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
                         # Empty payload (often after 5xx / CF blips) — retry.
                         continue
 
-                    photo_html = found.get("photo") or ""
-                    photo_match = re.search(r'src="([^"]+)"', photo_html)
+                    photo_html = found.get("photo") or found.get("photo_url") or ""
+                    photo_match = re.search(r"""src=['"]([^'"]+)['"]""", str(photo_html), re.I)
                     photo_url = photo_match.group(1) if photo_match else None
+                    if not photo_url:
+                        bare = str(photo_html).strip()
+                        if bare.startswith("//") or bare.startswith("http"):
+                            photo_url = bare
                     if photo_url and photo_url.startswith("//"):
                         photo_url = f"https:{photo_url}"
 

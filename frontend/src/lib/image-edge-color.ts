@@ -2,6 +2,8 @@ import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 
 export const HERO_FALLBACK_BG = "#262520"; // --surface
 const cache = new Map<string, string>();
+/** Alias keys (NFT slug / gift id) → color, so detail can paint before URL is known. */
+const keyCache = new Map<string, string>();
 
 function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
@@ -27,11 +29,30 @@ function fromBucket(key: number): [number, number, number] {
   return [(rq << 3) + 4, (gq << 3) + 4, (bq << 3) + 4];
 }
 
+function remember(url: string, color: string, aliasKey?: string | null) {
+  cache.set(url, color);
+  const alias = (aliasKey || "").trim();
+  if (alias) keyCache.set(alias, color);
+}
+
 /** Sync peek — used to paint hero bg before mounting media. */
 export function peekCachedEdgeColor(url: string | null | undefined): string | null {
   const safe = ensureHttpsMediaUrl(url);
   if (!safe) return null;
   return cache.get(safe) ?? null;
+}
+
+/** Sync peek by NFT slug / gift id (set while warming list cards). */
+export function peekCachedEdgeColorForKey(key: string | null | undefined): string | null {
+  const k = (key || "").trim();
+  if (!k) return null;
+  return keyCache.get(k) ?? null;
+}
+
+export function rememberEdgeColorForKey(key: string | null | undefined, color: string): void {
+  const k = (key || "").trim();
+  if (!k || !color) return;
+  keyCache.set(k, color);
 }
 
 /**
@@ -42,11 +63,15 @@ export function peekCachedEdgeColor(url: string | null | undefined): string | nu
  */
 export async function extractImageEdgeColor(
   url: string | null | undefined,
+  opts?: { key?: string | null },
 ): Promise<string> {
   const safe = ensureHttpsMediaUrl(url);
   if (!safe) return HERO_FALLBACK_BG;
   const hit = cache.get(safe);
-  if (hit) return hit;
+  if (hit) {
+    if (opts?.key) rememberEdgeColorForKey(opts.key, hit);
+    return hit;
+  }
 
   const color = await new Promise<string>((resolve) => {
     const img = new Image();
@@ -123,6 +148,6 @@ export async function extractImageEdgeColor(
     img.src = safe;
   });
 
-  cache.set(safe, color);
+  remember(safe, color, opts?.key);
   return color;
 }

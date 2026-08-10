@@ -1,9 +1,10 @@
 import { ensureHttpsMediaUrl, getCachedLottieData } from "@/lib/gift-assets";
+import { markMediaUrlReady } from "@/lib/media-ready";
 
 const warmedImages = new Set<string>();
 const warmedLottie = new Set<string>();
 
-/** Push a raster URL into the browser HTTP/memory cache. */
+/** Push a raster URL into the browser HTTP/memory cache + session ready set. */
 export function warmImageUrl(url: string | null | undefined): void {
   const safe = ensureHttpsMediaUrl(url);
   if (!safe || typeof window === "undefined") return;
@@ -11,6 +12,7 @@ export function warmImageUrl(url: string | null | undefined): void {
   warmedImages.add(safe);
   const img = new Image();
   img.decoding = "async";
+  img.onload = () => markMediaUrlReady(safe);
   img.src = safe;
 }
 
