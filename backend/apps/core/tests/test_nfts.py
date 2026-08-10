@@ -180,7 +180,31 @@ class NftAutoDiscoverTests(SimpleTestCase):
         first = resolve_nft_gift_ids_for_catalog(cfg)
         self.assertEqual(len(first), CATALOG_GIFT_ID_CAP)
         self.assertEqual(resolve_nft_gift_ids_for_catalog(cfg), first)
-        self.assertEqual(cache.get(CATALOG_ACTIVE_GIFT_IDS_KEY), first)
+        packed = cache.get(CATALOG_ACTIVE_GIFT_IDS_KEY)
+        self.assertIsInstance(packed, dict)
+        self.assertEqual(packed.get("ids"), first)
+        self.assertEqual(packed.get("cap"), CATALOG_GIFT_ID_CAP)
+
+    def test_catalog_ids_scale_with_workers(self):
+        from apps.core.telethon_nft import (
+            CATALOG_GIFT_ID_CAP,
+            resolve_nft_gift_ids_for_catalog,
+            set_cached_auto_gift_ids,
+        )
+
+        set_cached_auto_gift_ids(list(range(1, 201)))
+        cfg = SimpleNamespace(nft_collections="")
+        one = resolve_nft_gift_ids_for_catalog(cfg, worker_count=1)
+        two = resolve_nft_gift_ids_for_catalog(cfg, worker_count=2)
+        self.assertEqual(len(one), CATALOG_GIFT_ID_CAP)
+        self.assertEqual(len(two), CATALOG_GIFT_ID_CAP * 2)
+
+    def test_shard_gift_ids_round_robin(self):
+        from apps.core.telethon_nft import shard_gift_ids
+
+        shards = shard_gift_ids([1, 2, 3, 4, 5], 2)
+        self.assertEqual(shards[0], [1, 3, 5])
+        self.assertEqual(shards[1], [2, 4])
 
     def test_resolve_uses_manual_when_auto_empty(self):
         from apps.core.telethon_nft import resolve_nft_gift_ids, set_cached_auto_gift_ids
@@ -277,6 +301,52 @@ class NftFairFillTests(SimpleTestCase):
         self.assertGreaterEqual(len(base_ids), 2)
         # Round-robin should request gift ids in rotating order on first wave.
         self.assertEqual(call_order[:3], [1, 2, 3])
+
+
+@override_settings(CACHES=_LOC_MEM_CACHE)
+class NftShardedFetchTests(SimpleTestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def test_sharded_fetch_merges_per_account_caps(self):
+        import asyncio
+
+        from apps.core.telethon_nft import RESALE_MAX_ITEMS_TOTAL, fetch_resale_catalog_sharded
+
+        calls: list[tuple[int, list[int]]] = []
+
+        def _run_exec(coro):
+            return asyncio.run(coro)
+
+        with patch("apps.core.telethon_nft._run", side_effect=_run_exec):
+            with patch("apps.core.telethon_nft._fetch_resale_catalog_async") as fetch_async:
+
+                async def _fake(acc, gids):
+                    calls.append((int(acc.pk), list(gids)))
+                    return [
+                        {
+                            "slug": f"a{acc.pk}-g{gid}",
+                            "stars_price": 10 + int(gid),
+                            "base_gift_id": int(gid),
+                        }
+                        for gid in gids
+                    ]
+
+                fetch_async.side_effect = _fake
+                rows = fetch_resale_catalog_sharded(
+                    [10, 20, 30, 40],
+                    accounts=[SimpleNamespace(pk=1), SimpleNamespace(pk=2)],
+                )
+
+        self.assertEqual(len(calls), 2)
+        by_acc = {pk: gids for pk, gids in calls}
+        self.assertEqual(by_acc[1], [10, 30])
+        self.assertEqual(by_acc[2], [20, 40])
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(len({r["slug"] for r in rows}), 4)
+        self.assertEqual(RESALE_MAX_ITEMS_TOTAL, 400)
 
 
 @override_settings(CACHES=_LOC_MEM_CACHE)

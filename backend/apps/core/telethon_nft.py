@@ -22,7 +22,7 @@ RESALE_CACHE_TTL_SECONDS = 20 * 60
 RESALE_STALE_TTL_SECONDS = 60 * 60
 # Cap Telethon work per gift type / overall (browse does not need the entire market).
 RESALE_MAX_PAGES_PER_GIFT = 2  # ≤200 listings per base gift id
-RESALE_MAX_ITEMS_TOTAL = 400
+RESALE_MAX_ITEMS_TOTAL = 400  # per session / shard (scales with parse-pool size)
 RESALE_CACHE_KEY = "nft_resale_catalog_v2"
 RESALE_LOCK_KEY = "nft_resale_catalog_lock_v2"
 RESALE_LOCK_TTL = 45
@@ -33,11 +33,14 @@ SLUG_CACHE_PREFIX = "nft_resale_slug_v2:"
 AUTO_GIFT_IDS_CACHE_KEY = "nft_auto_gift_ids_v1"
 AUTO_GIFT_IDS_TTL = 6 * 3600
 RESALE_STAR_GIFTS_HASH_KEY = "telethon_star_gifts_resale_hash"
-# Avoid Telegram flood waits: only query this many base gifts per catalog refresh.
+# Per-session collection window; total window = CAP × authorized parse workers.
 CATALOG_GIFT_ID_CAP = 48
-# Rotate which 48 collections are active on this cadence (not every soft cache TTL).
+# Hard ceiling (10 parse accounts × 48) so Redis/DB cannot explode.
+CATALOG_GIFT_ID_HARD_CAP = 480
+# Rotate which collections are active on this cadence (not every soft cache TTL).
 CATALOG_ROTATION_SECONDS = 30 * 60
-CATALOG_ACTIVE_GIFT_IDS_KEY = "nft_catalog_active_gift_ids_v1"
+# v2: stores {ids, cap} so growing the parse pool expands the window.
+CATALOG_ACTIVE_GIFT_IDS_KEY = "nft_catalog_active_gift_ids_v2"
 CATALOG_ACTIVE_GIFT_IDS_TTL = CATALOG_ROTATION_SECONDS + 120
 
 
@@ -143,44 +146,86 @@ def resolve_nft_gift_ids(cfg=None) -> list[int]:
     return parse_collectible_gift_ids(getattr(config, "nft_collections", "") or "")
 
 
-def resolve_nft_gift_ids_for_catalog(cfg=None) -> list[int]:
+def effective_catalog_gift_id_cap(worker_count: int = 1) -> int:
+    """Collections per sync ≈ 48 × authorized parse workers (hard-capped)."""
+    n = max(1, int(worker_count or 1))
+    return min(CATALOG_GIFT_ID_CAP * n, CATALOG_GIFT_ID_HARD_CAP)
+
+
+def _normalize_gift_id_list(raw: Any) -> list[int]:
+    out: list[int] = []
+    seen: set[int] = set()
+    for item in raw or []:
+        try:
+            gid = int(item)
+        except (TypeError, ValueError):
+            continue
+        if gid <= 0 or gid in seen:
+            continue
+        seen.add(gid)
+        out.append(gid)
+    return out
+
+
+def shard_gift_ids(gift_ids: list[int], worker_count: int) -> list[list[int]]:
+    """Round-robin split so each Telethon session gets a disjoint collection set."""
+    n = max(1, int(worker_count or 1))
+    shards: list[list[int]] = [[] for _ in range(n)]
+    for i, gid in enumerate(gift_ids):
+        shards[i % n].append(int(gid))
+    return shards
+
+
+def resolve_nft_gift_ids_for_catalog(cfg=None, *, worker_count: int = 1) -> list[int]:
     """Like resolve_nft_gift_ids, but capped+rotated to keep Telethon under flood limits.
 
     Active subset is sticky in Redis so soft catalog TTL refreshes do not change the
-    gift-id set (and thus the catalog cache key) every 90s.
+    gift-id set (and thus the catalog cache key) every beat. ``worker_count`` scales
+    the window: 1→48, 2→96, … up to ``CATALOG_GIFT_ID_HARD_CAP``.
     """
+    cap = effective_catalog_gift_id_cap(worker_count)
     cached = cache.get(CATALOG_ACTIVE_GIFT_IDS_KEY)
-    if isinstance(cached, list) and cached:
-        out: list[int] = []
-        seen: set[int] = set()
-        for item in cached:
-            try:
-                gid = int(item)
-            except (TypeError, ValueError):
-                continue
-            if gid <= 0 or gid in seen:
-                continue
-            seen.add(gid)
-            out.append(gid)
-        if out:
-            return out
+    cached_ids: list[int] = []
+    cached_cap = 0
+    if isinstance(cached, dict):
+        cached_ids = _normalize_gift_id_list(cached.get("ids"))
+        try:
+            cached_cap = int(cached.get("cap") or 0)
+        except (TypeError, ValueError):
+            cached_cap = 0
+    elif isinstance(cached, list):
+        # Legacy v1 list shape.
+        cached_ids = _normalize_gift_id_list(cached)
+        cached_cap = len(cached_ids)
+
+    if cached_ids and cached_cap >= cap:
+        return cached_ids[:cap]
 
     ids = resolve_nft_gift_ids(cfg)
-    if len(ids) <= CATALOG_GIFT_ID_CAP:
+    if len(ids) <= cap:
         selected = ids
     else:
         offset = int(time.time() // max(1, CATALOG_ROTATION_SECONDS)) % len(ids)
-        selected = (ids[offset:] + ids[:offset])[:CATALOG_GIFT_ID_CAP]
+        selected = (ids[offset:] + ids[:offset])[:cap]
     if selected:
-        cache.set(CATALOG_ACTIVE_GIFT_IDS_KEY, selected, timeout=CATALOG_ACTIVE_GIFT_IDS_TTL)
+        cache.set(
+            CATALOG_ACTIVE_GIFT_IDS_KEY,
+            {"ids": selected, "cap": cap},
+            timeout=CATALOG_ACTIVE_GIFT_IDS_TTL,
+        )
     return selected
 
 
-def refresh_catalog_gift_id_selection(cfg=None, *, force: bool = False) -> list[int]:
+def refresh_catalog_gift_id_selection(
+    cfg=None,
+    *,
+    force: bool = False,
+    worker_count: int = 1,
+) -> list[int]:
     """Pick (or keep) the active catalog gift-id window. Used by sync."""
     if force:
         cache.delete(CATALOG_ACTIVE_GIFT_IDS_KEY)
-    return resolve_nft_gift_ids_for_catalog(cfg)
+    return resolve_nft_gift_ids_for_catalog(cfg, worker_count=worker_count)
 
 
 async def _discover_resale_ids_async(account: Account, *, force: bool = False) -> list[int]:
@@ -595,6 +640,104 @@ def fetch_live_resale_catalog(
     cache.set(fresh_key, "1", timeout=RESALE_CACHE_TTL_SECONDS)
     _index_slug_cache(rows)
     return rows
+
+
+def fetch_resale_catalog_sharded(
+    gift_ids: list[int],
+    *,
+    accounts: list[Account] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch resale pages across parse-pool sessions in parallel (one MTProto each).
+
+    Each account gets a disjoint gift-id shard and its own ``RESALE_MAX_ITEMS_TOTAL``
+    cap (~400). Results are merged by slug. One worker / empty pool keeps the
+    legacy single-session path.
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from .services import get_gift_ops_account, get_nft_parse_accounts, mark_nft_parse_account_busy
+
+    if not gift_ids:
+        return []
+
+    workers = [a for a in (accounts or get_nft_parse_accounts()) if a is not None]
+    if not workers:
+        fallback = get_gift_ops_account()
+        if fallback:
+            workers = [fallback]
+    if not workers:
+        raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
+
+    # Deduplicate by pk (monitor+gifts reuse same row).
+    unique: list[Account] = []
+    seen_pk: set[int] = set()
+    for acc in workers:
+        pk = int(getattr(acc, "pk", 0) or 0)
+        if pk and pk in seen_pk:
+            continue
+        if pk:
+            seen_pk.add(pk)
+        unique.append(acc)
+    workers = unique
+
+    if len(workers) == 1:
+        return fetch_live_resale_catalog(gift_ids, account=workers[0], use_cache=False)
+
+    shards = shard_gift_ids(gift_ids, len(workers))
+    pairs = [(acc, shard) for acc, shard in zip(workers, shards) if shard]
+    if not pairs:
+        return []
+
+    def _fetch_one(acc: Account, gids: list[int]) -> tuple[Account, list[dict[str, Any]], str | None]:
+        try:
+            rows = _run(_fetch_resale_catalog_async(acc, gids)) or []
+            return acc, list(rows), None
+        except ClientError as exc:
+            code = str(getattr(exc, "code", "") or "")
+            if "FLOOD" in code.upper() or "flood" in str(exc).lower():
+                mark_nft_parse_account_busy(acc, seconds=45)
+            logger.warning(
+                "nft_catalog_shard_failed account=%s gifts=%s code=%s",
+                getattr(acc, "pk", None),
+                len(gids),
+                code or exc,
+            )
+            return acc, [], code or "ClientError"
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(
+                "nft_catalog_shard_crashed account=%s gifts=%s",
+                getattr(acc, "pk", None),
+                len(gids),
+            )
+            return acc, [], str(exc)[:120]
+
+    merged: list[dict[str, Any]] = []
+    seen_slugs: set[str] = set()
+    ok_shards = 0
+    with ThreadPoolExecutor(max_workers=len(pairs)) as pool:
+        futures = [pool.submit(_fetch_one, acc, gids) for acc, gids in pairs]
+        for fut in as_completed(futures):
+            _acc, rows, err = fut.result()
+            if err is None:
+                ok_shards += 1
+            for row in rows:
+                slug = str(row.get("slug") or "").strip()
+                if not slug or slug in seen_slugs:
+                    continue
+                seen_slugs.add(slug)
+                merged.append(row)
+
+    merged.sort(key=lambda r: (int(r.get("stars_price") or 0), str(r.get("slug") or "")))
+    logger.info(
+        "nft_catalog_sharded workers=%s shards_ok=%s gift_ids=%s items=%s",
+        len(pairs),
+        ok_shards,
+        len(gift_ids),
+        len(merged),
+    )
+    if not merged and ok_shards == 0:
+        raise ClientError("NFT_SYNC_FAILED", "Failed to load collectible gifts", 502)
+    return merged
 
 
 async def _fetch_unique_by_slug_async(account: Account, slug: str) -> dict[str, Any] | None:
