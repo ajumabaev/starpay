@@ -27,7 +27,13 @@ def warm_fragment_nft_previews(rows: list[dict[str, Any]], *, limit: int = WARM_
         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
     }
     try:
-        with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), follow_redirects=True, headers=headers) as client:
+        from .outbound_proxy import direct_httpx_client
+
+        with direct_httpx_client(
+            timeout=httpx.Timeout(8.0, connect=4.0),
+            follow_redirects=True,
+            headers=headers,
+        ) as client:
             # Direct CDN — do not burn residential proxy traffic on preview bytes.
             for row in (rows or [])[: max(0, int(limit))]:
                 slug = str(row.get("slug") or "").strip()

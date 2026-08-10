@@ -91,6 +91,50 @@ def telethon_proxy_enabled() -> bool:
     return bool(dataimpulse_login() and dataimpulse_password())
 
 
+def telethon_proxy_roles() -> set[str]:
+    """Which Account roles may use sticky residential MTProto.
+
+    Default ``nft_parse`` only — catalog RPCs are tiny. Gift sticker downloads and
+    HUMO monitor stay on the server IP so we do not burn GB of photo traffic.
+    Set ``TELETHON_PROXY_ROLES=all`` (or comma list) to widen.
+    """
+    raw = (getattr(settings, "TELETHON_PROXY_ROLES", None) or "nft_parse").strip().lower()
+    if not raw:
+        return {"nft_parse"}
+    parts = {p.strip() for p in raw.replace(";", ",").split(",") if p.strip()}
+    return parts or {"nft_parse"}
+
+
+def telethon_account_should_proxy(account: Any | None = None, *, account_id: int | None = None) -> bool:
+    if not telethon_proxy_enabled():
+        return False
+    roles = telethon_proxy_roles()
+    if "all" in roles or "*" in roles:
+        return True
+
+    acc = account
+    if acc is None and account_id is not None:
+        try:
+            from .models import Account
+
+            acc = Account.objects.filter(pk=int(account_id)).only(
+                "id", "nft_parse", "gift_ops", "monitor_enabled"
+            ).first()
+        except Exception:  # noqa: BLE001
+            acc = None
+    if acc is None:
+        # Unknown account — do not guess; stay direct (safer for media paths).
+        return False
+
+    if getattr(acc, "nft_parse", False) and "nft_parse" in roles:
+        return True
+    if getattr(acc, "gift_ops", False) and "gift_ops" in roles:
+        return True
+    if getattr(acc, "monitor_enabled", False) and "monitor" in roles:
+        return True
+    return False
+
+
 def telethon_sticky_port(account_id: int | None) -> int:
     """Stable sticky port in DataImpulse range 10000–20000 per account."""
     base = int(getattr(settings, "TELETHON_PROXY_PORT_BASE", 10000) or 10000)
@@ -102,21 +146,25 @@ def telethon_sticky_port(account_id: int | None) -> int:
     return base + (int(account_id) % span)
 
 
-def telethon_proxy_dict(account_id: int | None = None) -> dict[str, Any] | None:
-    """Telethon ``proxy=`` dict (SOCKS5 sticky). One IP per account while sticky TTL holds."""
-    if not telethon_proxy_enabled():
+def telethon_proxy_dict(
+    account_id: int | None = None,
+    *,
+    account: Any | None = None,
+) -> dict[str, Any] | None:
+    """Telethon ``proxy=`` dict (SOCKS5 sticky). One IP per account while sticky TTL holds.
+
+    Returns None when this account role is not allowed to use residential proxy
+    (default: only ``nft_parse`` — never gift media downloads).
+    """
+    if not telethon_account_should_proxy(account, account_id=account_id):
         return None
     login = dataimpulse_login()
     password = dataimpulse_password()
     if not login or not password:
-        override = (getattr(settings, "TELETHON_PROXY_URL", None) or "").strip()
-        if not override:
-            return None
-        # Rare: full URL override — parse manually if needed later.
         return None
 
     host = dataimpulse_host()
-    port = telethon_sticky_port(account_id)
+    port = telethon_sticky_port(account_id if account_id is not None else getattr(account, "pk", None))
     ttl = int(getattr(settings, "TELETHON_PROXY_SESSTTL", 60) or 60)
     ttl = max(1, min(120, ttl))
     # Port binds sticky IP; sessttl controls how long DI holds it.
@@ -134,11 +182,27 @@ def telethon_proxy_dict(account_id: int | None = None) -> dict[str, Any] | None:
     }
 
 
+def direct_httpx_client(**kwargs: Any):
+    """httpx client that never uses env ``HTTP_PROXY`` or DataImpulse.
+
+    Use for nft.fragment.com CDN, TonAPI, Bot API — large/binary payloads.
+    Passes empty ``mounts`` so even inside ``fragment_http_proxy_patch`` CDN
+    stays direct (patch only injects mounts when the kwarg is omitted).
+    """
+    import httpx
+
+    kwargs.setdefault("trust_env", False)
+    kwargs.setdefault("mounts", {})
+    kwargs.pop("proxy", None)
+    kwargs.pop("proxies", None)
+    return httpx.Client(**kwargs)
+
+
 def _fragment_mounts(proxy_url: str) -> dict[str, Any]:
     import httpx
 
     transport = httpx.AsyncHTTPTransport(proxy=proxy_url)
-    # Host-scoped mounts: TonAPI / other hosts stay direct (no paid residential traffic).
+    # ONLY apex fragment.com — never nft.fragment.com (CDN images/lottie).
     return {
         "https://fragment.com": transport,
         "http://fragment.com": transport,
@@ -157,6 +221,11 @@ def _sync_fragment_mounts(proxy_url: str) -> dict[str, Any]:
         "https://www.fragment.com": transport,
         "http://www.fragment.com": transport,
     }
+
+
+def fragment_proxy_hosts() -> frozenset[str]:
+    """Hosts allowed through the Fragment rotating proxy (no CDN subdomains)."""
+    return frozenset({"fragment.com", "www.fragment.com"})
 
 
 @contextmanager
@@ -183,14 +252,25 @@ def fragment_http_proxy_patch() -> Iterator[None]:
 
             class _ProxiedAsyncClient(orig_async):  # type: ignore[valid-type,misc]
                 def __init__(self, *args: Any, **kwargs: Any) -> None:
+                    # Ignore process-wide HTTP_PROXY — only our fragment.com mounts.
+                    kwargs.setdefault("trust_env", False)
                     if "proxy" not in kwargs and "mounts" not in kwargs:
                         kwargs["mounts"] = _fragment_mounts(proxy_url)
+                    # Refuse accidental global proxy that would pull CDN through DI.
+                    if kwargs.get("proxy"):
+                        logger.warning("fragment_proxy_ignored_global_proxy_kwarg")
+                        kwargs.pop("proxy", None)
+                        kwargs.setdefault("mounts", _fragment_mounts(proxy_url))
                     super().__init__(*args, **kwargs)
 
             class _ProxiedSyncClient(orig_sync):  # type: ignore[valid-type,misc]
                 def __init__(self, *args: Any, **kwargs: Any) -> None:
+                    kwargs.setdefault("trust_env", False)
                     if "proxy" not in kwargs and "mounts" not in kwargs:
                         kwargs["mounts"] = _sync_fragment_mounts(proxy_url)
+                    if kwargs.get("proxy"):
+                        kwargs.pop("proxy", None)
+                        kwargs.setdefault("mounts", _sync_fragment_mounts(proxy_url))
                     super().__init__(*args, **kwargs)
 
             httpx.AsyncClient = _ProxiedAsyncClient  # type: ignore[misc,assignment]

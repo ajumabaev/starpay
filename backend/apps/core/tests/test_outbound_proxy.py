@@ -42,6 +42,7 @@ class OutboundProxyTests(SimpleTestCase):
         TELETHON_PROXY_PORT_BASE="10000",
         TELETHON_PROXY_SESSTTL="60",
         TELETHON_PROXY_PROTOCOL="socks5",
+        TELETHON_PROXY_ROLES="all",
     )
     def test_telethon_sticky_differs_by_account(self):
         from apps.core.outbound_proxy import telethon_proxy_dict, telethon_sticky_port
@@ -57,6 +58,34 @@ class OutboundProxyTests(SimpleTestCase):
         self.assertIn("cr.uz", a["username"])
         # Rotating Fragment port must never be used for Telethon.
         self.assertGreaterEqual(a["port"], 10000)
+
+    @override_settings(
+        DATAIMPULSE_LOGIN="diuser",
+        DATAIMPULSE_PASSWORD="secret",
+        TELETHON_PROXY_ENABLED="1",
+        TELETHON_PROXY_ROLES="nft_parse",
+        TELETHON_PROXY_PORT_BASE="10000",
+        TELETHON_PROXY_SESSTTL="60",
+        TELETHON_PROXY_PROTOCOL="socks5",
+    )
+    def test_gift_ops_skips_proxy_by_default(self):
+        from types import SimpleNamespace
+
+        from apps.core.outbound_proxy import (
+            fragment_proxy_hosts,
+            telethon_proxy_dict,
+            _fragment_mounts,
+        )
+
+        gift = SimpleNamespace(pk=5, nft_parse=False, gift_ops=True, monitor_enabled=False)
+        parse = SimpleNamespace(pk=6, nft_parse=True, gift_ops=False, monitor_enabled=False)
+        self.assertIsNone(telethon_proxy_dict(5, account=gift))
+        self.assertIsNotNone(telethon_proxy_dict(6, account=parse))
+        mounts = _fragment_mounts("http://u:p@gw.dataimpulse.com:823")
+        joined = " ".join(mounts.keys())
+        self.assertNotIn("nft.fragment.com", joined)
+        self.assertIn("fragment.com", joined)
+        self.assertEqual(fragment_proxy_hosts(), frozenset({"fragment.com", "www.fragment.com"}))
 
     @override_settings(
         DATAIMPULSE_LOGIN="",
@@ -76,4 +105,4 @@ class OutboundProxyTests(SimpleTestCase):
         self.assertFalse(fragment_proxy_enabled())
         self.assertIsNone(fragment_proxy_url())
         self.assertFalse(telethon_proxy_enabled())
-        self.assertIsNone(telethon_proxy_dict(1))
+        self.assertIsNone(telethon_proxy_dict(1, account=None))

@@ -62,6 +62,8 @@ services:
       FRAGMENT_PROXY_ENABLED: ${FRAGMENT_PROXY_ENABLED:-}
       TELETHON_PROXY_ENABLED: ${TELETHON_PROXY_ENABLED:-}
       TELETHON_PROXY_SESSTTL: ${TELETHON_PROXY_SESSTTL:-60}
+      # Default nft_parse only — gift sticker / photo downloads stay direct.
+      TELETHON_PROXY_ROLES: ${TELETHON_PROXY_ROLES:-nft_parse}
       # Stamped into /static/ URLs so image upgrades bust browser/CDN caches.
       STATIC_ASSET_VERSION: ${STATIC_ASSET_VERSION:-}
       # Admin Start bot creates a container from this image (must match deploy/images.env on VPS).

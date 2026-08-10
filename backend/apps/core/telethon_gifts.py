@@ -70,6 +70,7 @@ def _client_for(account: Account):
             api_id,
             api_hash,
             account_id=int(account.pk),
+            account=account,
         ),
         session_path,
     )

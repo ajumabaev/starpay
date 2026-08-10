@@ -469,7 +469,9 @@ def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
     url = f"https://tonapi.io/v2/accounts/{addr}/jettons"
     try:
-        with httpx.Client(timeout=20.0, headers=headers) as http:
+        from .outbound_proxy import direct_httpx_client
+
+        with direct_httpx_client(timeout=20.0, headers=headers) as http:
             response = http.get(url)
             if response.status_code == 429:
                 logger.warning("tonapi usdt balance HTTP 429 for %s", addr[:12])

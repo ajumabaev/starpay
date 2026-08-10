@@ -1061,8 +1061,14 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
     last_status = 0
     try:
         # Short per-attempt timeout: Fragment sometimes hangs on a variant.
-        with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0), follow_redirects=True, headers=headers) as client:
-            # Direct CDN (nft.fragment.com) — never route through DataImpulse.
+        # Direct CDN — trust_env=False + empty mounts (never DataImpulse).
+        from .outbound_proxy import direct_httpx_client
+
+        with direct_httpx_client(
+            timeout=httpx.Timeout(8.0, connect=4.0),
+            follow_redirects=True,
+            headers=headers,
+        ) as client:
             for url in urls:
                 try:
                     upstream = client.get(url)

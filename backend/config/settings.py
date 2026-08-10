@@ -104,6 +104,8 @@ TELETHON_PROXY_ENABLED = envcfg.env("TELETHON_PROXY_ENABLED", "")
 TELETHON_PROXY_PORT_BASE = envcfg.env("TELETHON_PROXY_PORT_BASE", "10000")
 TELETHON_PROXY_SESSTTL = envcfg.env("TELETHON_PROXY_SESSTTL", "60")
 TELETHON_PROXY_PROTOCOL = envcfg.env("TELETHON_PROXY_PROTOCOL", "socks5")
+# nft_parse = sticky only for NFT catalog RPCs (no photos). gift_ops/monitor stay direct.
+TELETHON_PROXY_ROLES = envcfg.env("TELETHON_PROXY_ROLES", "nft_parse")
 
 # External fiat payment providers (optional — methods disabled when unset).
 INPAY_MERCHANT_ID = envcfg.env("INPAY_MERCHANT_ID", "")

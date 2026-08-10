@@ -72,22 +72,22 @@ def build_telegram_client(
     api_hash: str,
     *,
     account_id: int | None = None,
+    account=None,
     use_proxy: bool = True,
     **kwargs,
 ):
     """Build a TelegramClient.
 
-    When DataImpulse (or TELETHON_PROXY_*) is configured, attaches a **sticky**
-    SOCKS proxy keyed by ``account_id`` so MTProto does not rotate IPs mid-session.
-    Pass ``use_proxy=False`` only for rare direct connections (never mix with a
-    session that was authorized through a proxy).
+    Sticky residential proxy is applied only for allowed Account roles
+    (default: ``nft_parse``). Gift ops / media downloads stay direct so we do
+    not burn DataImpulse GB on stickers and photos.
     """
     from telethon import TelegramClient
 
     if use_proxy and "proxy" not in kwargs:
         from .outbound_proxy import telethon_proxy_dict
 
-        proxy = telethon_proxy_dict(account_id)
+        proxy = telethon_proxy_dict(account_id, account=account)
         if proxy:
             kwargs["proxy"] = proxy
             logger.info(
