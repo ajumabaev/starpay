@@ -131,12 +131,28 @@ def telethon_proxy_roles() -> set[str]:
     return parts or {"nft_parse"}
 
 
-def telethon_account_should_proxy(account: Any | None = None, *, account_id: int | None = None) -> bool:
+def telethon_account_should_proxy(
+    account: Any | None = None,
+    *,
+    account_id: int | None = None,
+    purpose: str | None = None,
+) -> bool:
+    """Decide sticky proxy for this Telethon call.
+
+    Prefer ``purpose`` (``nft_parse`` / ``gift_ops`` / ``monitor``): dual-role
+    accounts must not force gift/monitor traffic through residential proxy just
+    because ``nft_parse`` is also checked. Fall back to account flags only when
+    callers omit purpose (e.g. auth login).
+    """
     if not telethon_proxy_enabled():
         return False
     roles = telethon_proxy_roles()
     if "all" in roles or "*" in roles:
         return True
+
+    purpose_key = (purpose or "").strip().lower()
+    if purpose_key in {"nft_parse", "gift_ops", "monitor"}:
+        return purpose_key in roles
 
     acc = account
     if acc is None and account_id is not None:
@@ -176,13 +192,14 @@ def telethon_proxy_dict(
     account_id: int | None = None,
     *,
     account: Any | None = None,
+    purpose: str | None = None,
 ) -> dict[str, Any] | None:
     """Telethon ``proxy=`` dict (SOCKS5 sticky). One IP per account while sticky TTL holds.
 
-    Returns None when this account role is not allowed to use residential proxy
-    (default: only ``nft_parse`` — never gift media downloads).
+    Returns None when this call purpose / account role is not allowed to use
+    residential proxy (default roles: only ``nft_parse``).
     """
-    if not telethon_account_should_proxy(account, account_id=account_id):
+    if not telethon_account_should_proxy(account, account_id=account_id, purpose=purpose):
         return None
     login = dataimpulse_login()
     password = dataimpulse_password()

@@ -74,25 +74,27 @@ def build_telegram_client(
     account_id: int | None = None,
     account=None,
     use_proxy: bool = True,
+    purpose: str | None = None,
     **kwargs,
 ):
     """Build a TelegramClient.
 
-    Sticky residential proxy is applied only for allowed Account roles
-    (default: ``nft_parse``). Gift ops / media downloads stay direct so we do
-    not burn DataImpulse GB on stickers and photos.
+    Sticky residential proxy follows ``purpose`` when set (``nft_parse`` /
+    ``gift_ops`` / ``monitor``) against ``TELETHON_PROXY_ROLES`` (default:
+    ``nft_parse`` only). Dual-role accounts keep gift/monitor traffic direct.
     """
     from telethon import TelegramClient
 
     if use_proxy and "proxy" not in kwargs:
         from .outbound_proxy import telethon_proxy_dict
 
-        proxy = telethon_proxy_dict(account_id, account=account)
+        proxy = telethon_proxy_dict(account_id, account=account, purpose=purpose)
         if proxy:
             kwargs["proxy"] = proxy
             logger.info(
-                "telethon_sticky_proxy account_id=%s port=%s host=%s",
+                "telethon_sticky_proxy account_id=%s purpose=%s port=%s host=%s",
                 account_id,
+                purpose or "account",
                 proxy.get("port"),
                 proxy.get("addr"),
             )

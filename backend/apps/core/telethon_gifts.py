@@ -58,7 +58,7 @@ def _run(coro):
     return result.get("value")
 
 
-def _client_for(account: Account):
+def _client_for(account: Account, *, purpose: str = "gift_ops"):
     api_id = int(account.resolved_api_id() or 0)
     api_hash = (account.resolved_api_hash() or "").strip()
     session_path = account.resolved_session_path()
@@ -71,6 +71,7 @@ def _client_for(account: Account):
             api_hash,
             account_id=int(account.pk),
             account=account,
+            purpose=purpose,
         ),
         session_path,
     )

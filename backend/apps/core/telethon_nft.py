@@ -232,7 +232,7 @@ async def _discover_resale_ids_async(account: Account, *, force: bool = False) -
     from telethon.tl.functions.payments import GetStarGiftsRequest
     from .telethon_auth import exclusive_session_lock_yielding
 
-    client, session_path = _client_for(account)
+    client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=120):
         await client.connect()
         try:
@@ -450,7 +450,7 @@ async def _fetch_resale_catalog_async(account: Account, gift_ids: list[int]) -> 
 
     from .telethon_auth import exclusive_session_lock_yielding
 
-    client, session_path = _client_for(account)
+    client, session_path = _client_for(account, purpose="nft_parse")
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
     states: dict[int, dict[str, Any]] = {
@@ -744,7 +744,7 @@ async def _fetch_unique_by_slug_async(account: Account, slug: str) -> dict[str, 
     from telethon.tl.functions.payments import GetUniqueStarGiftRequest
     from .telethon_auth import exclusive_session_lock_yielding
 
-    client, session_path = _client_for(account)
+    client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=60):
         await client.connect()
         try:
@@ -858,7 +858,7 @@ async def _send_resale_async(
     from telethon.tl.types import InputInvoiceStarGiftResale, InputPeerUser
     from .telethon_auth import exclusive_session_lock_yielding
 
-    client, session_path = _client_for(account)
+    client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=90):
         await client.connect()
         try:
@@ -1068,7 +1068,7 @@ async def _expand_search_async(account: Account, gift_ids: list[int], query: str
 
     from .telethon_auth import exclusive_session_lock_yielding
 
-    client, session_path = _client_for(account)
+    client, session_path = _client_for(account, purpose="nft_parse")
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
     # Short lock timeout — if catalog sync owns the session, bail (don't fight users).

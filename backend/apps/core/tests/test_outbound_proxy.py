@@ -137,8 +137,15 @@ class OutboundProxyTests(SimpleTestCase):
 
         gift = SimpleNamespace(pk=5, nft_parse=False, gift_ops=True, monitor_enabled=False)
         parse = SimpleNamespace(pk=6, nft_parse=True, gift_ops=False, monitor_enabled=False)
+        dual = SimpleNamespace(pk=2, nft_parse=True, gift_ops=True, monitor_enabled=False)
         self.assertIsNone(telethon_proxy_dict(5, account=gift))
         self.assertIsNotNone(telethon_proxy_dict(6, account=parse))
+        # Dual-role: purpose wins — gift/monitor stay direct; nft_parse still proxied.
+        self.assertIsNone(telethon_proxy_dict(2, account=dual, purpose="gift_ops"))
+        self.assertIsNone(telethon_proxy_dict(2, account=dual, purpose="monitor"))
+        self.assertIsNotNone(telethon_proxy_dict(2, account=dual, purpose="nft_parse"))
+        # Legacy callers without purpose still key off account flags.
+        self.assertIsNotNone(telethon_proxy_dict(2, account=dual))
         mounts = _fragment_mounts("http://u:p@gw.dataimpulse.com:823")
         joined = " ".join(mounts.keys())
         self.assertNotIn("nft.fragment.com", joined)

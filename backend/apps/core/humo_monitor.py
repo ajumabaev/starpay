@@ -122,6 +122,7 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str, account
         api_id,
         api_hash,
         account_id=account_id,
+        purpose="monitor",
         connection_retries=15,
         retry_delay=10,
     )
