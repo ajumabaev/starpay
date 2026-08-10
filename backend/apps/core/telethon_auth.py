@@ -195,7 +195,8 @@ def send_login_code(*, account_id: int, phone: str, api_id: str, api_hash: str, 
         finally:
             await client.disconnect()
 
-    with exclusive_session_lock(session_path):
+    # Yield-request so humo_monitor / catalog sync release the same session file.
+    with exclusive_session_lock_yielding(session_path, timeout=90.0):
         _run(_send())
 
 
@@ -223,7 +224,7 @@ def confirm_login_code(
         finally:
             await client.disconnect()
 
-    with exclusive_session_lock(session_path):
+    with exclusive_session_lock_yielding(session_path, timeout=90.0):
         _run(_sign())
     cache.delete(_cache_key(account_id))
 
@@ -247,7 +248,7 @@ def confirm_login_password(
         finally:
             await client.disconnect()
 
-    with exclusive_session_lock(session_path):
+    with exclusive_session_lock_yielding(session_path, timeout=90.0):
         _run(_sign())
 
 

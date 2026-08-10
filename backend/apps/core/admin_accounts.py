@@ -99,6 +99,27 @@ class GiftsUseMonitorForm(forms.Form):
     )
 
 
+class NftParseReuseForm(forms.Form):
+    use_monitor_session = forms.BooleanField(
+        label=_("Also use payment monitor for NFT parse"),
+        required=False,
+        help_text=_(
+            "Additional role only: the monitor keeps listening for HUMO payments. "
+            "The same Telethon session is also used in the NFT parse pool when free "
+            "(sessions take turns via lock — not a full switch to parse-only)."
+        ),
+    )
+    use_gifts_session = forms.BooleanField(
+        label=_("Also use gifts account for NFT parse"),
+        required=False,
+        help_text=_(
+            "Additional role only: gift catalog/send keep working on this account. "
+            "It is also eligible for NFT catalog parse. "
+            "If gifts already use the monitor, this enables parse on that shared monitor session."
+        ),
+    )
+
+
 class ParsePhoneForm(forms.Form):
     phone = forms.CharField(
         label=_("Phone"),
@@ -116,6 +137,28 @@ def _ensure_parse_account() -> Account:
     if Account.objects.count() >= Account.MAX_ACCOUNTS:
         raise ValueError(f"At most {Account.MAX_ACCOUNTS} Telethon accounts are allowed")
     return Account.objects.create(nft_parse=True, gift_ops=False, monitor_enabled=False)
+
+
+def _set_account_nft_parse(account: Account | None, enabled: bool) -> bool:
+    """Toggle only ``nft_parse`` — never clears monitor/gift roles.
+
+    Enabling means the account keeps its primary job and is additionally
+    eligible for NFT catalog parse (shared session file, exclusive lock).
+    """
+    if account is None:
+        return False
+    want = bool(enabled)
+    if bool(account.nft_parse) == want:
+        return False
+    if want:
+        parse_count = Account.objects.filter(nft_parse=True).count()
+        if parse_count >= Account.MAX_NFT_PARSE_ACCOUNTS:
+            raise ValueError(
+                f"At most {Account.MAX_NFT_PARSE_ACCOUNTS} NFT parse accounts are allowed"
+            )
+    account.nft_parse = want
+    account.save(update_fields=["nft_parse", "updated_at"])
+    return True
 
 
 class TelethonApiForm(forms.Form):
@@ -427,9 +470,52 @@ class AccountAdmin(UnfoldModelAdmin):
         return TemplateResponse(request, "admin/core/account/gifts.html", context)
 
     def nft_parse_view(self, request):
+        cfg = get_or_create_app_config()
+        monitor = get_monitor_account()
+        gift = get_dedicated_gift_account()
+        use_monitor_for_gifts = bool(cfg.gifts_use_monitor_account)
         accounts = list(Account.objects.filter(nft_parse=True).order_by("id"))
+
         if request.method == "POST":
             action_name = (request.POST.get("action") or "").strip()
+            if action_name == "save_reuse":
+                reuse_form = NftParseReuseForm(request.POST)
+                if reuse_form.is_valid():
+                    want_monitor = bool(reuse_form.cleaned_data.get("use_monitor_session"))
+                    want_gifts = bool(reuse_form.cleaned_data.get("use_gifts_session"))
+                    # When gifts share the monitor phone, both checkboxes map to that row.
+                    monitor_should = want_monitor or (want_gifts and use_monitor_for_gifts)
+                    gift_should = want_gifts and not use_monitor_for_gifts
+                    try:
+                        if monitor_should and (not monitor or not monitor.phone):
+                            messages.error(
+                                request,
+                                _("Set up the payment monitor phone first (Accounts → Payment monitor)."),
+                            )
+                        elif gift_should and (not gift or not gift.phone):
+                            messages.error(
+                                request,
+                                _("Set up a dedicated gifts phone first (Accounts → Gifts), or enable monitor for gifts."),
+                            )
+                        else:
+                            changed = False
+                            if monitor is not None:
+                                changed = _set_account_nft_parse(monitor, monitor_should) or changed
+                            if gift is not None and (not monitor or gift.pk != monitor.pk):
+                                changed = _set_account_nft_parse(gift, gift_should) or changed
+                            if changed:
+                                messages.success(request, _("NFT parse pool roles updated"))
+                            else:
+                                messages.info(request, _("No changes"))
+                            if want_gifts and use_monitor_for_gifts and monitor_should:
+                                messages.info(
+                                    request,
+                                    _("Gifts already use the monitor session — NFT parse enabled on that shared account."),
+                                )
+                    except ValueError as exc:
+                        messages.error(request, str(exc))
+                return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
+
             if action_name == "add":
                 form = ParsePhoneForm(request.POST)
                 if form.is_valid():
@@ -438,6 +524,7 @@ class AccountAdmin(UnfoldModelAdmin):
                         row = _ensure_parse_account()
                         row.phone = phone
                         row.nft_parse = True
+                        # Dedicated parse phone — do not steal monitor/gift role flags.
                         row.gift_ops = False
                         row.monitor_enabled = False
                         row.save()
@@ -464,18 +551,32 @@ class AccountAdmin(UnfoldModelAdmin):
                 if action_name == "remove":
                     account.nft_parse = False
                     account.save(update_fields=["nft_parse", "updated_at"])
-                    # Soft-remove from pool; keep row if also used elsewhere.
+                    # Soft-remove from pool; keep row if also used as monitor/gifts.
                     if not account.monitor_enabled and not account.gift_ops and not account.phone:
                         account.delete()
                     messages.success(request, _("Removed from NFT parse pool"))
                     return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
 
+        gifts_session_in_pool = bool(
+            (gift and gift.nft_parse)
+            or (use_monitor_for_gifts and monitor and monitor.nft_parse)
+        )
+        reuse_form = NftParseReuseForm(
+            initial={
+                "use_monitor_session": bool(monitor and monitor.nft_parse),
+                "use_gifts_session": gifts_session_in_pool,
+            }
+        )
         context = {
             **self.admin_site.each_context(request),
             "title": _("NFT parse pool"),
             "opts": self.model._meta,
             "accounts": accounts,
             "add_form": ParsePhoneForm(),
+            "reuse_form": reuse_form,
+            "monitor": monitor,
+            "gift": gift,
+            "use_monitor_for_gifts": use_monitor_for_gifts,
             "hub_url": reverse("admin:core_account_hub"),
             "api_ready": bool(
                 shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]
@@ -550,6 +651,29 @@ class AccountAdmin(UnfoldModelAdmin):
         )
         return HttpResponseRedirect(reverse("admin:core_account_monitor"))
 
+    def _release_monitors_for_session(self, request, obj: Account) -> None:
+        """Stop any running HUMO monitor that holds the same Telethon session file."""
+        path = (obj.resolved_session_path() or "").strip()
+        if not path:
+            return
+        stopped = False
+        for row in Account.objects.filter(monitor_enabled=True).order_by("id"):
+            try:
+                other_path = (row.resolved_session_path() or "").strip()
+            except Exception:  # noqa: BLE001
+                continue
+            if other_path == path:
+                self._set_monitor_enabled(row, False)
+                stopped = True
+        if stopped:
+            messages.info(
+                request,
+                _(
+                    "Payment monitor stopped so Auth can use the Telethon session "
+                    "(restart monitor after Auth if needed)."
+                ),
+            )
+
     def telethon_auth_view(self, request, object_id):
         obj = self.get_object(request, object_id)
         next_role = self._next_role(request)
@@ -566,6 +690,7 @@ class AccountAdmin(UnfoldModelAdmin):
             form = TelethonPasswordForm(request.POST) if is_password_step else TelethonOTPForm(request.POST)
             if form.is_valid():
                 try:
+                    self._release_monitors_for_session(request, obj)
                     if is_password_step:
                         confirm_login_password(
                             phone=obj.phone,
@@ -604,14 +729,22 @@ class AccountAdmin(UnfoldModelAdmin):
                         request,
                         _("Too many attempts. Wait %(seconds)s seconds.") % {"seconds": exc.seconds},
                     )
+                except TimeoutError as exc:
+                    messages.error(
+                        request,
+                        _(
+                            "Telethon session is busy (monitor/catalog). Wait ~20s and retry Auth, "
+                            "or Stop the payment monitor first. (%(error)s)"
+                        )
+                        % {"error": exc},
+                    )
+                    return self._role_redirect(next_role)
                 except Exception as exc:  # noqa: BLE001
                     messages.error(request, _("Auth failed: %(error)s") % {"error": exc})
         else:
             form = TelethonOTPForm(initial={"next": next_role})
             try:
-                if obj.monitor_enabled:
-                    self._set_monitor_enabled(obj, False)
-                    messages.info(request, _("Monitor stopped so Auth can use the Telethon session"))
+                self._release_monitors_for_session(request, obj)
                 send_login_code(
                     account_id=obj.pk,
                     phone=obj.phone,
@@ -630,6 +763,16 @@ class AccountAdmin(UnfoldModelAdmin):
                 messages.error(
                     request,
                     _("Too many attempts. Wait %(seconds)s seconds.") % {"seconds": exc.seconds},
+                )
+                return self._role_redirect(next_role)
+            except TimeoutError as exc:
+                messages.error(
+                    request,
+                    _(
+                        "Telethon session is busy (monitor/catalog). Wait ~20s and retry Auth, "
+                        "or Stop the payment monitor first. (%(error)s)"
+                    )
+                    % {"error": exc},
                 )
                 return self._role_redirect(next_role)
             except Exception as exc:  # noqa: BLE001
