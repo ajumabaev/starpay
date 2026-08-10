@@ -39,6 +39,12 @@ type Options<T> = {
   key: string | null;
   pageSize?: number;
   enabled?: boolean;
+  /**
+   * When false, IntersectionObserver stays attached but loadMore is a no-op.
+   * Prefer this over unmounting the sentinel (unmount leaves the observer dead
+   * if list state is cache-stable and effect deps do not change).
+   */
+  loadMoreEnabled?: boolean;
   /** Skip background refetch while cache is younger than this. Default 60s. */
   staleMs?: number;
   /**
@@ -50,6 +56,9 @@ type Options<T> = {
   getItemId: (item: T) => string | number;
 };
 
+const IO_ROOT_MARGIN = "400px 0px";
+const IO_PREFETCH_PX = 400;
+
 /**
  * Shared infinite list: soft cache + IntersectionObserver load-more.
  * Remounts reuse cache immediately (no skeleton) and only soft-refetch when stale.
@@ -58,6 +67,7 @@ export function useInfinitePagedQuery<T>({
   key,
   pageSize = 20,
   enabled = true,
+  loadMoreEnabled = true,
   staleMs = 60_000,
   refetchOnMount = true,
   fetchPage,
@@ -70,7 +80,11 @@ export function useInfinitePagedQuery<T>({
   const [loading, setLoading] = useState(() => enabled && !!key && cached === undefined);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  /** Track mounted sentinel node so remounts re-bind the observer. */
+  const [sentinelEl, setSentinelEl] = useState<HTMLDivElement | null>(null);
+  const sentinelRef = useCallback((node: HTMLDivElement | null) => {
+    setSentinelEl(node);
+  }, []);
   const loadingMoreRef = useRef(false);
   const pageRef = useRef(cached?.page ?? 1);
   const totalRef = useRef(cached?.total ?? 0);
@@ -82,6 +96,7 @@ export function useInfinitePagedQuery<T>({
   const pageSizeRef = useRef(pageSize);
   const staleMsRef = useRef(staleMs);
   const refetchOnMountRef = useRef(refetchOnMount);
+  const loadMoreEnabledRef = useRef(loadMoreEnabled);
 
   pageRef.current = page;
   totalRef.current = total;
@@ -93,6 +108,7 @@ export function useInfinitePagedQuery<T>({
   pageSizeRef.current = pageSize;
   staleMsRef.current = staleMs;
   refetchOnMountRef.current = refetchOnMount;
+  loadMoreEnabledRef.current = loadMoreEnabled;
 
   const hasMore = items.length < total;
 
@@ -124,6 +140,7 @@ export function useInfinitePagedQuery<T>({
   const loadMore = useCallback(async () => {
     const keyNow = keyRef.current;
     if (!keyNow || !enabled) return;
+    if (!loadMoreEnabledRef.current) return;
     if (loadingMoreRef.current) return;
     if (itemsLenRef.current >= totalRef.current) return;
 
@@ -197,18 +214,29 @@ export function useInfinitePagedQuery<T>({
     void reload().catch(() => undefined);
   }, [key, enabled, reload]);
 
+  // Re-bind whenever the sentinel mounts (callback ref) — critical after scrollReady
+  // remounts the anchor while list state stays cache-stable.
   useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || !hasMore || loading || loadingMore) return;
+    if (!sentinelEl || !hasMore || loading || loadingMore || !loadMoreEnabled) return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) void loadMore();
       },
-      { root: null, rootMargin: "320px 0px", threshold: 0 },
+      { root: null, rootMargin: IO_ROOT_MARGIN, threshold: 0 },
     );
-    obs.observe(el);
+    obs.observe(sentinelEl);
     return () => obs.disconnect();
-  }, [hasMore, loadMore, items.length, loading, loadingMore]);
+  }, [sentinelEl, hasMore, loadMore, items.length, loading, loadingMore, loadMoreEnabled]);
+
+  // Short lists / filter results: if the sentinel is already in the prefetch band,
+  // IO may have fired before paint — pump loadMore until the page fills or hasMore ends.
+  useEffect(() => {
+    if (!sentinelEl || !hasMore || loading || loadingMore || !loadMoreEnabled) return;
+    const top = sentinelEl.getBoundingClientRect().top;
+    if (top <= window.innerHeight + IO_PREFETCH_PX) {
+      void loadMore();
+    }
+  }, [sentinelEl, hasMore, items.length, loading, loadingMore, loadMoreEnabled, loadMore]);
 
   return {
     items,

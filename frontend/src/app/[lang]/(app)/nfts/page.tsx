@@ -1,7 +1,7 @@
 "use client";
 
 import { Cube } from "@phosphor-icons/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -101,7 +101,6 @@ export default function NftsPage() {
   const [debouncedQ, setDebouncedQ] = useState(() => hydrateFiltersFromSession().q.trim());
   /** Hold load-more until scroll restore finishes — otherwise sentinel at top loads page 2. */
   const [scrollReady, setScrollReady] = useState(() => !isNftsListReturnPending());
-  const restoreRanRef = useRef(false);
   const cachedFacets = peekQueryCache<NftCatalogFacets>(NFT_FACETS_CACHE_KEY);
   const [facets, setFacets] = useState<NftCatalogFacets>(
     () =>
@@ -222,35 +221,35 @@ export default function NftsPage() {
       // Backend sticky order is per filter/search/sort context — keep FE pages too.
       staleMs: NFTS_LIST_STALE_MS,
       refetchOnMount: false,
+      // Keep sentinel mounted; gate loadMore so restore does not kill the observer.
+      loadMoreEnabled: scrollReady,
       fetchPage,
       getItemId: (n) => n.slug || n.address || n.id || "",
     });
 
-  // Remount after detail: restore once rows exist (anchor + pixel). Do not cancel on scrollReady.
+  // Remount after detail: restore once rows exist (anchor + pixel).
   useLayoutEffect(() => {
-    if (restoreRanRef.current) return;
-    if (!isNftsListReturnPending() && scrollReady) return;
+    if (!isNftsListReturnPending()) {
+      if (!scrollReady) setScrollReady(true);
+      return;
+    }
     if (loading && items.length === 0) return;
 
     const saved = readNftsListScroll();
     consumeNftsListReturnPending();
-    restoreRanRef.current = true;
 
     if (!saved || (saved.windowY <= 0 && saved.mainY <= 0 && !saved.anchorId)) {
       setScrollReady(true);
       return;
     }
 
-    const stop = restoreNftsListScroll(saved);
-    // Enable load-more after restore window; keep restore running (no cleanup cancel).
+    // Do not cancel restore on effect cleanup — Strict Mode remount would strand
+    // scrollReady=false after consume, and kill the observer gate forever.
+    restoreNftsListScroll(saved);
     const done = window.setTimeout(() => setScrollReady(true), 600);
-    return () => {
-      window.clearTimeout(done);
-      // Only abort if unmounting mid-restore (navigating away).
-      stop();
-    };
-    // Boolean length: ignore loadMore growth so we don't cancel mid-restore.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per remount
+    return () => window.clearTimeout(done);
+    // Boolean length: ignore loadMore growth so we don't re-enter mid-restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once list is paintable
   }, [items.length > 0, loading]);
 
   useEffect(() => {
@@ -322,7 +321,7 @@ export default function NftsPage() {
               </>
             ) : null}
           </div>
-          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore && scrollReady} />
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
         </div>
       )}
     </PageContainer>

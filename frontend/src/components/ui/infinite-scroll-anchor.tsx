@@ -1,10 +1,10 @@
 "use client";
 
-import type { RefObject } from "react";
+import type { Ref } from "react";
 
 type Props = {
-  ref: RefObject<HTMLDivElement | null>;
-  /** Usually `hasMore` — unmounting the anchor stops the observer. */
+  ref?: Ref<HTMLDivElement | null>;
+  /** Usually `hasMore` — unmounting the anchor stops observing until remount. */
   active: boolean;
 };
 
@@ -15,6 +15,9 @@ type Props = {
  * spacer leaves a visible hole under the last row while more pages exist. The
  * nearest positioned ancestor must be `relative`; observers use a rootMargin of
  * a few hundred px, so bottom-anchoring still prefetches before the real end.
+ *
+ * Prefer gating load-more with `loadMoreEnabled` in the hook instead of flipping
+ * `active` off/on — remounting the node requires a callback-ref observer rebind.
  */
 export function InfiniteScrollAnchor({ ref, active }: Props) {
   if (!active) return null;

@@ -1,7 +1,7 @@
 "use client";
 
 import { Gift } from "@phosphor-icons/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
@@ -37,7 +37,6 @@ export default function GiftsPage() {
   const { locale, user } = useAuth();
   const t = dictionaries[locale];
   const [scrollReady, setScrollReady] = useState(() => !isGiftsListReturnPending());
-  const restoreRanRef = useRef(false);
 
   const fetchPage = useCallback(
     async (page: number, pageSize: number) => {
@@ -54,33 +53,32 @@ export default function GiftsPage() {
     pageSize: GIFTS_PAGE_SIZE,
     staleMs: 90_000,
     refetchOnMount: false,
+    loadMoreEnabled: scrollReady,
     fetchPage,
     getItemId: (g) => g.gift_id,
   });
 
   // Remount after detail: restore once rows exist (anchor + pixel).
   useLayoutEffect(() => {
-    if (restoreRanRef.current) return;
-    if (!isGiftsListReturnPending() && scrollReady) return;
+    if (!isGiftsListReturnPending()) {
+      if (!scrollReady) setScrollReady(true);
+      return;
+    }
     if (loading && items.length === 0) return;
 
     const saved = readGiftsListScroll();
     consumeGiftsListReturnPending();
-    restoreRanRef.current = true;
 
     if (!saved || (saved.windowY <= 0 && saved.mainY <= 0 && !saved.anchorId)) {
       setScrollReady(true);
       return;
     }
 
-    const stop = restoreGiftsListScroll(saved);
+    restoreGiftsListScroll(saved);
     const done = window.setTimeout(() => setScrollReady(true), 600);
-    return () => {
-      window.clearTimeout(done);
-      stop();
-    };
-    // Boolean length: ignore loadMore growth so we don't cancel mid-restore.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per remount
+    return () => window.clearTimeout(done);
+    // Boolean length: ignore loadMore growth so we don't re-enter mid-restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once list is paintable
   }, [items.length > 0, loading]);
 
   useEffect(() => {
@@ -127,7 +125,7 @@ export default function GiftsPage() {
               </>
             ) : null}
           </div>
-          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore && scrollReady} />
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
         </div>
       )}
     </PageContainer>
