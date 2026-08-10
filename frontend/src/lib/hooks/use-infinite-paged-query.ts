@@ -214,22 +214,25 @@ export function useInfinitePagedQuery<T>({
     void reload().catch(() => undefined);
   }, [key, enabled, reload]);
 
-  // Re-bind whenever the sentinel mounts (callback ref) — critical after scrollReady
-  // remounts the anchor while list state stays cache-stable.
+  // Keep the observer attached across loadMore cycles. Disconnecting while the
+  // sentinel stays intersecting means many browsers never fire again until the
+  // user scrolls — which looked like "pagination died after a few instant loads".
   useEffect(() => {
-    if (!sentinelEl || !hasMore || loading || loadingMore || !loadMoreEnabled) return;
+    if (!sentinelEl || !hasMore || loading || !loadMoreEnabled) return;
     const obs = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void loadMore();
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (loadingMoreRef.current) return;
+        void loadMore();
       },
       { root: null, rootMargin: IO_ROOT_MARGIN, threshold: 0 },
     );
     obs.observe(sentinelEl);
     return () => obs.disconnect();
-  }, [sentinelEl, hasMore, loadMore, items.length, loading, loadingMore, loadMoreEnabled]);
+  }, [sentinelEl, hasMore, loadMore, loading, loadMoreEnabled]);
 
-  // Short lists / filter results: if the sentinel is already in the prefetch band,
-  // IO may have fired before paint — pump loadMore until the page fills or hasMore ends.
+  // Pump while the sentinel remains in the prefetch band (IO will not re-notify
+  // if intersection never left). Also covers short filtered lists / post-stale remounts.
   useEffect(() => {
     if (!sentinelEl || !hasMore || loading || loadingMore || !loadMoreEnabled) return;
     const top = sentinelEl.getBoundingClientRect().top;
