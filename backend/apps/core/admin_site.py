@@ -18,7 +18,18 @@ class StarPayAdminSite(UnfoldAdminSite):
         return [
             path("i18n/setlang/", set_language, name="set_language"),
             path("set-timezone/", self.admin_view(set_timezone_view), name="set_timezone"),
+            path(
+                "online-users/",
+                self.admin_view(online_users_admin_view),
+                name="online_users",
+            ),
         ] + super().get_urls()
+
+
+def online_users_admin_view(request):
+    from apps.core.admin_online import online_users_view
+
+    return online_users_view(request)
 
 
 @require_POST

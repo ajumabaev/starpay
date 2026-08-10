@@ -26,10 +26,17 @@ def sse_max_duration() -> float:
 
 
 def iter_user_event_stream(user_id: int, *, heartbeat_seconds: float = HEARTBEAT_SECONDS) -> Iterator[str]:
-    """Yield SSE frames until disconnect, error, or max duration."""
+    """Yield SSE frames until disconnect, error, or max duration.
+
+    Presence is refreshed on connect + SSE heartbeats (TTL expiry handles leave).
+    Do not mark_offline here — streams reconnect every ~max_duration and would flicker.
+    """
+    from .presence import touch_presence
+
     channel = user_events_channel(user_id)
     limit = sse_max_duration()
     started = time.monotonic()
+    touch_presence(user_id, source="sse")
     yield f"retry: {CLIENT_RETRY_MS}\n\n"
     yield _sse_event("connected", {"ok": True, "retry_ms": CLIENT_RETRY_MS})
 
@@ -57,6 +64,7 @@ def iter_user_event_stream(user_id: int, *, heartbeat_seconds: float = HEARTBEAT
 
             now = time.monotonic()
             if now - last_beat >= heartbeat_seconds:
+                touch_presence(user_id, source="sse")
                 yield ": heartbeat\n\n"
                 last_beat = now
     except GeneratorExit:

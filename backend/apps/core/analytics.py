@@ -34,7 +34,7 @@ _BLOCKED_METADATA_KEYS = frozenset(
 )
 MAX_QUEUE_LEN = 10_000
 
-_ALLOWED_EXACT = frozenset({"page_view", "page_leave", "click", "session_start"})
+_ALLOWED_EXACT = frozenset({"page_view", "page_leave", "click", "session_start", "heartbeat"})
 _ALLOWED_PREFIXES = (
     "wallet.",
     "order.",
@@ -101,10 +101,16 @@ def enqueue_analytics_events(*, user_id: int | None, events: list[dict[str, Any]
             pipe.rpush(ANALYTICS_QUEUE, json.dumps(row, default=str))
         pipe.ltrim(ANALYTICS_QUEUE, -MAX_QUEUE_LEN, -1)
         pipe.execute()
-        return len(accepted)
     except Exception:
         logger.debug("analytics_enqueue_failed", exc_info=True)
         return 0
+    try:
+        from .presence import apply_analytics_presence
+
+        apply_analytics_presence(user_id, [row["event_type"] for row in accepted])
+    except Exception:
+        logger.debug("analytics_presence_failed", exc_info=True)
+    return len(accepted)
 
 
 def track_server_event(user_id: int, event: str, *, data: dict | None = None, path: str = "") -> None:

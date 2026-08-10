@@ -806,6 +806,9 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "invitee_stages_summary",
         "referrer_earnings_summary",
         "tasks_progress_summary",
+        "presence_summary",
+        "session_stats_summary",
+        "recent_sessions_html",
     )
     fieldsets = (
         (
@@ -844,9 +847,20 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 ),
             },
         ),
+        (
+            _("Sessions / presence"),
+            {
+                "fields": (
+                    "presence_summary",
+                    "session_stats_summary",
+                    "recent_sessions_html",
+                ),
+            },
+        ),
         (_("Dates"), {"fields": ("last_login", "date_joined")}),
     )
     actions_detail = ["adjust_reward", "manage_subscription"]
+    change_form_template = "admin/core/user/change_form.html"
 
     def has_add_permission(self, request):
         return False
@@ -1005,6 +1019,115 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 for row in rows
             ),
         )
+
+    @admin.display(description=_("Online / last seen"))
+    def presence_summary(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from datetime import datetime, timezone as dt_timezone
+
+        from django.utils.formats import localize
+
+        from .presence import get_presence, is_online
+        from .user_sessions import compute_session_stats
+
+        online = is_online(obj.pk)
+        info = get_presence(obj.pk) or {}
+        stats = compute_session_stats(obj.pk)
+        last_ts = info.get("last_seen_ts")
+        last_label = "—"
+        if last_ts:
+            last_label = localize(
+                datetime.fromtimestamp(float(last_ts), tz=dt_timezone.utc).astimezone()
+            )
+        elif stats.last_session_at:
+            last_label = localize(stats.last_session_at.astimezone())
+        status = _("Online now") if online else _("Offline")
+        source = info.get("source") or "—"
+        return format_html(
+            "<div><strong>{}</strong> · source: {}</div><div>last seen: {}</div>",
+            status,
+            source,
+            last_label,
+        )
+
+    @admin.display(description=_("Visit stats"))
+    def session_stats_summary(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from django.utils.formats import localize
+
+        from .user_sessions import compute_session_stats, format_duration
+
+        stats = compute_session_stats(obj.pk)
+        first = localize(stats.first_session_at.astimezone()) if stats.first_session_at else "—"
+        last = localize(stats.last_session_at.astimezone()) if stats.last_session_at else "—"
+        return format_html(
+            "<div>sessions: <strong>{}</strong> · 7d: {} · 30d: {}</div>"
+            "<div>avg duration: {} · active days (30d): {} · return rate (30d): {:.0%}</div>"
+            "<div>first visit: {} · last visit: {}</div>",
+            stats.total_sessions,
+            stats.sessions_7d,
+            stats.sessions_30d,
+            format_duration(stats.avg_duration_seconds),
+            stats.active_days_30d,
+            stats.return_rate_30d,
+            first,
+            last,
+        )
+
+    @admin.display(description=_("Recent sessions"))
+    def recent_sessions_html(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from django.utils.formats import localize
+
+        from .user_sessions import format_duration, rollup_user_sessions
+
+        rows = rollup_user_sessions(obj.pk, limit=30)
+        if not rows:
+            return format_html("<div>{}</div>", _("No analytics sessions yet."))
+        head = format_html(
+            "<table style='width:100%;border-collapse:collapse;font-size:12px'>"
+            "<thead><tr>"
+            "<th style='text-align:left;padding:4px 6px'>{}</th>"
+            "<th style='text-align:left;padding:4px 6px'>{}</th>"
+            "<th style='text-align:left;padding:4px 6px'>{}</th>"
+            "<th style='text-align:left;padding:4px 6px'>{}</th>"
+            "<th style='text-align:left;padding:4px 6px'>{}</th>"
+            "<th style='text-align:left;padding:4px 6px'>{}</th>"
+            "</tr></thead><tbody>",
+            _("Started"),
+            _("Left"),
+            _("Duration"),
+            _("Views"),
+            _("Beats"),
+            _("Session"),
+        )
+        body = format_html_join(
+            "",
+            "<tr>"
+            "<td style='padding:4px 6px;border-top:1px solid #3333'>{}</td>"
+            "<td style='padding:4px 6px;border-top:1px solid #3333'>{}{}</td>"
+            "<td style='padding:4px 6px;border-top:1px solid #3333'>{}</td>"
+            "<td style='padding:4px 6px;border-top:1px solid #3333'>{}</td>"
+            "<td style='padding:4px 6px;border-top:1px solid #3333'>{}</td>"
+            "<td style='padding:4px 6px;border-top:1px solid #3333'><code>{}</code></td>"
+            "</tr>",
+            (
+                (
+                    localize(row.started_at.astimezone()),
+                    localize(row.ended_at.astimezone()),
+                    " ~" if row.ended_inferred else "",
+                    format_duration(row.duration_seconds),
+                    row.page_views,
+                    row.heartbeats,
+                    (row.session_id[:10] + "…") if len(row.session_id) > 12 else row.session_id,
+                )
+                for row in rows
+            ),
+        )
+        return format_html("{}{}</tbody></table>", head, body)
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)

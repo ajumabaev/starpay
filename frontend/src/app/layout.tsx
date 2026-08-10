@@ -6,6 +6,7 @@ import { ReactNode } from "react";
 
 import { LocaleProvider } from "@/components/locale-provider";
 import { AuthProvider } from "@/components/auth-provider";
+import { AnalyticsRouteTracker } from "@/components/analytics-route-tracker";
 import { EventStreamProvider } from "@/components/event-stream-provider";
 import { AppToaster } from "@/components/toaster";
 import { NetworkGuard } from "@/components/network-guard";
@@ -71,6 +72,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <NetworkGuard>
             <AuthProvider>
               <EventStreamProvider>
+                <AnalyticsRouteTracker />
                 <AppToaster />
                 {children}
               </EventStreamProvider>

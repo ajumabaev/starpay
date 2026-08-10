@@ -363,6 +363,10 @@ def auth_telegram(request, payload: TGAuthIn):
 
     attach_referral_if_needed(user, (payload.referral_code or "").strip())
     ensure_referral_code(user)
+    from django.utils import timezone as dj_timezone
+
+    user.last_login = dj_timezone.now()
+    user.save(update_fields=["last_login"])
     access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
     refresh = create_refresh_token(user_id=user.id)
     response = JsonResponse({"client_message": "Authentication successful", "user": _user_payload(user)})

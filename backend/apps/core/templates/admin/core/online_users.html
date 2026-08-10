@@ -1,0 +1,68 @@
+{% extends "admin/base.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }} | {{ site_title|default:_("Django site admin") }}{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <meta http-equiv="refresh" content="{{ refresh_seconds|default:15 }}">
+{% endblock %}
+
+{% block content %}
+<div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <h1 class="text-xl font-semibold text-font-important-light dark:text-font-important-dark">
+        {% trans "Online users" %}
+      </h1>
+      <p class="text-sm text-muted-foreground">
+        {% blocktrans with n=online_count ttl=presence_ttl %}{{ n }} online now (presence TTL {{ ttl }}s). Auto-refresh every 15s.{% endblocktrans %}
+        {% if generated_at %}
+          <span class="whitespace-nowrap">
+            {% blocktrans with ts=generated_at|date:"Y-m-d H:i:s" %}Updated {{ ts }}{% endblocktrans %}
+          </span>
+        {% endif %}
+      </p>
+    </div>
+    <a
+      href="{% url 'admin:core_user_changelist' %}"
+      class="text-sm text-primary-600 hover:underline dark:text-primary-500"
+    >{% trans "All users" %}</a>
+  </div>
+
+  <div class="overflow-x-auto rounded border border-base-200 dark:border-base-800">
+    <table class="min-w-full text-sm">
+      <thead class="bg-base-50 dark:bg-base-900">
+        <tr>
+          <th class="px-3 py-2 text-left font-medium">{% trans "User" %}</th>
+          <th class="px-3 py-2 text-left font-medium">{% trans "Telegram ID" %}</th>
+          <th class="px-3 py-2 text-left font-medium">{% trans "Source" %}</th>
+          <th class="px-3 py-2 text-left font-medium">{% trans "Last seen" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in online_items %}
+        <tr class="border-t border-base-200 dark:border-base-800">
+          <td class="px-3 py-2">
+            {% if item.change_url %}
+              <a class="text-primary-600 hover:underline dark:text-primary-500" href="{{ item.change_url }}">{{ item.label }}</a>
+            {% else %}
+              {{ item.label }}
+            {% endif %}
+          </td>
+          <td class="px-3 py-2">{{ item.telegram_id|default:"—" }}</td>
+          <td class="px-3 py-2"><code>{{ item.source }}</code></td>
+          <td class="px-3 py-2">
+            {% if item.last_seen %}{{ item.last_seen|date:"Y-m-d H:i:s" }}{% else %}—{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td class="px-3 py-4 text-muted-foreground" colspan="4">{% trans "Nobody online right now." %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

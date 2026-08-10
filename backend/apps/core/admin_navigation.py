@@ -21,6 +21,11 @@ def admin_sidebar_navigation() -> list[dict]:
                     "link": lambda request: _reverse_admin("admin:core_user_changelist"),
                 },
                 {
+                    "title": _("Online"),
+                    "icon": "sensors",
+                    "link": lambda request: _reverse_admin("admin:online_users"),
+                },
+                {
                     "title": _("Orders"),
                     "icon": "receipt_long",
                     "link": lambda request: _reverse_admin("admin:core_buyorder_changelist"),

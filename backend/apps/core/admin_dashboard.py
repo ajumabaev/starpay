@@ -49,8 +49,18 @@ def _fmt(value) -> str:
 
 
 def build_monitoring_apps() -> list[dict[str, Any]]:
+    online_link = None
+    try:
+        online_link = reverse("admin:online_users")
+    except NoReverseMatch:
+        online_link = None
     return _launcher(
         [
+            {
+                "title": _("Online users"),
+                "icon": "sensors",
+                "link": online_link,
+            },
             {
                 "title": _("Analytics events"),
                 "icon": "monitoring",
