@@ -2,7 +2,10 @@
 
 DataImpulse (and similar residential providers) must NOT share one endpoint:
 
-* Fragment / Cloudflare — rotating residential HTTP (new IP per request).
+* Fragment / Cloudflare — residential HTTP port 823.
+  Within one ``fragment_http_proxy_patch()`` call we pin a sticky DI session so
+  hash GET + API POSTs share an IP; between calls the session id rotates.
+  Page GETs and API POSTs use curl_cffi Chrome TLS when the proxy is on.
 * Telethon MTProto — sticky SOCKS per account (stable IP for the session).
 
 Never route TonAPI, Bot API, or Fragment NFT CDN through these proxies —
@@ -12,6 +15,7 @@ that burns paid traffic for hosts that accept datacenter IPs.
 from __future__ import annotations
 
 import logging
+import secrets
 import threading
 from contextlib import contextmanager
 from typing import Any, Iterator
@@ -26,6 +30,18 @@ _FRAGMENT_PATCH_LOCK = threading.Lock()
 _ORIG_ASYNC_CLIENT = None
 _ORIG_SYNC_CLIENT = None
 _HTTP_UTILS_PATCHED = False
+_ORIG_FRAG_HTTP: dict[str, Any] = {}
+
+
+class FragmentHttpBlocked(Exception):
+    """Cloudflare/WAF (or empty body) blocked Fragment HTTP — not cookie expiry."""
+
+    def __init__(self, status: int, context: str, snippet: str = "") -> None:
+        self.status = int(status)
+        self.context = context
+        self.snippet = (snippet or "")[:160]
+        extra = f" body={self.snippet!r}" if self.snippet else ""
+        super().__init__(f"Fragment HTTP {self.status} for {context} (WAF/blocked){extra}")
 
 
 def _truthy(value: str | None) -> bool:
@@ -69,8 +85,12 @@ def fragment_proxy_enabled() -> bool:
     return bool(fragment_proxy_url())
 
 
-def fragment_proxy_url() -> str | None:
-    """Rotating HTTP(S) proxy URL for Fragment.com only (port 823 by default)."""
+def fragment_proxy_url(*, sticky_session: str | None = None) -> str | None:
+    """HTTP(S) proxy URL for Fragment.com only (port 823 by default).
+
+    When ``sticky_session`` is set (and no full-URL override), DI login gets
+    ``__session.<id>`` + ``__sessttl.<n>`` so hash + POSTs in one patch share an IP.
+    """
     override = (getattr(settings, "FRAGMENT_HTTP_PROXY", None) or "").strip()
     if override:
         return override
@@ -80,7 +100,13 @@ def fragment_proxy_url() -> str | None:
         return None
     host = dataimpulse_host()
     port = int(getattr(settings, "FRAGMENT_PROXY_PORT", 823) or 823)
-    user = _di_login_with_params()
+    extras: list[str] = []
+    if sticky_session:
+        session_id = "".join(ch for ch in sticky_session if ch.isalnum())[:24] or "frag"
+        ttl = int(getattr(settings, "FRAGMENT_PROXY_SESSTTL", 60) or 60)
+        ttl = max(1, min(120, ttl))
+        extras.extend([f"session.{session_id}", f"sessttl.{ttl}"])
+    user = _di_login_with_params(*extras)
     return f"http://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}"
 
 
@@ -228,15 +254,41 @@ def fragment_proxy_hosts() -> frozenset[str]:
     return frozenset({"fragment.com", "www.fragment.com"})
 
 
+def _cookies_from_httpx_session(session: Any) -> dict[str, str]:
+    out: dict[str, str] = {}
+    try:
+        jar = getattr(session, "cookies", None)
+        if jar is None:
+            return out
+        if hasattr(jar, "items"):
+            for key, value in jar.items():
+                out[str(key)] = str(value)
+            return out
+        for cookie in jar:
+            name = getattr(cookie, "name", None)
+            value = getattr(cookie, "value", None)
+            if name is not None and value is not None:
+                out[str(name)] = str(value)
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
 @contextmanager
 def fragment_http_proxy_patch() -> Iterator[None]:
-    """Route FragmentAPI/httpx calls to fragment.com via rotating residential proxy.
+    """Route FragmentAPI calls to fragment.com via residential proxy + curl_cffi.
 
     Uses host mounts so tonapi.io and other hosts stay on the server IP.
+    One sticky DI session per outermost patch so hash GET + API POSTs share an IP.
     """
     global _FRAGMENT_PATCH_DEPTH, _ORIG_ASYNC_CLIENT, _ORIG_SYNC_CLIENT
 
-    proxy_url = fragment_proxy_url() if fragment_proxy_enabled() else None
+    if not fragment_proxy_enabled():
+        yield
+        return
+
+    sticky = secrets.token_hex(6)
+    proxy_url = fragment_proxy_url(sticky_session=sticky)
     if not proxy_url:
         yield
         return
@@ -276,7 +328,10 @@ def fragment_http_proxy_patch() -> Iterator[None]:
             httpx.AsyncClient = _ProxiedAsyncClient  # type: ignore[misc,assignment]
             httpx.Client = _ProxiedSyncClient  # type: ignore[misc,assignment]
             _install_fragment_http_utils_curl(proxy_url)
-            logger.info("fragment_http_proxy_enabled host=fragment.com via rotating proxy")
+            logger.info(
+                "fragment_http_proxy_enabled host=fragment.com via sticky session=%s",
+                sticky,
+            )
         _FRAGMENT_PATCH_DEPTH += 1
 
     try:
@@ -289,31 +344,53 @@ def fragment_http_proxy_patch() -> Iterator[None]:
                 httpx.Client = _ORIG_SYNC_CLIENT  # type: ignore[misc,assignment]
                 _ORIG_ASYNC_CLIENT = None
                 _ORIG_SYNC_CLIENT = None
+                _restore_fragment_http_utils_curl()
 
 
 def _install_fragment_http_utils_curl(proxy_url: str) -> None:
-    """Prefer curl_cffi for Fragment page GETs (TLS impersonation + rotating IP)."""
+    """curl_cffi for Fragment page GETs + API POSTs (Chrome TLS + sticky proxy)."""
     global _HTTP_UTILS_PATCHED
-    if _HTTP_UTILS_PATCHED:
-        return
     try:
         from curl_cffi.requests import AsyncSession
     except ImportError:
-        logger.warning("curl_cffi not installed — Fragment GETs use httpx+proxy only")
+        logger.warning("curl_cffi not installed — Fragment HTTP uses httpx+proxy only")
         return
 
     try:
         from FragmentAPI.exceptions import FragmentPageError, ParseError
+        from FragmentAPI.types.constants import FRAGMENT_BASE_URL
         from FragmentAPI.utils import http as frag_http
     except ImportError:
         return
 
     impersonate = (getattr(settings, "FRAGMENT_CURL_IMPERSONATE", None) or "chrome120").strip() or "chrome120"
 
+    if not _HTTP_UTILS_PATCHED:
+        _ORIG_FRAG_HTTP["fetch_page_ajax"] = frag_http.fetch_page_ajax
+        _ORIG_FRAG_HTTP["fetch_fragment_hash"] = frag_http.fetch_fragment_hash
+        _ORIG_FRAG_HTTP["post_FragmentAPI"] = frag_http.post_FragmentAPI
+
     def _parse_json(response: Any, context: str) -> dict[str, Any]:
+        status = int(getattr(response, "status_code", 0) or 0)
+        raw = getattr(response, "content", None) or getattr(response, "text", None) or b""
+        if isinstance(raw, str):
+            body_len = len(raw)
+            snippet = raw[:120]
+        else:
+            body_len = len(raw)
+            try:
+                snippet = bytes(raw[:120]).decode("utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                snippet = ""
+        if status >= 400:
+            raise FragmentHttpBlocked(status, context, snippet)
+        if body_len == 0:
+            raise FragmentHttpBlocked(status or 0, context, "empty body")
         try:
             data = response.json()
         except Exception as exc:  # noqa: BLE001
+            if status and status != 200:
+                raise FragmentHttpBlocked(status, context, snippet) from exc
             raise ParseError(ParseError.UNPARSEABLE.format(context=context, exc=exc)) from exc
         if not isinstance(data, dict):
             raise ParseError(ParseError.UNPARSEABLE.format(context=context, exc="not a JSON object"))
@@ -332,8 +409,10 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
         if response.status_code == 302:
             raise FragmentPageError(FragmentPageError.ITEM_NOT_FOUND.format(url=page_url))
         if response.status_code != 200:
-            raise FragmentPageError(
-                FragmentPageError.BAD_STATUS.format(status=response.status_code, url=page_url)
+            raise FragmentHttpBlocked(
+                int(response.status_code),
+                f"page {page_url}",
+                (getattr(response, "text", None) or "")[:120],
             )
         return _parse_json(response, f"page {page_url}")
 
@@ -347,6 +426,8 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
         ) as session:
             response = await session.get("https://fragment.com", headers=full_headers)
         if response.status_code != 200:
+            # Keep library wording so existing cookie-expiry heuristics still apply
+            # when the landing page itself rejects the session.
             raise FragmentPageError(
                 FragmentPageError.BAD_STATUS.format(
                     status=response.status_code,
@@ -355,7 +436,53 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
             )
         return frag_http._extract_hash_from_text(response.text, "https://fragment.com")
 
+    async def post_FragmentAPI(session, fragment_hash, headers, data):  # noqa: ANN001
+        method = str((data or {}).get("method") or "request")
+        url = f"{FRAGMENT_BASE_URL}/api?hash={fragment_hash}"
+        cookies = _cookies_from_httpx_session(session)
+        raw_timeout = getattr(session, "timeout", None)
+        timeout = 20.0
+        if isinstance(raw_timeout, (int, float)):
+            timeout = float(raw_timeout)
+        elif raw_timeout is not None:
+            for attr in ("read", "pool", "timeout"):
+                value = getattr(raw_timeout, attr, None)
+                if isinstance(value, (int, float)) and value > 0:
+                    timeout = float(value)
+                    break
+        async with AsyncSession(
+            cookies=cookies,
+            timeout=timeout,
+            proxy=proxy_url,
+            impersonate=impersonate,
+        ) as curl_session:
+            response = await curl_session.post(url, headers=headers, data=data)
+        logger.debug(
+            "fragment_curl_cffi_post method=%s status=%s",
+            method,
+            getattr(response, "status_code", None),
+        )
+        return _parse_json(response, method)
+
     frag_http.fetch_page_ajax = fetch_page_ajax  # type: ignore[assignment]
     frag_http.fetch_fragment_hash = fetch_fragment_hash  # type: ignore[assignment]
+    frag_http.post_FragmentAPI = post_FragmentAPI  # type: ignore[assignment]
     _HTTP_UTILS_PATCHED = True
-    logger.info("fragment_curl_cffi_hash_fetch enabled impersonate=%s", impersonate)
+    logger.info("fragment_curl_cffi_http enabled impersonate=%s", impersonate)
+
+
+def _restore_fragment_http_utils_curl() -> None:
+    global _HTTP_UTILS_PATCHED
+    if not _HTTP_UTILS_PATCHED:
+        return
+    try:
+        from FragmentAPI.utils import http as frag_http
+    except ImportError:
+        _ORIG_FRAG_HTTP.clear()
+        _HTTP_UTILS_PATCHED = False
+        return
+
+    for name, original in _ORIG_FRAG_HTTP.items():
+        setattr(frag_http, name, original)
+    _ORIG_FRAG_HTTP.clear()
+    _HTTP_UTILS_PATCHED = False

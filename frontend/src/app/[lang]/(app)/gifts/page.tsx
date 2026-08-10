@@ -1,7 +1,7 @@
 "use client";
 
 import { Gift } from "@phosphor-icons/react";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
@@ -13,6 +13,14 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
+import {
+  consumeGiftsListReturnPending,
+  isGiftsListReturnPending,
+  markGiftsListReturnPending,
+  readGiftsListScroll,
+  restoreGiftsListScroll,
+  saveGiftsListScroll,
+} from "@/lib/gifts-scroll";
 import { type TelegramGift } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
@@ -27,6 +35,8 @@ const GIFTS_WARM_LIMIT = 24;
 export default function GiftsPage() {
   const { locale, user } = useAuth();
   const t = dictionaries[locale];
+  const [scrollReady, setScrollReady] = useState(() => !isGiftsListReturnPending());
+  const restoreRanRef = useRef(false);
 
   const fetchPage = useCallback(
     async (page: number, pageSize: number) => {
@@ -42,9 +52,33 @@ export default function GiftsPage() {
     key: giftsListCacheKey(locale, user?.id),
     pageSize: GIFTS_PAGE_SIZE,
     staleMs: 90_000,
+    refetchOnMount: false,
     fetchPage,
     getItemId: (g) => g.gift_id,
   });
+
+  // Remount after detail: re-apply scroll once cached rows paint.
+  useLayoutEffect(() => {
+    if (restoreRanRef.current) return;
+    if (!isGiftsListReturnPending() && scrollReady) return;
+    if (loading && items.length === 0) return;
+
+    const saved = readGiftsListScroll();
+    consumeGiftsListReturnPending();
+    restoreRanRef.current = true;
+
+    if (!saved || (saved.windowY <= 0 && saved.mainY <= 0)) {
+      setScrollReady(true);
+      return;
+    }
+
+    const stop = restoreGiftsListScroll(saved);
+    const done = window.setTimeout(() => setScrollReady(true), 520);
+    return () => {
+      stop();
+      window.clearTimeout(done);
+    };
+  }, [items.length, loading, scrollReady]);
 
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);
@@ -90,7 +124,7 @@ export default function GiftsPage() {
               </>
             ) : null}
           </div>
-          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore && scrollReady} />
         </div>
       )}
     </PageContainer>
@@ -117,6 +151,7 @@ function GiftCard({
       : null;
 
   const warmDetail = () => {
+    saveGiftsListScroll();
     warmImageUrl(thumb);
     warmImageUrl(gift.preview_url);
     if (gift.is_animated && animated) warmLottieUrl(animated);
@@ -129,6 +164,10 @@ function GiftCard({
       prefetch
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
+      onClick={() => {
+        saveGiftsListScroll();
+        markGiftsListReturnPending();
+      }}
       className={cn(
         "flex aspect-[5/6] flex-col items-center justify-center gap-2 rounded-[14px] bg-surface p-3",
         "transition hover:bg-surface-hover",

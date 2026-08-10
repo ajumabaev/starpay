@@ -129,7 +129,11 @@ export default function NftDetailPage() {
     if (!el) return;
     const apply = (width: number, height: number) => {
       const next = Math.max(220, Math.round(Math.min(width, height) * 0.9));
-      setMediaSize((prev) => (prev === next ? prev : next));
+      setMediaSize((prev) => {
+        // Keyboard / visualViewport shrink must not rescale the NFT media.
+        if (prev > 0 && next < prev) return prev;
+        return prev === next ? prev : next;
+      });
     };
     apply(el.clientWidth, el.clientHeight);
     if (typeof ResizeObserver === "undefined") return;

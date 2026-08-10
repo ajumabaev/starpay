@@ -33,9 +33,15 @@ USDT_JETTON_MASTER_RAW = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146
 
 # Redis TTL for live Fragment quotes / wallet probes (seconds).
 STARS_PRICE_CACHE_TTL = 300
+STARS_PRICE_LAST_GOOD_TTL = 24 * 60 * 60
+PREMIUM_PRICE_CACHE_TTL = 300
+PREMIUM_PRICE_LAST_GOOD_TTL = 24 * 60 * 60
 WALLET_BALANCE_CACHE_TTL = 45
 TONAPI_USDT_CACHE_TTL = 120
 STARS_PRICE_CACHE_KEY = "fragment:stars_price_v1:{qty}"
+STARS_PRICE_LAST_GOOD_KEY = "fragment:stars_price_last_good_v1:{qty}"
+PREMIUM_PRICE_CACHE_KEY = "fragment:premium_price_v1:{months}"
+PREMIUM_PRICE_LAST_GOOD_KEY = "fragment:premium_price_last_good_v1:{months}"
 WALLET_BALANCE_CACHE_KEY = "fragment:wallet_balances_v2"
 TONAPI_USDT_CACHE_KEY = "fragment:tonapi_usdt_v1:{addr}"
 
@@ -64,27 +70,35 @@ def _run(coro):
     return result.get("value")
 
 
+def _is_fragment_waf_block(exc: BaseException) -> bool:
+    from .outbound_proxy import FragmentHttpBlocked
+
+    if isinstance(exc, FragmentHttpBlocked):
+        return True
+    code = getattr(exc, "code", None)
+    if code == "FRAGMENT_BLOCKED":
+        return True
+    message = (str(exc) or "").lower()
+    return "waf/blocked" in message or "fragment http 403" in message or "fragment http 429" in message
+
+
 def _is_fragment_auth_expiry(exc: BaseException) -> bool:
+    """True only for real cookie/session death — not Cloudflare IP blocks."""
+    if _is_fragment_waf_block(exc):
+        return False
     name = exc.__class__.__name__
     if name in {"CookieError", "VerificationError"}:
         return True
     message = (str(exc) or "").lower()
-    if "403" in message and (
-        "fragment" in message or "cookie" in message or "http" in message or "bad_status" in message
-    ):
-        return True
     if "cookies may be invalid" in message:
         return True
     if "cookie" in message and "expired" in message:
-        return True
-    if name in {"FragmentPageError"} and "403" in message:
         return True
     # Already-mapped ClientError from a nested call.
     code = getattr(exc, "code", None)
     if code in {"FRAGMENT_AUTH_REQUIRED", "FRAGMENT_AUTH_FAILED"}:
         return True
-    if code == "FRAGMENT_ERROR" and ("403" in message or "cookie" in message):
-        return True
+    # Bare 403 / FRAGMENT_ERROR+403 is often WAF — do not auto-authenticate.
     return False
 
 
@@ -99,6 +113,12 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
         )
     if name in {"UserNotFoundError"}:
         return ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    if _is_fragment_waf_block(exc):
+        return ClientError(
+            "FRAGMENT_BLOCKED",
+            "Fragment temporarily blocked this request — try again shortly",
+            502,
+        )
     if _is_fragment_auth_expiry(exc) or name in {"CookieError", "VerificationError"}:
         return ClientError("FRAGMENT_AUTH_REQUIRED", "Fragment session expired — re-authenticate in admin", 503)
     if name in {"ConfigError"}:
@@ -106,6 +126,49 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
     if name in {"WalletError", "TransactionError", "OperationError"}:
         return ClientError("FRAGMENT_FULFILL_FAILED", message[:200], 502)
     return ClientError("FRAGMENT_ERROR", message[:200], 502)
+
+
+def _decode_price_cache(cached: Any) -> dict[str, Decimal] | None:
+    if not isinstance(cached, dict) or cached.get("usd") is None:
+        return None
+    try:
+        return {
+            "usd": Decimal(str(cached["usd"])),
+            "ton": Decimal(str(cached.get("ton") or 0)),
+        }
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _write_price_caches(
+    *,
+    live_key: str,
+    last_good_key: str,
+    quote: dict[str, Decimal],
+    live_ttl: int,
+    last_good_ttl: int,
+) -> None:
+    from django.core.cache import cache
+
+    payload = {"usd": str(quote["usd"]), "ton": str(quote["ton"])}
+    cache.set(live_key, payload, timeout=live_ttl)
+    cache.set(last_good_key, payload, timeout=last_good_ttl)
+
+
+def _serve_stale_price_or_raise(last_good_key: str, exc: BaseException) -> dict[str, Decimal]:
+    from django.core.cache import cache
+
+    stale = _decode_price_cache(cache.get(last_good_key))
+    if stale is not None:
+        logger.warning(
+            "fragment_quote_stale_served key=%s err=%s",
+            last_good_key,
+            str(exc)[:160],
+        )
+        return stale
+    if isinstance(exc, ClientError):
+        raise exc
+    raise _map_fragment_error(exc) from exc
 
 
 def _is_premium_already_subscribed_message(raw: str | None) -> bool:
@@ -437,6 +500,34 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
     return cookies
 
 
+def clear_fragment_session() -> None:
+    """Drop Fragment cookies from the wallet (admin logout)."""
+    wallet = _wallet_row()
+    if wallet is None:
+        raise ClientError("FRAGMENT_NOT_CONFIGURED", "Fragment wallet is not configured", 503)
+    wallet.set_fragment_cookies(None)
+    wallet.fragment_authenticated_at = None
+    wallet.save(
+        update_fields=[
+            "fragment_cookies_encrypted",
+            "fragment_authenticated_at",
+            "updated_at",
+        ]
+    )
+    try:
+        from django.core.cache import cache
+
+        cache.delete(WALLET_BALANCE_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from .readiness import invalidate_readiness_cache
+
+        invalidate_readiness_cache()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _jetton_master_raw(address: str | None) -> str:
     value = (address or "").strip().lower()
     if value.startswith("0:"):
@@ -667,15 +758,10 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
     from django.core.cache import cache
 
     cache_key = STARS_PRICE_CACHE_KEY.format(qty=qty)
-    cached = cache.get(cache_key)
-    if isinstance(cached, dict) and cached.get("usd") is not None:
-        try:
-            return {
-                "usd": Decimal(str(cached["usd"])),
-                "ton": Decimal(str(cached.get("ton") or 0)),
-            }
-        except (InvalidOperation, ValueError, TypeError):
-            pass
+    last_good_key = STARS_PRICE_LAST_GOOD_KEY.format(qty=qty)
+    cached = _decode_price_cache(cache.get(cache_key))
+    if cached is not None:
+        return cached
 
     async def _fn(client):
         import httpx
@@ -773,16 +859,18 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
 
     try:
         quote = _run_with_client(_fn, require_cookies=True)
-    except ClientError:
-        raise
+    except ClientError as exc:
+        return _serve_stale_price_or_raise(last_good_key, exc)
     except Exception as exc:  # noqa: BLE001
-        raise _map_fragment_error(exc) from exc
+        return _serve_stale_price_or_raise(last_good_key, exc)
 
     out = {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
-    cache.set(
-        cache_key,
-        {"usd": str(out["usd"]), "ton": str(out["ton"])},
-        timeout=STARS_PRICE_CACHE_TTL,
+    _write_price_caches(
+        live_key=cache_key,
+        last_good_key=last_good_key,
+        quote=out,
+        live_ttl=STARS_PRICE_CACHE_TTL,
+        last_good_ttl=STARS_PRICE_LAST_GOOD_TTL,
     )
     return out
 
@@ -1168,6 +1256,14 @@ def get_premium_price_quote(months: int) -> dict[str, Decimal]:
     """
     months_n = validate_premium_months(months)
 
+    from django.core.cache import cache
+
+    cache_key = PREMIUM_PRICE_CACHE_KEY.format(months=months_n)
+    last_good_key = PREMIUM_PRICE_LAST_GOOD_KEY.format(months=months_n)
+    cached = _decode_price_cache(cache.get(cache_key))
+    if cached is not None:
+        return cached
+
     async def _fn(client):
         from FragmentAPI.types.constants import PREMIUM_GIFT_PAGE
         from FragmentAPI.utils.http import build_headers, fetch_page_ajax
@@ -1196,12 +1292,20 @@ def get_premium_price_quote(months: int) -> dict[str, Decimal]:
 
     try:
         quote = _run_with_client(_fn, require_cookies=True)
-    except ClientError:
-        raise
+    except ClientError as exc:
+        return _serve_stale_price_or_raise(last_good_key, exc)
     except Exception as exc:  # noqa: BLE001
-        raise _map_fragment_error(exc) from exc
+        return _serve_stale_price_or_raise(last_good_key, exc)
 
-    return {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
+    out = {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
+    _write_price_caches(
+        live_key=cache_key,
+        last_good_key=last_good_key,
+        quote=out,
+        live_ttl=PREMIUM_PRICE_CACHE_TTL,
+        last_good_ttl=PREMIUM_PRICE_LAST_GOOD_TTL,
+    )
+    return out
 
 
 def get_premium_usd_price(months: int) -> Decimal:

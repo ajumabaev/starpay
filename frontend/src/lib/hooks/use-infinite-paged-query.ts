@@ -157,15 +157,25 @@ export function useInfinitePagedQuery<T>({
     }
   }, [enabled]);
 
-  // Paint cached data before first paint when remounting.
+  // Paint cached data before first paint when remounting / switching keys.
   useLayoutEffect(() => {
     if (!key || !enabled) return;
     const hit = readCache<T>(key);
-    if (!hit) return;
-    setItems(hit.items);
-    setTotal(hit.total);
-    setPage(hit.page ?? 1);
-    setLoading(false);
+    if (hit) {
+      setItems(hit.items);
+      setTotal(hit.total);
+      setPage(hit.page ?? 1);
+      setLoading(false);
+      return;
+    }
+    // Cache miss (new filter/search/sort) — skeleton immediately, never empty flash.
+    setItems([]);
+    setTotal(0);
+    setPage(1);
+    pageRef.current = 1;
+    totalRef.current = 0;
+    itemsLenRef.current = 0;
+    setLoading(true);
   }, [key, enabled]);
 
   useEffect(() => {
@@ -184,9 +194,6 @@ export function useInfinitePagedQuery<T>({
       void reload().catch(() => undefined);
       return;
     }
-    setItems([]);
-    setTotal(0);
-    setPage(1);
     void reload().catch(() => undefined);
   }, [key, enabled, reload]);
 

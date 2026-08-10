@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/api";
 import type { TelegramGift } from "@/lib/gifts";
-import type { NftListing, NftsPage } from "@/lib/nfts";
+import type { NftFacetsPayload, NftListing, NftsPage } from "@/lib/nfts";
+import { NFT_FACETS_CACHE_KEY, mapNftFacetsPayload } from "@/lib/nfts";
 import type { Asset, Order, OrdersPage, Quote, StarsPackage } from "@/lib/orders";
 import { fetchQueryCache, peekQueryCache, writeQueryCache } from "@/lib/query-cache";
 import {
@@ -163,6 +164,10 @@ export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
       };
     }).catch(() => undefined),
     warmNftsListIfEmpty(userKey).catch(() => undefined),
+    fetchQueryCache(NFT_FACETS_CACHE_KEY, async () => {
+      const payload = await apiFetch<NftFacetsPayload>("/nfts/facets");
+      return mapNftFacetsPayload(payload);
+    }).catch(() => undefined),
     fetchQueryCache("referral:summary", () => apiFetch<ReferralSummary>("/referral")).catch(
       () => undefined,
     ),
@@ -200,6 +205,12 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   }
   if (path.includes("/nfts") && !/\/nfts\/[^/]+/.test(path)) {
     run(() => warmNftsListIfEmpty(userKey));
+    run(() =>
+      fetchQueryCache(NFT_FACETS_CACHE_KEY, async () => {
+        const payload = await apiFetch<NftFacetsPayload>("/nfts/facets");
+        return mapNftFacetsPayload(payload);
+      }),
+    );
     return;
   }
   if (path.includes("/orders")) {

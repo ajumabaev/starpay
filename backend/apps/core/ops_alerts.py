@@ -172,6 +172,7 @@ _FAILURE_HEADLINES: dict[str, str] = {
     "INSUFFICIENT_TREASURY": "❌ Insufficient treasury USDT balance (internal ledger)",
     "FRAGMENT_NOT_CONFIGURED": "❌ Fragment wallet is not configured",
     "FRAGMENT_AUTH_REQUIRED": "❌ Fragment session expired — re-authenticate in admin",
+    "FRAGMENT_BLOCKED": "⚠️ Fragment temporarily blocked (Cloudflare/WAF)",
     "FRAGMENT_FULFILL_FAILED": "❌ Fragment Stars purchase failed",
     "FRAGMENT_ERROR": "❌ Fragment API error",
     "INVALID_RECIPIENT": "❌ Invalid Telegram recipient",

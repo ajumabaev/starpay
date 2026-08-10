@@ -995,6 +995,29 @@ def nfts_list(
     }
 
 
+@router.get("/nfts/facets")
+def nfts_facets(request):
+    """Lightweight filter options — independent of catalog list cache/pagination."""
+    _require_user(request)
+    cfg = get_or_create_app_config()
+    from .nft_catalog import facets_payload
+
+    if not getattr(cfg, "nft_catalog_enabled", True):
+        return {
+            "collections": [],
+            "models": [],
+            "backdrops": [],
+            "symbols": [],
+        }
+    facets = facets_payload()
+    return {
+        "collections": facets["collections"],
+        "models": facets["models"],
+        "backdrops": facets["backdrops"],
+        "symbols": facets["symbols"],
+    }
+
+
 @router.get("/nfts/{slug}/preview-image")
 def nfts_preview_image(request, slug: str, size: str = "medium"):
     """Same-origin Fragment preview proxy (Telegram WebView + CORS-safe sampling)."""

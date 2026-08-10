@@ -51,6 +51,37 @@ export type NftsPage = {
   expanding?: boolean;
 };
 
+export type NftFacetsPayload = {
+  collections: NftCollectionOption[];
+  models: string[];
+  backdrops: string[];
+  symbols: string[];
+};
+
+export const NFT_FACETS_CACHE_KEY = "nfts:facets:v1";
+
+export function mapNftFacetsPayload(data: {
+  collections?: NftCollectionOption[];
+  models?: string[];
+  backdrops?: string[];
+  symbols?: string[];
+}): {
+  collections: { value: string; label: string }[];
+  models: { value: string; label: string }[];
+  backdrops: { value: string; label: string }[];
+  symbols: { value: string; label: string }[];
+} {
+  return {
+    collections: (data.collections || []).map((c) => ({
+      value: c.address,
+      label: c.name || c.address,
+    })),
+    models: (data.models || []).map((m) => ({ value: m, label: m })),
+    backdrops: (data.backdrops || []).map((m) => ({ value: m, label: m })),
+    symbols: (data.symbols || []).map((m) => ({ value: m, label: m })),
+  };
+}
+
 export function nftRouteId(nft: Pick<NftListing, "slug" | "address" | "id">): string {
   return (nft.slug || nft.id || nft.address || "").trim();
 }

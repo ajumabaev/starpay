@@ -1,13 +1,14 @@
 "use client";
 
 import { Cube } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import {
   NftCatalogToolbar,
   type NftCatalogFacets,
   type NftCatalogFilters,
+  type NftSortId,
 } from "@/components/nfts/nft-catalog-toolbar";
 import { PageContainer } from "@/components/layout/page-section";
 import { LocalizedLink } from "@/components/ui/localized-link";
@@ -23,15 +24,28 @@ import { dictionaries } from "@/lib/i18n";
 import {
   type NftListing,
   type NftsPage,
+  NFT_FACETS_CACHE_KEY,
+  mapNftFacetsPayload,
   nftLottieProxyUrl,
   nftPreviewProxyUrl,
   nftRouteId,
+  type NftFacetsPayload,
 } from "@/lib/nfts";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { extractImageEdgeColor } from "@/lib/image-edge-color";
 import { warmImageUrl, warmImageUrls, warmLottieUrl } from "@/lib/warm-media";
 import { seedNftDetailCache } from "@/lib/warm-app-data";
-import { saveNftsListScroll } from "@/lib/nfts-scroll";
+import {
+  consumeNftsListReturnPending,
+  isNftsListReturnPending,
+  markNftsListReturnPending,
+  readNftsListFilters,
+  readNftsListScroll,
+  restoreNftsListScroll,
+  saveNftsListFilters,
+  saveNftsListScroll,
+} from "@/lib/nfts-scroll";
+import { fetchQueryCache, peekQueryCache, writeQueryCache } from "@/lib/query-cache";
 
 const NFTS_PAGE_SIZE = 12;
 const NFTS_WARM_LIMIT = 24;
@@ -47,6 +61,20 @@ const DEFAULT_FILTERS: NftCatalogFilters = {
   backdrop: [],
   symbol: [],
 };
+
+function hydrateFiltersFromSession(): NftCatalogFilters {
+  if (typeof window === "undefined") return DEFAULT_FILTERS;
+  const saved = readNftsListFilters();
+  if (!saved) return DEFAULT_FILTERS;
+  return {
+    q: saved.q,
+    sort: (saved.sort as NftSortId) || "mix",
+    collection: saved.collection,
+    model: saved.model,
+    backdrop: saved.backdrop,
+    symbol: saved.symbol,
+  };
+}
 
 function joinCsv(values: string[]): string {
   return values.filter(Boolean).join(",");
@@ -68,15 +96,31 @@ export default function NftsPage() {
   const t = dictionaries[locale];
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
 
-  const [filters, setFilters] = useState<NftCatalogFilters>(DEFAULT_FILTERS);
-  const [debouncedQ, setDebouncedQ] = useState("");
-  const [facets, setFacets] = useState<NftCatalogFacets>({
-    collections: [],
-    models: [],
-    backdrops: [],
-    symbols: [],
+  const [filters, setFilters] = useState<NftCatalogFilters>(hydrateFiltersFromSession);
+  const [debouncedQ, setDebouncedQ] = useState(() => hydrateFiltersFromSession().q.trim());
+  /** Hold load-more until scroll restore finishes — otherwise sentinel at top loads page 2. */
+  const [scrollReady, setScrollReady] = useState(() => !isNftsListReturnPending());
+  const restoreRanRef = useRef(false);
+  const cachedFacets = peekQueryCache<NftCatalogFacets>(NFT_FACETS_CACHE_KEY);
+  const [facets, setFacets] = useState<NftCatalogFacets>(
+    () =>
+      cachedFacets ?? {
+        collections: [],
+        models: [],
+        backdrops: [],
+        symbols: [],
+      },
+  );
+  const [facetsReady, setFacetsReady] = useState(() => {
+    const hit = cachedFacets;
+    return Boolean(
+      hit &&
+        (hit.collections.length ||
+          hit.models.length ||
+          hit.backdrops.length ||
+          hit.symbols.length),
+    );
   });
-  const [facetsReady, setFacetsReady] = useState(false);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -84,6 +128,33 @@ export default function NftsPage() {
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
   }, [filters.q]);
+
+  // Keep filter snapshot for detail → list remount (page state is otherwise lost).
+  useEffect(() => {
+    saveNftsListFilters(filters);
+  }, [filters]);
+
+  // Facets must not wait on list pagination — list cache hits skip fetchPage entirely.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await fetchQueryCache(NFT_FACETS_CACHE_KEY, async () => {
+          const payload = await apiFetch<NftFacetsPayload>("/nfts/facets");
+          return mapNftFacetsPayload(payload);
+        });
+        if (cancelled) return;
+        setFacets(data);
+        setFacetsReady(true);
+        writeQueryCache(NFT_FACETS_CACHE_KEY, data);
+      } catch {
+        if (!cancelled) setFacetsReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const queryFilters = useMemo(
     () => ({ ...filters, q: debouncedQ }),
@@ -126,25 +197,18 @@ export default function NftsPage() {
       if (symbol) params.set("symbol", symbol);
       const data = await apiFetch<NftsPage>(`/nfts?${params.toString()}`);
       if (data.facets) {
-        setFacets({
-          collections: (data.facets.collections?.length
+        const mapped = mapNftFacetsPayload({
+          collections: data.facets.collections?.length
             ? data.facets.collections
-            : data.collections || []
-          ).map((c) => ({ value: c.address, label: c.name || c.address })),
-          models: (data.facets.models || []).map((m) => ({ value: m, label: m })),
-          backdrops: (data.facets.backdrops || []).map((m) => ({ value: m, label: m })),
-          symbols: (data.facets.symbols || []).map((m) => ({ value: m, label: m })),
+            : data.collections || [],
+          models: data.facets.models || [],
+          backdrops: data.facets.backdrops || [],
+          symbols: data.facets.symbols || [],
         });
-      } else if (data.collections?.length) {
-        setFacets((prev) => ({
-          ...prev,
-          collections: data.collections.map((c) => ({
-            value: c.address,
-            label: c.name || c.address,
-          })),
-        }));
+        setFacets(mapped);
+        setFacetsReady(true);
+        writeQueryCache(NFT_FACETS_CACHE_KEY, mapped);
       }
-      setFacetsReady(true);
       return { items: data.items ?? [], total: Number(data.total) || 0 };
     },
     [queryFilters],
@@ -160,6 +224,29 @@ export default function NftsPage() {
       fetchPage,
       getItemId: (n) => n.slug || n.address || n.id || "",
     });
+
+  // Remount after detail: re-apply scroll once cached rows paint (height exists).
+  useLayoutEffect(() => {
+    if (restoreRanRef.current) return;
+    if (!isNftsListReturnPending() && scrollReady) return;
+    if (loading && items.length === 0) return;
+
+    const saved = readNftsListScroll();
+    consumeNftsListReturnPending();
+    restoreRanRef.current = true;
+
+    if (!saved || (saved.windowY <= 0 && saved.mainY <= 0)) {
+      setScrollReady(true);
+      return;
+    }
+
+    const stop = restoreNftsListScroll(saved);
+    const done = window.setTimeout(() => setScrollReady(true), 520);
+    return () => {
+      stop();
+      window.clearTimeout(done);
+    };
+  }, [items.length, loading, scrollReady]);
 
   useEffect(() => {
     if (error) showApiErrorToast(error, locale);
@@ -186,6 +273,7 @@ export default function NftsPage() {
   }, []);
 
   const showSkeleton = loading || searchPending;
+  // Keep prior grid while debouncing search; skeleton only when the active query has no rows yet.
   const showEmpty = !showSkeleton && items.length === 0;
   const emptyText = filtersActive(queryFilters) ? t.nftsNoResults : t.nftsEmpty;
 
@@ -229,7 +317,7 @@ export default function NftsPage() {
               </>
             ) : null}
           </div>
-          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore && scrollReady} />
         </div>
       )}
     </PageContainer>
@@ -263,7 +351,10 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
       prefetch
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
-      onClick={saveNftsListScroll}
+      onClick={() => {
+        saveNftsListScroll();
+        markNftsListReturnPending();
+      }}
       className={cn(
         "group flex flex-col overflow-hidden rounded-[14px] bg-surface",
         "transition hover:bg-surface-hover",

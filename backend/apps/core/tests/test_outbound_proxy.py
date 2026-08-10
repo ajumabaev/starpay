@@ -29,6 +29,64 @@ class OutboundProxyTests(SimpleTestCase):
         self.assertIn("gw.dataimpulse.com:823", url)
         self.assertIn("diuser", url)
         self.assertNotIn(":10000", url)
+        sticky = fragment_proxy_url(sticky_session="abc123")
+        assert sticky is not None
+        self.assertIn("session.abc123", sticky)
+        self.assertIn("sessttl.", sticky)
+
+    @override_settings(
+        DATAIMPULSE_LOGIN="diuser",
+        DATAIMPULSE_PASSWORD="secret",
+        DATAIMPULSE_HOST="gw.dataimpulse.com",
+        DATAIMPULSE_COUNTRY="",
+        FRAGMENT_HTTP_PROXY="",
+        FRAGMENT_PROXY_ENABLED="1",
+        FRAGMENT_PROXY_PORT="823",
+        FRAGMENT_PROXY_SESSTTL="45",
+    )
+    def test_fragment_http_blocked_not_auth_expiry(self):
+        from apps.core.fragment_client import _is_fragment_auth_expiry, _map_fragment_error
+        from apps.core.outbound_proxy import FragmentHttpBlocked
+
+        blocked = FragmentHttpBlocked(403, "updateStarsPrices", "<html>")
+        self.assertFalse(_is_fragment_auth_expiry(blocked))
+        mapped = _map_fragment_error(blocked)
+        self.assertEqual(mapped.code, "FRAGMENT_BLOCKED")
+        self.assertEqual(mapped.status_code, 502)
+
+    @override_settings(
+        CACHES={
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": "fragment-stale-test",
+            }
+        }
+    )
+    def test_stars_quote_serves_last_good_on_live_fail(self):
+        from decimal import Decimal
+        from unittest.mock import patch
+
+        from django.core.cache import cache
+
+        from apps.core.exceptions import ClientError
+        from apps.core.fragment_client import (
+            STARS_PRICE_LAST_GOOD_KEY,
+            get_stars_price_quote,
+        )
+
+        cache.clear()
+        cache.set(
+            STARS_PRICE_LAST_GOOD_KEY.format(qty=50),
+            {"usd": "1.234000", "ton": "0.500000"},
+            timeout=3600,
+        )
+        with patch(
+            "apps.core.fragment_client._run_with_client",
+            side_effect=ClientError("FRAGMENT_BLOCKED", "blocked", 502),
+        ):
+            quote = get_stars_price_quote(50)
+        self.assertEqual(quote["usd"], Decimal("1.234000"))
+        self.assertEqual(quote["ton"], Decimal("0.500000"))
 
     @override_settings(
         DATAIMPULSE_LOGIN="diuser",

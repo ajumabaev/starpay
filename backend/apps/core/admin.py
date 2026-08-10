@@ -1817,7 +1817,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "created_at",
         "updated_at",
     )
-    actions_detail = ["authenticate_fragment"]
+    actions_detail = ["authenticate_fragment", "check_fragment", "logout_fragment"]
     fieldsets = (
         (
             _("Fragment (fulfill provider)"),
@@ -1906,6 +1906,57 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         except Exception as exc:  # noqa: BLE001
             logger.exception("fragment_authenticate failed")
             messages.error(request, _("Authenticate failed: %(error)s") % {"error": exc})
+        return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+
+    @action(description=_("Check Fragment"))
+    def check_fragment(self, request, object_id):
+        """Probe cookies + wallet balances without re-authenticating."""
+        from . import fragment_client
+
+        wallet = Wallet.objects.filter(pk=object_id).first()
+        if wallet is None or not wallet.mnemonic:
+            messages.error(request, _("Wallet mnemonic is not set"))
+            return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+        if not wallet.fragment_cookies:
+            messages.warning(request, _("Not authenticated — use Authenticate Fragment first."))
+            return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+        try:
+            from django.conf import settings as dj_settings
+            from django.core.cache import cache
+
+            cache.delete(fragment_client.WALLET_BALANCE_CACHE_KEY)
+            balances = fragment_client.get_wallet_balances()
+            tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
+            messages.success(
+                request,
+                _(
+                    "Fragment session OK. USDT=%(usdt)s · TON=%(ton)s · TonAPI=%(tonapi)s"
+                )
+                % {
+                    "usdt": balances.get("balance_usdt"),
+                    "ton": balances.get("balance_gram") or balances.get("balance_ton"),
+                    "tonapi": tonapi,
+                },
+            )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("fragment_check failed")
+            messages.error(request, _("Check failed: %(error)s") % {"error": exc})
+        return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+
+    @action(description=_("Logout Fragment"))
+    def logout_fragment(self, request, object_id):
+        from . import fragment_client
+
+        try:
+            fragment_client.clear_fragment_session()
+            messages.success(request, _("Fragment session cleared. Authenticate again before fulfillment."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("fragment_logout failed")
+            messages.error(request, _("Logout failed: %(error)s") % {"error": exc})
         return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
 

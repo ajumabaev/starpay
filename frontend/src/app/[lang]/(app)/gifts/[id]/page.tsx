@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
@@ -42,6 +42,7 @@ export default function GiftDetailPage() {
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const heroRef = useRef<HTMLDivElement>(null);
+  const mediaLockedRef = useRef(false);
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
 
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
@@ -54,7 +55,8 @@ export default function GiftDetailPage() {
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [forceError, setForceError] = useState(false);
-  const [mediaSize, setMediaSize] = useState(260);
+  // 0 until first layout — lock afterward so Telegram keyboard can't shrink media.
+  const [mediaSize, setMediaSize] = useState(0);
 
   useAutoResizeTextarea(messageRef, message, 4);
 
@@ -77,13 +79,26 @@ export default function GiftDetailPage() {
     if (gift.is_animated) warmLottieUrl(gift.animated_url);
   }, [gift]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    mediaLockedRef.current = false;
+    setMediaSize(0);
     const el = heroRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
+    const apply = (width: number, height: number) => {
+      const next = Math.max(220, Math.round(Math.min(width, height) * 0.9));
+      setMediaSize((prev) => {
+        // Ignore shrink from keyboard / visualViewport — keep first good size.
+        if (mediaLockedRef.current && next < prev) return prev;
+        if (next > 0) mediaLockedRef.current = true;
+        return prev === next ? prev : next;
+      });
+    };
+    apply(el.clientWidth, el.clientHeight);
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
       if (!box) return;
-      setMediaSize(Math.max(200, Math.round(Math.min(box.width, box.height) * 0.62)));
+      apply(box.width, box.height);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -102,7 +117,6 @@ export default function GiftDetailPage() {
   const title = giftDisplayTitle(gift, locale);
   usePageHeaderTitle(gift ? title : null, { loading: Boolean(giftId) && !gift && loading });
 
-  // amount_fiat is already post-subscription-discount from the API.
   const price =
     gift?.amount_fiat != null
       ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
@@ -161,7 +175,7 @@ export default function GiftDetailPage() {
   if (loading && !gift) {
     return (
       <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
-        <Skeleton className="aspect-[4/5] w-full rounded-none" />
+        <Skeleton className="aspect-square w-full rounded-none" />
         <div className="flex flex-col gap-4 px-[var(--space-page-x)] py-[var(--space-page-y)]">
           <Skeleton className="h-12 w-full rounded-full" />
           <Skeleton className="h-12 w-full rounded-full" />
@@ -176,11 +190,11 @@ export default function GiftDetailPage() {
 
   return (
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
-      {/* Bleed under transparent header. Fade only the surface color — never the gift layer. */}
+      {/* Width-locked square — no vh so Telegram keyboard can't shrink the hero. */}
       <div
         ref={heroRef}
         className={cn(
-          "relative aspect-[4/5] max-h-[min(56vh,360px)] w-full",
+          "relative aspect-square w-full overflow-hidden",
           "-mt-[var(--mobile-top-clearance)]",
         )}
       >
@@ -201,16 +215,17 @@ export default function GiftDetailPage() {
             "px-[var(--space-page-x)] pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-14",
           )}
         >
-          <GiftAnimation
-            previewUrl={gift.preview_url || gift.thumb_url}
-            animatedUrl={gift.animated_url}
-            isAnimated={gift.is_animated}
-            size={mediaSize}
-            variant="gift"
-          />
+          {mediaSize > 0 ? (
+            <GiftAnimation
+              previewUrl={gift.preview_url || gift.thumb_url}
+              animatedUrl={gift.animated_url}
+              isAnimated={gift.is_animated}
+              size={mediaSize}
+              variant="gift"
+            />
+          ) : null}
         </div>
 
-        {/* Soft page blend under the gift (same language as NFT detail). */}
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[42%]"
           style={{
