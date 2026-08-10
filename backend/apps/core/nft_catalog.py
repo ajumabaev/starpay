@@ -127,6 +127,9 @@ def active_listings_qs() -> QuerySet[CollectibleGiftListing]:
 
 # Sticky browse order: one Redis slug-list per (user, browse-context) for a few hours.
 NFT_MIX_SESSION_TTL = 3 * 3600
+# Default mix: cheap appears most often; mid/high (exclusive) still show up.
+# Weights are relative (cheap : mid : expensive).
+MIX_TIER_WEIGHTS = (60, 25, 15)
 
 
 def browse_context_key(
@@ -157,21 +160,22 @@ def browse_context_key(
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
 
 
-def _mix_nft_rows_seeded(rows: list[dict[str, Any]], *, seed: int | None) -> list[dict[str, Any]]:
-    """Round-robin collections; optional seed shuffles collection order (per-user diversity)."""
+def _collection_group_key(row: dict[str, Any]) -> str:
+    gid = row.get("base_gift_id")
+    if gid is not None and str(gid).strip() != "":
+        return f"id:{gid}"
+    name = (row.get("collection_name") or row.get("title") or "").strip().lower()
+    return f"name:{name}" if name else "other"
+
+
+def _collection_round_robin(rows: list[dict[str, Any]], *, seed: int | None) -> list[dict[str, Any]]:
+    """Round-robin across collections; within each collection cheapest first."""
     import random
     from collections import OrderedDict, deque
 
-    def _group_key(row: dict[str, Any]) -> str:
-        gid = row.get("base_gift_id")
-        if gid is not None and str(gid).strip() != "":
-            return f"id:{gid}"
-        name = (row.get("collection_name") or row.get("title") or "").strip().lower()
-        return f"name:{name}" if name else "other"
-
     buckets: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
     for row in rows:
-        key = _group_key(row)
+        key = _collection_group_key(row)
         buckets.setdefault(key, []).append(row)
 
     keys = list(buckets.keys())
@@ -198,6 +202,95 @@ def _mix_nft_rows_seeded(rows: list[dict[str, Any]], *, seed: int | None) -> lis
     return mixed
 
 
+def _price_tier_bounds(rows: list[dict[str, Any]]) -> tuple[int, int]:
+    """Return (p50, p80) stars thresholds for cheap / mid / expensive tiers."""
+    prices = sorted(int(r.get("stars_price") or 0) for r in rows if int(r.get("stars_price") or 0) > 0)
+    if not prices:
+        return 0, 0
+    n = len(prices)
+    p50 = prices[max(0, (n - 1) // 2)]
+    p80 = prices[max(0, min(n - 1, int(n * 0.8)))]
+    if p80 < p50:
+        p80 = p50
+    return int(p50), int(p80)
+
+
+def _split_price_tiers(
+    rows: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    p50, p80 = _price_tier_bounds(rows)
+    cheap: list[dict[str, Any]] = []
+    mid: list[dict[str, Any]] = []
+    high: list[dict[str, Any]] = []
+    for row in rows:
+        price = int(row.get("stars_price") or 0)
+        if price <= p50:
+            cheap.append(row)
+        elif price <= p80:
+            mid.append(row)
+        else:
+            high.append(row)
+    # Degenerate catalogs (all same price): keep everything in cheap.
+    if not mid and not high:
+        return cheap or list(rows), [], []
+    return cheap, mid, high
+
+
+def _weighted_tier_interleave(
+    cheap: list[dict[str, Any]],
+    mid: list[dict[str, Any]],
+    high: list[dict[str, Any]],
+    *,
+    seed: int | None,
+    weights: tuple[int, int, int] = MIX_TIER_WEIGHTS,
+) -> list[dict[str, Any]]:
+    """Draw from tier queues with cheap-heavy weights until empty."""
+    import random
+    from collections import deque
+
+    bags = {
+        "c": deque(cheap),
+        "m": deque(mid),
+        "h": deque(high),
+    }
+    weight_map = {"c": int(weights[0]), "m": int(weights[1]), "h": int(weights[2])}
+    rng = random.Random((int(seed) if seed is not None else 0) & 0xFFFFFFFF)
+    out: list[dict[str, Any]] = []
+    while True:
+        available = [k for k, q in bags.items() if q]
+        if not available:
+            break
+        if len(available) == 1:
+            out.extend(bags[available[0]])
+            bags[available[0]].clear()
+            break
+        w = [max(1, weight_map[k]) for k in available]
+        pick = rng.choices(available, weights=w, k=1)[0]
+        out.append(bags[pick].popleft())
+    return out
+
+
+def _mix_nft_rows_seeded(rows: list[dict[str, Any]], *, seed: int | None) -> list[dict[str, Any]]:
+    """Collection-diverse mix with cheap-preferring price tiers.
+
+    - Within a collection: cheapest first
+    - Across collections: round-robin inside each price tier
+    - Across tiers: weighted draws (default ~60% cheap / 25% mid / 15% expensive)
+      so exclusive/high floors still appear, but less often than bargains.
+    """
+    if not rows:
+        return []
+    if len(rows) == 1:
+        return list(rows)
+
+    cheap, mid, high = _split_price_tiers(list(rows))
+    base = int(seed) & 0xFFFFFFFF if seed is not None else 0
+    cheap_m = _collection_round_robin(cheap, seed=base ^ 0x11111111 if seed is not None else None)
+    mid_m = _collection_round_robin(mid, seed=base ^ 0x22222222 if seed is not None else None)
+    high_m = _collection_round_robin(high, seed=base ^ 0x33333333 if seed is not None else None)
+    return _weighted_tier_interleave(cheap_m, mid_m, high_m, seed=seed)
+
+
 def sticky_listing_order(
     rows: list[dict[str, Any]],
     *,
@@ -217,7 +310,7 @@ def sticky_listing_order(
 
     uid = int(user_id or 0)
     ctx = (context or "default").strip() or "default"
-    cache_key = f"nft_user_mix_v2:{uid}:{ctx}"
+    cache_key = f"nft_user_mix_v3:{uid}:{ctx}"
 
     by_slug: dict[str, dict[str, Any]] = {}
     for row in rows:

@@ -40,7 +40,7 @@ class FragmentCdnTests(SimpleTestCase):
 
 
 class NftMixSortTests(SimpleTestCase):
-    def test_round_robin_interleaves_collections(self):
+    def test_round_robin_keeps_collection_diversity_and_cheap_order(self):
         from apps.core.api import _mix_nft_rows_round_robin
 
         rows = [
@@ -52,14 +52,35 @@ class NftMixSortTests(SimpleTestCase):
             {"slug": "C-1", "base_gift_id": 3, "collection_name": "Gamma", "stars_price": 50},
         ]
         mixed = _mix_nft_rows_round_robin(rows)
-        # First page of 3 should hit all three collections (not Alpha-only via price_asc).
-        first_page = mixed[:3]
-        collections = {r["collection_name"] for r in first_page}
-        self.assertEqual(collections, {"Alpha", "Beta", "Gamma"})
-        self.assertEqual([r["slug"] for r in first_page], ["A-1", "B-1", "C-1"])
+        self.assertEqual({r["collection_name"] for r in mixed}, {"Alpha", "Beta", "Gamma"})
         # Within Alpha, still cheap → expensive across the full list.
         alpha = [r for r in mixed if r["base_gift_id"] == 1]
         self.assertEqual([r["slug"] for r in alpha], ["A-1", "A-2", "A-3"])
+
+    def test_mix_prefers_cheaper_items_earlier(self):
+        from apps.core.nft_catalog import _mix_nft_rows_seeded
+
+        rows = []
+        # 6 cheap across 2 collections, 2 mid, 2 expensive.
+        for i in range(3):
+            rows.append({"slug": f"cA-{i}", "base_gift_id": 1, "collection_name": "CheapA", "stars_price": 10 + i})
+            rows.append({"slug": f"cB-{i}", "base_gift_id": 2, "collection_name": "CheapB", "stars_price": 12 + i})
+        rows.append({"slug": "m-1", "base_gift_id": 3, "collection_name": "Mid", "stars_price": 80})
+        rows.append({"slug": "m-2", "base_gift_id": 3, "collection_name": "Mid", "stars_price": 90})
+        rows.append({"slug": "h-1", "base_gift_id": 4, "collection_name": "High", "stars_price": 500})
+        rows.append({"slug": "h-2", "base_gift_id": 4, "collection_name": "High", "stars_price": 600})
+
+        # Average over several seeds — cheap bias should dominate early slots.
+        early_prices: list[int] = []
+        late_prices: list[int] = []
+        for seed in range(20):
+            mixed = _mix_nft_rows_seeded(rows, seed=seed)
+            early_prices.extend(int(r["stars_price"]) for r in mixed[:4])
+            late_prices.extend(int(r["stars_price"]) for r in mixed[-4:])
+        self.assertLess(sum(early_prices) / len(early_prices), sum(late_prices) / len(late_prices))
+        # Expensive still appears somewhere.
+        all_slugs = {r["slug"] for r in _mix_nft_rows_seeded(rows, seed=1)}
+        self.assertTrue({"h-1", "h-2"} <= all_slugs)
 
     def test_seeded_mix_is_stable_per_seed(self):
         from apps.core.api import _mix_nft_rows_seeded
