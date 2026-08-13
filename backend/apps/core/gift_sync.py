@@ -25,6 +25,9 @@ def sync_telegram_gifts(*, force: bool = False) -> dict:
     try:
         rows = fetch_catalog_rows()
     except ClientError as exc:
+        if exc.code == "GIFT_ACCOUNT_NOT_READY":
+            logger.info("gift_catalog_sync_skipped code=%s", exc.code)
+            return {"ok": True, "skipped": True, "reason": exc.code}
         logger.warning("gift_catalog_sync_failed code=%s msg=%s", exc.code, exc.client_message)
         return {"ok": False, "reason": exc.code, "error": exc.client_message}
     except Exception as exc:  # noqa: BLE001

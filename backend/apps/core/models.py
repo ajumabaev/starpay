@@ -879,6 +879,32 @@ class Wallet(models.Model):
     fragment_authenticated_at = models.DateTimeField(null=True, blank=True)
     # Kill-switch: off blocks live Fragment purchases.
     swap_execution_enabled = models.BooleanField(default=True)
+
+    # Binance → Fragment USDT (TON network) auto top-up. Main funds stay on Binance.
+    binance_topup_enabled = models.BooleanField(default=False)
+    binance_usdt_min_threshold = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("20"),
+        help_text="Trigger a Binance USDT (TON) withdraw when Fragment wallet USDT is below this.",
+    )
+    binance_usdt_topup_amount = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("50"),
+        help_text="USDT that must arrive on the Fragment TON wallet per top-up. Withdraw fee is added on Binance.",
+    )
+    binance_topup_status = models.CharField(max_length=240, blank=True, default="")
+    binance_last_withdraw_id = models.CharField(max_length=64, blank=True, default="")
+    binance_pending_withdraw_id = models.CharField(max_length=64, blank=True, default="")
+    binance_pending_amount = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+    )
+    binance_last_topup_at = models.DateTimeField(null=True, blank=True)
+    binance_awaiting_credit_until = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

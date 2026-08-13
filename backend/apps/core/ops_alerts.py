@@ -172,6 +172,8 @@ _FAILURE_HEADLINES: dict[str, str] = {
     "INSUFFICIENT_TREASURY": "❌ Insufficient treasury USDT balance (internal ledger)",
     "FRAGMENT_NOT_CONFIGURED": "❌ Fragment wallet is not configured",
     "FRAGMENT_AUTH_REQUIRED": "❌ Fragment session expired — re-authenticate in admin",
+    "FRAGMENT_AUTH_TIMEOUT": "⏳ Fragment Telegram login was not confirmed in time",
+    "FRAGMENT_AUTH_IN_PROGRESS": "⏳ Fragment login already waiting for Telegram confirm",
     "FRAGMENT_BLOCKED": "⚠️ Fragment temporarily blocked (Cloudflare/WAF)",
     "FRAGMENT_FULFILL_FAILED": "❌ Fragment Stars purchase failed",
     "FRAGMENT_ERROR": "❌ Fragment API error",
@@ -180,6 +182,11 @@ _FAILURE_HEADLINES: dict[str, str] = {
     "COST_EXCEEDED": "📉 Market moved — fill would lose money",
     "FULFILLMENT_FAILED": "❌ Fulfillment failed",
     "LIVE_EXECUTION_REQUIRED": "⛔ Live execution disabled / Fragment wallet missing",
+    "BINANCE_API": "❌ Binance API error",
+    "BINANCE_HTTP": "❌ Binance request failed",
+    "BINANCE_NOT_CONFIGURED": "❌ Binance API keys missing in .env",
+    "BINANCE_CONVERT": "❌ Binance convert to USDT failed",
+    "BINANCE_UNDERFUNDED": "❌ Binance has no USDT/TON/UZS to top up Fragment",
 }
 
 
@@ -219,6 +226,10 @@ def enqueue_order_failed_alert(order) -> None:
     ]
 
     if code == "TREASURY_NOT_FUNDED":
-        lines.append("Fund USDT and/or native TON on the Fragment wallet, then retry the order.")
+        lines.append(
+            "Fragment cannot pay this order (USDT/TON too low). Binance auto top-up was "
+            "queued. If Binance also has no USDT/TON/UZS you will get a separate alert — "
+            "fund Spot or Funding, then retry the order after the TON wallet credits."
+        )
 
     enqueue_ops_alert("\n".join(lines))

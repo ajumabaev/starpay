@@ -95,6 +95,11 @@ console.log(`  DEBUG                ${environment !== "production"}`);
 console.log(`  Bot token            admin panel (Fernet-encrypted at rest)`);
 console.log(`  WebApp URL           PUBLIC_ORIGIN (.env)`);
 console.log(`  Fragment wallet      admin panel (mnemonic + session cookies)`);
+const binanceKey = (env.BINANCE_API_KEY || "").trim();
+const binanceSecret = (env.BINANCE_API_SECRET || "").trim();
+console.log(
+  `  Binance API          ${binanceKey && binanceSecret ? "set in .env (Spot + Withdrawals)" : "not set (optional auto top-up)"}`,
+);
 
 // Expose derived values for compose wrapper if needed later.
 process.env.STARPAY_DERIVED_REDIS_URL = redisUrl;

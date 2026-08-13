@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from .exceptions import ClientError
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,7 +30,13 @@ def sync_collectible_nfts(*, force: bool = False) -> dict:
         logger.info("nft_catalog_sync_skipped reason=nft_catalog_disabled")
         return {"ok": True, "skipped": True, "reason": "nft_catalog_disabled"}
 
-    discovered = discover_resale_base_gift_ids(force=force)
+    try:
+        discovered = discover_resale_base_gift_ids(force=force)
+    except ClientError as exc:
+        if exc.code == "GIFT_ACCOUNT_NOT_READY":
+            logger.info("nft_catalog_sync_skipped reason=%s", exc.code)
+            return {"ok": True, "skipped": True, "reason": exc.code}
+        raise
     parse_accounts = get_nft_parse_accounts()
     worker_count = max(1, len(parse_accounts))
     gift_ids = refresh_catalog_gift_id_selection(

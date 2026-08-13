@@ -44,6 +44,13 @@ PREMIUM_PRICE_CACHE_KEY = "fragment:premium_price_v1:{months}"
 PREMIUM_PRICE_LAST_GOOD_KEY = "fragment:premium_price_last_good_v1:{months}"
 WALLET_BALANCE_CACHE_KEY = "fragment:wallet_balances_v2"
 TONAPI_USDT_CACHE_KEY = "fragment:tonapi_usdt_v1:{addr}"
+AUTH_LOCK_KEY = "fragment:authenticate_lock"
+AUTH_LOCK_TTL = 90
+AUTH_POLL_TIMEOUT_SEC = 45
+AUTH_COOLDOWN_KEY = "fragment:auth_cooldown"
+AUTH_COOLDOWN_TTL = 10 * 60
+AUTH_ALERT_KEY = "fragment:auth_required_alert"
+AUTH_ALERT_TTL = 15 * 60
 
 
 def _run(coro):
@@ -279,57 +286,97 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
             return await fn(client)
 
 
+def _notify_fragment_auth_required(*, reason: str = "") -> None:
+    """One ops ping per cooldown — Telegram OAuth needs a human Confirm."""
+    from django.core.cache import cache
+
+    if not cache.add(AUTH_ALERT_KEY, "1", timeout=AUTH_ALERT_TTL):
+        return
+    extra = f" ({reason})" if reason else ""
+    try:
+        from .ops_alerts import enqueue_ops_alert
+
+        enqueue_ops_alert(
+            "❌ Fragment session expired. Auto-login is waiting for Telegram Confirm "
+            f"on the Fragment phone{extra}. Tap the login request in Telegram. "
+            "If nothing arrives, Wallet admin → Authenticate Fragment. "
+            "We will not poll OAuth again for 10 minutes after a failed attempt."
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("fragment_auth_required_alert_failed")
+
+
+def _try_auto_authenticate() -> None:
+    """One Telegram OAuth attempt (locked, 45s). Cooldown after failure so we do not storm."""
+    from django.core.cache import cache
+
+    if cache.get(AUTH_COOLDOWN_KEY):
+        raise ClientError(
+            "FRAGMENT_AUTH_REQUIRED",
+            "Fragment session expired — auto-login recently failed. "
+            "Confirm Telegram or Authenticate in admin, then retry.",
+            503,
+        )
+    if cache.get(AUTH_LOCK_KEY):
+        raise ClientError(
+            "FRAGMENT_AUTH_IN_PROGRESS",
+            "Fragment login is already waiting for Telegram confirmation.",
+            429,
+        )
+    _notify_fragment_auth_required(reason="auto-login")
+    try:
+        authenticate()
+        cache.delete(AUTH_COOLDOWN_KEY)
+        cache.delete(AUTH_ALERT_KEY)
+    except ClientError as exc:
+        if exc.code == "FRAGMENT_AUTH_IN_PROGRESS":
+            raise
+        cache.set(AUTH_COOLDOWN_KEY, exc.code or "failed", timeout=AUTH_COOLDOWN_TTL)
+        _notify_fragment_auth_required(reason=exc.code)
+        raise
+
+
 def _run_with_client(fn, *, require_cookies: bool = False):
     """Build Fragment client kwargs in sync context, then run ``fn(client)`` async.
 
-    On cookie/HTTP 403 auth expiry: one full ``authenticate()`` then a single retry
-    whenever cookies were required *or* a session already existed (purchase paths
-    historically passed require_cookies=False but still need valid cookies).
+    On cookie expiry: at most one auto-login (45s Telegram poll, global lock).
+    Failed attempts cool down 10 minutes. Concurrent callers do not start extra polls.
     """
-    kwargs = _client_kwargs(require_cookies=require_cookies)
-    allow_auth_retry = require_cookies or bool(kwargs.get("cookies"))
     try:
-        return _run(_with_client(fn, client_kwargs=kwargs))
+        kwargs = _client_kwargs(require_cookies=require_cookies)
     except ClientError as exc:
-        if not allow_auth_retry or not _is_fragment_auth_expiry(exc):
+        if exc.code != "FRAGMENT_AUTH_REQUIRED":
             raise
-        logger.warning("fragment_auth_expired_retrying reason=%s", str(exc)[:160])
-        try:
-            authenticate()
-        except ClientError:
+        wallet = _wallet_row()
+        if wallet is None or not (wallet.fragment_phone or "").strip():
             raise
-        except Exception as auth_exc:  # noqa: BLE001
-            raise _map_fragment_error(auth_exc) from auth_exc
+        logger.warning("fragment_session_missing_auto_login")
+        _try_auto_authenticate()
         kwargs = _client_kwargs(require_cookies=True)
-        try:
-            return _run(_with_client(fn, client_kwargs=kwargs))
-        except ClientError:
-            raise
-        except Exception as retry_exc:  # noqa: BLE001
-            if _is_fragment_auth_expiry(retry_exc):
-                raise ClientError(
-                    "FRAGMENT_AUTH_REQUIRED",
-                    "Fragment session expired — re-authenticate in admin",
-                    503,
-                ) from retry_exc
-            raise _map_fragment_error(retry_exc) from retry_exc
+    allow_auth_retry = require_cookies or bool(kwargs.get("cookies"))
+
+    def _call(client_kwargs: dict[str, Any]):
+        return _run(_with_client(fn, client_kwargs=client_kwargs))
+
+    try:
+        return _call(kwargs)
     except Exception as exc:  # noqa: BLE001
         if not allow_auth_retry or not _is_fragment_auth_expiry(exc):
+            if isinstance(exc, ClientError):
+                raise
             raise _map_fragment_error(exc) from exc
         logger.warning("fragment_auth_expired_retrying reason=%s", str(exc)[:160])
         try:
-            authenticate()
+            _try_auto_authenticate()
         except ClientError:
             raise
         except Exception as auth_exc:  # noqa: BLE001
             raise _map_fragment_error(auth_exc) from auth_exc
-        kwargs = _client_kwargs(require_cookies=True)
         try:
-            return _run(_with_client(fn, client_kwargs=kwargs))
+            return _call(_client_kwargs(require_cookies=True))
         except ClientError:
             raise
         except Exception as retry_exc:  # noqa: BLE001
-            # Still auth-broken after re-auth — surface as auth required.
             if _is_fragment_auth_expiry(retry_exc):
                 raise ClientError(
                     "FRAGMENT_AUTH_REQUIRED",
@@ -440,13 +487,28 @@ def _fragment_auth_compat_patch():
         fragment_auth._generate_proof = original
 
 
-def authenticate(*, phone: str | None = None) -> dict[str, str]:
-    """Obtain Fragment cookies via TON wallet proof + Telegram phone/QR."""
+def authenticate(*, phone: str | None = None, force: bool = False) -> dict[str, str]:
+    """Obtain Fragment cookies via TON wallet proof + Telegram phone/QR.
+
+    Blocks until the phone confirms Telegram OAuth, or ``AUTH_POLL_TIMEOUT_SEC``.
+    Only one authenticate may run at a time.
+    """
+    from django.core.cache import cache
     from FragmentAPI import FragmentClient
 
     wallet = _wallet_row()
     if wallet is None or not (wallet.mnemonic or "").strip():
         raise ClientError("FRAGMENT_NOT_CONFIGURED", "Fragment wallet is not configured", 503)
+    if force:
+        cache.delete(AUTH_COOLDOWN_KEY)
+        cache.delete(AUTH_ALERT_KEY)
+    if not cache.add(AUTH_LOCK_KEY, "1", timeout=AUTH_LOCK_TTL):
+        raise ClientError(
+            "FRAGMENT_AUTH_IN_PROGRESS",
+            "Fragment login is already waiting for Telegram confirmation. "
+            "Confirm it on the phone, or wait and try Authenticate again.",
+            429,
+        )
     version = (wallet.wallet_version or "V5R1").strip() or "V5R1"
     if version.upper() in {"W5", "V5", "V5R1"}:
         version = "V5R1"
@@ -457,11 +519,14 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
 
     async def _auth():
         with _fragment_auth_compat_patch():
-            return await FragmentClient.authenticate(
-                seed=seed,
-                wallet_version=version,
-                phone=phone_clean,
-                print_qr=False,
+            return await asyncio.wait_for(
+                FragmentClient.authenticate(
+                    seed=seed,
+                    wallet_version=version,
+                    phone=phone_clean,
+                    print_qr=False,
+                ),
+                timeout=AUTH_POLL_TIMEOUT_SEC,
             )
 
     try:
@@ -469,10 +534,19 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
 
         with fragment_http_proxy_patch():
             cookies = _run(_auth())
+    except TimeoutError as exc:
+        raise ClientError(
+            "FRAGMENT_AUTH_TIMEOUT",
+            "Telegram did not confirm Fragment login in time. "
+            "Open Authenticate again and tap Confirm in Telegram.",
+            504,
+        ) from exc
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
+    finally:
+        cache.delete(AUTH_LOCK_KEY)
 
     if not isinstance(cookies, dict) or not cookies:
         raise ClientError("FRAGMENT_AUTH_FAILED", "Fragment authentication returned no cookies", 502)
@@ -492,9 +566,9 @@ def authenticate(*, phone: str | None = None) -> dict[str, str]:
         ]
     )
     try:
-        from django.core.cache import cache
-
         cache.delete(WALLET_BALANCE_CACHE_KEY)
+        cache.delete(AUTH_COOLDOWN_KEY)
+        cache.delete(AUTH_ALERT_KEY)
     except Exception:  # noqa: BLE001
         pass
     return cookies

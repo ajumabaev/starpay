@@ -43,8 +43,14 @@ msgstr "Jurnal"
 msgid "Referrals"
 msgstr "Referallar"
 
+msgid "starpay Admin"
+msgstr "StarPay Admin"
+
 msgid "StarPay Admin"
 msgstr "StarPay Admin"
+
+msgid "StarPay"
+msgstr "StarPay"
 
 msgid "Cases & marketplace"
 msgstr "Keyslar va marketplace"
@@ -708,6 +714,83 @@ msgstr "Bot konteyneri yangi sozlamalar bilan qayta ishga tushirildi."
 msgid "Bot disabled/incomplete — container stopped."
 msgstr "Bot o'chirilgan yoki sozlanmagan — konteyner to'xtatildi."
 
+msgid "Bot disabled/incomplete — container removed."
+msgstr "Bot o'chirilgan yoki sozlanmagan — konteyner o'chirildi."
+
+msgid "Bot token cleared — container removed."
+msgstr "Bot tokeni tozalandi — konteyner o'chirildi."
+
+msgid "Save a bot token first"
+msgstr "Avval bot tokenini saqlang"
+
+msgid "Leave empty to keep the current value."
+msgstr "Joriy qiymatni saqlash uchun bo'sh qoldiring."
+
+msgid "Stored encrypted. Leave empty to keep the current value."
+msgstr ""
+"Shifrlangan holda saqlanadi. Joriy qiymatni saqlash uchun bo'sh qoldiring."
+
+msgid "Stored encrypted. Leave empty to keep the current number."
+msgstr ""
+"Shifrlangan holda saqlanadi. Joriy raqamni saqlash uchun bo'sh qoldiring."
+
+msgid "API ID (encrypted)"
+msgstr "API ID (shifrlangan)"
+
+msgid "Card number (encrypted)"
+msgstr "Karta raqami (shifrlangan)"
+
+msgid "Phone (encrypted)"
+msgstr "Telefon (shifrlangan)"
+
+msgid "Card number is required"
+msgstr "Karta raqami majburiy"
+
+msgid "Cardholder"
+msgstr "Egasi"
+
+msgid "First name"
+msgstr "Ism"
+
+msgid "Last name"
+msgstr "Familiya"
+
+msgid "Running"
+msgstr "Ishlamoqda"
+
+msgid "Stopped"
+msgstr "To'xtatilgan"
+
+msgid "Not created"
+msgstr "Yaratilmagan"
+
+msgid "Docker unavailable"
+msgstr "Docker mavjud emas"
+
+msgid "Token set"
+msgstr "Token bor"
+
+msgid "No token"
+msgstr "Token yo'q"
+
+msgid "Bot status"
+msgstr "Bot holati"
+
+msgid "Markup on top of the full MEXC USDT cost. 3 means +3%."
+msgstr "MEXC USDT narxiga qo'shimcha ustama. 3 = +3%."
+
+msgid "Margin must be between 0 and 100 (3 = 3%)."
+msgstr "Ustama 0 dan 100 gacha bo'lishi kerak (3 = 3%)."
+
+msgid "Failed to create bot: %(details)s"
+msgstr "Bot yaratib bo'lmadi: %(details)s"
+
+msgid "Failed to remove bot: %(details)s"
+msgstr "Botni o'chirib bo'lmadi: %(details)s"
+
+msgid "Failed to create bot container"
+msgstr "Bot konteynerini yaratib bo'lmadi"
+
 msgid "Bot docker control failed: %(error)s"
 msgstr "Bot konteynerini boshqarish xatosi: %(error)s"
 
@@ -1175,9 +1258,6 @@ msgstr "Bot konteyneri holati"
 msgid "Bot container stop requested."
 msgstr "Bot konteynerini to'xtatish so'raldi."
 
-msgid "Bot status"
-msgstr "Bot holati"
-
 msgid "Bot token (encrypted)"
 msgstr "Bot tokeni (shifrlangan)"
 
@@ -1349,6 +1429,91 @@ msgstr "Mnemonika (shifrlangan)"
 msgid "Mnemonic is required"
 msgstr "Mnemonika majburiy"
 
+msgid "Binance USDT auto top-up"
+msgstr "Binance USDT avto-to'ldirish"
+
+msgid "Top-up when USDT below"
+msgstr "USDT shu qiymatdan past bo'lsa to'ldirish"
+
+msgid "USDT amount per top-up"
+msgstr "Har safar USDT miqdori"
+
+msgid "Binance API key"
+msgstr "Binance API kaliti"
+
+msgid "Binance API secret"
+msgstr "Binance API sirri"
+
+msgid "Binance API key (encrypted)"
+msgstr "Binance API kaliti (shifrlangan)"
+
+msgid "Binance API secret (encrypted)"
+msgstr "Binance API sirri (shifrlangan)"
+
+msgid "Binance top-up status"
+msgstr "Binance to'ldirish holati"
+
+msgid "Last Binance withdraw id"
+msgstr "Oxirgi Binance withdraw id"
+
+msgid "Pending Binance withdraw id"
+msgstr "Kutilayotgan Binance withdraw id"
+
+msgid "Pending Binance amount"
+msgstr "Kutilayotgan Binance summasi"
+
+msgid "Last Binance top-up"
+msgstr "Oxirgi Binance to'ldirish"
+
+msgid "Awaiting TON credit until"
+msgstr "TON tushishini kutish"
+
+msgid "Binance USDT top-up (TON network)"
+msgstr "Binance USDT to'ldirish (TON tarmog'i)"
+
+msgid "Binance top-up"
+msgstr "Binance to'ldirish"
+
+msgid "Check Binance top-up"
+msgstr "Binance ni tekshirish"
+
+msgid "Top up USDT now"
+msgstr "USDT ni hozir to'ldirish"
+
+msgid "Enable Binance USDT auto top-up and save first."
+msgstr "Avval Binance USDT avto-to'ldirishni yoqing va saqlang."
+
+msgid "Save Binance API key and secret first."
+msgstr "Avval Binance API kaliti va sirini saqlang."
+
+msgid "Set BINANCE_API_KEY and BINANCE_API_SECRET in .env first."
+msgstr "Avval .env da BINANCE_API_KEY va BINANCE_API_SECRET ni belgilang."
+
+msgid ""
+"Set BINANCE_API_KEY and BINANCE_API_SECRET in .env before enabling auto top-"
+"up."
+msgstr ""
+"Avto-to'ldirishni yoqishdan oldin .env da BINANCE_API_KEY va "
+"BINANCE_API_SECRET ni belgilang."
+
+msgid "BINANCE_API_KEY / SECRET are set"
+msgstr "BINANCE_API_KEY / SECRET o‘rnatilgan"
+
+msgid "Missing BINANCE_API_KEY and BINANCE_API_SECRET in .env"
+msgstr ".env da BINANCE_API_KEY va BINANCE_API_SECRET yo‘q"
+
+msgid "Binance API (.env)"
+msgstr "Binance API (.env)"
+
+msgid "Binance API key and secret are required when auto top-up is enabled."
+msgstr "Avto-to'ldirish uchun Binance API kaliti va siri kerak."
+
+msgid "Never run"
+msgstr "Hali ishga tushmagan"
+
+msgid "Wallet not found"
+msgstr "Hamyon topilmadi"
+
 msgid "Mock"
 msgstr "Mock"
 
@@ -1463,29 +1628,65 @@ msgstr "Botni ishga tushirish"
 msgid "Stop bot"
 msgstr "Botni to'xtatish"
 
-msgid "STON.fi"
-msgstr "STON.fi"
+msgid "Exchange quote snapshot (MEXC)"
+msgstr "Birja kotirovkasi surati (MEXC)"
 
-msgid "STON.fi ask units"
-msgstr "STON.fi ask units"
+msgid "Exchange quote snapshot"
+msgstr "Birja kotirovkasi surati"
 
-msgid "STON.fi min ask units"
-msgstr "STON.fi min ask units"
+msgid "Legacy ask units"
+msgstr "Eski ask units"
 
-msgid "STON.fi offer units"
-msgstr "STON.fi offer units"
+msgid "Legacy min ask units"
+msgstr "Eski min ask units"
 
-msgid "STON.fi pool"
-msgstr "STON.fi pool"
+msgid "Legacy offer units"
+msgstr "Eski offer units"
 
-msgid "STON.fi raw quote"
-msgstr "STON.fi raw quote"
+msgid "Legacy pool"
+msgstr "Eski pul"
 
-msgid "STON.fi router"
-msgstr "STON.fi router"
+msgid "Legacy router"
+msgstr "Eski router"
 
-msgid "STON.fi slippage"
-msgstr "STON.fi slippage"
+msgid "Price pad (slippage)"
+msgstr "Narx zaxirasi (slippage)"
+
+msgid "MEXC (fulfill provider)"
+msgstr "MEXC (bajarish provayderi)"
+
+msgid "MEXC status"
+msgstr "MEXC holati"
+
+msgid "MEXC_API_KEY / MEXC_API_SECRET are not set"
+msgstr "MEXC_API_KEY / MEXC_API_SECRET o'rnatilmagan"
+
+msgid ""
+"Live status from the MEXC API (reload the page to refresh). USDT on the MEXC"
+" spot account is the source of funds for fulfillment."
+msgstr ""
+"MEXC API dan jonli holat (yangilash uchun sahifani qayta yuklang). MEXC spot"
+" hisobidagi USDT — bajarish uchun mablag' manbai."
+
+msgid "Treasury wallet (legacy, not used for fulfillment)"
+msgstr "G'azna hamyoni (eski, bajarish uchun ishlatilmaydi)"
+
+msgid ""
+"Kill-switch for live fulfillment via MEXC (market buy GRAM + withdraw). Turn"
+" off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; app "
+"enters maintenance). Requires MEXC_API_KEY/SECRET and funded USDT on MEXC "
+"spot."
+msgstr ""
+"MEXC orqali jonli bajarishning favqulodda o'chirgichi (GRAM market xarid + "
+"yechish). O'chirilsa bajarish bloklanadi (buyurtmalar "
+"LIVE_EXECUTION_REQUIRED bilan tushadi; ilova texnik xizmatga o'tadi). "
+"MEXC_API_KEY/SECRET va MEXC spotda USDT talab qilinadi."
+
+msgid "enabled"
+msgstr "yoqilgan"
+
+msgid "DISABLED"
+msgstr "O'CHIRILGAN"
 
 msgid "Submitted"
 msgstr "Yuborilgan"
@@ -1574,8 +1775,8 @@ msgstr "USDT balans"
 msgid "USDT charged"
 msgstr "Yechib olingan USDT"
 
-msgid "USDT cost (STON.fi)"
-msgstr "USDT narxi (STON.fi)"
+msgid "USDT cost (MEXC)"
+msgstr "USDT narxi (MEXC)"
 
 msgid "USDT volume 24h"
 msgstr "24 soatlik USDT hajmi"

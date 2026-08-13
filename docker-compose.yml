@@ -52,6 +52,8 @@ services:
       FRAGMENT_DISABLE_STATS: "1"
       # TonAPI / tonconsole — required for reliable GRAM+USDT wallet balance reads.
       TONAPI_KEY: ${TONAPI_KEY:-}
+      BINANCE_API_KEY: ${BINANCE_API_KEY:-}
+      BINANCE_API_SECRET: ${BINANCE_API_SECRET:-}
       # DataImpulse residential (optional). Same login; Fragment uses rotating :823,
       # Telethon uses sticky ports 10000+ (one IP per Account). Leave empty to stay direct.
       DATAIMPULSE_LOGIN: ${DATAIMPULSE_LOGIN:-}

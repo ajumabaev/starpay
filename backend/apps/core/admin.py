@@ -1873,10 +1873,16 @@ class WalletForm(forms.ModelForm):
         widget=UnfoldAdminSelectWidget(),
         help_text=_("Pick one address derived from the mnemonic."),
     )
-
     class Meta:
         model = Wallet
-        fields = ("address", "swap_execution_enabled", "fragment_phone")
+        fields = (
+            "address",
+            "swap_execution_enabled",
+            "fragment_phone",
+            "binance_topup_enabled",
+            "binance_usdt_min_threshold",
+            "binance_usdt_topup_amount",
+        )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1890,6 +1896,20 @@ class WalletForm(forms.ModelForm):
             "Kill-switch for live Fragment Stars purchases (USDT on TON). "
             "Turn off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; "
             "app enters maintenance). Requires wallet mnemonic + Fragment session cookies."
+        )
+        self.fields["binance_topup_enabled"].help_text = _(
+            "When Fragment USDT is below the threshold, a background job converts "
+            "TON/UZS→USDT if needed and withdraws so this address receives the "
+            "configured amount. Triggered on paid / completed / failed orders "
+            "(rate-limited), not on a timer. Keys: BINANCE_API_KEY / SECRET in .env."
+        )
+        self.fields["binance_usdt_min_threshold"].help_text = _(
+            "Trigger: Fragment USDT below this. Checked after payment, successful "
+            "fulfill, or fulfill error — coalesced so a burst of orders is one check."
+        )
+        self.fields["binance_usdt_topup_amount"].help_text = _(
+            "USDT that must arrive on this TON wallet. Binance withdraw fee is added on "
+            "top and paid from Spot. Must be greater than the threshold (min 10 USDT)."
         )
         choices = address_choices(mnemonic_for_choices) if mnemonic_for_choices else []
         self.fields["address"].choices = choices
@@ -1920,6 +1940,28 @@ class WalletForm(forms.ModelForm):
         cleaned["address"] = address
         cleaned["_wallet_version"] = by_address[address]
         self.fields["address"].choices = [(item.address, item.label) for item in derived]
+
+        enabled = bool(cleaned.get("binance_topup_enabled"))
+        threshold = cleaned.get("binance_usdt_min_threshold")
+        amount = cleaned.get("binance_usdt_topup_amount")
+        if enabled or threshold is not None or amount is not None:
+            from .binance_topup import validate_topup_amounts
+            from .exceptions import ClientError as AppClientError
+
+            try:
+                validate_topup_amounts(
+                    threshold=Decimal(str(threshold or 0)),
+                    amount=Decimal(str(amount or 0)),
+                )
+            except AppClientError as exc:
+                raise ValidationError(exc.client_message) from exc
+        if enabled:
+            from . import binance_client
+
+            if not binance_client.credentials_configured():
+                raise ValidationError(
+                    _("Set BINANCE_API_KEY and BINANCE_API_SECRET in .env before enabling auto top-up.")
+                )
         return cleaned
 
     def save(self, commit=True):
@@ -1937,15 +1979,31 @@ class WalletForm(forms.ModelForm):
 @admin.register(Wallet, site=admin_site)
 class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     form = WalletForm
-    list_display = ("id", "address_masked", "wallet_version", "swap_execution_enabled", "updated_at")
+    list_display = (
+        "id",
+        "address_masked",
+        "wallet_version",
+        "swap_execution_enabled",
+        "binance_topup_enabled",
+        "updated_at",
+    )
     readonly_fields = (
         "wallet_version",
         "fragment_status",
         "fragment_authenticated_at",
+        "binance_env_status",
+        "binance_topup_status_display",
+        "binance_last_topup_at",
         "created_at",
         "updated_at",
     )
-    actions_detail = ["authenticate_fragment", "check_fragment", "logout_fragment"]
+    actions_detail = [
+        "authenticate_fragment",
+        "check_fragment",
+        "logout_fragment",
+        "check_binance_topup",
+        "topup_binance_usdt",
+    ]
     fieldsets = (
         (
             _("Fragment (fulfill provider)"),
@@ -1968,6 +2026,27 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             _("TON wallet"),
             {
                 "fields": ("mnemonic", "address", "wallet_version"),
+            },
+        ),
+        (
+            _("Binance USDT top-up (TON network)"),
+            {
+                "description": _(
+                    "Keep most funds on Binance. Paid/completed/failed orders trigger a "
+                    "rate-limited background top-up (not a 60s poll). Converts TON/UZS→USDT "
+                    "if needed so this address receives the configured amount (fee on Binance). "
+                    "API keys are BINANCE_API_KEY / BINANCE_API_SECRET in .env "
+                    "(Spot trading + Withdrawals + IP whitelist). Whitelist this "
+                    "TON address (new addresses often wait 24h)."
+                ),
+                "fields": (
+                    "binance_topup_enabled",
+                    "binance_usdt_min_threshold",
+                    "binance_usdt_topup_amount",
+                    "binance_env_status",
+                    "binance_topup_status_display",
+                    "binance_last_topup_at",
+                ),
             },
         ),
         (_("Meta"), {"fields": ("created_at", "updated_at"), "classes": ("collapse",)}),
@@ -2024,7 +2103,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
         try:
-            fragment_client.authenticate(phone=phone.strip())
+            fragment_client.authenticate(phone=phone.strip(), force=True)
             from .readiness import invalidate_readiness_cache
 
             invalidate_readiness_cache()
@@ -2085,6 +2164,130 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         except Exception as exc:  # noqa: BLE001
             logger.exception("fragment_logout failed")
             messages.error(request, _("Logout failed: %(error)s") % {"error": exc})
+        return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+
+    @admin.display(description=_("Binance API (.env)"))
+    def binance_env_status(self, obj=None):
+        from . import binance_client
+
+        if binance_client.credentials_configured():
+            return format_html(
+                '<span style="color:#16a34a;">{}</span>',
+                _("BINANCE_API_KEY / SECRET are set"),
+            )
+        return format_html(
+            '<span style="color:#dc2626;">{}</span>',
+            _("Missing BINANCE_API_KEY and BINANCE_API_SECRET in .env"),
+        )
+
+    @admin.display(description=_("Binance top-up"))
+    def binance_topup_status_display(self, obj=None):
+        if obj is None:
+            return "—"
+        pending = (obj.binance_pending_withdraw_id or "").strip()
+        status = (obj.binance_topup_status or "").strip() or _("Never run")
+        extra = []
+        if pending:
+            extra.append(f"pending={pending}")
+        if obj.binance_pending_amount and obj.binance_pending_amount > 0:
+            extra.append(f"amount={obj.binance_pending_amount} USDT")
+        if obj.binance_awaiting_credit_until:
+            extra.append(f"awaiting credit until {obj.binance_awaiting_credit_until}")
+        suffix = f"<br>{' · '.join(extra)}" if extra else ""
+        color = "#16a34a" if obj.binance_topup_enabled else "#6b7280"
+        return format_html(
+            '<span style="color:{};">{}</span>{}',
+            color,
+            status,
+            mark_safe(suffix),
+        )
+
+    @action(description=_("Check Binance top-up"))
+    def check_binance_topup(self, request, object_id):
+        from . import binance_client
+        from .binance_topup import validate_topup_amounts
+
+        wallet = Wallet.objects.filter(pk=object_id).first()
+        if wallet is None:
+            messages.error(request, _("Wallet not found"))
+            return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+        if not binance_client.credentials_configured():
+            messages.error(request, _("Set BINANCE_API_KEY and BINANCE_API_SECRET in .env first."))
+            return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+        try:
+            validate_topup_amounts(
+                threshold=wallet.binance_usdt_min_threshold,
+                amount=wallet.binance_usdt_topup_amount,
+            )
+            net = binance_client.get_usdt_ton_network()
+            travel = binance_client.travel_rule_required()
+            balances = net.get("balances") or {}
+            fee = net["withdraw_fee"]
+            gross = binance_client.gross_withdraw_for_net(
+                net=wallet.binance_usdt_topup_amount,
+                fee=fee,
+                integer_multiple=net["withdraw_integer_multiple"],
+                withdraw_min=net["withdraw_min"],
+            )
+            messages.success(
+                request,
+                _(
+                    "Binance USDT/TON: withdraw=%(enabled)s · min=%(min)s · fee=%(fee)s · "
+                    "will send %(gross)s to receive %(net_amt)s · "
+                    "spot USDT=%(usdt)s TON=%(ton)s UZS=%(uzs)s · Travel Rule=%(travel)s"
+                )
+                % {
+                    "enabled": _("yes") if net["withdraw_enable"] else _("no"),
+                    "min": net["withdraw_min"],
+                    "fee": fee,
+                    "gross": gross,
+                    "net_amt": wallet.binance_usdt_topup_amount,
+                    "usdt": balances.get("USDT", net["free"]),
+                    "ton": balances.get("TON", "0"),
+                    "uzs": balances.get("UZS", "0"),
+                    "travel": _("required") if travel else _("not required"),
+                },
+            )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("binance_check failed")
+            messages.error(request, _("Check failed: %(error)s") % {"error": exc})
+        return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+
+    @action(description=_("Top up USDT now"))
+    def topup_binance_usdt(self, request, object_id):
+        from .binance_topup import maybe_topup_fragment_usdt
+
+        wallet = Wallet.objects.filter(pk=object_id).first()
+        if wallet is None or not wallet.binance_topup_enabled:
+            messages.error(request, _("Enable Binance USDT auto top-up and save first."))
+            return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
+        try:
+            result = maybe_topup_fragment_usdt(force=True)
+            if result.get("ok"):
+                messages.success(
+                    request,
+                    _("Top-up: %(reason)s %(extra)s")
+                    % {
+                        "reason": result.get("reason") or "ok",
+                        "extra": result.get("amount") or result.get("usdt") or "",
+                    },
+                )
+            else:
+                messages.error(
+                    request,
+                    _("Top-up failed: %(reason)s %(error)s")
+                    % {
+                        "reason": result.get("reason") or "error",
+                        "error": result.get("error") or "",
+                    },
+                )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("binance_topup_now failed")
+            messages.error(request, _("Top-up failed: %(error)s") % {"error": exc})
         return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
 

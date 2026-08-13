@@ -88,6 +88,9 @@ STATIC_ASSET_VERSION = envcfg.env("STATIC_ASSET_VERSION", "")
 # Fragment Stars fulfillment uses Wallet mnemonic + cookies from admin (no MEXC).
 # TonAPI key from https://tonconsole.com — without it wallet balances often read as 0.
 TONAPI_KEY = envcfg.env("TONAPI_KEY", "")
+# Binance Spot — auto top-up Fragment USDT on TON. Optional; threshold/amount live in Wallet admin.
+BINANCE_API_KEY = envcfg.env("BINANCE_API_KEY", "")
+BINANCE_API_SECRET = envcfg.env("BINANCE_API_SECRET", "")
 
 # DataImpulse residential proxies (optional). Login+password enable both profiles
 # unless FRAGMENT_PROXY_ENABLED / TELETHON_PROXY_ENABLED explicitly disable them.
@@ -186,6 +189,10 @@ CELERY_BEAT_SCHEDULE = {
     "purge-delisted-nfts-every-30-min": {
         "task": "apps.core.tasks.purge_delisted_nfts_task",
         "schedule": 1800.0,
+    },
+    "binance-usdt-pending-every-10-min": {
+        "task": "apps.core.tasks.poll_binance_pending_topup_task",
+        "schedule": 600.0,
     },
 }
 

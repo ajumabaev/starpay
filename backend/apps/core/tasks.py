@@ -7,6 +7,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from .analytics import flush_analytics_queue
+from .exceptions import ClientError
 from .models import BuyOrder, OnChainTransfer, TreasuryLedgerEntry
 from .services import fulfill_order, treasury_balance
 
@@ -15,6 +16,32 @@ logger = logging.getLogger(__name__)
 # Re-queue fulfill if Celery dropped the job after payment.
 STALE_FULFILL_AFTER = timedelta(minutes=2)
 STALE_FULFILL_BATCH = 25
+
+# Expected ops gaps — not crashes. Beat should skip, not dump a traceback.
+_SYNC_SKIP_CODES = frozenset(
+    {
+        "GIFT_ACCOUNT_NOT_READY",
+        "FRAGMENT_NOT_CONFIGURED",
+        "FRAGMENT_AUTH_REQUIRED",
+        "FRAGMENT_AUTH_IN_PROGRESS",
+        "FRAGMENT_AUTH_TIMEOUT",
+        "BINANCE_NOT_CONFIGURED",
+    }
+)
+
+
+def _run_sync_task(name: str, fn):
+    try:
+        return fn()
+    except ClientError as exc:
+        if exc.code in _SYNC_SKIP_CODES:
+            logger.info("%s_skipped code=%s", name, exc.code)
+            return {"ok": True, "skipped": True, "reason": exc.code}
+        logger.warning("%s_failed code=%s err=%s", name, exc.code, (exc.client_message or str(exc))[:200])
+        return {"ok": False, "code": exc.code, "error": (exc.client_message or str(exc))[:200]}
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("%s_failed", name)
+        return {"ok": False, "error": str(exc)[:200]}
 
 
 @shared_task
@@ -171,11 +198,7 @@ def sync_telegram_gifts_task() -> dict:
     """Hourly: sync unlimited Telegram gifts via Telethon (never hard-delete)."""
     from .gift_sync import sync_telegram_gifts
 
-    try:
-        return sync_telegram_gifts()
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("sync_telegram_gifts_failed")
-        return {"ok": False, "error": str(exc)[:200]}
+    return _run_sync_task("sync_telegram_gifts", sync_telegram_gifts)
 
 
 @shared_task(acks_late=True)
@@ -183,11 +206,7 @@ def sync_collectible_nfts_task() -> dict:
     """Every 10 min: discover resale gift IDs + persist NFT catalog to DB."""
     from .nft_sync import sync_collectible_nfts
 
-    try:
-        return sync_collectible_nfts()
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("sync_collectible_nfts_failed")
-        return {"ok": False, "error": str(exc)[:200]}
+    return _run_sync_task("sync_collectible_nfts", sync_collectible_nfts)
 
 
 @shared_task(acks_late=True)
@@ -195,11 +214,10 @@ def sync_nft_facets_task() -> dict:
     """Hourly: refresh normalized NFT facet tables from active listings."""
     from .nft_catalog import sync_nft_facets_from_listings
 
-    try:
-        return {"ok": True, **sync_nft_facets_from_listings()}
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("sync_nft_facets_failed")
-        return {"ok": False, "error": str(exc)[:200]}
+    return _run_sync_task(
+        "sync_nft_facets",
+        lambda: {"ok": True, **sync_nft_facets_from_listings()},
+    )
 
 
 @shared_task(acks_late=True)
@@ -207,14 +225,42 @@ def purge_delisted_nfts_task() -> dict:
     """Every 30 min: lazy-clear caches then hard-delete past purge_after."""
     from .nft_catalog import purge_delisted_listings
 
-    try:
-        return {"ok": True, **purge_delisted_listings()}
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("purge_delisted_nfts_failed")
-        return {"ok": False, "error": str(exc)[:200]}
+    return _run_sync_task(
+        "purge_delisted_nfts",
+        lambda: {"ok": True, **purge_delisted_listings()},
+    )
 
 
 @shared_task(acks_late=True, soft_time_limit=100, time_limit=120)
 def expand_nft_search_task(query: str) -> dict:
     """Deprecated: search expand no longer enqueued from request path."""
     return {"ok": False, "skipped": True, "reason": "disabled"}
+
+
+@shared_task(acks_late=True, soft_time_limit=120, time_limit=150)
+def maybe_binance_usdt_topup_task(force: bool = False) -> dict:
+    """Keep Fragment USDT funded from Binance (TON network) in the background."""
+    from .binance_topup import maybe_topup_fragment_usdt
+
+    try:
+        return maybe_topup_fragment_usdt(force=bool(force))
+    except ClientError as exc:
+        if exc.code in _SYNC_SKIP_CODES:
+            logger.info("binance_usdt_topup_skipped code=%s", exc.code)
+            return {"ok": True, "skipped": True, "reason": exc.code}
+        logger.warning("binance_usdt_topup_failed code=%s err=%s", exc.code, (exc.client_message or str(exc))[:200])
+        return {"ok": False, "reason": exc.code, "error": (exc.client_message or str(exc))[:200]}
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("binance_usdt_topup_task_failed")
+        return {"ok": False, "reason": "crash", "error": str(exc)[:200]}
+
+
+@shared_task(acks_late=True, soft_time_limit=80, time_limit=100)
+def poll_binance_pending_topup_task() -> dict:
+    """Cheap: only runs Binance withdraw history if a top-up is already in flight."""
+    from .binance_topup import maybe_topup_fragment_usdt
+
+    return _run_sync_task(
+        "poll_binance_pending_topup",
+        lambda: maybe_topup_fragment_usdt(pending_only=True),
+    )

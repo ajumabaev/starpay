@@ -43,8 +43,14 @@ msgstr "Ledger"
 msgid "Referrals"
 msgstr "Referrals"
 
+msgid "starpay Admin"
+msgstr "starpay Admin"
+
 msgid "StarPay Admin"
 msgstr "StarPay Admin"
+
+msgid "StarPay"
+msgstr "StarPay"
 
 msgid "Cases & marketplace"
 msgstr "Cases & marketplace"
@@ -767,6 +773,81 @@ msgstr "Bot container restarted with updated config."
 msgid "Bot disabled/incomplete — container stopped."
 msgstr "Bot disabled/incomplete — container stopped."
 
+msgid "Bot disabled/incomplete — container removed."
+msgstr "Bot disabled/incomplete — container removed."
+
+msgid "Bot token cleared — container removed."
+msgstr "Bot token cleared — container removed."
+
+msgid "Save a bot token first"
+msgstr "Save a bot token first"
+
+msgid "Leave empty to keep the current value."
+msgstr "Leave empty to keep the current value."
+
+msgid "Stored encrypted. Leave empty to keep the current value."
+msgstr "Stored encrypted. Leave empty to keep the current value."
+
+msgid "Stored encrypted. Leave empty to keep the current number."
+msgstr "Stored encrypted. Leave empty to keep the current number."
+
+msgid "API ID (encrypted)"
+msgstr "API ID (encrypted)"
+
+msgid "Card number (encrypted)"
+msgstr "Card number (encrypted)"
+
+msgid "Phone (encrypted)"
+msgstr "Phone (encrypted)"
+
+msgid "Card number is required"
+msgstr "Card number is required"
+
+msgid "Cardholder"
+msgstr "Cardholder"
+
+msgid "First name"
+msgstr "First name"
+
+msgid "Last name"
+msgstr "Last name"
+
+msgid "Running"
+msgstr "Running"
+
+msgid "Stopped"
+msgstr "Stopped"
+
+msgid "Not created"
+msgstr "Not created"
+
+msgid "Docker unavailable"
+msgstr "Docker unavailable"
+
+msgid "Token set"
+msgstr "Token set"
+
+msgid "No token"
+msgstr "No token"
+
+msgid "Bot status"
+msgstr "Bot status"
+
+msgid "Markup on top of the full MEXC USDT cost. 3 means +3%."
+msgstr "Markup on top of the full MEXC USDT cost. 3 means +3%."
+
+msgid "Margin must be between 0 and 100 (3 = 3%)."
+msgstr "Margin must be between 0 and 100 (3 = 3%)."
+
+msgid "Failed to create bot: %(details)s"
+msgstr "Failed to create bot: %(details)s"
+
+msgid "Failed to remove bot: %(details)s"
+msgstr "Failed to remove bot: %(details)s"
+
+msgid "Failed to create bot container"
+msgstr "Failed to create bot container"
+
 msgid "Bot docker control failed: %(error)s"
 msgstr "Bot docker control failed: %(error)s"
 
@@ -1181,9 +1262,6 @@ msgstr "Bot container status"
 msgid "Bot container stop requested."
 msgstr "Bot container stop requested."
 
-msgid "Bot status"
-msgstr "Bot status"
-
 msgid "Bot token (encrypted)"
 msgstr "Bot token (encrypted)"
 
@@ -1355,6 +1433,91 @@ msgstr "Mnemonic (encrypted)"
 msgid "Mnemonic is required"
 msgstr "Mnemonic is required"
 
+msgid "Binance USDT auto top-up"
+msgstr "Binance USDT auto top-up"
+
+msgid "Top-up when USDT below"
+msgstr "Top-up when USDT below"
+
+msgid "USDT amount per top-up"
+msgstr "USDT amount per top-up"
+
+msgid "Binance API key"
+msgstr "Binance API key"
+
+msgid "Binance API secret"
+msgstr "Binance API secret"
+
+msgid "Binance API key (encrypted)"
+msgstr "Binance API key (encrypted)"
+
+msgid "Binance API secret (encrypted)"
+msgstr "Binance API secret (encrypted)"
+
+msgid "Binance top-up status"
+msgstr "Binance top-up status"
+
+msgid "Last Binance withdraw id"
+msgstr "Last Binance withdraw id"
+
+msgid "Pending Binance withdraw id"
+msgstr "Pending Binance withdraw id"
+
+msgid "Pending Binance amount"
+msgstr "Pending Binance amount"
+
+msgid "Last Binance top-up"
+msgstr "Last Binance top-up"
+
+msgid "Awaiting TON credit until"
+msgstr "Awaiting TON credit until"
+
+msgid "Binance USDT top-up (TON network)"
+msgstr "Binance USDT top-up (TON network)"
+
+msgid "Binance top-up"
+msgstr "Binance top-up"
+
+msgid "Check Binance top-up"
+msgstr "Check Binance top-up"
+
+msgid "Top up USDT now"
+msgstr "Top up USDT now"
+
+msgid "Enable Binance USDT auto top-up and save first."
+msgstr "Enable Binance USDT auto top-up and save first."
+
+msgid "Save Binance API key and secret first."
+msgstr "Save Binance API key and secret first."
+
+msgid "Set BINANCE_API_KEY and BINANCE_API_SECRET in .env first."
+msgstr "Set BINANCE_API_KEY and BINANCE_API_SECRET in .env first."
+
+msgid ""
+"Set BINANCE_API_KEY and BINANCE_API_SECRET in .env before enabling auto top-"
+"up."
+msgstr ""
+"Set BINANCE_API_KEY and BINANCE_API_SECRET in .env before enabling auto top-"
+"up."
+
+msgid "BINANCE_API_KEY / SECRET are set"
+msgstr "BINANCE_API_KEY / SECRET are set"
+
+msgid "Missing BINANCE_API_KEY and BINANCE_API_SECRET in .env"
+msgstr "Missing BINANCE_API_KEY and BINANCE_API_SECRET in .env"
+
+msgid "Binance API (.env)"
+msgstr "Binance API (.env)"
+
+msgid "Binance API key and secret are required when auto top-up is enabled."
+msgstr "Binance API key and secret are required when auto top-up is enabled."
+
+msgid "Never run"
+msgstr "Never run"
+
+msgid "Wallet not found"
+msgstr "Wallet not found"
+
 msgid "Mock"
 msgstr "Mock"
 
@@ -1469,29 +1632,65 @@ msgstr "Start bot"
 msgid "Stop bot"
 msgstr "Stop bot"
 
-msgid "STON.fi"
-msgstr "STON.fi"
+msgid "Exchange quote snapshot (MEXC)"
+msgstr "Exchange quote snapshot (MEXC)"
 
-msgid "STON.fi ask units"
-msgstr "STON.fi ask units"
+msgid "Exchange quote snapshot"
+msgstr "Exchange quote snapshot"
 
-msgid "STON.fi min ask units"
-msgstr "STON.fi min ask units"
+msgid "Legacy ask units"
+msgstr "Legacy ask units"
 
-msgid "STON.fi offer units"
-msgstr "STON.fi offer units"
+msgid "Legacy min ask units"
+msgstr "Legacy min ask units"
 
-msgid "STON.fi pool"
-msgstr "STON.fi pool"
+msgid "Legacy offer units"
+msgstr "Legacy offer units"
 
-msgid "STON.fi raw quote"
-msgstr "STON.fi raw quote"
+msgid "Legacy pool"
+msgstr "Legacy pool"
 
-msgid "STON.fi router"
-msgstr "STON.fi router"
+msgid "Legacy router"
+msgstr "Legacy router"
 
-msgid "STON.fi slippage"
-msgstr "STON.fi slippage"
+msgid "Price pad (slippage)"
+msgstr "Price pad (slippage)"
+
+msgid "MEXC (fulfill provider)"
+msgstr "MEXC (fulfill provider)"
+
+msgid "MEXC status"
+msgstr "MEXC status"
+
+msgid "MEXC_API_KEY / MEXC_API_SECRET are not set"
+msgstr "MEXC_API_KEY / MEXC_API_SECRET are not set"
+
+msgid ""
+"Live status from the MEXC API (reload the page to refresh). USDT on the MEXC"
+" spot account is the source of funds for fulfillment."
+msgstr ""
+"Live status from the MEXC API (reload the page to refresh). USDT on the MEXC"
+" spot account is the source of funds for fulfillment."
+
+msgid "Treasury wallet (legacy, not used for fulfillment)"
+msgstr "Treasury wallet (legacy, not used for fulfillment)"
+
+msgid ""
+"Kill-switch for live fulfillment via MEXC (market buy GRAM + withdraw). Turn"
+" off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; app "
+"enters maintenance). Requires MEXC_API_KEY/SECRET and funded USDT on MEXC "
+"spot."
+msgstr ""
+"Kill-switch for live fulfillment via MEXC (market buy GRAM + withdraw). Turn"
+" off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; app "
+"enters maintenance). Requires MEXC_API_KEY/SECRET and funded USDT on MEXC "
+"spot."
+
+msgid "enabled"
+msgstr "enabled"
+
+msgid "DISABLED"
+msgstr "DISABLED"
 
 msgid "Submitted"
 msgstr "Submitted"
@@ -1580,8 +1779,8 @@ msgstr "USDT balance"
 msgid "USDT charged"
 msgstr "USDT charged"
 
-msgid "USDT cost (STON.fi)"
-msgstr "USDT cost (STON.fi)"
+msgid "USDT cost (MEXC)"
+msgstr "USDT cost (MEXC)"
 
 msgid "USDT volume 24h"
 msgstr "USDT volume 24h"
@@ -1611,7 +1810,7 @@ msgid "Web"
 msgstr "Web"
 
 msgid "starpay"
-msgstr "StarPay"
+msgstr "starpay"
 
 msgid "running"
 msgstr "running"

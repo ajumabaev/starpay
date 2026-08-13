@@ -43,8 +43,14 @@ msgstr "Леджер"
 msgid "Referrals"
 msgstr "Рефералы"
 
+msgid "starpay Admin"
+msgstr "StarPay Админ"
+
 msgid "StarPay Admin"
 msgstr "StarPay Админ"
+
+msgid "StarPay"
+msgstr "StarPay"
 
 msgid "Cases & marketplace"
 msgstr "Кейсы и маркетплейс"
@@ -767,6 +773,85 @@ msgstr "Контейнер бота перезапущен с обновлённ
 msgid "Bot disabled/incomplete — container stopped."
 msgstr "Бот выключен или не настроен — контейнер остановлен."
 
+msgid "Bot disabled/incomplete — container removed."
+msgstr "Бот выключен или не настроен — контейнер удалён."
+
+msgid "Bot token cleared — container removed."
+msgstr "Токен бота очищен — контейнер удалён."
+
+msgid "Save a bot token first"
+msgstr "Сначала сохраните токен бота"
+
+msgid "Leave empty to keep the current value."
+msgstr "Оставьте пустым, чтобы сохранить текущее значение."
+
+msgid "Stored encrypted. Leave empty to keep the current value."
+msgstr ""
+"Хранится в зашифрованном виде. Оставьте пустым, чтобы сохранить текущее "
+"значение."
+
+msgid "Stored encrypted. Leave empty to keep the current number."
+msgstr ""
+"Хранится в зашифрованном виде. Оставьте пустым, чтобы сохранить текущий "
+"номер."
+
+msgid "API ID (encrypted)"
+msgstr "API ID (зашифрован)"
+
+msgid "Card number (encrypted)"
+msgstr "Номер карты (зашифрован)"
+
+msgid "Phone (encrypted)"
+msgstr "Телефон (зашифрован)"
+
+msgid "Card number is required"
+msgstr "Номер карты обязателен"
+
+msgid "Cardholder"
+msgstr "Держатель"
+
+msgid "First name"
+msgstr "Имя"
+
+msgid "Last name"
+msgstr "Фамилия"
+
+msgid "Running"
+msgstr "Запущен"
+
+msgid "Stopped"
+msgstr "Остановлен"
+
+msgid "Not created"
+msgstr "Не создан"
+
+msgid "Docker unavailable"
+msgstr "Docker недоступен"
+
+msgid "Token set"
+msgstr "Токен задан"
+
+msgid "No token"
+msgstr "Нет токена"
+
+msgid "Bot status"
+msgstr "Статус бота"
+
+msgid "Markup on top of the full MEXC USDT cost. 3 means +3%."
+msgstr "Наценка поверх полной стоимости MEXC в USDT. 3 означает +3%."
+
+msgid "Margin must be between 0 and 100 (3 = 3%)."
+msgstr "Наценка должна быть от 0 до 100 (3 = 3%)."
+
+msgid "Failed to create bot: %(details)s"
+msgstr "Не удалось создать бота: %(details)s"
+
+msgid "Failed to remove bot: %(details)s"
+msgstr "Не удалось удалить бота: %(details)s"
+
+msgid "Failed to create bot container"
+msgstr "Не удалось создать контейнер бота"
+
 msgid "Bot docker control failed: %(error)s"
 msgstr "Ошибка управления контейнером бота: %(error)s"
 
@@ -1183,9 +1268,6 @@ msgstr "Статус контейнера бота"
 msgid "Bot container stop requested."
 msgstr "Запрошена остановка контейнера бота."
 
-msgid "Bot status"
-msgstr "Статус бота"
-
 msgid "Bot token (encrypted)"
 msgstr "Токен бота (зашифрован)"
 
@@ -1357,6 +1439,91 @@ msgstr "Мнемоника (зашифрована)"
 msgid "Mnemonic is required"
 msgstr "Мнемоника обязательна"
 
+msgid "Binance USDT auto top-up"
+msgstr "Автопополнение USDT с Binance"
+
+msgid "Top-up when USDT below"
+msgstr "Пополнять, если USDT ниже"
+
+msgid "USDT amount per top-up"
+msgstr "Сумма USDT за одно пополнение"
+
+msgid "Binance API key"
+msgstr "API-ключ Binance"
+
+msgid "Binance API secret"
+msgstr "Секрет API Binance"
+
+msgid "Binance API key (encrypted)"
+msgstr "API-ключ Binance (зашифрован)"
+
+msgid "Binance API secret (encrypted)"
+msgstr "Секрет API Binance (зашифрован)"
+
+msgid "Binance top-up status"
+msgstr "Статус пополнения Binance"
+
+msgid "Last Binance withdraw id"
+msgstr "Последний id вывода Binance"
+
+msgid "Pending Binance withdraw id"
+msgstr "Ожидающий id вывода Binance"
+
+msgid "Pending Binance amount"
+msgstr "Сумма ожидающего вывода Binance"
+
+msgid "Last Binance top-up"
+msgstr "Последнее пополнение Binance"
+
+msgid "Awaiting TON credit until"
+msgstr "Ждём зачисление в TON до"
+
+msgid "Binance USDT top-up (TON network)"
+msgstr "Пополнение USDT с Binance (сеть TON)"
+
+msgid "Binance top-up"
+msgstr "Пополнение Binance"
+
+msgid "Check Binance top-up"
+msgstr "Проверить Binance"
+
+msgid "Top up USDT now"
+msgstr "Пополнить USDT сейчас"
+
+msgid "Enable Binance USDT auto top-up and save first."
+msgstr "Сначала включите автопополнение USDT с Binance и сохраните."
+
+msgid "Save Binance API key and secret first."
+msgstr "Сначала сохраните API-ключ и секрет Binance."
+
+msgid "Set BINANCE_API_KEY and BINANCE_API_SECRET in .env first."
+msgstr "Сначала задайте BINANCE_API_KEY и BINANCE_API_SECRET в .env."
+
+msgid ""
+"Set BINANCE_API_KEY and BINANCE_API_SECRET in .env before enabling auto top-"
+"up."
+msgstr ""
+"Перед включением автопополнения задайте BINANCE_API_KEY и BINANCE_API_SECRET"
+" в .env."
+
+msgid "BINANCE_API_KEY / SECRET are set"
+msgstr "BINANCE_API_KEY / SECRET заданы"
+
+msgid "Missing BINANCE_API_KEY and BINANCE_API_SECRET in .env"
+msgstr "В .env нет BINANCE_API_KEY и BINANCE_API_SECRET"
+
+msgid "Binance API (.env)"
+msgstr "Binance API (.env)"
+
+msgid "Binance API key and secret are required when auto top-up is enabled."
+msgstr "Для автопополнения нужны API-ключ и секрет Binance."
+
+msgid "Never run"
+msgstr "Ещё не запускалось"
+
+msgid "Wallet not found"
+msgstr "Кошелёк не найден"
+
 msgid "Mock"
 msgstr "Mock"
 
@@ -1471,29 +1638,65 @@ msgstr "Запустить бота"
 msgid "Stop bot"
 msgstr "Остановить бота"
 
-msgid "STON.fi"
-msgstr "STON.fi"
+msgid "Exchange quote snapshot (MEXC)"
+msgstr "Снимок котировки биржи (MEXC)"
 
-msgid "STON.fi ask units"
-msgstr "STON.fi ask units"
+msgid "Exchange quote snapshot"
+msgstr "Снимок котировки биржи"
 
-msgid "STON.fi min ask units"
-msgstr "STON.fi min ask units"
+msgid "Legacy ask units"
+msgstr "Устаревшие ask units"
 
-msgid "STON.fi offer units"
-msgstr "STON.fi offer units"
+msgid "Legacy min ask units"
+msgstr "Устаревшие min ask units"
 
-msgid "STON.fi pool"
-msgstr "STON.fi pool"
+msgid "Legacy offer units"
+msgstr "Устаревшие offer units"
 
-msgid "STON.fi raw quote"
-msgstr "STON.fi raw quote"
+msgid "Legacy pool"
+msgstr "Устаревший пул"
 
-msgid "STON.fi router"
-msgstr "STON.fi router"
+msgid "Legacy router"
+msgstr "Устаревший роутер"
 
-msgid "STON.fi slippage"
-msgstr "STON.fi slippage"
+msgid "Price pad (slippage)"
+msgstr "Ценовой запас (слиппедж)"
+
+msgid "MEXC (fulfill provider)"
+msgstr "MEXC (провайдер исполнения)"
+
+msgid "MEXC status"
+msgstr "Статус MEXC"
+
+msgid "MEXC_API_KEY / MEXC_API_SECRET are not set"
+msgstr "MEXC_API_KEY / MEXC_API_SECRET не заданы"
+
+msgid ""
+"Live status from the MEXC API (reload the page to refresh). USDT on the MEXC"
+" spot account is the source of funds for fulfillment."
+msgstr ""
+"Живой статус из API MEXC (обновите страницу для актуализации). USDT на спот-"
+"счёте MEXC — источник средств для исполнения."
+
+msgid "Treasury wallet (legacy, not used for fulfillment)"
+msgstr "Кошелёк казны (устаревший, не используется для исполнения)"
+
+msgid ""
+"Kill-switch for live fulfillment via MEXC (market buy GRAM + withdraw). Turn"
+" off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; app "
+"enters maintenance). Requires MEXC_API_KEY/SECRET and funded USDT on MEXC "
+"spot."
+msgstr ""
+"Аварийный выключатель живого исполнения через MEXC (маркет-покупка GRAM + "
+"вывод). Выключите, чтобы заблокировать исполнение (ордера падают с "
+"LIVE_EXECUTION_REQUIRED; приложение уходит в обслуживание). Требуются "
+"MEXC_API_KEY/SECRET и USDT на споте MEXC."
+
+msgid "enabled"
+msgstr "включён"
+
+msgid "DISABLED"
+msgstr "ОТКЛЮЧЁН"
 
 msgid "Submitted"
 msgstr "Отправлено"
@@ -1582,8 +1785,8 @@ msgstr "Баланс USDT"
 msgid "USDT charged"
 msgstr "Списано USDT"
 
-msgid "USDT cost (STON.fi)"
-msgstr "Стоимость USDT (STON.fi)"
+msgid "USDT cost (MEXC)"
+msgstr "Стоимость USDT (MEXC)"
 
 msgid "USDT volume 24h"
 msgstr "Объём USDT за 24ч"

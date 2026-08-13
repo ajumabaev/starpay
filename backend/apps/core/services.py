@@ -1243,6 +1243,12 @@ def _mark_order_paid(
     publish_user_event(
         order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
     )
+    try:
+        from .binance_topup import enqueue_binance_usdt_topup
+
+        enqueue_binance_usdt_topup()
+    except Exception:  # noqa: BLE001
+        logger.exception("Failed to enqueue Binance USDT top-up after payment for order %s", order.id)
 
 
 @transaction.atomic
@@ -1444,6 +1450,20 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
         enqueue_order_failed_alert(order)
     except Exception:  # noqa: BLE001
         logger.exception("Failed to enqueue ops alert for order %s", order.id)
+    if (code or "").strip() == "TREASURY_NOT_FUNDED":
+        try:
+            from .binance_topup import enqueue_binance_usdt_topup
+
+            enqueue_binance_usdt_topup(urgent=True)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to enqueue Binance USDT top-up for order %s", order.id)
+    else:
+        try:
+            from .binance_topup import enqueue_binance_usdt_topup
+
+            enqueue_binance_usdt_topup()
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to enqueue Binance USDT top-up after failure for order %s", order.id)
 
 
 def _complete_order_from_transfers(
@@ -1547,6 +1567,12 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         publish_user_event(
             order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
         )
+        try:
+            from .binance_topup import enqueue_binance_usdt_topup
+
+            enqueue_binance_usdt_topup()
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to enqueue Binance USDT top-up after admin retry for order %s", order.id)
     elif order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be processed in its current state", 400)
 
@@ -1797,12 +1823,19 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
             metadata=result,
             updated_at=timezone.now(),
         )
-        return _complete_order_from_transfers(
+        completed = _complete_order_from_transfers(
             order,
             dry_run=False,
             swap_tx=payout_tx,
             payout_tx=payout_tx,
         )
+    try:
+        from .binance_topup import enqueue_binance_usdt_topup
+
+        enqueue_binance_usdt_topup(spent=True)
+    except Exception:  # noqa: BLE001
+        logger.exception("Failed to enqueue Binance USDT top-up after order %s", order_id_str)
+    return completed
 
 
 def execution_enabled() -> bool:
