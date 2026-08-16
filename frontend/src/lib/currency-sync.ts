@@ -42,17 +42,18 @@ export async function syncPreferredCurrencyOnLogin(user: {
   }
 
   const stored = readStoredCurrency();
+  const preferred = user.preferred_currency;
   if (stored) {
-    const storedLooksStaleDefault =
+    if (
       stored === "USD" &&
-      isKnownCurrency(user.preferred_currency) &&
-      user.preferred_currency !== "USD" &&
-      !isPlaceholderTimezone(user.timezone);
-    if (storedLooksStaleDefault) {
-      writeStoredCurrency(user.preferred_currency);
+      isKnownCurrency(preferred) &&
+      preferred !== "USD" &&
+      !isPlaceholderTimezone(user.timezone)
+    ) {
+      writeStoredCurrency(preferred);
       return null;
     }
-    if (stored !== user.preferred_currency) {
+    if (stored !== preferred) {
       await apiFetch("/me", {
         method: "PATCH",
         body: JSON.stringify({ preferred_currency: stored }),
@@ -62,8 +63,8 @@ export async function syncPreferredCurrencyOnLogin(user: {
     return null;
   }
 
-  if (isKnownCurrency(user.preferred_currency)) {
-    writeStoredCurrency(user.preferred_currency);
+  if (isKnownCurrency(preferred)) {
+    writeStoredCurrency(preferred);
     return null;
   }
 
