@@ -3,6 +3,10 @@ import { isKnownCurrency } from "@/lib/i18n/locale";
 
 const STORAGE_KEY = "starpay-currency";
 
+/** Official IANA zones for UZ (UTC+5, two names). */
+const UZ_TIMEZONES = new Set(["Asia/Tashkent", "Asia/Samarkand"]);
+
+/** IANA zone.tab country=RU. */
 const RU_TIMEZONES = new Set([
   "Europe/Moscow",
   "Europe/Samara",
@@ -22,20 +26,53 @@ const RU_TIMEZONES = new Set([
   "Asia/Irkutsk",
   "Asia/Chita",
   "Asia/Yakutsk",
+  "Asia/Khandyga",
   "Asia/Vladivostok",
+  "Asia/Ust-Nera",
   "Asia/Sakhalin",
   "Asia/Magadan",
+  "Asia/Srednekolymsk",
   "Asia/Kamchatka",
   "Asia/Anadyr",
 ]);
 
-/** Detect display currency from IANA timezone (create / first-hydrate only). */
+const PLACEHOLDER_TIMEZONES = new Set([
+  "",
+  "UTC",
+  "Etc/UTC",
+  "GMT",
+  "Etc/GMT",
+  "Etc/GMT0",
+  "Etc/GMT+0",
+  "Etc/GMT-0",
+  "Zulu",
+  "UCT",
+  "Universal",
+  "Greenwich",
+]);
+
+export function isPlaceholderTimezone(name?: string | null): boolean {
+  const tz = (name || "").trim();
+  if (!tz) return true;
+  if (PLACEHOLDER_TIMEZONES.has(tz)) return true;
+  return tz.startsWith("Etc/GMT");
+}
+
+/** Detect display currency from IANA timezone. Default USD. */
 export function detectPreferredCurrency(timezoneName?: string | null): AppCurrencyId {
   const tz = (timezoneName || "").trim();
-
-  if (tz === "Asia/Tashkent") return "UZS";
+  if (UZ_TIMEZONES.has(tz)) return "UZS";
   if (RU_TIMEZONES.has(tz)) return "RUB";
   return "USD";
+}
+
+export function clientTimezone(): string | null {
+  if (typeof Intl === "undefined") return null;
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
 }
 
 export function readStoredCurrency(): AppCurrencyId | null {

@@ -77,6 +77,14 @@ def _run(coro):
     return result.get("value")
 
 
+# Library BAD_STATUS text always appends "cookies may be invalid" — even on HTTP 500.
+_FRAGMENT_TRANSIENT_STATUS_RE = re.compile(
+    r"http(?:\s+status)?\s*[:=]?\s*(?:50[0-9]|429|408|403)\b"
+    r"|returned\s+http\s*(?:50[0-9]|429|408|403)\b",
+    re.I,
+)
+
+
 def _is_fragment_waf_block(exc: BaseException) -> bool:
     from .outbound_proxy import FragmentHttpBlocked
 
@@ -89,9 +97,32 @@ def _is_fragment_waf_block(exc: BaseException) -> bool:
     return "waf/blocked" in message or "fragment http 403" in message or "fragment http 429" in message
 
 
-def _is_fragment_auth_expiry(exc: BaseException) -> bool:
-    """True only for real cookie/session death — not Cloudflare IP blocks."""
+def _is_fragment_transient_failure(exc: BaseException) -> bool:
+    """Proxy blips, WAF, 5xx, timeouts — not cookie death."""
     if _is_fragment_waf_block(exc):
+        return True
+    message = (str(exc) or "").lower()
+    if _FRAGMENT_TRANSIENT_STATUS_RE.search(message):
+        return True
+    return any(
+        token in message
+        for token in (
+            "timed out",
+            "timeout",
+            "curl: (28)",
+            "curl: (7)",
+            "curl: (35)",
+            "connection reset",
+            "connection refused",
+            "failed to perform",
+            "temporarily blocked",
+        )
+    )
+
+
+def _is_fragment_auth_expiry(exc: BaseException) -> bool:
+    """True only for real cookie/session death — not Cloudflare / 5xx / timeouts."""
+    if _is_fragment_transient_failure(exc):
         return False
     name = exc.__class__.__name__
     if name in {"CookieError", "VerificationError"}:
@@ -101,11 +132,12 @@ def _is_fragment_auth_expiry(exc: BaseException) -> bool:
         return True
     if "cookie" in message and "expired" in message:
         return True
+    if "session is not authenticated" in message:
+        return True
     # Already-mapped ClientError from a nested call.
     code = getattr(exc, "code", None)
     if code in {"FRAGMENT_AUTH_REQUIRED", "FRAGMENT_AUTH_FAILED"}:
         return True
-    # Bare 403 / FRAGMENT_ERROR+403 is often WAF — do not auto-authenticate.
     return False
 
 
@@ -120,13 +152,13 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
         )
     if name in {"UserNotFoundError"}:
         return ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
-    if _is_fragment_waf_block(exc):
+    if _is_fragment_transient_failure(exc):
         return ClientError(
             "FRAGMENT_BLOCKED",
             "Fragment temporarily blocked this request — try again shortly",
             502,
         )
-    if _is_fragment_auth_expiry(exc) or name in {"CookieError", "VerificationError"}:
+    if _is_fragment_auth_expiry(exc):
         return ClientError("FRAGMENT_AUTH_REQUIRED", "Fragment session expired — re-authenticate in admin", 503)
     if name in {"ConfigError"}:
         return ClientError("FRAGMENT_CONFIG", message[:200], 400)
@@ -287,7 +319,7 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
 
 
 def _notify_fragment_auth_required(*, reason: str = "") -> None:
-    """One ops ping per cooldown — Telegram OAuth needs a human Confirm."""
+    """Ops ping only after a full auto-reauth already failed."""
     from django.core.cache import cache
 
     if not cache.add(AUTH_ALERT_KEY, "1", timeout=AUTH_ALERT_TTL):
@@ -297,17 +329,16 @@ def _notify_fragment_auth_required(*, reason: str = "") -> None:
         from .ops_alerts import enqueue_ops_alert
 
         enqueue_ops_alert(
-            "❌ Fragment session expired. Auto-login is waiting for Telegram Confirm "
-            f"on the Fragment phone{extra}. Tap the login request in Telegram. "
-            "If nothing arrives, Wallet admin → Authenticate Fragment. "
-            "We will not poll OAuth again for 10 minutes after a failed attempt."
+            "❌ Fragment auto-login failed. Tap the Telegram login request on the "
+            f"Fragment phone{extra}, or Wallet admin → Authenticate Fragment. "
+            "OAuth will not be retried for 10 minutes; purchases still use existing cookies."
         )
     except Exception:  # noqa: BLE001
         logger.exception("fragment_auth_required_alert_failed")
 
 
 def _try_auto_authenticate() -> None:
-    """One Telegram OAuth attempt (locked, 45s). Cooldown after failure so we do not storm."""
+    """One silent Telegram OAuth attempt. Notify only if that attempt fails."""
     from django.core.cache import cache
 
     if cache.get(AUTH_COOLDOWN_KEY):
@@ -323,29 +354,37 @@ def _try_auto_authenticate() -> None:
             "Fragment login is already waiting for Telegram confirmation.",
             429,
         )
-    _notify_fragment_auth_required(reason="auto-login")
     try:
         authenticate()
         cache.delete(AUTH_COOLDOWN_KEY)
         cache.delete(AUTH_ALERT_KEY)
+        logger.info("fragment_auto_login_ok")
     except ClientError as exc:
         if exc.code == "FRAGMENT_AUTH_IN_PROGRESS":
             raise
         cache.set(AUTH_COOLDOWN_KEY, exc.code or "failed", timeout=AUTH_COOLDOWN_TTL)
-        _notify_fragment_auth_required(reason=exc.code)
+        _notify_fragment_auth_required(reason=exc.code or "failed")
         raise
+    except Exception as exc:  # noqa: BLE001
+        cache.set(AUTH_COOLDOWN_KEY, exc.__class__.__name__, timeout=AUTH_COOLDOWN_TTL)
+        _notify_fragment_auth_required(reason=exc.__class__.__name__)
+        raise _map_fragment_error(exc) from exc
 
 
-def _run_with_client(fn, *, require_cookies: bool = False):
+def _run_with_client(fn, *, require_cookies: bool = False, allow_auto_auth: bool = False):
     """Build Fragment client kwargs in sync context, then run ``fn(client)`` async.
 
-    On cookie expiry: at most one auto-login (45s Telegram poll, global lock).
-    Failed attempts cool down 10 minutes. Concurrent callers do not start extra polls.
+    Quotes / balances / admin probes never start OAuth (``allow_auto_auth=False``).
+    Fulfillment may do exactly one full reauth when cookies are actually dead.
+    Failed reauth cools down 10 minutes (OAuth only). Existing cookies are still
+    used for every purchase attempt — cooldown never skips the API call.
     """
+    from django.core.cache import cache
+
     try:
         kwargs = _client_kwargs(require_cookies=require_cookies)
     except ClientError as exc:
-        if exc.code != "FRAGMENT_AUTH_REQUIRED":
+        if exc.code != "FRAGMENT_AUTH_REQUIRED" or not allow_auto_auth:
             raise
         wallet = _wallet_row()
         if wallet is None or not (wallet.fragment_phone or "").strip():
@@ -353,7 +392,7 @@ def _run_with_client(fn, *, require_cookies: bool = False):
         logger.warning("fragment_session_missing_auto_login")
         _try_auto_authenticate()
         kwargs = _client_kwargs(require_cookies=True)
-    allow_auth_retry = require_cookies or bool(kwargs.get("cookies"))
+    allow_auth_retry = bool(allow_auto_auth) and (require_cookies or bool(kwargs.get("cookies")))
 
     def _call(client_kwargs: dict[str, Any]):
         return _run(_with_client(fn, client_kwargs=client_kwargs))
@@ -362,6 +401,14 @@ def _run_with_client(fn, *, require_cookies: bool = False):
         return _call(kwargs)
     except Exception as exc:  # noqa: BLE001
         if not allow_auth_retry or not _is_fragment_auth_expiry(exc):
+            if isinstance(exc, ClientError):
+                raise
+            raise _map_fragment_error(exc) from exc
+        if cache.get(AUTH_COOLDOWN_KEY):
+            logger.warning(
+                "fragment_reauth_cooldown_skip using existing cookies err=%s",
+                str(exc)[:160],
+            )
             if isinstance(exc, ClientError):
                 raise
             raise _map_fragment_error(exc) from exc
@@ -374,10 +421,13 @@ def _run_with_client(fn, *, require_cookies: bool = False):
             raise _map_fragment_error(auth_exc) from auth_exc
         try:
             return _call(_client_kwargs(require_cookies=True))
-        except ClientError:
+        except ClientError as retry_exc:
+            if retry_exc.code in {"FRAGMENT_AUTH_REQUIRED", "FRAGMENT_AUTH_FAILED"}:
+                _notify_fragment_auth_required(reason="still_expired_after_reauth")
             raise
         except Exception as retry_exc:  # noqa: BLE001
             if _is_fragment_auth_expiry(retry_exc):
+                _notify_fragment_auth_required(reason="still_expired_after_reauth")
                 raise ClientError(
                     "FRAGMENT_AUTH_REQUIRED",
                     "Fragment session expired — re-authenticate in admin",
@@ -733,6 +783,89 @@ def get_wallet_balances() -> dict[str, Decimal]:
         timeout=WALLET_BALANCE_CACHE_TTL,
     )
     return result
+
+
+def probe_fragment_session() -> dict[str, Any]:
+    """Live cookie probe: ``searchStarsRecipient`` with require_cookies, no OAuth.
+
+    Hash-only GET can succeed on a login wall. A cookies-required API POST is what
+    purchases actually need. ``@telegram`` is a stable query — not-found still means
+    the session was accepted.
+    """
+    wallet = _wallet_row()
+    if wallet is None or not (wallet.mnemonic or "").strip():
+        return {
+            "ok": False,
+            "code": "FRAGMENT_NOT_CONFIGURED",
+            "reason": "Fragment wallet is not configured",
+        }
+    if not wallet.fragment_cookies:
+        return {
+            "ok": False,
+            "code": "FRAGMENT_AUTH_REQUIRED",
+            "reason": "Not authenticated — use Authenticate in admin",
+        }
+
+    async def _fn(client):
+        import httpx
+        from FragmentAPI.types.constants import STARS_PAGE
+        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, post_FragmentAPI
+
+        cookies = client._require_cookies()
+        headers = build_headers(STARS_PAGE)
+        fragment_hash = await fetch_fragment_hash(
+            cookies,
+            headers,
+            STARS_PAGE,
+            getattr(client, "timeout", 20.0),
+        )
+        if not fragment_hash:
+            raise ClientError(
+                "FRAGMENT_AUTH_REQUIRED",
+                "Fragment session expired — re-authenticate in admin",
+                503,
+            )
+        async with httpx.AsyncClient(
+            cookies=cookies,
+            timeout=getattr(client, "timeout", 20.0),
+        ) as session:
+            result = await post_FragmentAPI(
+                session,
+                fragment_hash,
+                headers,
+                {
+                    "method": "searchStarsRecipient",
+                    "query": "@telegram",
+                    "quantity": "",
+                },
+            )
+        if not isinstance(result, dict):
+            raise ClientError("FRAGMENT_ERROR", "Fragment session probe returned an invalid payload", 502)
+        err = str(result.get("error") or "").strip().lower()
+        if err and any(token in err for token in ("log in", "login", "cookie", "unauthorized", "auth")):
+            raise ClientError(
+                "FRAGMENT_AUTH_REQUIRED",
+                "Fragment session expired — re-authenticate in admin",
+                503,
+            )
+        return True
+
+    try:
+        _run_with_client(_fn, require_cookies=True, allow_auto_auth=False)
+        return {"ok": True, "code": "", "reason": ""}
+    except ClientError as exc:
+        return {
+            "ok": False,
+            "code": exc.code or "FRAGMENT_ERROR",
+            "reason": (exc.client_message or str(exc))[:200],
+        }
+    except Exception as exc:  # noqa: BLE001
+        mapped = _map_fragment_error(exc)
+        return {
+            "ok": False,
+            "code": mapped.code,
+            "reason": (mapped.client_message or str(mapped))[:200],
+        }
 
 
 # Fragment HTML historically used icon-ton + $; now often icon-usd + icon-ton/gram.
@@ -1145,7 +1278,7 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
         return None
 
     try:
-        found = _run_with_client(_fn, require_cookies=True)
+        found = _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1206,7 +1339,7 @@ def _purchase_stars_once(
         }
 
     try:
-        return _run_with_client(_fn, require_cookies=True)
+        return _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1467,7 +1600,7 @@ def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, A
         return None
 
     try:
-        found = _run_with_client(_fn, require_cookies=True)
+        found = _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1504,7 +1637,7 @@ def _purchase_premium_once(
         }
 
     try:
-        return _run_with_client(_fn, require_cookies=True)
+        return _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001

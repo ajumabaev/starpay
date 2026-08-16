@@ -2058,6 +2058,8 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     @admin.display(description=_("Fragment status"))
     def fragment_status(self, obj=None):
+        from django.conf import settings as dj_settings
+
         from . import fragment_client
 
         if obj is None or not obj.mnemonic:
@@ -2071,23 +2073,35 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 '<span style="color:#dc2626;">{}</span>',
                 _("Not authenticated — use Authenticate action"),
             )
+        probe = fragment_client.probe_fragment_session()
+        if probe.get("ok"):
+            session_html = format_html("Session: <b>live</b>")
+        elif probe.get("code") in {"FRAGMENT_BLOCKED", "FRAGMENT_ERROR"}:
+            session_html = format_html(
+                "Session: cookies present · <span style=\"color:#d97706;\">{}</span>",
+                (probe.get("reason") or _("Fragment unreachable"))[:160],
+            )
+        else:
+            session_html = format_html(
+                '<span style="color:#dc2626;">Session: {}</span>',
+                (probe.get("reason") or _("expired"))[:160],
+            )
+        balances_html = ""
         try:
-            from django.conf import settings as dj_settings
-
             balances = fragment_client.get_wallet_balances()
             tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
-            return format_html(
-                "Session: <b>ok</b><br>USDT: <b>{}</b> · TON: <b>{}</b>"
-                "<br>TonAPI key: <b>{}</b>",
+            balances_html = format_html(
+                "<br>USDT: <b>{}</b> · TON: <b>{}</b><br>TonAPI key: <b>{}</b>",
                 balances.get("balance_usdt"),
                 balances.get("balance_gram") or balances.get("balance_ton"),
                 tonapi,
             )
         except Exception as exc:  # noqa: BLE001
-            return format_html(
-                "Session cookies present<br><span style=\"color:#dc2626;\">{}</span>",
-                str(exc)[:200],
+            balances_html = format_html(
+                '<br><span style="color:#dc2626;">Wallet: {}</span>',
+                str(exc)[:160],
             )
+        return format_html("{}{}", session_html, balances_html)
 
     @action(description=_("Authenticate Fragment"))
     def authenticate_fragment(self, request, object_id):
@@ -2117,7 +2131,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     @action(description=_("Check Fragment"))
     def check_fragment(self, request, object_id):
-        """Probe cookies + wallet balances without re-authenticating."""
+        """Probe cookies via live searchStarsRecipient (no OAuth) + wallet balances."""
         from . import fragment_client
 
         wallet = Wallet.objects.filter(pk=object_id).first()
@@ -2132,19 +2146,47 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             from django.core.cache import cache
 
             cache.delete(fragment_client.WALLET_BALANCE_CACHE_KEY)
-            balances = fragment_client.get_wallet_balances()
+            probe = fragment_client.probe_fragment_session()
+            balances = None
+            try:
+                balances = fragment_client.get_wallet_balances()
+            except Exception:  # noqa: BLE001
+                balances = None
             tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
-            messages.success(
-                request,
-                _(
-                    "Fragment session OK. USDT=%(usdt)s · TON=%(ton)s · TonAPI=%(tonapi)s"
-                )
-                % {
-                    "usdt": balances.get("balance_usdt"),
-                    "ton": balances.get("balance_gram") or balances.get("balance_ton"),
-                    "tonapi": tonapi,
-                },
+            usdt = balances.get("balance_usdt") if balances else "n/a"
+            ton = (
+                (balances.get("balance_gram") or balances.get("balance_ton"))
+                if balances
+                else "n/a"
             )
+            payload = {
+                "usdt": usdt,
+                "ton": ton,
+                "tonapi": tonapi,
+                "reason": (probe.get("reason") or "")[:160],
+            }
+            if probe.get("ok"):
+                messages.success(
+                    request,
+                    _(
+                        "Fragment session live. USDT=%(usdt)s · TON=%(ton)s · TonAPI=%(tonapi)s"
+                    )
+                    % payload,
+                )
+            elif probe.get("code") in {"FRAGMENT_BLOCKED", "FRAGMENT_ERROR"}:
+                messages.warning(
+                    request,
+                    _(
+                        "Cookies present but Fragment unreachable (%(reason)s). "
+                        "USDT=%(usdt)s · TON=%(ton)s · TonAPI=%(tonapi)s"
+                    )
+                    % payload,
+                )
+            else:
+                messages.error(
+                    request,
+                    _("Fragment session not live: %(reason)s") % payload,
+                )
         except ClientError as exc:
             messages.error(request, exc.client_message or str(exc.code))
         except Exception as exc:  # noqa: BLE001

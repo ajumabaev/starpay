@@ -254,8 +254,18 @@ def _sync_telegram_profile(
     if timezone_name:
         tz = timezone_name.strip()[:64]
         if tz and tz != (user.timezone or ""):
+            from .currency_detect import auto_currency_upgrade
+
+            new_currency = auto_currency_upgrade(
+                previous_timezone=user.timezone,
+                previous_currency=user.preferred_currency,
+                new_timezone=tz,
+            )
             user.timezone = tz
             updated.append("timezone")
+            if new_currency:
+                user.preferred_currency = new_currency
+                updated.append("preferred_currency")
     return updated
 
 
@@ -579,9 +589,21 @@ def update_me(request, payload: ProfileUpdateIn):
         if cur in {"USD", "RUB", "UZS"} and cur != user.preferred_currency:
             user.preferred_currency = cur
             updated.append("preferred_currency")
+    currency_from_client = bool((payload.preferred_currency or "").strip())
     if payload.timezone:
         tz = payload.timezone.strip()[:64]
         if tz and tz != user.timezone:
+            if not currency_from_client:
+                from .currency_detect import auto_currency_upgrade
+
+                new_currency = auto_currency_upgrade(
+                    previous_timezone=user.timezone,
+                    previous_currency=user.preferred_currency,
+                    new_timezone=tz,
+                )
+                if new_currency:
+                    user.preferred_currency = new_currency
+                    updated.append("preferred_currency")
             user.timezone = tz
             updated.append("timezone")
     if updated:

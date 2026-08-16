@@ -46,13 +46,16 @@ class OutboundProxyTests(SimpleTestCase):
     )
     def test_fragment_http_blocked_not_auth_expiry(self):
         from apps.core.fragment_client import _is_fragment_auth_expiry, _map_fragment_error
-        from apps.core.outbound_proxy import FragmentHttpBlocked
+        from apps.core.outbound_proxy import FragmentHttpBlocked, fragment_http_error_for_status
 
         blocked = FragmentHttpBlocked(403, "updateStarsPrices", "<html>")
         self.assertFalse(_is_fragment_auth_expiry(blocked))
         mapped = _map_fragment_error(blocked)
         self.assertEqual(mapped.code, "FRAGMENT_BLOCKED")
         self.assertEqual(mapped.status_code, 502)
+        five_hundred = fragment_http_error_for_status(500, "https://fragment.com", "oops")
+        self.assertIsInstance(five_hundred, FragmentHttpBlocked)
+        self.assertFalse(_is_fragment_auth_expiry(five_hundred))
 
     @override_settings(
         CACHES={

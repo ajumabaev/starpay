@@ -44,6 +44,27 @@ class FragmentHttpBlocked(Exception):
         super().__init__(f"Fragment HTTP {self.status} for {context} (WAF/blocked){extra}")
 
 
+def fragment_http_error_for_status(
+    status: int, context: str, snippet: str = ""
+) -> BaseException:
+    """Map a Fragment.com HTTP status to WAF/5xx vs real session death.
+
+    Library ``BAD_STATUS`` always says "cookies may be invalid" — even on HTTP 500.
+    Only login redirects / 401 mean the session is actually gone.
+    """
+    code = int(status or 0)
+    if code in {401, 302, 303, 307, 308}:
+        try:
+            from FragmentAPI.exceptions import CookieError
+
+            return CookieError(
+                f"Fragment returned HTTP {code} for {context}. Session is not authenticated."
+            )
+        except ImportError:
+            pass
+    return FragmentHttpBlocked(code, context, snippet)
+
+
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -443,13 +464,11 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
         ) as session:
             response = await session.get("https://fragment.com", headers=full_headers)
         if response.status_code != 200:
-            # Keep library wording so existing cookie-expiry heuristics still apply
-            # when the landing page itself rejects the session.
-            raise FragmentPageError(
-                FragmentPageError.BAD_STATUS.format(
-                    status=response.status_code,
-                    url="https://fragment.com",
-                )
+            snippet = (getattr(response, "text", None) or "")[:120]
+            raise fragment_http_error_for_status(
+                int(response.status_code),
+                "https://fragment.com",
+                snippet,
             )
         return frag_http._extract_hash_from_text(response.text, "https://fragment.com")
 
