@@ -10,7 +10,7 @@ from django.core.cache import cache
 
 from .exceptions import ClientError
 from .models import Account
-from .telethon_gifts import _client_for, _run
+from .telethon_gifts import _client_for, _ensure_connected, _run
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +234,7 @@ async def _discover_resale_ids_async(account: Account, *, force: bool = False) -
 
     client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=120):
-        await client.connect()
+        client = await _ensure_connected(client, account, purpose="nft_parse")
         try:
             if not await client.is_user_authorized():
                 raise ClientError(
@@ -461,7 +461,6 @@ async def _fetch_resale_catalog_async(account: Account, gift_ids: list[int]) -> 
     page_limit = max(1, min(RESALE_PAGE_LIMIT, RESALE_MAX_ITEMS_TOTAL // n))
 
     with exclusive_session_lock_yielding(session_path, timeout=180):
-        await client.connect()
         try:
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
@@ -840,7 +839,7 @@ async def _fetch_unique_by_slug_async(account: Account, slug: str) -> dict[str, 
 
     client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=60):
-        await client.connect()
+        client = await _ensure_connected(client, account, purpose="nft_parse")
         try:
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
@@ -967,7 +966,7 @@ async def _send_resale_async(
 
     client, session_path = _client_for(account, purpose="nft_parse")
     with exclusive_session_lock_yielding(session_path, timeout=90):
-        await client.connect()
+        client = await _ensure_connected(client, account, purpose="nft_parse")
         try:
             entity = await client.get_entity(int(recipient_telegram_id))
             peer = InputPeerUser(user_id=entity.id, access_hash=getattr(entity, "access_hash", 0) or 0)
@@ -1181,7 +1180,7 @@ async def _expand_search_async(account: Account, gift_ids: list[int], query: str
     # Short lock timeout — if catalog sync owns the session, bail (don't fight users).
     try:
         with exclusive_session_lock_yielding(session_path, timeout=8):
-            await client.connect()
+            client = await _ensure_connected(client, account, purpose="nft_parse")
             try:
                 if not await client.is_user_authorized():
                     return []

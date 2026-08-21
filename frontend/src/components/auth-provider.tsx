@@ -47,6 +47,8 @@ export type PublicConfig = {
   usd_uzs_rate?: string;
   usd_rub_rate?: string;
   payment_methods?: { id: string; available: boolean }[];
+  stars_volume_discounts?: { min_qty: number; percent: string | number }[];
+  premium_volume_discounts?: { min_qty: number; percent: string | number }[];
 };
 
 /** Soft recover while on maintenance — never hammer /public/config. */

@@ -174,3 +174,41 @@ class OutboundProxyTests(SimpleTestCase):
         self.assertIsNone(fragment_proxy_url())
         self.assertFalse(telethon_proxy_enabled())
         self.assertIsNone(telethon_proxy_dict(1, account=None))
+
+    @override_settings(
+        DATAIMPULSE_LOGIN="diuser",
+        DATAIMPULSE_PASSWORD="secret",
+        DATAIMPULSE_HOST="gw.dataimpulse.com",
+        FRAGMENT_HTTP_PROXY="",
+        FRAGMENT_PROXY_ENABLED="1",
+        TELETHON_PROXY_ENABLED="1",
+    )
+    def test_bypass_forces_direct(self):
+        from apps.core.outbound_proxy import (
+            clear_proxy_bypass,
+            force_proxy_bypass,
+            fragment_proxy_enabled,
+            is_proxy_bypassed,
+            is_proxy_transport_failure,
+            telethon_proxy_enabled,
+        )
+
+        clear_proxy_bypass()
+        self.assertTrue(fragment_proxy_enabled())
+        self.assertTrue(telethon_proxy_enabled())
+        force_proxy_bypass("fragment", ttl_sec=60)
+        force_proxy_bypass("telethon", ttl_sec=60)
+        self.assertTrue(is_proxy_bypassed("fragment"))
+        self.assertFalse(fragment_proxy_enabled())
+        self.assertFalse(telethon_proxy_enabled())
+        clear_proxy_bypass()
+        self.assertTrue(fragment_proxy_enabled())
+
+        self.assertTrue(
+            is_proxy_transport_failure(
+                RuntimeError("Failed to perform, curl: (28) Connection timed out")
+            )
+        )
+        self.assertFalse(
+            is_proxy_transport_failure(RuntimeError("cookies may be invalid or expired"))
+        )

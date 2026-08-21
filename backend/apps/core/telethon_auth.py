@@ -103,6 +103,31 @@ def build_telegram_client(
     return TelegramClient(session, api_id, api_hash, **kwargs)
 
 
+async def connect_with_proxy_fallback(client, *, rebuild_without_proxy=None):
+    """Connect Telethon; on proxy transport failure, bypass and rebuild direct once."""
+    had_proxy = bool(getattr(client, "_proxy", None) or getattr(client, "proxy", None))
+    try:
+        await client.connect()
+        return client
+    except Exception as exc:  # noqa: BLE001
+        from .outbound_proxy import (
+            force_proxy_bypass,
+            is_proxy_transport_failure,
+        )
+
+        if not had_proxy or not is_proxy_transport_failure(exc) or rebuild_without_proxy is None:
+            raise
+        force_proxy_bypass("telethon")
+        logger.warning("telethon_proxy_bypass_direct err=%s", str(exc)[:160])
+        try:
+            await client.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+        direct = rebuild_without_proxy()
+        await direct.connect()
+        return direct
+
+
 def _session_yield_key(session_path: str) -> str:
     digest = hashlib.sha256((session_path or "").encode("utf-8")).hexdigest()[:24]
     return f"telethon_session_yield_{digest}"

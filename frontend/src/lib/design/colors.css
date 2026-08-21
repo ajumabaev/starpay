@@ -66,23 +66,20 @@
   --games-sidebar-label-font: 0.6875rem;
 }
 
-@keyframes starpay-header-bg-scroll {
-  0% {
-    background-color: transparent;
-    border-bottom-color: transparent;
-  }
-  100% {
-    background-color: color-mix(in srgb, var(--header) 98%, transparent);
-    border-bottom-color: var(--border-subtle);
-  }
-}
-
+/* Progress 0–1 set by AppHeader from scrollY (+ ResizeObserver when layout shrinks). */
 .starpay-header-scroll-bg {
+  --header-scroll-progress: 0;
   border-bottom: 1px solid transparent;
-  animation: starpay-header-bg-scroll linear both;
-  /* Explicit document root — nearest scroller can stick after SPA navigations. */
-  animation-timeline: scroll(root);
-  animation-range: 0 150px;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--border-subtle) calc(var(--header-scroll-progress) * 100%),
+    transparent
+  );
+  background-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--header) 98%, transparent) calc(var(--header-scroll-progress) * 100%),
+    transparent
+  );
   will-change: background-color, border-color;
 }
 

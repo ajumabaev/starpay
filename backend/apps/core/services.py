@@ -82,6 +82,141 @@ def apply_buy_margin(usdt_cost: Decimal, margin_percent: int) -> Decimal:
     return charged
 
 
+def parse_volume_discount_tiers(raw) -> list[tuple[int, Decimal]]:
+    """Normalize admin JSON tiers to sorted (min_qty, percent) pairs."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        import json
+
+        try:
+            raw = json.loads(raw.strip() or "[]")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return []
+    if not isinstance(raw, list):
+        return []
+    out: list[tuple[int, Decimal]] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        try:
+            min_qty = int(row.get("min_qty") if "min_qty" in row else row.get("min"))
+            percent = Decimal(str(row.get("percent") if "percent" in row else row.get("discount") or "0"))
+        except (TypeError, ValueError, ArithmeticError):
+            continue
+        if min_qty <= 0:
+            continue
+        percent = max(Decimal("0"), min(percent, Decimal("50")))
+        out.append((min_qty, percent))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
+def volume_discount_percent(
+    config: AppConfigSingleton | None,
+    product: str,
+    quantity: int,
+) -> Decimal:
+    """Highest tier with min_qty <= quantity. Stars/Premium only."""
+    cfg = config or get_or_create_app_config()
+    qty = int(quantity or 0)
+    if qty <= 0:
+        return Decimal("0")
+    if product == PRODUCT_STARS:
+        tiers = parse_volume_discount_tiers(getattr(cfg, "stars_volume_discounts", None))
+    elif product == PRODUCT_PREMIUM:
+        tiers = parse_volume_discount_tiers(getattr(cfg, "premium_volume_discounts", None))
+    else:
+        return Decimal("0")
+    best = Decimal("0")
+    for min_qty, percent in tiers:
+        if min_qty <= qty:
+            best = percent
+        else:
+            break
+    return best
+
+
+def apply_volume_discount(usdt_charged: Decimal, percent: Decimal | int | str | None) -> Decimal:
+    """Reduce charged USDT by volume percent (0–50)."""
+    try:
+        pct = Decimal(str(percent if percent is not None else "0"))
+    except (ArithmeticError, ValueError, TypeError):
+        pct = Decimal("0")
+    pct = max(Decimal("0"), min(pct, Decimal("50")))
+    charged = Decimal(usdt_charged).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+    if charged <= 0 or pct <= 0:
+        return charged
+    factor = (Decimal("100") - pct) / Decimal("100")
+    return (charged * factor).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+
+
+def order_pending_ttl_minutes(config: AppConfigSingleton | None = None) -> int:
+    cfg = config or get_or_create_app_config()
+    try:
+        value = int(getattr(cfg, "order_pending_ttl_minutes", None) or 30)
+    except (TypeError, ValueError):
+        value = 30
+    return max(5, min(value, 24 * 60))
+
+
+def _fixed_usd_per_star(config: AppConfigSingleton, product: str) -> Decimal | None:
+    """Return fixed USD/star when that product's fixed mode is on; else None."""
+    if product == PRODUCT_STARS and getattr(config, "buy_price_fixed_stars", False):
+        return Decimal(getattr(config, "stars_usd_per_star", 0) or 0)
+    if product == PRODUCT_GIFTS and getattr(config, "buy_price_fixed_gifts", False):
+        return Decimal(getattr(config, "gifts_usd_per_star", 0) or 0)
+    if product == PRODUCT_NFT and getattr(config, "buy_price_fixed_nft", False):
+        return Decimal(getattr(config, "nft_usd_per_star", 0) or 0)
+    return None
+
+
+def _fixed_premium_usd(config: AppConfigSingleton, months: int) -> Decimal | None:
+    if not getattr(config, "buy_price_fixed_premium", False):
+        return None
+    field = {3: "premium_usd_price_3", 6: "premium_usd_price_6", 12: "premium_usd_price_12"}.get(int(months))
+    if not field:
+        return None
+    return Decimal(getattr(config, field, 0) or 0)
+
+
+def charge_usdt_for_product(
+    config: AppConfigSingleton | None,
+    product: str,
+    *,
+    usdt_cost: Decimal,
+    quantity: int,
+) -> Decimal:
+    """Retail USDT charged: fixed USD when enabled, otherwise margin on Fragment cost.
+
+    ``quantity`` is Stars count for stars/gifts/nft, or Premium months (3/6/12).
+    ``usdt_cost`` is always the Fragment/linear cost we pay (unchanged).
+    """
+    cfg = config or get_or_create_app_config()
+    if product == PRODUCT_PREMIUM:
+        fixed = _fixed_premium_usd(cfg, quantity)
+        if fixed is not None:
+            if fixed <= 0:
+                raise ClientError(
+                    "QUOTE_UNAVAILABLE",
+                    "Fixed Premium USD price is not configured",
+                    503,
+                )
+            return fixed.quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+    else:
+        per_star = _fixed_usd_per_star(cfg, product)
+        if per_star is not None:
+            if per_star <= 0:
+                raise ClientError(
+                    "QUOTE_UNAVAILABLE",
+                    "Fixed USD price per star is not configured",
+                    503,
+                )
+            qty = max(int(quantity), 0)
+            return (per_star * Decimal(qty)).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+    return apply_buy_margin(usdt_cost, buy_margin_for_product(cfg, product))
+
+
 def usdt_budget_for_swap(usdt_charged: Decimal, margin_percent: int) -> Decimal:
     """Max USDT that can be spent on the exchange while keeping the configured markup."""
     margin = normalize_buy_margin_percent(margin_percent)
@@ -493,12 +628,11 @@ def fiat_amounts_for_gift_stars(
     unit_usdt: Decimal | None = None,
     config: AppConfigSingleton | None = None,
 ) -> dict[str, str]:
-    """Public fiat price for a gift star_count (margin + subscription discount)."""
+    """Public fiat price for a gift star_count (fixed USD / margin + subscription discount)."""
     from .subscriptions import apply_subscription_discount, subscription_discount_for_user
 
     cfg = config or get_or_create_app_config()
     fiat = assert_fiat_enabled(fiat_currency, cfg)
-    margin = buy_margin_for_product(cfg, PRODUCT_GIFTS)
     sub_pct, _ = subscription_discount_for_user(user)
     if unit_usdt is not None:
         usdt_cost = (unit_usdt * Decimal(int(star_count))).quantize(
@@ -506,7 +640,12 @@ def fiat_amounts_for_gift_stars(
         )
     else:
         usdt_cost = stars_usdt_cost_linear(int(star_count))
-    usdt_charged_full = apply_buy_margin(usdt_cost, margin)
+    usdt_charged_full = charge_usdt_for_product(
+        cfg,
+        PRODUCT_GIFTS,
+        usdt_cost=usdt_cost,
+        quantity=int(star_count),
+    )
     usdt_charged = apply_subscription_discount(
         usdt_charged=usdt_charged_full,
         usdt_cost_floor=usdt_cost,
@@ -526,7 +665,7 @@ def fiat_amounts_for_gift_stars(
 
 def nft_purchase_available(*, config: AppConfigSingleton | None = None) -> bool:
     cfg = config or get_or_create_app_config()
-    if not getattr(cfg, "nft_catalog_enabled", True):
+    if not getattr(cfg, "nft_catalog_enabled", False):
         return False
     return get_gift_ops_account() is not None
 
@@ -565,7 +704,7 @@ def build_quote(
         from .nft_persist import persist_collectible_catalog
         from .telethon_nft import fetch_live_nft_by_slug, fragment_nft_media
 
-        if not getattr(config, "nft_catalog_enabled", True):
+        if not getattr(config, "nft_catalog_enabled", False):
             raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
         slug = (nft_slug or "").strip()
         if not slug:
@@ -680,11 +819,20 @@ def build_quote(
                 raise ClientError("INVALID_AMOUNT", "Stars amount must be a whole number", 400)
             qty = validate_stars_quantity(int(amount_crypto), asset)
         elif amount_fiat is not None and amount_fiat > 0:
-            # Reverse quote: estimate qty from fiat using live price-per-star of the min package.
+            # Reverse quote: estimate qty from fiat using charged price-per-star.
             sample_usd = fragment_client.get_stars_usd_price(lo)
-            sample_charged_full = apply_buy_margin(sample_usd, margin)
+            sample_charged_full = charge_usdt_for_product(
+                config,
+                PRODUCT_STARS,
+                usdt_cost=sample_usd,
+                quantity=lo,
+            )
+            sample_after_volume = apply_volume_discount(
+                sample_charged_full,
+                volume_discount_percent(config, PRODUCT_STARS, lo),
+            )
             sample_charged = apply_subscription_discount(
-                usdt_charged=sample_charged_full,
+                usdt_charged=sample_after_volume,
                 usdt_cost_floor=sample_usd,
                 discount_percent=sub_pct,
             )
@@ -700,12 +848,20 @@ def build_quote(
         usdt_cost = fragment_client.get_stars_usd_price(qty)
 
     usdt_gas = Decimal("0")
-    usdt_charged_full = apply_buy_margin(usdt_cost, margin)
+    usdt_charged_full = charge_usdt_for_product(
+        config,
+        product,
+        usdt_cost=usdt_cost,
+        quantity=int(qty or 0),
+    )
+    volume_pct = volume_discount_percent(config, product, int(qty or 0))
+    usdt_after_volume = apply_volume_discount(usdt_charged_full, volume_pct)
     usdt_charged = apply_subscription_discount(
-        usdt_charged=usdt_charged_full,
+        usdt_charged=usdt_after_volume,
         usdt_cost_floor=usdt_cost + usdt_gas,
         discount_percent=sub_pct,
     )
+    any_discount = volume_pct > 0 or sub_pct > 0
     fiat_before = usdt_to_fiat(usdt_charged_full, fiat, config)
     fiat_amount = usdt_to_fiat(usdt_charged, fiat, config)
     # Margin may be negative when subscription discount pushes pay below cost — clamp display only.
@@ -726,7 +882,7 @@ def build_quote(
         "amount_crypto": str(qty),
         "fiat_currency": fiat,
         "amount_fiat": str(fiat_amount),
-        "amount_fiat_before_discount": str(fiat_before) if sub_pct > 0 else None,
+        "amount_fiat_before_discount": str(fiat_before) if any_discount else None,
         "amount_usdt_cost": str(usdt_cost),
         "amount_usdt_gas": str(usdt_gas),
         "amount_usdt_margin": str(usdt_margin),
@@ -736,6 +892,7 @@ def build_quote(
         "amount_fiat_gas": str(fiat_gas),
         "amount_fiat_margin": str(fiat_margin),
         "margin_percent": margin,
+        "volume_discount_percent": str(volume_pct),
         "subscription_discount_percent": str(sub_pct),
         "subscription_plan_id": sub_plan.id if sub_plan else None,
         "subscription_plan_code": sub_plan.code if sub_plan else None,
@@ -784,13 +941,16 @@ def serialize_quote_public(quote: dict[str, Any]) -> dict[str, Any]:
         out["nft"] = quote["nft"]
     if quote.get("product_type"):
         out["product_type"] = quote["product_type"]
+    vol = Decimal(str(quote.get("volume_discount_percent") or "0"))
     disc = Decimal(str(quote.get("subscription_discount_percent") or "0"))
+    if vol > 0:
+        out["volume_discount_percent"] = str(vol)
     if disc > 0:
         out["subscription_discount_percent"] = str(disc)
-        if quote.get("amount_fiat_before_discount"):
-            out["amount_fiat_before_discount"] = quote["amount_fiat_before_discount"]
         if quote.get("subscription_plan_code"):
             out["subscription_plan_code"] = quote["subscription_plan_code"]
+    if (vol > 0 or disc > 0) and quote.get("amount_fiat_before_discount"):
+        out["amount_fiat_before_discount"] = quote["amount_fiat_before_discount"]
     return out
 
 
@@ -897,6 +1057,7 @@ def create_buy_order(
         "amount_fiat_margin": quote.get("amount_fiat_margin"),
         "amount_fiat_before_discount": before,
         "subscription_discount_percent": str(quote.get("subscription_discount_percent") or "0"),
+        "volume_discount_percent": str(quote.get("volume_discount_percent") or "0"),
         "subscription_plan_code": quote.get("subscription_plan_code"),
         "usd_uzs_rate": str(usd_rate),
         "margin_percent": int(quote["margin_percent"]),
@@ -980,23 +1141,28 @@ def _pick_active_card() -> PaymentCard:
     return card
 
 
-def _assign_unique_amount_to_pay(*, base_uzs: int) -> tuple[Decimal, int]:
+def _assign_unique_amount_to_pay(
+    *,
+    base_uzs: int,
+    used_amounts: set[Decimal] | None = None,
+) -> tuple[Decimal, int]:
     """Pick amount_to_pay unique among pending card payments.
 
     Prefer the plain base amount (suffix 0). Only bump +1..+99 when that exact
     sum is already used by another active (pending) payment.
     """
-    # Serialize assignment even when the pending set is empty.
-    AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
-    pending = list(
-        Payment.objects.select_for_update(of=("self",))
-        .filter(
-            status=Payment.STATUS_PENDING,
-            provider=Payment.PROVIDER_CARD_TG,
-            fiat_currency="UZS",
+    if used_amounts is None:
+        # Serialize assignment even when the pending set is empty.
+        AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+        pending = list(
+            Payment.objects.select_for_update(of=("self",))
+            .filter(
+                status=Payment.STATUS_PENDING,
+                provider=Payment.PROVIDER_CARD_TG,
+                fiat_currency="UZS",
+            )
         )
-    )
-    used_amounts = {Decimal(p.amount_to_pay).quantize(FIAT_DECIMALS) for p in pending}
+        used_amounts = {Decimal(p.amount_to_pay).quantize(FIAT_DECIMALS) for p in pending}
     for suffix in range(PAYMENT_SUFFIX_MIN, PAYMENT_SUFFIX_MAX + 1):
         candidate = Decimal(base_uzs + suffix).quantize(FIAT_DECIMALS)
         if candidate not in used_amounts:
@@ -1016,6 +1182,8 @@ def next_order_number() -> int:
 
 
 def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idempotency_key: str) -> Payment:
+    from django.db import IntegrityError
+
     if order.fiat_currency.upper() != "UZS":
         raise ClientError("PAYMENT_UNAVAILABLE", "Card payments are only available for UZS right now", 400)
 
@@ -1023,20 +1191,65 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
     base_uzs = int(Decimal(order.amount_fiat).to_integral_value(rounding=ROUND_CEILING))
     if base_uzs <= 0:
         raise ClientError("INVALID_AMOUNT", "Amount too small", 400)
-    amount_to_pay, payment_id = _assign_unique_amount_to_pay(base_uzs=base_uzs)
-    return Payment.objects.create(
-        order=order,
-        subscription_order=None,
-        provider=Payment.PROVIDER_CARD_TG,
-        status=Payment.STATUS_PENDING,
-        fiat_currency=order.fiat_currency,
-        amount_fiat=order.amount_fiat,
-        amount_to_pay=amount_to_pay,
-        payment_id=payment_id,
-        card=card,
-        expires_at=None,
-        idempotency_key=idempotency_key,
+
+    ttl_min = order_pending_ttl_minutes(config)
+    expires_at = timezone.now() + timedelta(minutes=ttl_min)
+
+    # Serialize + retry on unique constraint race.
+    AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+    pending = list(
+        Payment.objects.select_for_update(of=("self",))
+        .filter(
+            status=Payment.STATUS_PENDING,
+            provider=Payment.PROVIDER_CARD_TG,
+            fiat_currency="UZS",
+        )
     )
+    used_amounts = {Decimal(p.amount_to_pay).quantize(FIAT_DECIMALS) for p in pending}
+
+    last_error: Exception | None = None
+    for _attempt in range(PAYMENT_SUFFIX_MAX + 1):
+        amount_to_pay, payment_id = _assign_unique_amount_to_pay(
+            base_uzs=base_uzs,
+            used_amounts=used_amounts,
+        )
+        try:
+            # Nested atomic so IntegrityError does not abort the outer create_buy_order tx.
+            with transaction.atomic():
+                payment = Payment.objects.create(
+                    order=order,
+                    subscription_order=None,
+                    provider=Payment.PROVIDER_CARD_TG,
+                    status=Payment.STATUS_PENDING,
+                    fiat_currency=order.fiat_currency,
+                    amount_fiat=order.amount_fiat,
+                    amount_to_pay=amount_to_pay,
+                    payment_id=payment_id,
+                    card=card,
+                    expires_at=expires_at,
+                    idempotency_key=idempotency_key,
+                )
+            logger.info(
+                "payment_amount_assigned order=%s amount_to_pay=%s suffix=%s",
+                order.id,
+                amount_to_pay,
+                payment_id,
+            )
+            return payment
+        except IntegrityError as exc:
+            last_error = exc
+            used_amounts.add(amount_to_pay.quantize(FIAT_DECIMALS))
+            logger.warning(
+                "payment_amount_collision retry order=%s amount=%s",
+                order.id,
+                amount_to_pay,
+            )
+            continue
+    raise ClientError(
+        "PAYMENT_CAPACITY",
+        "Too many open payments — try again shortly",
+        503,
+    ) from last_error
 
 
 def serialize_payment(payment: Payment | None) -> dict[str, Any] | None:
@@ -1282,7 +1495,7 @@ def confirm_card_payment_match(
         if existing_event and existing_event.matched:
             return existing_event.payment
 
-    candidates = (
+    candidates = list(
         Payment.objects.select_for_update(of=("self",))
         .select_related(
             "order",
@@ -1300,9 +1513,19 @@ def confirm_card_payment_match(
         )
         .order_by("created_at")
     )
+    if len(candidates) > 1:
+        logger.warning(
+            "payment_duplicate_amount_pending amount=%s count=%s ids=%s",
+            amount,
+            len(candidates),
+            [str(p.id) for p in candidates[:5]],
+        )
 
     matched: Payment | None = None
     for payment in candidates:
+        # Re-check after lock — another worker may have settled it.
+        if payment.status != Payment.STATUS_PENDING:
+            continue
         card_l4 = (payment.card.last4 if payment.card_id else "") or ""
         if card_l4 and card_l4 != last4:
             continue
@@ -1580,6 +1803,54 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
 
     fulfill_buy_order.delay(str(order.id))
     return {"ok": True, "status": order.status, "queued": True}
+
+
+@transaction.atomic
+def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
+    """Admin: cancel a pending_payment buy order (frees amount_to_pay slot)."""
+    order = (
+        BuyOrder.objects.select_for_update()
+        .select_related("asset", "user")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
+        raise ClientError("ORDER_NOT_CANCELLABLE", "Only pending payment orders can be cancelled", 400)
+    _cancel_pending_order_locked(order)
+    return {"ok": True, "status": order.status}
+
+
+def expire_pending_buy_orders(*, ttl_minutes: int | None = None) -> dict[str, int]:
+    """Auto-cancel stale pending_payment buy orders (frees unique payment amounts)."""
+    cfg = get_or_create_app_config()
+    ttl = int(ttl_minutes) if ttl_minutes is not None else order_pending_ttl_minutes(cfg)
+    ttl = max(5, min(ttl, 24 * 60))
+    cutoff = timezone.now() - timedelta(minutes=ttl)
+    cancelled = 0
+    qs = (
+        BuyOrder.objects.filter(
+            status=BuyOrder.STATUS_PENDING_PAYMENT,
+            created_at__lt=cutoff,
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[:200]
+    )
+    for order_id in list(qs):
+        with transaction.atomic():
+            order = (
+                BuyOrder.objects.select_for_update(of=("self",))
+                .filter(id=order_id, status=BuyOrder.STATUS_PENDING_PAYMENT)
+                .first()
+            )
+            if not order:
+                continue
+            _cancel_pending_order_locked(order)
+            cancelled += 1
+    if cancelled:
+        logger.info("expire_pending_buy_orders cancelled=%s ttl_min=%s", cancelled, ttl)
+    return {"cancelled": cancelled, "ttl_minutes": ttl}
 
 
 def admin_mark_order_complete(*, order_id: str) -> dict[str, Any]:

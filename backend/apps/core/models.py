@@ -212,22 +212,74 @@ class AppConfigSingleton(models.Model):
     )
     buy_margin_percent = models.PositiveSmallIntegerField(
         default=3,
-        help_text="Stars markup on Fragment USDT cost. 3 = +3%.",
+        help_text="Stars markup on Fragment USDT cost. 3 = +3%. Ignored when fixed price is on.",
+    )
+    buy_price_fixed_stars = models.BooleanField(
+        default=False,
+        help_text="When True, charge stars_usd_per_star × quantity (USD) instead of margin %.",
+    )
+    stars_usd_per_star = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Fixed USD price for one Star (Stars product). Required when fixed is on.",
     )
     buy_margin_percent_premium = models.PositiveSmallIntegerField(
         default=3,
-        help_text="Premium markup on Fragment USDT cost. 3 = +3%.",
+        help_text="Premium markup on Fragment USDT cost. 3 = +3%. Ignored when fixed price is on.",
+    )
+    buy_price_fixed_premium = models.BooleanField(
+        default=False,
+        help_text="When True, charge premium_usd_price_{3,6,12} instead of margin %.",
+    )
+    premium_usd_price_3 = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Fixed USD price for 3 months Premium. Required when fixed is on.",
+    )
+    premium_usd_price_6 = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Fixed USD price for 6 months Premium. Required when fixed is on.",
+    )
+    premium_usd_price_12 = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Fixed USD price for 12 months Premium. Required when fixed is on.",
     )
     buy_margin_percent_gifts = models.PositiveSmallIntegerField(
         default=3,
-        help_text="Gifts markup on Fragment/Stars USDT cost. 3 = +3%.",
+        help_text="Gifts markup on Fragment/Stars USDT cost. 3 = +3%. Ignored when fixed price is on.",
+    )
+    buy_price_fixed_gifts = models.BooleanField(
+        default=False,
+        help_text="When True, charge gifts_usd_per_star × gift star_count (USD) instead of margin %.",
+    )
+    gifts_usd_per_star = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Fixed USD price for one Star when pricing gifts. Required when fixed is on.",
     )
     buy_margin_percent_nft = models.PositiveSmallIntegerField(
         default=3,
-        help_text="NFT catalog markup on collectible resale Stars→USDT cost. 3 = +3%.",
+        help_text="NFT catalog markup on collectible resale Stars→USDT cost. 3 = +3%. Ignored when fixed.",
+    )
+    buy_price_fixed_nft = models.BooleanField(
+        default=False,
+        help_text="When True, charge nft_usd_per_star × listing stars_price (USD) instead of margin %.",
+    )
+    nft_usd_per_star = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="Fixed USD price for one Star when pricing NFT resales. Required when fixed is on.",
     )
     nft_catalog_enabled = models.BooleanField(
-        default=True,
+        default=False,
         help_text="When False, NFT list/detail API returns empty / unavailable.",
     )
     nft_collections = models.TextField(
@@ -254,6 +306,26 @@ class AppConfigSingleton(models.Model):
         help_text="Price pad over the live MEXC ask (0.01 = 1%).",
     )
     quote_ttl_seconds = models.PositiveIntegerField(default=60)
+    order_pending_ttl_minutes = models.PositiveIntegerField(
+        default=30,
+        help_text="Auto-cancel pending_payment buy orders older than this many minutes. Default 30.",
+    )
+    stars_volume_discounts = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            'Stars volume tiers as JSON list: [{"min_qty":50,"percent":0},{"min_qty":500,"percent":3}]. '
+            "Nearest lower min_qty wins. percent 0–50."
+        ),
+    )
+    premium_volume_discounts = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            'Premium volume tiers as JSON list: [{"min_qty":3,"percent":0},{"min_qty":12,"percent":7}]. '
+            "min_qty is months (3/6/12). percent 0–50."
+        ),
+    )
 
     buy_uzs_enabled = models.BooleanField(default=True)
     buy_rub_enabled = models.BooleanField(default=False)

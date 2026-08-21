@@ -21,8 +21,9 @@ import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import { fetchQueryCache, isQueryCacheFresh } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import {
-  formatDiscountBadge,
   newIdempotencyKey,
+  quoteDiscountBadge,
+  resolveVolumeDiscountPercent,
   type Asset,
   type Order,
   type Quote,
@@ -96,8 +97,25 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
 
   const liveQuote = quoteByMonths[selectedMonths] ?? null;
 
-  const discountBadge = formatDiscountBadge(
-    liveQuote?.subscription_discount_percent ?? discountPercent,
+  const volumeTiers = publicConfig?.premium_volume_discounts;
+  const subscriptionPercent = useMemo(() => {
+    const fromQuote = Number(liveQuote?.subscription_discount_percent ?? discountPercent);
+    return Number.isFinite(fromQuote) && fromQuote > 0 ? fromQuote : 0;
+  }, [liveQuote, discountPercent]);
+
+  const monthDiscountBadge = useCallback(
+    (months: number) => {
+      const quote = quoteByMonths[months];
+      const volumePct =
+        Number(quote?.volume_discount_percent) ||
+        resolveVolumeDiscountPercent(volumeTiers, months);
+      const subPct = Number(quote?.subscription_discount_percent);
+      return quoteDiscountBadge(
+        volumePct,
+        Number.isFinite(subPct) && subPct > 0 ? subPct : subscriptionPercent,
+      );
+    },
+    [quoteByMonths, volumeTiers, subscriptionPercent],
   );
 
   // Prefetch all package quotes once (Stars package list shows a price on every row).
@@ -178,7 +196,6 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     recipient.valid &&
     liveQuote != null &&
     Number(liveQuote.quantity || liveQuote.amount_crypto) === selectedMonths &&
-    !quotesLoading &&
     !submitting;
 
   const onSubmit = useCallback(async () => {
@@ -243,22 +260,13 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
           <p className="px-0.5 text-[12.5px] font-semibold text-foreground">{t.premiumMonthsLabel}</p>
-          {discountBadge ? (
-            <span
-              className={cn(
-                "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
-                "text-[11px] font-semibold tabular-nums leading-none text-white",
-              )}
-            >
-              {discountBadge}
-            </span>
-          ) : null}
         </div>
         <div className="flex flex-col gap-2">
           {monthsOptions.map((months) => {
             const active = selectedMonths === months;
             const fiat = priceByMonths[months];
             const price = fiat ? formatUzsAsDisplay(fiat, currencyId, fxRates) : null;
+            const badge = monthDiscountBadge(months);
             return (
               <button
                 key={months}
@@ -293,14 +301,26 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
                 {pricesLoading || !price ? (
                   <Skeleton className="h-5 w-20 shrink-0 rounded-full" />
                 ) : (
-                  <span
-                    className={cn(
-                      "shrink-0 text-[13px] font-medium",
-                      active ? "text-primary" : "text-muted",
-                    )}
-                  >
-                    {price}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {badge ? (
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
+                          "text-[11px] font-semibold tabular-nums leading-none text-white",
+                        )}
+                      >
+                        {badge}
+                      </span>
+                    ) : null}
+                    <span
+                      className={cn(
+                        "text-[13px] font-medium",
+                        active ? "text-primary" : "text-muted",
+                      )}
+                    >
+                      {price}
+                    </span>
+                  </div>
                 )}
               </button>
             );

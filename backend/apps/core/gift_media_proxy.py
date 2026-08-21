@@ -16,7 +16,7 @@ from django.core.cache import cache
 
 from .exceptions import ClientError
 from .models import TelegramGift
-from .telethon_gifts import _client_for, _gift_ops_account, _run
+from .telethon_gifts import _client_for, _ensure_connected, _gift_ops_account, _run
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +119,7 @@ async def _fetch_sticker_map_async(account) -> dict[str, dict[str, Any]]:
     client, session_path = _client_for(account)
     out: dict[str, dict[str, Any]] = {}
     with exclusive_session_lock_yielding(session_path, timeout=90):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
@@ -210,7 +210,7 @@ async def _download_with_ref_async(
     is_tgs = "tgsticker" in mime or mime.endswith("gzip")
 
     with exclusive_session_lock_yielding(session_path, timeout=90):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)

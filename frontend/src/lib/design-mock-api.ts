@@ -47,6 +47,8 @@ const MOCK_CONFIG = {
   reward_withdraw_enabled: true,
   usd_uzs_rate: "12500",
   usd_rub_rate: "90",
+  stars_volume_discounts: [],
+  premium_volume_discounts: [],
   payment_methods: [
     { id: "p2p_uz", available: true },
     { id: "click", available: false },

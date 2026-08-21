@@ -174,21 +174,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.expire_subscriptions_task",
         "schedule": 3600.0,
     },
+    "expire-pending-buy-orders-every-minute": {
+        "task": "apps.core.tasks.expire_pending_buy_orders_task",
+        "schedule": 60.0,
+    },
     "sync-telegram-gifts-hourly": {
         "task": "apps.core.tasks.sync_telegram_gifts_task",
         "schedule": 3600.0,
-    },
-    "sync-collectible-nfts-every-10-min": {
-        "task": "apps.core.tasks.sync_collectible_nfts_task",
-        "schedule": 600.0,
-    },
-    "sync-nft-facets-hourly": {
-        "task": "apps.core.tasks.sync_nft_facets_task",
-        "schedule": 3600.0,
-    },
-    "purge-delisted-nfts-every-30-min": {
-        "task": "apps.core.tasks.purge_delisted_nfts_task",
-        "schedule": 1800.0,
     },
     "binance-usdt-pending-every-10-min": {
         "task": "apps.core.tasks.poll_binance_pending_topup_task",

@@ -32,6 +32,74 @@ _ORIG_SYNC_CLIENT = None
 _HTTP_UTILS_PATCHED = False
 _ORIG_FRAG_HTTP: dict[str, Any] = {}
 
+# Temporary direct-only mode after proxy transport failures (expired/banned DI, etc.).
+_PROXY_BYPASS_LOCK = threading.Lock()
+_PROXY_BYPASS_UNTIL: dict[str, float] = {"fragment": 0.0, "telethon": 0.0}
+PROXY_BYPASS_TTL_SEC = 600
+
+
+def force_proxy_bypass(kind: str, *, ttl_sec: int = PROXY_BYPASS_TTL_SEC) -> None:
+    """Skip proxy for ``kind`` (``fragment`` / ``telethon``) until TTL elapses."""
+    import time
+
+    key = (kind or "").strip().lower()
+    if key not in _PROXY_BYPASS_UNTIL:
+        return
+    until = time.monotonic() + max(30, int(ttl_sec))
+    with _PROXY_BYPASS_LOCK:
+        _PROXY_BYPASS_UNTIL[key] = max(_PROXY_BYPASS_UNTIL[key], until)
+    logger.warning("proxy_bypass_armed kind=%s ttl_sec=%s", key, ttl_sec)
+
+
+def clear_proxy_bypass(kind: str | None = None) -> None:
+    """Clear bypass for one kind or all (tests / admin)."""
+    with _PROXY_BYPASS_LOCK:
+        if kind is None:
+            for key in _PROXY_BYPASS_UNTIL:
+                _PROXY_BYPASS_UNTIL[key] = 0.0
+            return
+        key = (kind or "").strip().lower()
+        if key in _PROXY_BYPASS_UNTIL:
+            _PROXY_BYPASS_UNTIL[key] = 0.0
+
+
+def is_proxy_bypassed(kind: str) -> bool:
+    import time
+
+    key = (kind or "").strip().lower()
+    with _PROXY_BYPASS_LOCK:
+        until = float(_PROXY_BYPASS_UNTIL.get(key) or 0.0)
+    return until > time.monotonic()
+
+
+def is_proxy_transport_failure(exc: BaseException) -> bool:
+    """True for dead/banned/unreachable proxy — not Fragment auth or business errors."""
+    name = exc.__class__.__name__
+    if name in {"CookieError", "VerificationError", "ClientError", "FragmentHttpBlocked"}:
+        return False
+    message = (str(exc) or "").lower()
+    tokens = (
+        "curl: (7)",
+        "curl: (28)",
+        "curl: (35)",
+        "curl: (56)",
+        "timed out",
+        "timeout",
+        "connection refused",
+        "connection reset",
+        "failed to perform",
+        "proxy error",
+        "proxyconnect",
+        "socks",
+        "tunnel connection failed",
+        "407",
+        "proxy authentication",
+        "network is unreachable",
+        "name or service not known",
+        "temporary failure in name resolution",
+    )
+    return any(token in message for token in tokens)
+
 
 class FragmentHttpBlocked(Exception):
     """Cloudflare/WAF (or empty body) blocked Fragment HTTP — not cookie expiry."""
@@ -100,6 +168,8 @@ def _di_login_with_params(*extra: str) -> str:
 
 
 def fragment_proxy_enabled() -> bool:
+    if is_proxy_bypassed("fragment"):
+        return False
     explicit = (getattr(settings, "FRAGMENT_PROXY_ENABLED", None) or "").strip()
     if explicit:
         return _truthy(explicit)
@@ -132,6 +202,8 @@ def fragment_proxy_url(*, sticky_session: str | None = None) -> str | None:
 
 
 def telethon_proxy_enabled() -> bool:
+    if is_proxy_bypassed("telethon"):
+        return False
     explicit = (getattr(settings, "TELETHON_PROXY_ENABLED", None) or "").strip()
     if explicit:
         return _truthy(explicit)

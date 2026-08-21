@@ -26,8 +26,7 @@ def _celery_close_old_connections_postrun(*_args, **_kwargs) -> None:
 
 @worker_ready.connect
 def _enqueue_gift_catalog_sync_on_boot(**_kwargs) -> None:
-    """Kick gift + NFT catalog sync as soon as a worker is up."""
-    from apps.core.tasks import sync_collectible_nfts_task, sync_telegram_gifts_task
+    """Kick gift catalog sync as soon as a worker is up."""
+    from apps.core.tasks import sync_telegram_gifts_task
 
     sync_telegram_gifts_task.delay()
-    sync_collectible_nfts_task.delay()

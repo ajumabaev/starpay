@@ -26,7 +26,7 @@ def sync_collectible_nfts(*, force: bool = False) -> dict:
     )
 
     cfg = get_or_create_app_config()
-    if not getattr(cfg, "nft_catalog_enabled", True):
+    if not getattr(cfg, "nft_catalog_enabled", False):
         logger.info("nft_catalog_sync_skipped reason=nft_catalog_disabled")
         return {"ok": True, "skipped": True, "reason": "nft_catalog_disabled"}
 

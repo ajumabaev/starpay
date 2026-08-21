@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
@@ -18,6 +19,8 @@ import { useRewardsBalance } from "@/lib/hooks/use-rewards-balance";
 import { useHeaderTitleState } from "@/lib/hooks/use-page-header-title";
 import { resolveAppHeaderTitle } from "@/lib/route-titles";
 import { Skeleton } from "@/components/ui/skeleton";
+
+const HEADER_SCROLL_RANGE_PX = 150;
 
 function displayNameFromAuth(user: {
   telegram_first_name?: string;
@@ -47,10 +50,35 @@ export function AppHeader() {
   const available = rewards?.available ?? user?.reward_stars ?? "0";
   const name = displayNameFromAuth(user);
   const showCatalogPill = isCatalogListPath(path);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+
+    const sync = () => {
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      const progress = Math.min(Math.max(y / HEADER_SCROLL_RANGE_PX, 0), 1);
+      header.style.setProperty("--header-scroll-progress", String(progress));
+    };
+
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+    const resizeObserver = new ResizeObserver(() => sync());
+    resizeObserver.observe(document.documentElement);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", sync);
+    return () => {
+      window.removeEventListener("scroll", sync);
+      resizeObserver.disconnect();
+      viewport?.removeEventListener("resize", sync);
+    };
+  }, [pathname]);
 
   return (
     <header
       key={pathname}
+      ref={headerRef}
       className={cn(
         "starpay-fixed-frame starpay-header-scroll-bg fixed top-0 z-40 flex w-full shrink-0 flex-col",
       )}

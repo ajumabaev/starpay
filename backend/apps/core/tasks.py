@@ -193,6 +193,14 @@ def expire_subscriptions_task() -> dict:
     return {**active, **pending}
 
 
+@shared_task
+def expire_pending_buy_orders_task() -> dict:
+    """Cancel stale pending_payment buy orders (default TTL 30 min from App Config)."""
+    from .services import expire_pending_buy_orders
+
+    return expire_pending_buy_orders()
+
+
 @shared_task(acks_late=True)
 def sync_telegram_gifts_task() -> dict:
     """Hourly: sync unlimited Telegram gifts via Telethon (never hard-delete)."""

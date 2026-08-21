@@ -44,7 +44,7 @@ export function peekStarsQuoteHydration(quantity: number): StarsQuoteHydration {
       : discountFromSubscriptionsMe();
   return {
     liveQuote: cached ?? null,
-    anchorUzsPerStar: rates?.payRate ?? null,
+    anchorUzsPerStar: rates?.displayRate ?? null,
     discountPercent: disc,
   };
 }

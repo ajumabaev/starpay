@@ -277,14 +277,25 @@ export const RecipientUsernameField = forwardRef<
     [applyValidateResult, locale, productAsset, premiumMonths],
   );
 
-  // Premium months / product switch: Fragment eligibility may differ — re-check.
+  // Product switch (Stars ↔ Premium): full re-check.
   useEffect(() => {
     lastValidatedHandle.current = "";
     const handle = normalizeTelegramUsername(username);
     if (!handle || !isValidTelegramUsername(handle)) return;
     void validateRecipient(handle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- product axis only
-  }, [productAsset, premiumMonths]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- product only
+  }, [productAsset]);
+
+  // Premium months switch: keep valid UI — selection is not a username change.
+  useEffect(() => {
+    const handle = normalizeTelegramUsername(username);
+    if (!handle || !isValidTelegramUsername(handle)) return;
+    if (recipientStateRef.current === "valid" && lastValidatedHandle.current === handle) {
+      return;
+    }
+    void validateRecipient(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- months only
+  }, [premiumMonths]);
 
   useImperativeHandle(
     ref,

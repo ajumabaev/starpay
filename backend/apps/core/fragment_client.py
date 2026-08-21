@@ -310,12 +310,31 @@ def _client_kwargs(*, require_cookies: bool = False) -> dict[str, Any]:
 async def _with_client(fn, *, client_kwargs: dict[str, Any]):
     from FragmentAPI import FragmentClient
 
-    from .outbound_proxy import fragment_http_proxy_patch
+    from .outbound_proxy import (
+        force_proxy_bypass,
+        fragment_http_proxy_patch,
+        fragment_proxy_enabled,
+        is_proxy_transport_failure,
+    )
 
-    # Patch must wrap the whole client lifetime (hash fetch + POSTs).
-    with fragment_http_proxy_patch():
-        async with FragmentClient(**client_kwargs) as client:
-            return await fn(client)
+    proxy_wanted = fragment_proxy_enabled()
+
+    async def _run_once():
+        with fragment_http_proxy_patch():
+            async with FragmentClient(**client_kwargs) as client:
+                return await fn(client)
+
+    try:
+        return await _run_once()
+    except Exception as exc:  # noqa: BLE001
+        if not proxy_wanted or not is_proxy_transport_failure(exc):
+            raise
+        force_proxy_bypass("fragment")
+        logger.warning(
+            "fragment_proxy_bypass_direct err=%s",
+            str(exc)[:160],
+        )
+        return await _run_once()
 
 
 def _notify_fragment_auth_required(*, reason: str = "") -> None:
@@ -580,10 +599,24 @@ def authenticate(*, phone: str | None = None, force: bool = False) -> dict[str, 
             )
 
     try:
-        from .outbound_proxy import fragment_http_proxy_patch
+        from .outbound_proxy import (
+            force_proxy_bypass,
+            fragment_http_proxy_patch,
+            fragment_proxy_enabled,
+            is_proxy_transport_failure,
+        )
 
-        with fragment_http_proxy_patch():
-            cookies = _run(_auth())
+        proxy_wanted = fragment_proxy_enabled()
+        try:
+            with fragment_http_proxy_patch():
+                cookies = _run(_auth())
+        except Exception as exc:  # noqa: BLE001
+            if not proxy_wanted or not is_proxy_transport_failure(exc):
+                raise
+            force_proxy_bypass("fragment")
+            logger.warning("fragment_proxy_bypass_direct auth err=%s", str(exc)[:160])
+            with fragment_http_proxy_patch():
+                cookies = _run(_auth())
     except TimeoutError as exc:
         raise ClientError(
             "FRAGMENT_AUTH_TIMEOUT",

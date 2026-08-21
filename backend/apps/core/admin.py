@@ -62,7 +62,7 @@ from .models import (
     WalletLedgerEntry,
 )
 from .exceptions import ClientError
-from .services import admin_mark_order_complete, admin_process_order, treasury_balance
+from .services import admin_cancel_order, admin_mark_order_complete, admin_process_order, treasury_balance
 
 
 logger = logging.getLogger(__name__)
@@ -174,9 +174,22 @@ class AppConfigForm(forms.ModelForm):
         model = AppConfigSingleton
         fields = (
             "buy_margin_percent",
+            "buy_price_fixed_stars",
+            "stars_usd_per_star",
             "buy_margin_percent_premium",
+            "buy_price_fixed_premium",
+            "premium_usd_price_3",
+            "premium_usd_price_6",
+            "premium_usd_price_12",
             "buy_margin_percent_gifts",
+            "buy_price_fixed_gifts",
+            "gifts_usd_per_star",
             "buy_margin_percent_nft",
+            "buy_price_fixed_nft",
+            "nft_usd_per_star",
+            "stars_volume_discounts",
+            "premium_volume_discounts",
+            "order_pending_ttl_minutes",
             "nft_catalog_enabled",
             "nft_collections",
             "fragment_send_anonymous",
@@ -215,13 +228,25 @@ class AppConfigForm(forms.ModelForm):
             "Leave empty to keep existing token. Stored encrypted (Fernet) in the database. "
             "Username is auto-detected by bot."
         )
-        margin_help = _("Markup on Fragment USDT cost for this product. 3 means +3%.")
+        margin_help = _(
+            "Markup on Fragment USDT cost for this product. 3 means +3%. "
+            "Ignored when the fixed USD price toggle for this product is on."
+        )
         self.fields["buy_margin_percent"].help_text = margin_help
         self.fields["buy_margin_percent_premium"].help_text = margin_help
         self.fields["buy_margin_percent_gifts"].help_text = margin_help
         self.fields["buy_margin_percent_nft"].help_text = _(
-            "Markup on collectible resale Stars cost (converted to USDT) for NFT catalog prices. 3 means +3%."
+            "Markup on collectible resale Stars cost (converted to USDT). 3 means +3%. "
+            "Ignored when NFT fixed USD price is on."
         )
+        usd_star_help = _("USD charged per one Star for this product. Must be > 0 when fixed is on.")
+        self.fields["stars_usd_per_star"].help_text = usd_star_help
+        self.fields["gifts_usd_per_star"].help_text = usd_star_help
+        self.fields["nft_usd_per_star"].help_text = usd_star_help
+        premium_usd_help = _("Fixed USD checkout price for this Premium duration. Must be > 0 when fixed is on.")
+        self.fields["premium_usd_price_3"].help_text = premium_usd_help
+        self.fields["premium_usd_price_6"].help_text = premium_usd_help
+        self.fields["premium_usd_price_12"].help_text = premium_usd_help
         self.fields["fragment_send_anonymous"].help_text = _(
             "When enabled, Fragment Stars and Premium gifts are sent anonymously "
             "(recipient does not see the store wallet as the sender). On by default."
@@ -261,6 +286,66 @@ class AppConfigForm(forms.ModelForm):
 
     def clean_buy_margin_percent_nft(self):
         return self._clean_margin_percent("buy_margin_percent_nft")
+
+    def clean(self):
+        cleaned = super().clean()
+        errors = {}
+
+        def _require_positive(flag: str, *fields: str) -> None:
+            if not cleaned.get(flag):
+                return
+            for field in fields:
+                value = cleaned.get(field)
+                try:
+                    amount = Decimal(value if value is not None else 0)
+                except Exception:  # noqa: BLE001
+                    amount = Decimal("0")
+                if amount <= 0:
+                    errors[field] = _("Set a USD price greater than 0 when fixed price is enabled.")
+
+        _require_positive("buy_price_fixed_stars", "stars_usd_per_star")
+        _require_positive("buy_price_fixed_gifts", "gifts_usd_per_star")
+        _require_positive("buy_price_fixed_nft", "nft_usd_per_star")
+        _require_positive(
+            "buy_price_fixed_premium",
+            "premium_usd_price_3",
+            "premium_usd_price_6",
+            "premium_usd_price_12",
+        )
+
+        from .services import parse_volume_discount_tiers
+
+        for field in ("stars_volume_discounts", "premium_volume_discounts"):
+            raw = cleaned.get(field)
+            if raw in (None, "", []):
+                cleaned[field] = []
+                continue
+            if isinstance(raw, str):
+                import json
+
+                try:
+                    raw = json.loads(raw.strip() or "[]")
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    errors[field] = _("Must be a JSON list of {min_qty, percent} objects.")
+                    continue
+            if not isinstance(raw, list):
+                errors[field] = _("Must be a JSON list of {min_qty, percent} objects.")
+                continue
+            tiers = parse_volume_discount_tiers(raw)
+            cleaned[field] = [{"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in tiers]
+
+        ttl = cleaned.get("order_pending_ttl_minutes")
+        if ttl is not None:
+            try:
+                ttl_int = int(ttl)
+            except (TypeError, ValueError):
+                ttl_int = 0
+            if ttl_int < 5 or ttl_int > 24 * 60:
+                errors["order_pending_ttl_minutes"] = _("TTL must be between 5 and 1440 minutes.")
+
+        if errors:
+            raise ValidationError(errors)
+        return cleaned
 
     def _clean_referral_percent(self, field: str):
         value = self.cleaned_data.get(field)
@@ -397,16 +482,43 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             _("Pricing"),
             {
                 "fields": (
+                    "buy_price_fixed_stars",
                     "buy_margin_percent",
+                    "stars_usd_per_star",
+                    "buy_price_fixed_premium",
                     "buy_margin_percent_premium",
+                    "premium_usd_price_3",
+                    "premium_usd_price_6",
+                    "premium_usd_price_12",
+                    "buy_price_fixed_gifts",
                     "buy_margin_percent_gifts",
+                    "gifts_usd_per_star",
+                    "buy_price_fixed_nft",
                     "buy_margin_percent_nft",
+                    "nft_usd_per_star",
                     "fragment_send_anonymous",
                 ),
                 "description": _(
-                    "Separate markup for each product type. "
-                    "Stars uses «Buy margin», Premium / Gifts / NFT use their own fields. "
-                    "«Send anonymously» applies to Fragment Stars/Premium purchases."
+                    "Each product has its own mode: margin %% on Fragment/Stars cost, "
+                    "or a fixed USD checkout price. When fixed is on, the margin field "
+                    "for that product is ignored. All fixed amounts are USD "
+                    "(converted to pay currency via the FX rate)."
+                ),
+            },
+        ),
+        (
+            _("Volume discounts"),
+            {
+                "fields": (
+                    "stars_volume_discounts",
+                    "premium_volume_discounts",
+                    "order_pending_ttl_minutes",
+                ),
+                "description": _(
+                    "JSON tiers: [{\"min_qty\":50,\"percent\":0},{\"min_qty\":500,\"percent\":3}]. "
+                    "For a quantity, the highest min_qty ≤ quantity wins. "
+                    "Stars min_qty is star count; Premium min_qty is months (3/6/12). "
+                    "Pending buy orders older than the TTL minutes are auto-cancelled."
                 ),
             },
         ),
@@ -1463,7 +1575,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user__username",
         "payout_tx_hash",
     )
-    actions_detail = ["order_process", "order_mark_complete"]
+    actions_detail = ["order_process", "order_mark_complete", "order_mark_cancelled"]
     readonly_fields = (
         "number",
         "id",
@@ -1562,7 +1674,16 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         if obj.status == BuyOrder.STATUS_COMPLETED:
             return []
-        return super().get_actions_detail(request, object_id)
+        actions = list(super().get_actions_detail(request, object_id))
+        if obj.status == BuyOrder.STATUS_PENDING_PAYMENT:
+            return actions
+
+        def _action_name(action) -> str:
+            return getattr(action, "__name__", "") or getattr(
+                getattr(action, "func", None), "__name__", ""
+            )
+
+        return [a for a in actions if _action_name(a) != "order_mark_cancelled"]
 
     def _order_change_redirect(self, object_id):
         return HttpResponseRedirect(reverse("admin:core_buyorder_change", args=[object_id]))
@@ -1604,6 +1725,22 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             messages.error(
                 request,
                 _("Mark as complete failed: %(error)s") % {"error": exc},
+            )
+        return self._order_change_redirect(object_id)
+
+    @action(description=_("Mark as cancelled"))
+    def order_mark_cancelled(self, request, object_id):
+        """Cancel pending payment order and free the unique transfer amount."""
+        try:
+            admin_cancel_order(order_id=str(object_id))
+            messages.success(request, _("Order cancelled."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_cancel_order failed order=%s", object_id)
+            messages.error(
+                request,
+                _("Mark as cancelled failed: %(error)s") % {"error": exc},
             )
         return self._order_change_redirect(object_id)
 

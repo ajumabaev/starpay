@@ -1,0 +1,49 @@
+"""Volume discount tier resolution for Stars / Premium."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from types import SimpleNamespace
+
+from django.test import SimpleTestCase
+
+from apps.core.services import (
+    PRODUCT_PREMIUM,
+    PRODUCT_STARS,
+    apply_volume_discount,
+    parse_volume_discount_tiers,
+    volume_discount_percent,
+)
+
+
+class VolumeDiscountTests(SimpleTestCase):
+    def test_parse_and_nearest_lower_tier(self):
+        cfg = SimpleNamespace(
+            stars_volume_discounts=[
+                {"min_qty": 50, "percent": 0},
+                {"min_qty": 500, "percent": 5},
+                {"min_qty": 2500, "percent": 10},
+            ],
+            premium_volume_discounts=[
+                {"min_qty": 3, "percent": 0},
+                {"min_qty": 12, "percent": 7},
+            ],
+        )
+        self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 100), Decimal("0"))
+        self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 500), Decimal("5"))
+        self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 700), Decimal("5"))
+        self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 2500), Decimal("10"))
+        self.assertEqual(volume_discount_percent(cfg, PRODUCT_PREMIUM, 6), Decimal("0"))
+        self.assertEqual(volume_discount_percent(cfg, PRODUCT_PREMIUM, 12), Decimal("7"))
+
+    def test_apply_volume_discount(self):
+        self.assertEqual(
+            apply_volume_discount(Decimal("10.000000"), Decimal("10")),
+            Decimal("9.000000"),
+        )
+
+    def test_parse_tolerates_junk(self):
+        self.assertEqual(parse_volume_discount_tiers(None), [])
+        self.assertEqual(parse_volume_discount_tiers("not-json"), [])
+        tiers = parse_volume_discount_tiers([{"min_qty": 100, "percent": 60}])
+        self.assertEqual(tiers[0][1], Decimal("50"))

@@ -37,11 +37,59 @@ export type Quote = {
   amount_fiat: string;
   fiat_currency: FiatCurrency | string;
   expires_at: string;
+  volume_discount_percent?: string;
   subscription_discount_percent?: string;
   /** Pre-discount fiat — use for the displayed market rate only. */
   amount_fiat_before_discount?: string;
   subscription_plan_code?: string;
 };
+
+export type VolumeDiscountTier = { min_qty: number; percent: string | number }[];
+
+/** Highest tier with min_qty ≤ quantity (0–50). */
+export function resolveVolumeDiscountPercent(
+  tiers: VolumeDiscountTier | null | undefined,
+  quantity: number,
+): number {
+  const qty = Number(quantity);
+  if (!tiers?.length || !Number.isFinite(qty) || qty <= 0) return 0;
+  const sorted = tiers
+    .map((row) => ({
+      min: Number(row.min_qty),
+      pct: Number(row.percent),
+    }))
+    .filter((row) => Number.isFinite(row.min) && row.min > 0 && Number.isFinite(row.pct))
+    .sort((a, b) => a.min - b.min);
+  let best = 0;
+  for (const row of sorted) {
+    if (row.min <= qty) best = Math.min(50, Math.max(0, row.pct));
+    else break;
+  }
+  return best;
+}
+
+/** Retail → volume % → subscription %. */
+export function applyStackedDiscounts(
+  baseFiat: number,
+  volumePercent: number,
+  subscriptionPercent: number,
+): number {
+  let value = baseFiat;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (volumePercent > 0) value *= (100 - volumePercent) / 100;
+  if (subscriptionPercent > 0) value *= (100 - subscriptionPercent) / 100;
+  return value;
+}
+
+/** Prefer volume badge; fall back to subscription. Empty if none. */
+export function quoteDiscountBadge(
+  volumePercent: string | number | null | undefined,
+  subscriptionPercent: string | number | null | undefined,
+): string {
+  const vol = formatDiscountBadge(volumePercent);
+  if (vol) return vol;
+  return formatDiscountBadge(subscriptionPercent);
+}
 
 /** Real (pre-discount) rate vs pay (post-discount) rate from a quote. */
 export function quoteRates(quote: Quote): { displayRate: number; payRate: number } | null {

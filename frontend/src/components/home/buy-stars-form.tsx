@@ -28,9 +28,11 @@ import {
 } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import {
-  formatDiscountBadge,
+  applyStackedDiscounts,
   newIdempotencyKey,
+  quoteDiscountBadge,
   quoteRates,
+  resolveVolumeDiscountPercent,
   type Asset,
   type Order,
   type Quote,
@@ -91,6 +93,11 @@ export function BuyStarsForm({
   const [liveQuote, setLiveQuote] = useState<Quote | null>(
     () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).liveQuote,
   );
+  const [quoteByQty, setQuoteByQty] = useState<Partial<Record<number, Quote>>>(() => {
+    const qty = defaultStarsQty(packages, minQty);
+    const q = peekStarsQuoteHydration(qty).liveQuote;
+    return q ? { [qty]: q } : {};
+  });
   /** Sticky pay-rate so package list never re-skeletons while typing / re-quoting. */
   const [anchorUzsPerStar, setAnchorUzsPerStar] = useState<number | null>(
     () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).anchorUzsPerStar,
@@ -119,48 +126,99 @@ export function BuyStarsForm({
 
   const applyLiveQuote = useCallback((quote: Quote) => {
     setLiveQuote(quote);
+    const qty = Number(quote.quantity || quote.amount_crypto);
+    if (Number.isFinite(qty) && qty > 0) {
+      setQuoteByQty((prev) => ({ ...prev, [qty]: quote }));
+    }
     const rates = quoteRates(quote);
-    if (rates) setAnchorUzsPerStar(rates.payRate);
+    // Sticky retail anchor — package list prices must not jump on selection.
+    if (rates) {
+      setAnchorUzsPerStar((prev) => (prev == null ? rates.displayRate : prev));
+    }
+    const vol = Number(quote.volume_discount_percent);
     const disc = Number(quote.subscription_discount_percent);
-    setDiscountPercent(Number.isFinite(disc) && disc > 0 ? disc : null);
+    if (Number.isFinite(vol) && vol > 0) setDiscountPercent(vol);
+    else setDiscountPercent(Number.isFinite(disc) && disc > 0 ? disc : null);
   }, []);
 
-  const uzsPerStar = useMemo(() => {
-    if (liveQuote) {
-      const rates = quoteRates(liveQuote);
-      if (rates) return rates.payRate;
-    }
-    return anchorUzsPerStar;
-  }, [liveQuote, anchorUzsPerStar]);
+  // List prices always use the sticky retail anchor (not the selected quote).
+  const retailUzsPerStar = anchorUzsPerStar;
 
-  const discountBadge = formatDiscountBadge(
-    liveQuote?.subscription_discount_percent ?? discountPercent,
-  );
+  const subscriptionPercent = useMemo(() => {
+    const fromQuote = Number(liveQuote?.subscription_discount_percent);
+    if (Number.isFinite(fromQuote) && fromQuote > 0) return fromQuote;
+    return 0;
+  }, [liveQuote]);
+
+  const volumeTiers = publicConfig?.stars_volume_discounts;
 
   const formatPackagePrice = useCallback(
     (qty: number) => {
-      if (uzsPerStar == null) return null;
-      return formatUzsAsDisplay(uzsPerStar * qty, currencyId, fxRates);
+      if (retailUzsPerStar == null) return null;
+      const volumePct = resolveVolumeDiscountPercent(volumeTiers, qty);
+      const uzs = applyStackedDiscounts(
+        retailUzsPerStar * qty,
+        volumePct,
+        subscriptionPercent,
+      );
+      return formatUzsAsDisplay(uzs, currencyId, fxRates);
     },
-    [uzsPerStar, currencyId, fxRates],
+    [retailUzsPerStar, volumeTiers, subscriptionPercent, currencyId, fxRates],
+  );
+
+  const packageDiscountBadge = useCallback(
+    (qty: number) => {
+      const volumePct = resolveVolumeDiscountPercent(volumeTiers, qty);
+      return quoteDiscountBadge(volumePct, subscriptionPercent);
+    },
+    [volumeTiers, subscriptionPercent],
   );
 
   /** Skeleton package prices only until the first rate arrives — never on re-quote. */
-  const pricesLoading = uzsPerStar == null;
+  const pricesLoading = retailUzsPerStar == null;
 
   const starsPlaceholder = t.starsPlaceholder
     .replace("{min}", formatInteger(minQty))
     .replace("{max}", formatInteger(maxQty));
 
+  const customDiscountBadge = quoteDiscountBadge(
+    liveQuote?.volume_discount_percent,
+    liveQuote?.subscription_discount_percent ?? discountPercent,
+  );
+
+  const matchingQuote =
+    (quantityValid ? quoteByQty[quantity] : null) ??
+    (liveQuote && Number(liveQuote.quantity || liveQuote.amount_crypto) === quantity
+      ? liveQuote
+      : null);
+
   const customPriceLabel = useMemo(() => {
     if (!customQty.trim()) return "";
     if (!quantityValid) return "";
-    if (liveQuote && Number(liveQuote.quantity || liveQuote.amount_crypto) === quantity) {
-      return formatUzsAsDisplay(liveQuote.amount_fiat, currencyId, fxRates);
+    if (matchingQuote) {
+      return formatUzsAsDisplay(matchingQuote.amount_fiat, currencyId, fxRates);
     }
-    if (uzsPerStar != null) return formatUzsAsDisplay(uzsPerStar * quantity, currencyId, fxRates);
+    if (retailUzsPerStar != null) {
+      const volumePct = resolveVolumeDiscountPercent(volumeTiers, quantity);
+      const uzs = applyStackedDiscounts(
+        retailUzsPerStar * quantity,
+        volumePct,
+        subscriptionPercent,
+      );
+      return formatUzsAsDisplay(uzs, currencyId, fxRates);
+    }
     return "";
-  }, [customQty, quantityValid, liveQuote, quantity, uzsPerStar, currencyId, fxRates]);
+  }, [
+    customQty,
+    quantityValid,
+    matchingQuote,
+    quantity,
+    retailUzsPerStar,
+    volumeTiers,
+    subscriptionPercent,
+    currencyId,
+    fxRates,
+  ]);
 
   // Debounced quote when quantity is valid (cached per quantity).
   // Keep the last quote/rate on invalid input so package prices do not flash skeleton.
@@ -170,7 +228,7 @@ export function BuyStarsForm({
       return;
     }
     const cacheKey = starsQuoteCacheKey(quantity);
-    const cached = peekQueryCache<Quote>(cacheKey);
+    const cached = peekQueryCache<Quote>(cacheKey) ?? quoteByQty[quantity];
     if (cached && isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) {
       applyLiveQuote(cached);
       setQuoteLoading(false);
@@ -205,11 +263,15 @@ export function BuyStarsForm({
       }
     }, QUOTE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
+    // quoteByQty intentionally omitted — we only seed from it, not re-run on map writes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quantity, quantityValid, locale, applyLiveQuote]);
 
   const pickPackage = (qty: number) => {
     setSelectedPackage(qty);
     setCustomQty("");
+    const cached = peekQueryCache<Quote>(starsQuoteCacheKey(qty)) ?? quoteByQty[qty];
+    if (cached) applyLiveQuote(cached);
   };
 
   const onCustomQtyChange = (value: string) => {
@@ -222,6 +284,9 @@ export function BuyStarsForm({
   const clearStars = () => {
     setCustomQty("");
     setSelectedPackage(defaultPackageQty);
+    const cached =
+      peekQueryCache<Quote>(starsQuoteCacheKey(defaultPackageQty)) ?? quoteByQty[defaultPackageQty];
+    if (cached) applyLiveQuote(cached);
   };
 
   const qtyIssue =
@@ -239,14 +304,12 @@ export function BuyStarsForm({
     !!stars &&
     recipient.valid &&
     quantityValid &&
-    liveQuote != null &&
-    Number(liveQuote.quantity || liveQuote.amount_crypto) === quantity &&
-    !quoteLoading &&
+    matchingQuote != null &&
     !submitting;
 
   const onSubmit = useCallback(async () => {
     setSubmitAttempted(true);
-    if (!canSubmit || !liveQuote) {
+    if (!canSubmit || !matchingQuote) {
       if (!recipient.valid) recipientRef.current?.validate();
       return;
     }
@@ -272,7 +335,7 @@ export function BuyStarsForm({
     }
   }, [
     canSubmit,
-    liveQuote,
+    matchingQuote,
     locale,
     quantity,
     recipient.normalized,
@@ -335,16 +398,6 @@ export function BuyStarsForm({
           >
             {t.starsLabel}
           </label>
-          {discountBadge ? (
-            <span
-              className={cn(
-                "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
-                "text-[11px] font-semibold tabular-nums leading-none text-white",
-              )}
-            >
-              {discountBadge}
-            </span>
-          ) : null}
         </div>
         <div className="relative">
           <span className="pointer-events-none absolute left-5 top-1/2 flex h-[22px] w-[22px] -translate-y-1/2 items-center justify-center">
@@ -357,20 +410,32 @@ export function BuyStarsForm({
               "starpay-field h-12 w-full rounded-full border border-border bg-surface text-[12.5px] font-medium text-foreground outline-none focus:border-primary",
               "pl-14",
               customQty.trim() || customPriceLabel || (customQty.trim() && quoteLoading)
-                ? "pr-[7.5rem]"
+                ? "pr-[9.5rem]"
                 : "pr-3",
             )}
             value={customQty}
             placeholder={starsPlaceholder}
             onChange={(e) => onCustomQtyChange(e.target.value)}
           />
-          <div className="absolute right-3.5 top-1/2 flex -translate-y-1/2 items-center gap-2">
+          <div className="absolute right-3.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
             {customQty.trim() && !customPriceLabel && quoteLoading ? (
               <Skeleton className="h-3.5 w-16 rounded-full" />
             ) : customPriceLabel ? (
-              <span className="max-w-[5.5rem] truncate text-right text-[12.5px] font-medium text-muted">
-                {customPriceLabel}
-              </span>
+              <>
+                {customDiscountBadge ? (
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
+                      "text-[11px] font-semibold tabular-nums leading-none text-white",
+                    )}
+                  >
+                    {customDiscountBadge}
+                  </span>
+                ) : null}
+                <span className="max-w-[5.5rem] truncate text-right text-[12.5px] font-medium text-muted">
+                  {customPriceLabel}
+                </span>
+              </>
             ) : null}
             {customQty.trim() ? (
               <button
@@ -409,6 +474,7 @@ export function BuyStarsForm({
           {visiblePackages.map((pkg) => {
             const active = selectedPackage === pkg.quantity;
             const price = formatPackagePrice(pkg.quantity);
+            const badge = packageDiscountBadge(pkg.quantity);
             return (
               <button
                 key={pkg.quantity}
@@ -445,14 +511,26 @@ export function BuyStarsForm({
                 {pricesLoading || !price ? (
                   <Skeleton className="h-5 w-20 shrink-0 rounded-full" />
                 ) : (
-                  <span
-                    className={cn(
-                      "shrink-0 text-[13px] font-medium",
-                      active ? "text-primary" : "text-muted",
-                    )}
-                  >
-                    {price}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {badge ? (
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
+                          "text-[11px] font-semibold tabular-nums leading-none text-white",
+                        )}
+                      >
+                        {badge}
+                      </span>
+                    ) : null}
+                    <span
+                      className={cn(
+                        "text-[13px] font-medium",
+                        active ? "text-primary" : "text-muted",
+                      )}
+                    >
+                      {price}
+                    </span>
+                  </div>
                 )}
               </button>
             );

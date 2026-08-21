@@ -39,6 +39,7 @@ from .services import (
     lookup_stars_recipient,
     mock_pay_order,
     nft_purchase_available,
+    parse_volume_discount_tiers,
     serialize_order,
     serialize_quote_public,
     stars_bounds,
@@ -46,8 +47,7 @@ from .services import (
     treasury_balance,
     validate_recipient_username,
     PRODUCT_NFT,
-    buy_margin_for_product,
-    apply_buy_margin,
+    charge_usdt_for_product,
     usdt_to_fiat,
 )
 from .sse import iter_user_event_stream
@@ -514,6 +514,14 @@ def public_config(request):
         "usd_uzs_rate": str(usd_uzs),
         "usd_rub_rate": str(usd_rub),
         "payment_methods": list_payment_methods(),
+        "stars_volume_discounts": [
+            {"min_qty": min_qty, "percent": str(percent)}
+            for min_qty, percent in parse_volume_discount_tiers(getattr(cfg, "stars_volume_discounts", None))
+        ],
+        "premium_volume_discounts": [
+            {"min_qty": min_qty, "percent": str(percent)}
+            for min_qty, percent in parse_volume_discount_tiers(getattr(cfg, "premium_volume_discounts", None))
+        ],
     }
 
 
@@ -837,26 +845,40 @@ def _attach_nft_prices(payloads: list[dict[str, Any]], *, user=None) -> None:
     if not payloads:
         return
     cfg = get_or_create_app_config()
-    margin = buy_margin_for_product(cfg, PRODUCT_NFT)
     sub_pct, _ = subscription_discount_for_user(user)
-    # One Fragment sample (Redis-cached) for the whole page — not N live quotes.
-    try:
-        sample = stars_usdt_cost_linear(fragment_client.STARS_MIN)
-        per_star = sample / Decimal(fragment_client.STARS_MIN)
-    except ClientError:
-        # Catalog still useful without fiat; FE can fall back to stars_price.
-        return
+    # One Fragment sample (Redis-cached) for the whole page when not on fixed USD.
+    unit_usdt: Decimal | None = None
+    if not getattr(cfg, "buy_price_fixed_nft", False):
+        try:
+            sample = stars_usdt_cost_linear(fragment_client.STARS_MIN)
+            unit_usdt = sample / Decimal(fragment_client.STARS_MIN)
+        except ClientError:
+            return
     for payload in payloads:
         stars = int(payload.get("stars_price") or 0)
         if stars <= 0:
             continue
-        usdt_cost = (per_star * Decimal(stars)).quantize(
-            Decimal("0.000001"), rounding=ROUND_HALF_UP
-        )
-        usdt_full = apply_buy_margin(usdt_cost, margin)
+        if unit_usdt is not None:
+            usdt_cost = (unit_usdt * Decimal(stars)).quantize(
+                Decimal("0.000001"), rounding=ROUND_HALF_UP
+            )
+        else:
+            try:
+                usdt_cost = stars_usdt_cost_linear(stars)
+            except ClientError:
+                usdt_cost = Decimal("0")
+        try:
+            usdt_full = charge_usdt_for_product(
+                cfg,
+                PRODUCT_NFT,
+                usdt_cost=usdt_cost,
+                quantity=stars,
+            )
+        except ClientError:
+            continue
         usdt_charged = apply_subscription_discount(
             usdt_charged=usdt_full,
-            usdt_cost_floor=usdt_cost,
+            usdt_cost_floor=usdt_cost if usdt_cost > 0 else usdt_full,
             discount_percent=sub_pct,
         )
         fiat_before = usdt_to_fiat(usdt_full, "UZS", cfg)
@@ -953,7 +975,7 @@ def nfts_list(
         "expanding": False,
     }
 
-    if not getattr(cfg, "nft_catalog_enabled", True):
+    if not getattr(cfg, "nft_catalog_enabled", False):
         empty["purchase_available"] = False
         return empty
 
@@ -1028,7 +1050,7 @@ def nfts_facets(request):
     cfg = get_or_create_app_config()
     from .nft_catalog import facets_payload
 
-    if not getattr(cfg, "nft_catalog_enabled", True):
+    if not getattr(cfg, "nft_catalog_enabled", False):
         return {
             "collections": [],
             "models": [],
@@ -1174,7 +1196,7 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
 def nfts_detail(request, slug: str):
     user = _require_user(request)
     cfg = get_or_create_app_config()
-    if not getattr(cfg, "nft_catalog_enabled", True):
+    if not getattr(cfg, "nft_catalog_enabled", False):
         raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
     from django.core.cache import cache

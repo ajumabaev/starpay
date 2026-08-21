@@ -11,7 +11,7 @@ from django.core.cache import cache
 
 from .exceptions import ClientError
 from .models import Account
-from .telethon_auth import build_telegram_client, exclusive_session_lock_yielding
+from .telethon_auth import build_telegram_client, connect_with_proxy_fallback, exclusive_session_lock_yielding
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _run(coro):
     return result.get("value")
 
 
-def _client_for(account: Account, *, purpose: str = "gift_ops"):
+def _client_for(account: Account, *, purpose: str = "gift_ops", use_proxy: bool = True):
     api_id = int(account.resolved_api_id() or 0)
     api_hash = (account.resolved_api_hash() or "").strip()
     session_path = account.resolved_session_path()
@@ -72,9 +72,20 @@ def _client_for(account: Account, *, purpose: str = "gift_ops"):
             account_id=int(account.pk),
             account=account,
             purpose=purpose,
+            use_proxy=use_proxy,
         ),
         session_path,
     )
+
+
+async def _ensure_connected(client, account: Account, *, purpose: str = "gift_ops"):
+    """Connect; fall back to direct if sticky proxy is dead. Call inside session lock."""
+
+    def _rebuild_direct():
+        direct, _ = _client_for(account, purpose=purpose, use_proxy=False)
+        return direct
+
+    return await connect_with_proxy_fallback(client, rebuild_without_proxy=_rebuild_direct)
 
 
 def _is_catalog_gift(gift) -> bool:
@@ -128,7 +139,7 @@ async def _fetch_catalog_rows_async(account: Account) -> list[dict[str, Any]]:
     client, session_path = _client_for(account)
     rows: list[dict[str, Any]] = []
     with exclusive_session_lock_yielding(session_path, timeout=120):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             if not await client.is_user_authorized():
                 raise ClientError("GIFT_ACCOUNT_UNAUTHORIZED", "Gift Telethon account is not authorized", 503)
@@ -195,7 +206,7 @@ async def _star_balance_async(account: Account) -> int:
 
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=60):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             status = await client(GetStarsStatusRequest(peer=InputPeerSelf()))
             balance = getattr(status, "balance", None)
@@ -225,7 +236,7 @@ async def _resolve_username_async(account: Account, username: str) -> dict[str, 
     handle = (username or "").strip().lstrip("@")
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=60):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             entity = await client.get_entity(handle)
             telegram_id = int(getattr(entity, "id", 0) or 0)
@@ -265,7 +276,7 @@ RECIPIENT_PHOTO_NEGATIVE_TTL = 3600
 async def _download_profile_photo_async(account: Account, telegram_id: int) -> bytes | None:
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=60):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             entity = await client.get_entity(int(telegram_id))
             data = await client.download_profile_photo(entity, file=bytes)
@@ -319,7 +330,7 @@ async def _send_gift_async(
 
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=90):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             entity = await client.get_entity(int(recipient_telegram_id))
             peer = InputPeerUser(user_id=entity.id, access_hash=getattr(entity, "access_hash", 0) or 0)
@@ -366,7 +377,7 @@ def send_telegram_gift_via_telethon(
 async def _refresh_me_async(account: Account) -> dict[str, Any]:
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=60):
-        await client.connect()
+        client = await _ensure_connected(client, account)
         try:
             me = await client.get_me()
             return {

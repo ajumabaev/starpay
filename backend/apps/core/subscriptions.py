@@ -179,20 +179,41 @@ def create_subscription_order(
     base_uzs = int(Decimal(order.amount_fiat).to_integral_value(rounding="ROUND_CEILING"))
     if base_uzs <= 0:
         raise ClientError("INVALID_AMOUNT", "Plan price too small", 400)
-    amount_to_pay, payment_id = _assign_unique_amount_to_pay(base_uzs=base_uzs)
-    Payment.objects.create(
-        order=None,
-        subscription_order=order,
-        provider=Payment.PROVIDER_CARD_TG,
-        status=Payment.STATUS_PENDING,
-        fiat_currency="UZS",
-        amount_fiat=order.amount_fiat,
-        amount_to_pay=amount_to_pay,
-        payment_id=payment_id,
-        card=card,
-        expires_at=None,
-        idempotency_key=f"subpay:{key}",
-    )
+    from django.db import IntegrityError
+
+    from .services import FIAT_DECIMALS as _FIAT
+    from .services import PAYMENT_SUFFIX_MAX
+
+    used_amounts: set | None = None
+    last_err = None
+    for _ in range(PAYMENT_SUFFIX_MAX + 1):
+        amount_to_pay, payment_id = _assign_unique_amount_to_pay(
+            base_uzs=base_uzs,
+            used_amounts=used_amounts,
+        )
+        try:
+            with transaction.atomic():
+                Payment.objects.create(
+                    order=None,
+                    subscription_order=order,
+                    provider=Payment.PROVIDER_CARD_TG,
+                    status=Payment.STATUS_PENDING,
+                    fiat_currency="UZS",
+                    amount_fiat=order.amount_fiat,
+                    amount_to_pay=amount_to_pay,
+                    payment_id=payment_id,
+                    card=card,
+                    expires_at=None,
+                    idempotency_key=f"subpay:{key}",
+                )
+            break
+        except IntegrityError as exc:
+            last_err = exc
+            if used_amounts is None:
+                used_amounts = set()
+            used_amounts.add(Decimal(amount_to_pay).quantize(_FIAT))
+    else:
+        raise ClientError("PAYMENT_CAPACITY", "Too many open payments — try again shortly", 503) from last_err
     publish_user_event(
         user.id,
         SUBSCRIPTION_STATUS_CHANGED,
