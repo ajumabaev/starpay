@@ -29,8 +29,8 @@ import {
 import { showToast } from "@/lib/toast-store";
 import {
   applyStackedDiscounts,
+  formatDiscountBadge,
   newIdempotencyKey,
-  quoteDiscountBadge,
   quoteRates,
   resolveVolumeDiscountPercent,
   type Asset,
@@ -39,6 +39,7 @@ import {
   type StarsPackage,
 } from "@/lib/orders";
 import {
+  discountFromSubscriptionsMe,
   peekStarsQuoteHydration,
   starsQuoteCacheKey,
 } from "@/lib/quote-cache";
@@ -89,6 +90,8 @@ export function BuyStarsForm({
   );
 
   const [customQty, setCustomQty] = useState("");
+  /** Settled custom qty — validation / price / quote wait until typing pauses. */
+  const [committedCustomQty, setCommittedCustomQty] = useState("");
   const [selectedPackage, setSelectedPackage] = useState<number | null>(defaultPackageQty);
   const [packagesExpanded, setPackagesExpanded] = useState(false);
   const [liveQuote, setLiveQuote] = useState<Quote | null>(
@@ -103,9 +106,6 @@ export function BuyStarsForm({
   const [anchorUzsPerStar, setAnchorUzsPerStar] = useState<number | null>(
     () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty), configVersion).anchorUzsPerStar,
   );
-  const [discountPercent, setDiscountPercent] = useState<number | null>(
-    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty), configVersion).discountPercent,
-  );
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -115,6 +115,7 @@ export function BuyStarsForm({
   useEffect(() => {
     setSelectedPackage(defaultPackageQty);
     setCustomQty("");
+    setCommittedCustomQty("");
   }, [defaultPackageQty]);
 
   // Admin price / volume edits bump config_version — drop sticky retail so packages re-anchor.
@@ -122,13 +123,34 @@ export function BuyStarsForm({
     setAnchorUzsPerStar(null);
   }, [configVersion]);
 
+  // Commit custom amount after typing pause (packages apply immediately).
+  useEffect(() => {
+    if (selectedPackage != null) {
+      setCommittedCustomQty("");
+      return;
+    }
+    if (!customQty.trim()) {
+      setCommittedCustomQty("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCommittedCustomQty(customQty);
+    }, QUOTE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [customQty, selectedPackage]);
+
   const quantity = useMemo(() => {
     if (selectedPackage != null) return selectedPackage;
-    const n = Number(stripGrouping(customQty).trim());
+    const n = Number(stripGrouping(committedCustomQty).trim());
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-  }, [selectedPackage, customQty]);
+  }, [selectedPackage, committedCustomQty]);
 
   const quantityValid = quantity >= minQty && quantity <= maxQty;
+
+  /** Still typing — hide price / errors until debounce settles. */
+  const customQtyPending =
+    selectedPackage == null &&
+    stripGrouping(customQty).trim() !== stripGrouping(committedCustomQty).trim();
 
   const applyLiveQuote = useCallback((quote: Quote) => {
     setLiveQuote(quote);
@@ -141,10 +163,6 @@ export function BuyStarsForm({
     if (rates) {
       setAnchorUzsPerStar((prev) => (prev == null ? rates.displayRate : prev));
     }
-    const vol = Number(quote.volume_discount_percent);
-    const disc = Number(quote.subscription_discount_percent);
-    if (Number.isFinite(vol) && vol > 0) setDiscountPercent(vol);
-    else setDiscountPercent(Number.isFinite(disc) && disc > 0 ? disc : null);
   }, []);
 
   // List prices always use the sticky retail anchor (not the selected quote).
@@ -153,7 +171,8 @@ export function BuyStarsForm({
   const subscriptionPercent = useMemo(() => {
     const fromQuote = Number(liveQuote?.subscription_discount_percent);
     if (Number.isFinite(fromQuote) && fromQuote > 0) return fromQuote;
-    return 0;
+    // Warm subscriptions:me so package prices stack sub discount before first quote.
+    return discountFromSubscriptionsMe() ?? 0;
   }, [liveQuote]);
 
   const volumeTiers = publicConfig?.stars_volume_discounts;
@@ -172,12 +191,10 @@ export function BuyStarsForm({
     [retailUzsPerStar, volumeTiers, subscriptionPercent, currencyId, fxRates],
   );
 
+  /** Volume badge only — subscription discount is shown elsewhere; prices still stack both. */
   const packageDiscountBadge = useCallback(
-    (qty: number) => {
-      const volumePct = resolveVolumeDiscountPercent(volumeTiers, qty);
-      return quoteDiscountBadge(volumePct, subscriptionPercent);
-    },
-    [volumeTiers, subscriptionPercent],
+    (qty: number) => formatDiscountBadge(resolveVolumeDiscountPercent(volumeTiers, qty)),
+    [volumeTiers],
   );
 
   /** Skeleton package prices only until the first rate arrives — never on re-quote. */
@@ -194,27 +211,22 @@ export function BuyStarsForm({
       : null);
 
   const customDiscountBadge = useMemo(() => {
-    if (!customQty.trim() || !quantityValid) return "";
-    // Same source as customPriceLabel / package rows — don't wait for liveQuote.
+    if (customQtyPending || !committedCustomQty.trim() || !quantityValid) return "";
     const volumePct =
       Number(matchingQuote?.volume_discount_percent) ||
       resolveVolumeDiscountPercent(volumeTiers, quantity);
-    const subPct = Number(matchingQuote?.subscription_discount_percent);
-    return quoteDiscountBadge(
-      volumePct,
-      Number.isFinite(subPct) && subPct > 0 ? subPct : subscriptionPercent,
-    );
+    return formatDiscountBadge(volumePct);
   }, [
-    customQty,
+    customQtyPending,
+    committedCustomQty,
     quantityValid,
     matchingQuote,
     volumeTiers,
     quantity,
-    subscriptionPercent,
   ]);
 
   const customPriceLabel = useMemo(() => {
-    if (!customQty.trim()) return "";
+    if (customQtyPending || !committedCustomQty.trim()) return "";
     if (!quantityValid) return "";
     if (matchingQuote) {
       return formatUzsAsDisplay(matchingQuote.amount_fiat, currencyId, fxRates);
@@ -230,7 +242,8 @@ export function BuyStarsForm({
     }
     return "";
   }, [
-    customQty,
+    customQtyPending,
+    committedCustomQty,
     quantityValid,
     matchingQuote,
     quantity,
@@ -241,7 +254,8 @@ export function BuyStarsForm({
     fxRates,
   ]);
 
-  // Debounced quote when quantity is valid (cached per quantity).
+  // Quote when quantity is valid (cached per quantity).
+  // Custom qty is already debounced via committedCustomQty; packages apply immediately.
   // Keep the last quote/rate on invalid input so package prices do not flash skeleton.
   useEffect(() => {
     if (!quantityValid) {
@@ -282,7 +296,7 @@ export function BuyStarsForm({
       } finally {
         if (seq === quoteSeq.current) setQuoteLoading(false);
       }
-    }, QUOTE_DEBOUNCE_MS);
+    }, 0);
     return () => window.clearTimeout(timer);
     // quoteByQty intentionally omitted — we only seed from it, not re-run on map writes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -304,6 +318,7 @@ export function BuyStarsForm({
 
   const clearStars = () => {
     setCustomQty("");
+    setCommittedCustomQty("");
     setSelectedPackage(defaultPackageQty);
     const cached =
       peekQueryCache<Quote>(starsQuoteCacheKey(defaultPackageQty, configVersion)) ?? quoteByQty[defaultPackageQty];
@@ -311,7 +326,7 @@ export function BuyStarsForm({
   };
 
   const qtyIssue =
-    customQty.trim() && !quantityValid
+    !customQtyPending && committedCustomQty.trim() && !quantityValid
       ? quantity < minQty
         ? t.amountTooLow
         : quantity > maxQty
@@ -324,6 +339,7 @@ export function BuyStarsForm({
   const canSubmit =
     !!stars &&
     recipient.valid &&
+    !customQtyPending &&
     quantityValid &&
     // Sticky retail is enough to buy — don't disable CTA while a new package quote loads.
     retailUzsPerStar != null &&
@@ -430,7 +446,7 @@ export function BuyStarsForm({
             className={cn(
               "starpay-field h-12 w-full rounded-full border border-border bg-surface text-[12.5px] font-medium text-foreground outline-none focus:border-primary",
               "pl-14",
-              customQty.trim() || customPriceLabel || (customQty.trim() && quoteLoading)
+              customQty.trim() || customPriceLabel || (customQty.trim() && !customQtyPending && quoteLoading)
                 ? "pr-[9.5rem]"
                 : "pr-3",
             )}
@@ -439,7 +455,10 @@ export function BuyStarsForm({
             onChange={(e) => onCustomQtyChange(e.target.value)}
           />
           <div className="absolute right-3.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
-            {customQty.trim() && !customPriceLabel && quoteLoading ? (
+            {customQty.trim() &&
+            !customQtyPending &&
+            !customPriceLabel &&
+            quoteLoading ? (
               <Skeleton className="h-3.5 w-16 rounded-full" />
             ) : customPriceLabel ? (
               <>
@@ -473,11 +492,14 @@ export function BuyStarsForm({
         <p
           className={cn(
             "mt-2 min-h-4 text-[11.5px] leading-4",
-            qtyIssue && customQty.trim() ? "text-destructive" : "invisible",
+            qtyIssue && committedCustomQty.trim() && !customQtyPending
+              ? "text-destructive"
+              : "invisible",
           )}
           aria-live="polite"
         >
-          {(qtyIssue && customQty.trim() ? qtyIssue : "") || "\u00a0"}
+          {(qtyIssue && committedCustomQty.trim() && !customQtyPending ? qtyIssue : "") ||
+            "\u00a0"}
         </p>
       </section>
 

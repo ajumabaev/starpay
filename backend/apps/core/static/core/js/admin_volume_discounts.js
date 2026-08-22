@@ -1,6 +1,6 @@
 /**
  * Stars volume max % — live preview of auto-spread package tiers.
- * Mirrors backend build_auto_stars_volume_tiers (step preference 0.5).
+ * Mirrors backend build_auto_stars_volume_tiers (step preference 0.5; every package > 0%).
  */
 (function () {
   function niceStep(maxPct) {
@@ -31,16 +31,18 @@
     if (!qtys.length || maxPct <= 0) return [];
 
     var step = niceStep(maxPct);
+    var minPct = Math.min(step, maxPct);
     var n = qtys.length;
     var out = [];
     for (var i = 0; i < n; i++) {
       var pct;
-      if (n === 1 || i === 0) pct = 0;
+      if (n === 1) pct = maxPct;
       else if (i === n - 1) pct = maxPct;
+      else if (i === 0) pct = minPct;
       else {
-        var raw = (i / (n - 1)) * maxPct;
+        var raw = minPct + (i / (n - 1)) * (maxPct - minPct);
         pct = Math.round(raw / step) * step;
-        pct = Math.max(0, Math.min(maxPct, Math.round(pct * 100) / 100));
+        pct = Math.max(minPct, Math.min(maxPct, Math.round(pct * 100) / 100));
       }
       out.push({ qty: qtys[i], pct: pct });
     }
@@ -49,7 +51,10 @@
       if (out[j].pct < best) out[j].pct = best;
       best = out[j].pct;
     }
-    if (out.length) out[out.length - 1].pct = maxPct;
+    if (out.length) {
+      out[out.length - 1].pct = maxPct;
+      if (out[0].pct <= 0) out[0].pct = minPct;
+    }
     return out;
   }
 

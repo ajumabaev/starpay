@@ -243,7 +243,8 @@ class StarsVolumeMaxWidget(forms.NumberInput):
 
         hint = self.hint or _(
             "Set only the maximum discount. Tiers are auto-spread across enabled Stars "
-            "packages (0% on the smallest → max on the largest) with a clean step (usually 0.5)."
+            "packages (small step on the smallest → max on the largest). Every package "
+            "gets a discount — none stay at 0%."
         )
         return format_html(
             '<div class="vol-disc-max-widget" data-packages="{}" data-input-id="{}">'

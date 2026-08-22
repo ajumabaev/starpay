@@ -128,10 +128,11 @@ def build_auto_stars_volume_tiers(
     max_percent: Decimal | int | str | None,
     quantities: list[int] | None = None,
 ) -> list[tuple[int, Decimal]]:
-    """Spread 0% → max% across Stars package quantities with a nice percent step.
+    """Spread a positive floor %% → max% across Stars package quantities.
 
-    Smallest package gets 0%; largest gets ``max_percent``. Intermediate packages
-    are linearly interpolated then snapped to the step (default preference: 0.5).
+    Every package gets a discount: smallest gets ``step`` (or ``max`` when they
+    coincide); largest gets ``max_percent``. Intermediate packages are linearly
+    interpolated then snapped to the step (default preference: 0.5).
     """
     try:
         max_pct = Decimal(str(max_percent if max_percent is not None else "0"))
@@ -148,19 +149,22 @@ def build_auto_stars_volume_tiers(
         return []
 
     step = nice_volume_percent_step(max_pct)
+    # Floor is the step so no package sits at 0%; if max is tiny, everyone gets max.
+    min_pct = min(step, max_pct)
     n = len(qtys)
     out: list[tuple[int, Decimal]] = []
     for i, qty in enumerate(qtys):
-        if n == 1 or i == 0:
-            pct = Decimal("0")
+        if n == 1:
+            pct = max_pct
         elif i == n - 1:
             pct = max_pct
+        elif i == 0:
+            pct = min_pct
         else:
-            raw = (Decimal(i) / Decimal(n - 1)) * max_pct
-            # Snap to nearest step; keep within [0, max].
+            raw = min_pct + (Decimal(i) / Decimal(n - 1)) * (max_pct - min_pct)
             units = (raw / step).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
             pct = (units * step).quantize(Decimal("0.01"))
-            pct = max(Decimal("0"), min(pct, max_pct))
+            pct = max(min_pct, min(pct, max_pct))
         out.append((qty, pct))
     # Guarantee monotonic non-decreasing percents (rounding can dip).
     best = Decimal("0")
@@ -173,6 +177,10 @@ def build_auto_stars_volume_tiers(
     if fixed:
         q_last, _ = fixed[-1]
         fixed[-1] = (q_last, max_pct)
+        # After monotonic fix, re-assert every package stays > 0 when max > 0.
+        q0, p0 = fixed[0]
+        if p0 <= 0:
+            fixed[0] = (q0, min_pct)
     return fixed
 
 

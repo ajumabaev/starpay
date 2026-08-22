@@ -81,7 +81,9 @@ export function applyStackedDiscounts(
   return value;
 }
 
-/** Prefer volume badge; fall back to subscription. Empty if none. */
+/** Prefer volume badge; fall back to subscription. Empty if none.
+ * Prefer {@link formatDiscountBadge} for Stars/Premium package rows (volume only).
+ */
 export function quoteDiscountBadge(
   volumePercent: string | number | null | undefined,
   subscriptionPercent: string | number | null | undefined,

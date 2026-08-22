@@ -249,9 +249,12 @@ def _sync_telegram_profile(
         if handle != (user.telegram_username or ""):
             user.telegram_username = handle
             updated.append("telegram_username")
+    # Locale is sticky once set (profile / create). Telegram language_code must not
+    # overwrite a saved preference on /me, re-login, or bot /start.
     if locale:
         loc = _normalize_locale(locale)
-        if loc != (user.locale or ""):
+        current = (user.locale or "").strip()
+        if not current and loc:
             user.locale = loc
             updated.append("locale")
     if timezone_name:
@@ -287,7 +290,6 @@ def _maybe_sync_user_from_init_data(request, user) -> None:
         first_name=tg_user.get("first_name"),
         last_name=tg_user.get("last_name"),
         telegram_username=tg_user.get("username"),
-        locale=tg_user.get("language_code"),
     )
     if updated:
         user.save(update_fields=updated)
@@ -368,7 +370,6 @@ def auth_telegram(request, payload: TGAuthIn):
             first_name=first_name,
             last_name=last_name,
             telegram_username=telegram_username,
-            locale=locale,
             timezone_name=timezone_name,
         )
         if updated:
@@ -465,7 +466,8 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
         first_name=payload.first_name,
         last_name=payload.last_name,
         telegram_username=payload.telegram_username,
-        locale=locale,
+        # Only fill locale when unset (new rows already get it via defaults).
+        locale=None if (user.locale or "").strip() else locale,
         timezone_name=timezone_name,
     )
     if updated:

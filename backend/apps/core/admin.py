@@ -177,7 +177,8 @@ class AppConfigForm(forms.ModelForm):
         decimal_places=2,
         initial=Decimal("0"),
         help_text=_(
-            "Only set the maximum. Packages get 0% → max% automatically (step usually 0.5)."
+            "Only set the maximum. Every package gets a discount: small step on the "
+            "smallest → max on the largest (step usually 0.5)."
         ),
     )
     premium_volume_discounts = PremiumMonthsVolumeField(

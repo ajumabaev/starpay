@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -21,8 +21,8 @@ import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import { fetchQueryCache, isQueryCacheFresh } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import {
+  formatDiscountBadge,
   newIdempotencyKey,
-  quoteDiscountBadge,
   resolveVolumeDiscountPercent,
   type Asset,
   type Order,
@@ -82,9 +82,6 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const [quoteByMonths, setQuoteByMonths] = useState<Partial<Record<number, Quote>>>(
     () => peekPremiumQuotesHydration(monthsOptions, configVersion).quoteByMonths,
   );
-  const [discountPercent, setDiscountPercent] = useState<number | null>(
-    () => peekPremiumQuotesHydration(monthsOptions, configVersion).discountPercent,
-  );
   const [quotesLoading, setQuotesLoading] = useState(
     () => peekPremiumQuotesHydration(monthsOptions, configVersion).missingCount > 0,
   );
@@ -99,24 +96,17 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const liveQuote = quoteByMonths[selectedMonths] ?? null;
 
   const volumeTiers = publicConfig?.premium_volume_discounts;
-  const subscriptionPercent = useMemo(() => {
-    const fromQuote = Number(liveQuote?.subscription_discount_percent ?? discountPercent);
-    return Number.isFinite(fromQuote) && fromQuote > 0 ? fromQuote : 0;
-  }, [liveQuote, discountPercent]);
 
+  /** Volume badge only — subscription discount lives elsewhere; quote fiat already stacks both. */
   const monthDiscountBadge = useCallback(
     (months: number) => {
       const quote = quoteByMonths[months];
       const volumePct =
         Number(quote?.volume_discount_percent) ||
         resolveVolumeDiscountPercent(volumeTiers, months);
-      const subPct = Number(quote?.subscription_discount_percent);
-      return quoteDiscountBadge(
-        volumePct,
-        Number.isFinite(subPct) && subPct > 0 ? subPct : subscriptionPercent,
-      );
+      return formatDiscountBadge(volumePct);
     },
-    [quoteByMonths, volumeTiers, subscriptionPercent],
+    [quoteByMonths, volumeTiers],
   );
 
   // Prefetch all package quotes once (Stars package list shows a price on every row).
@@ -128,9 +118,6 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     if (Object.keys(hydrated.priceByMonths).length) {
       setPriceByMonths((prev) => ({ ...prev, ...hydrated.priceByMonths }));
       setQuoteByMonths((prev) => ({ ...prev, ...hydrated.quoteByMonths }));
-      if (hydrated.discountPercent != null) {
-        setDiscountPercent(hydrated.discountPercent);
-      }
     }
 
     let allFresh = hydrated.missingCount === 0;
@@ -167,11 +154,6 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
         }
         setPriceByMonths((prev) => ({ ...prev, ...prices }));
         setQuoteByMonths((prev) => ({ ...prev, ...quotes }));
-        const sample = quotes[defaultMonths] || results[0]?.[1];
-        if (sample) {
-          const disc = Number(sample.subscription_discount_percent);
-          setDiscountPercent(Number.isFinite(disc) && disc > 0 ? disc : null);
-        }
       } catch (err) {
         if (cancelled || seq !== quoteSeq.current) return;
         showApiErrorToast(err, locale);
