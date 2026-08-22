@@ -12,7 +12,7 @@ import {
 import { useAuth } from "@/components/auth-provider";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, ClientApiError } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { publishLocalDomainEvent } from "@/lib/domain-events";
@@ -91,16 +91,24 @@ export function TaskCard({ task, onChanged }: Props) {
         const metaUser = String(task.metadata?.channel_username || "").replace(/^@/, "");
         const url =
           (metaUser ? `https://t.me/${metaUser}` : "") || publicConfig?.community_url || "";
-        if (url) openTelegramContactLink(url);
-        const verified = await apiFetch<{ claimable_id?: number | null }>(
-          `/tasks/${encodeURIComponent(task.code)}/verify`,
-          { method: "POST" },
-        );
-        if (verified.claimable_id) {
-          await claimRewardIds([verified.claimable_id]);
+        try {
+          const verified = await apiFetch<{ claimable_id?: number | null }>(
+            `/tasks/${encodeURIComponent(task.code)}/verify`,
+            { method: "POST" },
+          );
+          if (verified.claimable_id) {
+            await claimRewardIds([verified.claimable_id]);
+          }
+          markQueryCacheStale("tasks:");
+          onChanged();
+        } catch (error) {
+          // Redirect only when the user still needs to join — already-subscribed
+          // users should verify/claim without opening the channel.
+          if (error instanceof ClientApiError && error.code === "NOT_SUBSCRIBED" && url) {
+            openTelegramContactLink(url);
+          }
+          throw error;
         }
-        markQueryCacheStale("tasks:");
-        onChanged();
         return;
       }
 

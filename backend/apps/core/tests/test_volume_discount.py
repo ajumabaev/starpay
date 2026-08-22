@@ -11,6 +11,7 @@ from apps.core.services import (
     PRODUCT_PREMIUM,
     PRODUCT_STARS,
     apply_volume_discount,
+    build_auto_stars_volume_tiers,
     parse_volume_discount_tiers,
     volume_discount_percent,
 )
@@ -19,6 +20,7 @@ from apps.core.services import (
 class VolumeDiscountTests(SimpleTestCase):
     def test_parse_and_nearest_lower_tier(self):
         cfg = SimpleNamespace(
+            stars_volume_max_percent=Decimal("0"),
             stars_volume_discounts=[
                 {"min_qty": 50, "percent": 0},
                 {"min_qty": 500, "percent": 5},
@@ -35,6 +37,33 @@ class VolumeDiscountTests(SimpleTestCase):
         self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 2500), Decimal("10"))
         self.assertEqual(volume_discount_percent(cfg, PRODUCT_PREMIUM, 6), Decimal("0"))
         self.assertEqual(volume_discount_percent(cfg, PRODUCT_PREMIUM, 12), Decimal("7"))
+
+    def test_auto_stars_max_overrides_json(self):
+        packages = [50, 100, 250, 500, 1000, 1500, 2000, 2500, 3000]
+        tiers = build_auto_stars_volume_tiers(Decimal("5"), quantities=packages)
+        self.assertEqual(tiers[0], (50, Decimal("0")))
+        self.assertEqual(tiers[-1], (3000, Decimal("5")))
+        percents = [p for _, p in tiers]
+        self.assertTrue(all(percents[i] <= percents[i + 1] for i in range(len(percents) - 1)))
+        self.assertTrue(all((p * 2) == (p * 2).to_integral_value() for p in percents))
+
+        from unittest.mock import patch
+
+        cfg = SimpleNamespace(
+            stars_volume_max_percent=Decimal("5"),
+            stars_volume_discounts=[{"min_qty": 50, "percent": 99}],
+            premium_volume_discounts=[],
+        )
+        with patch(
+            "apps.core.services.list_stars_packages",
+            return_value=[{"quantity": q} for q in packages],
+        ):
+            self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 50), Decimal("0"))
+            self.assertEqual(volume_discount_percent(cfg, PRODUCT_STARS, 3000), Decimal("5"))
+            self.assertNotEqual(volume_discount_percent(cfg, PRODUCT_STARS, 50), Decimal("99"))
+
+    def test_auto_stars_zero_max_empty(self):
+        self.assertEqual(build_auto_stars_volume_tiers(0, quantities=[50, 100]), [])
 
     def test_apply_volume_discount(self):
         self.assertEqual(

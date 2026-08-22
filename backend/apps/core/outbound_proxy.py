@@ -32,10 +32,11 @@ _ORIG_SYNC_CLIENT = None
 _HTTP_UTILS_PATCHED = False
 _ORIG_FRAG_HTTP: dict[str, Any] = {}
 
-# Temporary direct-only mode after proxy transport failures (expired/banned DI, etc.).
+# Temporary direct-only mode after repeated proxy transport failures.
+# Keep short: curl_cffi still runs without DI so CF is less likely to 403.
 _PROXY_BYPASS_LOCK = threading.Lock()
 _PROXY_BYPASS_UNTIL: dict[str, float] = {"fragment": 0.0, "telethon": 0.0}
-PROXY_BYPASS_TTL_SEC = 600
+PROXY_BYPASS_TTL_SEC = 120
 
 
 def force_proxy_bypass(kind: str, *, ttl_sec: int = PROXY_BYPASS_TTL_SEC) -> None:
@@ -97,6 +98,11 @@ def is_proxy_transport_failure(exc: BaseException) -> bool:
         "network is unreachable",
         "name or service not known",
         "temporary failure in name resolution",
+        "wrong_version_number",
+        "ssl",
+        "certificate",
+        "connecterror",
+        "proxyerror",
     )
     return any(token in message for token in tokens)
 
@@ -386,22 +392,19 @@ def _cookies_from_httpx_session(session: Any) -> dict[str, str]:
 
 @contextmanager
 def fragment_http_proxy_patch() -> Iterator[None]:
-    """Route FragmentAPI calls to fragment.com via residential proxy + curl_cffi.
+    """FragmentAPI via curl_cffi Chrome TLS; residential DI mounts when proxy is on.
 
-    Uses host mounts so tonapi.io and other hosts stay on the server IP.
-    One sticky DI session per outermost patch so hash GET + API POSTs share an IP.
+    When DI is bypassed/disabled we still install curl_cffi **without** a proxy so
+    Cloudflare does not 403 stock httpx TLS fingerprints on the server IP.
     """
     global _FRAGMENT_PATCH_DEPTH, _ORIG_ASYNC_CLIENT, _ORIG_SYNC_CLIENT
 
-    if not fragment_proxy_enabled():
-        yield
-        return
-
-    sticky = secrets.token_hex(6)
-    proxy_url = fragment_proxy_url(sticky_session=sticky)
-    if not proxy_url:
-        yield
-        return
+    use_proxy = fragment_proxy_enabled()
+    sticky = secrets.token_hex(6) if use_proxy else ""
+    proxy_url = fragment_proxy_url(sticky_session=sticky) if use_proxy else None
+    if use_proxy and not proxy_url:
+        # Credentials missing mid-flight — still prefer Chrome TLS direct.
+        use_proxy = False
 
     import httpx
 
@@ -411,37 +414,42 @@ def fragment_http_proxy_patch() -> Iterator[None]:
             _ORIG_SYNC_CLIENT = httpx.Client
             orig_async = _ORIG_ASYNC_CLIENT
             orig_sync = _ORIG_SYNC_CLIENT
+            mounts_url = proxy_url if use_proxy else None
 
             class _ProxiedAsyncClient(orig_async):  # type: ignore[valid-type,misc]
                 def __init__(self, *args: Any, **kwargs: Any) -> None:
-                    # Ignore process-wide HTTP_PROXY — only our fragment.com mounts.
+                    # Ignore process-wide HTTP_PROXY — Fragment must not inherit env proxies.
                     kwargs.setdefault("trust_env", False)
-                    if "proxy" not in kwargs and "mounts" not in kwargs:
-                        kwargs["mounts"] = _fragment_mounts(proxy_url)
-                    # Refuse accidental global proxy that would pull CDN through DI.
+                    if mounts_url and "proxy" not in kwargs and "mounts" not in kwargs:
+                        kwargs["mounts"] = _fragment_mounts(mounts_url)
                     if kwargs.get("proxy"):
                         logger.warning("fragment_proxy_ignored_global_proxy_kwarg")
                         kwargs.pop("proxy", None)
-                        kwargs.setdefault("mounts", _fragment_mounts(proxy_url))
+                        if mounts_url:
+                            kwargs.setdefault("mounts", _fragment_mounts(mounts_url))
                     super().__init__(*args, **kwargs)
 
             class _ProxiedSyncClient(orig_sync):  # type: ignore[valid-type,misc]
                 def __init__(self, *args: Any, **kwargs: Any) -> None:
                     kwargs.setdefault("trust_env", False)
-                    if "proxy" not in kwargs and "mounts" not in kwargs:
-                        kwargs["mounts"] = _sync_fragment_mounts(proxy_url)
+                    if mounts_url and "proxy" not in kwargs and "mounts" not in kwargs:
+                        kwargs["mounts"] = _sync_fragment_mounts(mounts_url)
                     if kwargs.get("proxy"):
                         kwargs.pop("proxy", None)
-                        kwargs.setdefault("mounts", _sync_fragment_mounts(proxy_url))
+                        if mounts_url:
+                            kwargs.setdefault("mounts", _sync_fragment_mounts(mounts_url))
                     super().__init__(*args, **kwargs)
 
             httpx.AsyncClient = _ProxiedAsyncClient  # type: ignore[misc,assignment]
             httpx.Client = _ProxiedSyncClient  # type: ignore[misc,assignment]
-            _install_fragment_http_utils_curl(proxy_url)
-            logger.info(
-                "fragment_http_proxy_enabled host=fragment.com via sticky session=%s",
-                sticky,
-            )
+            _install_fragment_http_utils_curl(proxy_url if use_proxy else None)
+            if use_proxy and proxy_url:
+                logger.info(
+                    "fragment_http_proxy_enabled host=fragment.com via sticky session=%s",
+                    sticky,
+                )
+            else:
+                logger.info("fragment_http_direct_fingerprint host=fragment.com")
         _FRAGMENT_PATCH_DEPTH += 1
 
     try:
@@ -457,13 +465,13 @@ def fragment_http_proxy_patch() -> Iterator[None]:
                 _restore_fragment_http_utils_curl()
 
 
-def _install_fragment_http_utils_curl(proxy_url: str) -> None:
-    """curl_cffi for Fragment page GETs + API POSTs (Chrome TLS + sticky proxy)."""
+def _install_fragment_http_utils_curl(proxy_url: str | None) -> None:
+    """curl_cffi for Fragment page GETs + API POSTs (Chrome TLS; optional sticky proxy)."""
     global _HTTP_UTILS_PATCHED
     try:
         from curl_cffi.requests import AsyncSession
     except ImportError:
-        logger.warning("curl_cffi not installed — Fragment HTTP uses httpx+proxy only")
+        logger.warning("curl_cffi not installed — Fragment HTTP uses httpx only")
         return
 
     try:
@@ -479,6 +487,15 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
         _ORIG_FRAG_HTTP["fetch_page_ajax"] = frag_http.fetch_page_ajax
         _ORIG_FRAG_HTTP["fetch_fragment_hash"] = frag_http.fetch_fragment_hash
         _ORIG_FRAG_HTTP["post_FragmentAPI"] = frag_http.post_FragmentAPI
+
+    def _session_kwargs(timeout: float) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "timeout": timeout,
+            "impersonate": impersonate,
+        }
+        if proxy_url:
+            kwargs["proxy"] = proxy_url
+        return kwargs
 
     def _parse_json(response: Any, context: str) -> dict[str, Any]:
         status = int(getattr(response, "status_code", 0) or 0)
@@ -510,10 +527,8 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
         ajax_headers = frag_http._make_ajax_headers(headers)
         async with AsyncSession(
             cookies=cookies,
-            timeout=timeout,
-            proxy=proxy_url,
-            impersonate=impersonate,
             allow_redirects=False,
+            **_session_kwargs(timeout),
         ) as session:
             response = await session.get(page_url, headers=ajax_headers)
         if response.status_code == 302:
@@ -530,9 +545,7 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
         full_headers = frag_http._make_full_page_headers()
         async with AsyncSession(
             cookies=cookies,
-            timeout=timeout,
-            proxy=proxy_url,
-            impersonate=impersonate,
+            **_session_kwargs(timeout),
         ) as session:
             response = await session.get("https://fragment.com", headers=full_headers)
         if response.status_code != 200:
@@ -560,9 +573,7 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
                     break
         async with AsyncSession(
             cookies=cookies,
-            timeout=timeout,
-            proxy=proxy_url,
-            impersonate=impersonate,
+            **_session_kwargs(timeout),
         ) as curl_session:
             response = await curl_session.post(url, headers=headers, data=data)
         logger.debug(
@@ -576,7 +587,8 @@ def _install_fragment_http_utils_curl(proxy_url: str) -> None:
     frag_http.fetch_fragment_hash = fetch_fragment_hash  # type: ignore[assignment]
     frag_http.post_FragmentAPI = post_FragmentAPI  # type: ignore[assignment]
     _HTTP_UTILS_PATCHED = True
-    logger.info("fragment_curl_cffi_http enabled impersonate=%s", impersonate)
+    mode = "proxy" if proxy_url else "direct"
+    logger.info("fragment_curl_cffi_http enabled impersonate=%s mode=%s", impersonate, mode)
 
 
 def _restore_fragment_http_utils_curl() -> None:

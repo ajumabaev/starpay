@@ -14,7 +14,9 @@ from apps.core.services import (
     PRODUCT_PREMIUM,
     PRODUCT_STARS,
     apply_buy_margin,
+    apply_volume_discount_fiat,
     charge_usdt_for_product,
+    charge_uzs_for_product,
 )
 
 
@@ -22,14 +24,20 @@ def _cfg(**kwargs):
     defaults = {
         "buy_price_fixed_stars": False,
         "stars_usd_per_star": Decimal("0"),
+        "stars_uzs_per_star": Decimal("0"),
         "buy_price_fixed_premium": False,
         "premium_usd_price_3": Decimal("0"),
         "premium_usd_price_6": Decimal("0"),
         "premium_usd_price_12": Decimal("0"),
+        "premium_uzs_price_3": Decimal("0"),
+        "premium_uzs_price_6": Decimal("0"),
+        "premium_uzs_price_12": Decimal("0"),
         "buy_price_fixed_gifts": False,
         "gifts_usd_per_star": Decimal("0"),
+        "gifts_uzs_per_star": Decimal("0"),
         "buy_price_fixed_nft": False,
         "nft_usd_per_star": Decimal("0"),
+        "nft_uzs_per_star": Decimal("0"),
         "buy_margin_percent": 3,
         "buy_margin_percent_premium": 3,
         "buy_margin_percent_gifts": 5,
@@ -112,3 +120,37 @@ class FixedPricingTests(SimpleTestCase):
         with self.assertRaises(ClientError) as ctx:
             charge_usdt_for_product(cfg, PRODUCT_STARS, usdt_cost=Decimal("1"), quantity=50)
         self.assertEqual(ctx.exception.code, "QUOTE_UNAVAILABLE")
+
+    def test_fixed_uzs_stars_exact_qty(self):
+        cfg = _cfg(
+            buy_price_fixed_stars=True,
+            stars_usd_per_star=Decimal("0.020000"),
+            stars_uzs_per_star=Decimal("250.00"),
+        )
+        self.assertEqual(charge_uzs_for_product(cfg, PRODUCT_STARS, quantity=50), Decimal("12500.00"))
+        self.assertEqual(charge_uzs_for_product(cfg, PRODUCT_STARS, quantity=2500), Decimal("625000.00"))
+
+    def test_fixed_uzs_premium_exact(self):
+        cfg = _cfg(
+            buy_price_fixed_premium=True,
+            premium_usd_price_12=Decimal("38.40"),
+            premium_uzs_price_12=Decimal("480000.00"),
+        )
+        self.assertEqual(
+            charge_uzs_for_product(cfg, PRODUCT_PREMIUM, quantity=12),
+            Decimal("480000.00"),
+        )
+
+    def test_fixed_uzs_none_when_uzs_unset(self):
+        cfg = _cfg(buy_price_fixed_stars=True, stars_usd_per_star=Decimal("0.02"), stars_uzs_per_star=Decimal("0"))
+        self.assertIsNone(charge_uzs_for_product(cfg, PRODUCT_STARS, quantity=50))
+
+    def test_volume_discount_fiat(self):
+        self.assertEqual(
+            apply_volume_discount_fiat(Decimal("625000.00"), Decimal("0")),
+            Decimal("625000.00"),
+        )
+        self.assertEqual(
+            apply_volume_discount_fiat(Decimal("625000.00"), Decimal("10")),
+            Decimal("562500.00"),
+        )

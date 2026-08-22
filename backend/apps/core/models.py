@@ -350,16 +350,25 @@ class AppConfigSingleton(models.Model):
         default=list,
         blank=True,
         help_text=(
-            "Stars volume tiers: from this star count, apply this discount %. "
-            "Nearest lower min_qty wins. percent 0–50."
+            "Cached Stars volume tiers (auto-built from max %% + packages). "
+            "Prefer stars_volume_max_percent in admin."
+        ),
+    )
+    stars_volume_max_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text=(
+            "Max Stars volume discount %% (0–50). When > 0, tiers are auto-spread across "
+            "enabled Stars packages from 0% (smallest) to this max (largest), step ~0.5."
         ),
     )
     premium_volume_discounts = models.JSONField(
         default=list,
         blank=True,
         help_text=(
-            "Premium volume tiers: from this many months (3/6/12), apply this discount %. "
-            "Nearest lower min_qty wins. percent 0–50."
+            "Premium volume tiers for 3 / 6 / 12 months: [{min_qty, percent}, ...]. "
+            "percent 0–50."
         ),
     )
 

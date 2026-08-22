@@ -24,7 +24,7 @@ from unfold.widgets import (
 from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
-from .admin_widgets import NftCollectionIdsField, VolumeDiscountTiersField
+from .admin_widgets import NftCollectionIdsField, PremiumMonthsVolumeField, StarsVolumeMaxWidget
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .decimal_fmt import format_stars_amount
 from .masking import mask_card_number, mask_ton_address
@@ -169,24 +169,22 @@ class AppConfigForm(forms.ModelForm):
             "After sync, Telegram discovery wins. Not TON/Fragment contract addresses."
         ),
     )
-    stars_volume_discounts = VolumeDiscountTiersField(
-        label=_("Stars volume discounts"),
+    stars_volume_max_percent = forms.DecimalField(
+        label=_("Stars volume discount max %"),
         required=False,
-        qty_label=_("From stars"),
-        percent_label=_("Discount %"),
-        hint=_(
-            "Example: From 50 → 0%, From 500 → 3%. "
-            "For a star count, the highest “From” that is ≤ quantity wins. Discount 0–50%."
+        min_value=Decimal("0"),
+        max_value=Decimal("50"),
+        decimal_places=2,
+        initial=Decimal("0"),
+        help_text=_(
+            "Only set the maximum. Packages get 0% → max% automatically (step usually 0.5)."
         ),
     )
-    premium_volume_discounts = VolumeDiscountTiersField(
+    premium_volume_discounts = PremiumMonthsVolumeField(
         label=_("Premium volume discounts"),
         required=False,
-        qty_label=_("From months"),
-        percent_label=_("Discount %"),
         hint=_(
-            "Example: From 3 → 0%, From 12 → 7%. "
-            "min quantity is Premium months (3 / 6 / 12). Discount 0–50%."
+            "Discount %% for 3 / 6 / 12 month Premium. Empty or 0 = no volume discount for that duration."
         ),
     )
     # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
@@ -221,6 +219,7 @@ class AppConfigForm(forms.ModelForm):
             "buy_price_fixed_nft",
             "nft_usd_per_star",
             "nft_uzs_per_star",
+            "stars_volume_max_percent",
             "stars_volume_discounts",
             "premium_volume_discounts",
             "order_pending_ttl_minutes",
@@ -340,6 +339,18 @@ class AppConfigForm(forms.ModelForm):
                 self.fields[field_name].widget.attrs["placeholder"] = "•••••••• (set)"
         if self.instance and self.instance.pk and self.instance.bot_token:
             self.fields["bot_token"].widget.attrs["placeholder"] = "•••••••• (set)"
+        try:
+            from .services import list_stars_packages
+
+            package_qtys = [int(p["quantity"]) for p in list_stars_packages()]
+        except Exception:
+            package_qtys = []
+        self.fields["stars_volume_max_percent"].widget = StarsVolumeMaxWidget(
+            package_quantities=package_qtys,
+        )
+        if "stars_volume_discounts" in self.fields:
+            self.fields["stars_volume_discounts"].widget = forms.HiddenInput()
+            self.fields["stars_volume_discounts"].required = False
 
     def _clean_margin_percent(self, field: str):
         value = int(self.cleaned_data.get(field) or 0)
@@ -416,26 +427,43 @@ class AppConfigForm(forms.ModelForm):
             "premium_usd_price_12",
         )
 
-        from .services import parse_volume_discount_tiers
+        from .services import build_auto_stars_volume_tiers, parse_volume_discount_tiers
 
-        for field in ("stars_volume_discounts", "premium_volume_discounts"):
-            raw = cleaned.get(field)
-            if raw in (None, "", []):
-                cleaned[field] = []
-                continue
-            if isinstance(raw, str):
+        max_pct = cleaned.get("stars_volume_max_percent")
+        try:
+            max_pct = Decimal(str(max_pct if max_pct is not None else "0"))
+        except (ArithmeticError, ValueError, TypeError):
+            max_pct = Decimal("0")
+        if max_pct < 0 or max_pct > 50:
+            errors["stars_volume_max_percent"] = _("Stars volume max %% must be between 0 and 50.")
+        else:
+            cleaned["stars_volume_max_percent"] = max_pct.quantize(Decimal("0.01"))
+            # Cache auto tiers so DB / legacy readers stay in sync with packages.
+            auto_tiers = build_auto_stars_volume_tiers(cleaned["stars_volume_max_percent"])
+            cleaned["stars_volume_discounts"] = [
+                {"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in auto_tiers
+            ]
+
+        raw_premium = cleaned.get("premium_volume_discounts")
+        if raw_premium in (None, "", []):
+            cleaned["premium_volume_discounts"] = []
+        else:
+            if isinstance(raw_premium, str):
                 import json
 
                 try:
-                    raw = json.loads(raw.strip() or "[]")
+                    raw_premium = json.loads(raw_premium.strip() or "[]")
                 except (TypeError, ValueError, json.JSONDecodeError):
-                    errors[field] = _("Invalid volume discount tiers.")
-                    continue
-            if not isinstance(raw, list):
-                errors[field] = _("Invalid volume discount tiers.")
-                continue
-            tiers = parse_volume_discount_tiers(raw)
-            cleaned[field] = [{"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in tiers]
+                    errors["premium_volume_discounts"] = _("Invalid Premium volume discounts.")
+                    raw_premium = None
+            if raw_premium is not None:
+                if not isinstance(raw_premium, list):
+                    errors["premium_volume_discounts"] = _("Invalid Premium volume discounts.")
+                else:
+                    tiers = parse_volume_discount_tiers(raw_premium)
+                    cleaned["premium_volume_discounts"] = [
+                        {"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in tiers
+                    ]
 
         ttl = cleaned.get("order_pending_ttl_minutes")
         if ttl is not None:
@@ -630,13 +658,13 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             _("Volume discounts"),
             {
                 "fields": (
-                    "stars_volume_discounts",
+                    "stars_volume_max_percent",
                     "premium_volume_discounts",
                     "order_pending_ttl_minutes",
                 ),
                 "description": _(
-                    "Volume tiers by quantity (Stars) or months (Premium 3/6/12). "
-                    "Highest matching “From” wins. Leave rows empty for no discount. "
+                    "Stars: set only the max volume %%; packages are auto-tiered from 0% to that max. "
+                    "Premium: set %% for 3 / 6 / 12 months. "
                     "Pending buy orders older than the TTL minutes are auto-cancelled."
                 ),
             },

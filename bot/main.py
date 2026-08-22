@@ -350,10 +350,17 @@ async def bootstrap() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    from logging_filters import RedactSensitiveFilter
+
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s")
     )
+    handler.addFilter(RedactSensitiveFilter())
+    root.handlers.clear()
+    root.addHandler(handler)
     try:
         asyncio.run(bootstrap())
     except KeyboardInterrupt:

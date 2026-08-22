@@ -1,89 +1,110 @@
 /**
- * Dynamic add/remove rows for volume discount tiers (min_qty + percent).
+ * Stars volume max % — live preview of auto-spread package tiers.
+ * Mirrors backend build_auto_stars_volume_tiers (step preference 0.5).
  */
 (function () {
-  var INPUT_CLASS =
-    "border border-base-200 bg-white font-medium min-w-20 placeholder-base-400 " +
-    "rounded-default shadow-xs text-font-default-light text-sm " +
-    "focus:outline-2 focus:-outline-offset-2 focus:outline-primary-600 " +
-    "group-[.errors]:border-red-600 focus:group-[.errors]:outline-red-600 " +
-    "dark:bg-base-900 dark:border-base-700 dark:text-font-default-dark " +
-    "dark:group-[.errors]:border-red-500 dark:focus:group-[.errors]:outline-red-500 " +
-    "dark:scheme-dark disabled:!bg-base-50 dark:disabled:!bg-base-800 " +
-    "px-3 py-2 w-full";
+  function niceStep(maxPct) {
+    var candidates = [0.5, 1, 0.25, 0.1];
+    for (var i = 0; i < candidates.length; i++) {
+      var step = candidates[i];
+      if (Math.abs(maxPct % step) < 1e-9) return step;
+    }
+    return 0.5;
+  }
 
-  var REMOVE_CLASS =
-    "vol-disc-remove border border-red-300 dark:border-red-700 rounded-default shadow-xs " +
-    "px-3 py-2 text-sm font-medium whitespace-nowrap " +
-    "bg-white dark:bg-base-900 text-red-600 dark:text-red-400 " +
-    "hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer";
+  function buildTiers(maxPct, quantities) {
+    maxPct = Math.max(0, Math.min(50, Number(maxPct) || 0));
+    var qtys = (quantities || [])
+      .map(function (q) {
+        return parseInt(q, 10);
+      })
+      .filter(function (q) {
+        return Number.isFinite(q) && q > 0;
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+    // unique
+    qtys = qtys.filter(function (q, i, arr) {
+      return i === 0 || q !== arr[i - 1];
+    });
+    if (!qtys.length || maxPct <= 0) return [];
 
-  function createRow(name) {
-    var row = document.createElement("div");
-    row.className = "vol-disc-row";
+    var step = niceStep(maxPct);
+    var n = qtys.length;
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var pct;
+      if (n === 1 || i === 0) pct = 0;
+      else if (i === n - 1) pct = maxPct;
+      else {
+        var raw = (i / (n - 1)) * maxPct;
+        pct = Math.round(raw / step) * step;
+        pct = Math.max(0, Math.min(maxPct, Math.round(pct * 100) / 100));
+      }
+      out.push({ qty: qtys[i], pct: pct });
+    }
+    var best = 0;
+    for (var j = 0; j < out.length; j++) {
+      if (out[j].pct < best) out[j].pct = best;
+      best = out[j].pct;
+    }
+    if (out.length) out[out.length - 1].pct = maxPct;
+    return out;
+  }
 
-    var qty = document.createElement("input");
-    qty.type = "number";
-    qty.name = name + "_min_qty";
-    qty.className = INPUT_CLASS + " vol-disc-col-qty";
-    qty.min = "1";
-    qty.step = "1";
-    qty.setAttribute("inputmode", "numeric");
-    qty.setAttribute("autocomplete", "off");
-    qty.placeholder = "From";
+  function formatPct(pct) {
+    var n = Number(pct);
+    if (!Number.isFinite(n)) return "0";
+    if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
+    return String(Math.round(n * 100) / 100);
+  }
 
-    var pct = document.createElement("input");
-    pct.type = "number";
-    pct.name = name + "_percent";
-    pct.className = INPUT_CLASS + " vol-disc-col-pct";
-    pct.min = "0";
-    pct.max = "50";
-    pct.step = "0.1";
-    pct.setAttribute("inputmode", "decimal");
-    pct.setAttribute("autocomplete", "off");
-    pct.placeholder = "%";
-
-    var remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = REMOVE_CLASS;
-    remove.setAttribute("aria-label", "Remove");
-    remove.textContent = "Remove";
-
-    row.appendChild(qty);
-    row.appendChild(pct);
-    row.appendChild(remove);
-    return row;
+  function renderPreview(list, tiers) {
+    list.innerHTML = "";
+    if (!tiers.length) {
+      var empty = document.createElement("li");
+      empty.className = "vol-disc-preview-empty";
+      empty.textContent = "No volume discount (max is 0).";
+      list.appendChild(empty);
+      return;
+    }
+    tiers.forEach(function (row) {
+      var li = document.createElement("li");
+      var qty = document.createElement("span");
+      qty.className = "vol-disc-preview-qty";
+      qty.textContent = row.qty + " ★";
+      var pct = document.createElement("span");
+      pct.className = "vol-disc-preview-pct";
+      pct.textContent = "−" + formatPct(row.pct) + "%";
+      li.appendChild(qty);
+      li.appendChild(pct);
+      list.appendChild(li);
+    });
   }
 
   function bindWidget(root) {
-    var name = root.getAttribute("data-name");
-    if (!name) return;
-    var list = root.querySelector(".vol-disc-list");
-    var addBtn = root.querySelector(".vol-disc-add");
-    if (!list || !addBtn) return;
+    var inputId = root.getAttribute("data-input-id");
+    var packagesCsv = root.getAttribute("data-packages") || "";
+    var quantities = packagesCsv
+      ? packagesCsv.split(",").map(function (s) {
+          return s.trim();
+        })
+      : [];
+    var input = inputId ? document.getElementById(inputId) : root.querySelector("input");
+    var list = root.querySelector(".vol-disc-preview");
+    if (!input || !list) return;
 
-    addBtn.addEventListener("click", function () {
-      list.appendChild(createRow(name));
-    });
+    function refresh() {
+      renderPreview(list, buildTiers(input.value, quantities));
+    }
 
-    list.addEventListener("click", function (ev) {
-      var btn = ev.target.closest(".vol-disc-remove");
-      if (!btn || !list.contains(btn)) return;
-      var row = btn.closest(".vol-disc-row");
-      if (!row) return;
-      var rows = list.querySelectorAll(".vol-disc-row");
-      if (rows.length <= 1) {
-        row.querySelectorAll("input").forEach(function (input) {
-          input.value = "";
-        });
-        return;
-      }
-      row.remove();
-    });
+    input.addEventListener("input", refresh);
+    input.addEventListener("change", refresh);
   }
 
   function init() {
-    document.querySelectorAll(".vol-disc-widget").forEach(bindWidget);
+    document.querySelectorAll(".vol-disc-max-widget").forEach(bindWidget);
   }
 
   if (document.readyState === "loading") {

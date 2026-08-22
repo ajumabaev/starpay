@@ -8,7 +8,7 @@ import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
-import { dictionaries, Locale } from "@/lib/i18n";
+import { type Locale } from "@/lib/i18n";
 import { isKnownLanguage } from "@/lib/i18n/locale";
 import { useLocaleContext } from "@/components/locale-provider";
 import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
@@ -112,7 +112,6 @@ async function ensureTelegramReady(timeoutMs = 1200): Promise<any | null> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { locale, setLocale, ready } = useLocaleContext();
   const [boot, setBoot] = useState<BootState>("splash");
-  const [splashLabel, setSplashLabel] = useState<string | null>(null);
   const [user, setUser] = useState<Me | null>(null);
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -143,14 +142,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
 
     const run = async () => {
-      const dict = dictionaries[locale];
       try {
         if (isDesignMode()) {
-          setSplashLabel(dict.splashBootConfig);
           const config = await apiFetch<PublicConfig>("/public/config");
           if (cancelled) return;
           setPublicConfig(config);
-          setSplashLabel(dict.splashBootSession);
           const me = await apiFetch<Me>("/me");
           if (cancelled) return;
           setUser(me);
@@ -159,7 +155,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        setSplashLabel(dict.splashBootTelegram);
         // Telegram poll + config in parallel — splash is gate-only.
         const [tg, config] = await Promise.all([
           ensureTelegramReady(),
@@ -167,7 +162,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ]);
         if (cancelled) return;
         setPhotoUrl(readTelegramPhotoUrl());
-        setSplashLabel(dict.splashBootConfig);
         setPublicConfig(config);
         if (isMaintenanceConfig(config)) {
           setBoot("maintenance");
@@ -179,7 +173,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        setSplashLabel(dict.splashBootSession);
         const referralCode = tg.initDataUnsafe?.start_param || undefined;
         const clientTimezone =
           typeof Intl !== "undefined"
@@ -374,7 +367,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   if (boot === "splash") {
-    return <SplashScreen progressLabel={ready ? splashLabel : null} />;
+    return <SplashScreen locale={locale} />;
   }
   if (boot === "maintenance") {
     return <StatusPage kind="maintenance" locale={locale} onRetry={retryMaintenance} />;

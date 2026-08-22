@@ -112,6 +112,82 @@ def parse_volume_discount_tiers(raw) -> list[tuple[int, Decimal]]:
     return out
 
 
+def nice_volume_percent_step(max_percent: Decimal) -> Decimal:
+    """Pick a clean step (prefer 0.5) for spreading 0 → max across packages."""
+    max_pct = max(Decimal("0"), min(Decimal(max_percent), Decimal("50")))
+    if max_pct <= 0:
+        return Decimal("0.5")
+    for step in (Decimal("0.5"), Decimal("1"), Decimal("0.25"), Decimal("0.1")):
+        # Step fits the max exactly or leaves a short remainder that still looks clean.
+        if (max_pct % step) == 0:
+            return step
+    return Decimal("0.5")
+
+
+def build_auto_stars_volume_tiers(
+    max_percent: Decimal | int | str | None,
+    quantities: list[int] | None = None,
+) -> list[tuple[int, Decimal]]:
+    """Spread 0% → max% across Stars package quantities with a nice percent step.
+
+    Smallest package gets 0%; largest gets ``max_percent``. Intermediate packages
+    are linearly interpolated then snapped to the step (default preference: 0.5).
+    """
+    try:
+        max_pct = Decimal(str(max_percent if max_percent is not None else "0"))
+    except (ArithmeticError, ValueError, TypeError):
+        max_pct = Decimal("0")
+    max_pct = max(Decimal("0"), min(max_pct, Decimal("50")))
+    if max_pct <= 0:
+        return []
+
+    if quantities is None:
+        quantities = [int(item["quantity"]) for item in list_stars_packages()]
+    qtys = sorted({int(q) for q in quantities if int(q) > 0})
+    if not qtys:
+        return []
+
+    step = nice_volume_percent_step(max_pct)
+    n = len(qtys)
+    out: list[tuple[int, Decimal]] = []
+    for i, qty in enumerate(qtys):
+        if n == 1 or i == 0:
+            pct = Decimal("0")
+        elif i == n - 1:
+            pct = max_pct
+        else:
+            raw = (Decimal(i) / Decimal(n - 1)) * max_pct
+            # Snap to nearest step; keep within [0, max].
+            units = (raw / step).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            pct = (units * step).quantize(Decimal("0.01"))
+            pct = max(Decimal("0"), min(pct, max_pct))
+        out.append((qty, pct))
+    # Guarantee monotonic non-decreasing percents (rounding can dip).
+    best = Decimal("0")
+    fixed: list[tuple[int, Decimal]] = []
+    for qty, pct in out:
+        if pct < best:
+            pct = best
+        best = pct
+        fixed.append((qty, pct))
+    if fixed:
+        q_last, _ = fixed[-1]
+        fixed[-1] = (q_last, max_pct)
+    return fixed
+
+
+def stars_volume_tiers_for_config(cfg: AppConfigSingleton | None) -> list[tuple[int, Decimal]]:
+    """Auto tiers from max %% when set; otherwise legacy JSON list."""
+    config = cfg or get_or_create_app_config()
+    try:
+        max_pct = Decimal(str(getattr(config, "stars_volume_max_percent", None) or "0"))
+    except (ArithmeticError, ValueError, TypeError):
+        max_pct = Decimal("0")
+    if max_pct > 0:
+        return build_auto_stars_volume_tiers(max_pct)
+    return parse_volume_discount_tiers(getattr(config, "stars_volume_discounts", None))
+
+
 def volume_discount_percent(
     config: AppConfigSingleton | None,
     product: str,
@@ -123,7 +199,7 @@ def volume_discount_percent(
     if qty <= 0:
         return Decimal("0")
     if product == PRODUCT_STARS:
-        tiers = parse_volume_discount_tiers(getattr(cfg, "stars_volume_discounts", None))
+        tiers = stars_volume_tiers_for_config(cfg)
     elif product == PRODUCT_PREMIUM:
         tiers = parse_volume_discount_tiers(getattr(cfg, "premium_volume_discounts", None))
     else:
@@ -178,6 +254,82 @@ def _fixed_premium_usd(config: AppConfigSingleton, months: int) -> Decimal | Non
     if not field:
         return None
     return Decimal(getattr(config, field, 0) or 0)
+
+
+def _fixed_uzs_per_star(config: AppConfigSingleton, product: str) -> Decimal | None:
+    """Return fixed UZS/star when that product's fixed mode is on and UZS > 0; else None."""
+    if product == PRODUCT_STARS and getattr(config, "buy_price_fixed_stars", False):
+        value = Decimal(getattr(config, "stars_uzs_per_star", 0) or 0)
+        return value if value > 0 else None
+    if product == PRODUCT_GIFTS and getattr(config, "buy_price_fixed_gifts", False):
+        value = Decimal(getattr(config, "gifts_uzs_per_star", 0) or 0)
+        return value if value > 0 else None
+    if product == PRODUCT_NFT and getattr(config, "buy_price_fixed_nft", False):
+        value = Decimal(getattr(config, "nft_uzs_per_star", 0) or 0)
+        return value if value > 0 else None
+    return None
+
+
+def _fixed_premium_uzs(config: AppConfigSingleton, months: int) -> Decimal | None:
+    if not getattr(config, "buy_price_fixed_premium", False):
+        return None
+    field = {3: "premium_uzs_price_3", 6: "premium_uzs_price_6", 12: "premium_uzs_price_12"}.get(
+        int(months)
+    )
+    if not field:
+        return None
+    value = Decimal(getattr(config, field, 0) or 0)
+    return value if value > 0 else None
+
+
+def charge_uzs_for_product(
+    config: AppConfigSingleton | None,
+    product: str,
+    *,
+    quantity: int,
+) -> Decimal | None:
+    """Exact UZS retail (before discounts) when fixed UZS is configured; else None.
+
+    Used so fiat quotes match admin UZS instead of USD × live FX drift.
+    USDT charging still uses ``charge_usdt_for_product``.
+    """
+    cfg = config or get_or_create_app_config()
+    if product == PRODUCT_PREMIUM:
+        fixed = _fixed_premium_uzs(cfg, quantity)
+        if fixed is None:
+            return None
+        return fixed.quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+    per_star = _fixed_uzs_per_star(cfg, product)
+    if per_star is None:
+        return None
+    qty = max(int(quantity), 0)
+    return (per_star * Decimal(qty)).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+
+
+def apply_volume_discount_fiat(amount_fiat: Decimal, percent: Decimal | int | str | None) -> Decimal:
+    """Same volume %% as USDT path, quantized to fiat decimals."""
+    try:
+        pct = Decimal(str(percent if percent is not None else "0"))
+    except (ArithmeticError, ValueError, TypeError):
+        pct = Decimal("0")
+    pct = max(Decimal("0"), min(pct, Decimal("50")))
+    return apply_fiat_percent_discount(amount_fiat, pct)
+
+
+def apply_fiat_percent_discount(amount_fiat: Decimal, percent: Decimal | int | str | None) -> Decimal:
+    """Reduce fiat by percent (subscription / generic). Half-up to 0.01."""
+    try:
+        pct = Decimal(str(percent if percent is not None else "0"))
+    except (ArithmeticError, ValueError, TypeError):
+        pct = Decimal("0")
+    if pct < 0:
+        pct = Decimal("0")
+    charged = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+    if charged <= 0 or pct <= 0:
+        return charged
+    return (charged * (Decimal("100") - pct) / Decimal("100")).quantize(
+        FIAT_DECIMALS, rounding=ROUND_HALF_UP
+    )
 
 
 def charge_usdt_for_product(
@@ -651,8 +803,13 @@ def fiat_amounts_for_gift_stars(
         usdt_cost_floor=usdt_cost,
         discount_percent=sub_pct,
     )
-    fiat_before = usdt_to_fiat(usdt_charged_full, fiat, cfg)
-    fiat_amount = usdt_to_fiat(usdt_charged, fiat, cfg)
+    fixed_uzs = charge_uzs_for_product(cfg, PRODUCT_GIFTS, quantity=int(star_count))
+    if fixed_uzs is not None and fiat == "UZS":
+        fiat_before = fixed_uzs
+        fiat_amount = apply_fiat_percent_discount(fixed_uzs, sub_pct)
+    else:
+        fiat_before = usdt_to_fiat(usdt_charged_full, fiat, cfg)
+        fiat_amount = usdt_to_fiat(usdt_charged, fiat, cfg)
     out = {
         "amount_fiat": str(fiat_amount),
         "fiat_currency": fiat,
@@ -820,24 +977,28 @@ def build_quote(
             qty = validate_stars_quantity(int(amount_crypto), asset)
         elif amount_fiat is not None and amount_fiat > 0:
             # Reverse quote: estimate qty from fiat using charged price-per-star.
-            sample_usd = fragment_client.get_stars_usd_price(lo)
-            sample_charged_full = charge_usdt_for_product(
-                config,
-                PRODUCT_STARS,
-                usdt_cost=sample_usd,
-                quantity=lo,
-            )
-            sample_after_volume = apply_volume_discount(
-                sample_charged_full,
-                volume_discount_percent(config, PRODUCT_STARS, lo),
-            )
-            sample_charged = apply_subscription_discount(
-                usdt_charged=sample_after_volume,
-                usdt_cost_floor=sample_usd,
-                discount_percent=sub_pct,
-            )
-            sample_fiat = usdt_to_fiat(sample_charged, fiat, config)
-            per_star = (sample_fiat / Decimal(lo)) if sample_fiat > 0 else Decimal("0")
+            fixed_per = _fixed_uzs_per_star(config, PRODUCT_STARS)
+            if fixed_per is not None and fiat == "UZS":
+                per_star = fixed_per
+            else:
+                sample_usd = fragment_client.get_stars_usd_price(lo)
+                sample_charged_full = charge_usdt_for_product(
+                    config,
+                    PRODUCT_STARS,
+                    usdt_cost=sample_usd,
+                    quantity=lo,
+                )
+                sample_after_volume = apply_volume_discount(
+                    sample_charged_full,
+                    volume_discount_percent(config, PRODUCT_STARS, lo),
+                )
+                sample_charged = apply_subscription_discount(
+                    usdt_charged=sample_after_volume,
+                    usdt_cost_floor=sample_usd,
+                    discount_percent=sub_pct,
+                )
+                sample_fiat = usdt_to_fiat(sample_charged, fiat, config)
+                per_star = (sample_fiat / Decimal(lo)) if sample_fiat > 0 else Decimal("0")
             if per_star <= 0:
                 raise ClientError("QUOTE_UNAVAILABLE", "Unable to price Stars right now", 503)
             fiat_input = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
@@ -862,8 +1023,17 @@ def build_quote(
         discount_percent=sub_pct,
     )
     any_discount = volume_pct > 0 or sub_pct > 0
-    fiat_before = usdt_to_fiat(usdt_charged_full, fiat, config)
-    fiat_amount = usdt_to_fiat(usdt_charged, fiat, config)
+    fixed_uzs = charge_uzs_for_product(config, product, quantity=int(qty or 0))
+    if fixed_uzs is not None and fiat == "UZS":
+        # Admin UZS is source of truth for card/display; USD still drives amount_usdt_*.
+        fiat_before = fixed_uzs
+        fiat_amount = apply_fiat_percent_discount(
+            apply_volume_discount_fiat(fixed_uzs, volume_pct),
+            sub_pct,
+        )
+    else:
+        fiat_before = usdt_to_fiat(usdt_charged_full, fiat, config)
+        fiat_amount = usdt_to_fiat(usdt_charged, fiat, config)
     # Margin may be negative when subscription discount pushes pay below cost — clamp display only.
     usdt_margin = (usdt_charged - usdt_cost).quantize(USDT_DECIMALS, rounding=ROUND_HALF_UP)
     if usdt_margin < 0:

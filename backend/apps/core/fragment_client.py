@@ -355,6 +355,7 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
     from FragmentAPI import FragmentClient
 
     from .outbound_proxy import (
+        PROXY_BYPASS_TTL_SEC,
         force_proxy_bypass,
         fragment_http_proxy_patch,
         fragment_proxy_enabled,
@@ -373,12 +374,22 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
     except Exception as exc:  # noqa: BLE001
         if not proxy_wanted or not is_proxy_transport_failure(exc):
             raise
-        force_proxy_bypass("fragment")
+        # One bad DI exit is common — rotate sticky session before arming bypass.
         logger.warning(
-            "fragment_proxy_bypass_direct err=%s",
+            "fragment_proxy_sticky_retry err=%s",
             str(exc)[:160],
         )
-        return await _run_once()
+        try:
+            return await _run_once()
+        except Exception as exc2:  # noqa: BLE001
+            if not is_proxy_transport_failure(exc2):
+                raise
+            force_proxy_bypass("fragment", ttl_sec=PROXY_BYPASS_TTL_SEC)
+            logger.warning(
+                "fragment_proxy_bypass_direct err=%s",
+                str(exc2)[:160],
+            )
+            return await _run_once()
 
 
 def _notify_fragment_auth_required(*, reason: str = "") -> None:

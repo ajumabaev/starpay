@@ -40,6 +40,7 @@ from .services import (
     mock_pay_order,
     nft_purchase_available,
     parse_volume_discount_tiers,
+    stars_volume_tiers_for_config,
     serialize_order,
     serialize_quote_public,
     stars_bounds,
@@ -47,7 +48,9 @@ from .services import (
     treasury_balance,
     validate_recipient_username,
     PRODUCT_NFT,
+    apply_fiat_percent_discount,
     charge_usdt_for_product,
+    charge_uzs_for_product,
     usdt_to_fiat,
 )
 from .sse import iter_user_event_stream
@@ -516,7 +519,7 @@ def public_config(request):
         "payment_methods": list_payment_methods(),
         "stars_volume_discounts": [
             {"min_qty": min_qty, "percent": str(percent)}
-            for min_qty, percent in parse_volume_discount_tiers(getattr(cfg, "stars_volume_discounts", None))
+            for min_qty, percent in stars_volume_tiers_for_config(cfg)
         ],
         "premium_volume_discounts": [
             {"min_qty": min_qty, "percent": str(percent)}
@@ -881,8 +884,13 @@ def _attach_nft_prices(payloads: list[dict[str, Any]], *, user=None) -> None:
             usdt_cost_floor=usdt_cost if usdt_cost > 0 else usdt_full,
             discount_percent=sub_pct,
         )
-        fiat_before = usdt_to_fiat(usdt_full, "UZS", cfg)
-        fiat_amount = usdt_to_fiat(usdt_charged, "UZS", cfg)
+        fixed_uzs = charge_uzs_for_product(cfg, PRODUCT_NFT, quantity=stars)
+        if fixed_uzs is not None:
+            fiat_before = fixed_uzs
+            fiat_amount = apply_fiat_percent_discount(fixed_uzs, sub_pct)
+        else:
+            fiat_before = usdt_to_fiat(usdt_full, "UZS", cfg)
+            fiat_amount = usdt_to_fiat(usdt_charged, "UZS", cfg)
         payload["amount_fiat"] = str(fiat_amount)
         payload["fiat_currency"] = "UZS"
         if sub_pct > 0:

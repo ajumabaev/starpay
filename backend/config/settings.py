@@ -237,6 +237,11 @@ LOGGING = {
         }
     },
     "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {
+        # httpx logs full request URLs at INFO (Bot API embeds the token in the path).
+        "httpx": {"level": "WARNING", "handlers": ["console"], "propagate": False},
+        "httpcore": {"level": "WARNING", "handlers": ["console"], "propagate": False},
+    },
 }
 
 from config.unfold import UNFOLD  # noqa: E402

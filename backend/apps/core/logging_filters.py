@@ -11,9 +11,22 @@ class RedactSensitiveFilter(logging.Filter):
         (re.compile(r"(?i)x-internal-token\s*:\s*[^\s,]+"), "X-Internal-Token: [REDACTED]"),
         (re.compile(r"(?i)x-telegram-init-data\s*:\s*[^\s,]+"), "X-Telegram-Init-Data: [REDACTED]"),
         (re.compile(r"(?i)(starpay_access|starpay_refresh)=[^;\s]+"), "[REDACTED_COOKIE]"),
-        (re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b"), "[REDACTED_BOT_TOKEN]"),
+        # Bot API puts the token in the path: /bot<token>/method — no word boundary before digits.
+        (
+            re.compile(r"(?i)(https?://api\.telegram\.org/(?:file/)?bot)[^\s/?#]+"),
+            r"\1[REDACTED_BOT_TOKEN]",
+        ),
+        (
+            re.compile(r"(?<![A-Za-z0-9_])\d{5,15}:[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
+            "[REDACTED_BOT_TOKEN]",
+        ),
         (re.compile(r"\bgAAAA[A-Za-z0-9_\-+/=]{20,}\b"), "[REDACTED_FERNET]"),
         (re.compile(r"\beyJ[A-Za-z0-9_\-+/=]+\.[A-Za-z0-9_\-+/=]+\.[A-Za-z0-9_\-+/=]+\b"), "[REDACTED_JWT]"),
+        # Avoid dumping long Fragment page URLs with query/hash in error text.
+        (
+            re.compile(r"https?://(?:www\.)?fragment\.com/[^\s\"']+"),
+            "https://fragment.com/[redacted-path]",
+        ),
     )
 
     def filter(self, record: logging.LogRecord) -> bool:

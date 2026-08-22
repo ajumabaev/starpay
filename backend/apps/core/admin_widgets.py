@@ -188,122 +188,161 @@ def _normalize_volume_tiers(value) -> list[dict[str, float | int]]:
     return [{"min_qty": int(min_qty), "percent": float(percent)} for min_qty, percent in tiers]
 
 
-class VolumeDiscountTiersWidget(forms.Widget):
-    """Rows of min quantity + discount %% with add/remove (no raw JSON)."""
+_PREMIUM_MONTHS = (3, 6, 12)
+
+
+class StarsVolumeMaxWidget(forms.NumberInput):
+    """Single max %% input + live preview of auto-spread package tiers."""
 
     class Media:
         js = ("core/js/admin_volume_discounts.js",)
         css = {"all": ("core/css/admin_volume_discounts.css",)}
 
-    def __init__(self, attrs=None, *, qty_label: str = "", percent_label: str = "", hint: str = ""):
+    def __init__(self, attrs=None, *, package_quantities: list[int] | None = None, hint: str = ""):
+        default_attrs = {
+            "min": "0",
+            "max": "50",
+            "step": "0.5",
+            "inputmode": "decimal",
+            "class": _INPUT_CLASS,
+        }
+        if attrs:
+            default_attrs.update(attrs)
+        super().__init__(attrs=default_attrs)
+        self.package_quantities = [int(q) for q in (package_quantities or []) if int(q) > 0]
+        self.hint = hint
+
+    def render(self, name, value, attrs=None, renderer=None):
+        from decimal import Decimal
+
+        from .services import build_auto_stars_volume_tiers
+
+        final_attrs = self.build_attrs(attrs or {}, {"name": name})
+        widget_id = final_attrs.get("id") or f"id_{name}"
+        final_attrs["id"] = widget_id
+        try:
+            max_pct = Decimal(str(value if value not in (None, "") else "0"))
+        except (ArithmeticError, ValueError, TypeError):
+            max_pct = Decimal("0")
+        tiers = build_auto_stars_volume_tiers(max_pct, quantities=self.package_quantities)
+        packages_csv = ",".join(str(q) for q in self.package_quantities)
+
+        input_html = super().render(name, value, final_attrs, renderer)
+        if tiers:
+            preview_rows = format_html_join(
+                "",
+                '<li><span class="vol-disc-preview-qty">{} ★</span>'
+                '<span class="vol-disc-preview-pct">−{}%</span></li>',
+                ((qty, f"{percent:g}") for qty, percent in tiers),
+            )
+        else:
+            preview_rows = format_html(
+                '<li class="vol-disc-preview-empty">{}</li>',
+                _("No volume discount (max is 0)."),
+            )
+
+        hint = self.hint or _(
+            "Set only the maximum discount. Tiers are auto-spread across enabled Stars "
+            "packages (0% on the smallest → max on the largest) with a clean step (usually 0.5)."
+        )
+        return format_html(
+            '<div class="vol-disc-max-widget" data-packages="{}" data-input-id="{}">'
+            '<div class="vol-disc-max-input">{}</div>'
+            '<p class="vol-disc-hint help">{}</p>'
+            '<ul class="vol-disc-preview" aria-live="polite">{}</ul>'
+            "</div>",
+            packages_csv,
+            widget_id,
+            input_html,
+            hint,
+            preview_rows,
+        )
+
+
+class PremiumMonthsVolumeWidget(forms.Widget):
+    """Fixed 3 / 6 / 12 month discount %% inputs (no free-form tiers)."""
+
+    class Media:
+        css = {"all": ("core/css/admin_volume_discounts.css",)}
+
+    def __init__(self, attrs=None, *, hint: str = ""):
         super().__init__(attrs)
-        self.qty_label = qty_label or str(_("From quantity"))
-        self.percent_label = percent_label or str(_("Discount %"))
         self.hint = hint
 
     def value_from_datadict(self, data, files, name):
-        qtys = data.getlist(f"{name}_min_qty")
-        pcts = data.getlist(f"{name}_percent")
         rows: list[dict[str, float | int]] = []
-        for raw_qty, raw_pct in zip(qtys, pcts):
-            qty_s = (raw_qty or "").strip()
-            pct_s = (raw_pct or "").strip()
-            if not qty_s and not pct_s:
+        for months in _PREMIUM_MONTHS:
+            raw = (data.get(f"{name}_{months}") or "").strip()
+            if raw == "":
                 continue
             try:
-                min_qty = int(float(qty_s.replace(",", ".")))
+                percent = float(raw.replace(",", "."))
             except (TypeError, ValueError):
-                continue
-            try:
-                percent = float(pct_s.replace(",", ".") or "0")
-            except (TypeError, ValueError):
-                percent = 0.0
-            if min_qty <= 0:
                 continue
             percent = max(0.0, min(percent, 50.0))
-            rows.append({"min_qty": min_qty, "percent": percent})
+            rows.append({"min_qty": months, "percent": percent})
         rows.sort(key=lambda r: int(r["min_qty"]))
         return rows
 
     def format_value(self, value):
-        return _normalize_volume_tiers(value)
+        by_months = {3: 0.0, 6: 0.0, 12: 0.0}
+        for row in _normalize_volume_tiers(value):
+            m = int(row["min_qty"])
+            if m in by_months:
+                by_months[m] = float(row["percent"])
+        return by_months
 
     def render(self, name, value, attrs=None, renderer=None):
-        tiers = self.format_value(value)
-        if not tiers:
-            tiers = [{"min_qty": "", "percent": ""}]
-
+        by_months = self.format_value(value)
         final_attrs = self.build_attrs(attrs or {})
         widget_id = final_attrs.get("id") or f"id_{name}"
-        list_id = f"{widget_id}_list"
 
-        header = format_html(
-            '<div class="vol-disc-header">'
-            '<span class="vol-disc-col-qty">{}</span>'
-            '<span class="vol-disc-col-pct">{}</span>'
-            '<span class="vol-disc-col-act"></span>'
-            "</div>",
-            self.qty_label,
-            self.percent_label,
-        )
-
+        labels = {
+            3: _("3 months"),
+            6: _("6 months"),
+            12: _("12 months"),
+        }
         rows = format_html_join(
             "",
             (
-                '<div class="vol-disc-row">'
-                '<input type="number" name="{0}_min_qty" value="{1}" class="{2} vol-disc-col-qty" '
-                'min="1" step="1" inputmode="numeric" autocomplete="off" placeholder="{3}">'
-                '<input type="number" name="{0}_percent" value="{4}" class="{2} vol-disc-col-pct" '
-                'min="0" max="50" step="0.1" inputmode="decimal" autocomplete="off" placeholder="{5}">'
-                '<button type="button" class="vol-disc-remove {6}" aria-label="{7}">{7}</button>'
+                '<div class="vol-disc-premium-row">'
+                '<label class="vol-disc-premium-label" for="{0}_{1}">{2}</label>'
+                '<input type="number" name="{0}_{1}" id="{0}_{1}" value="{3}" '
+                'class="{4}" min="0" max="50" step="0.5" inputmode="decimal" '
+                'autocomplete="off" placeholder="%">'
                 "</div>"
             ),
             (
                 (
                     name,
-                    "" if row.get("min_qty") in ("", None) else row.get("min_qty"),
+                    months,
+                    labels[months],
+                    "" if not by_months.get(months) else by_months.get(months),
                     _INPUT_CLASS,
-                    self.qty_label,
-                    "" if row.get("percent") in ("", None) else row.get("percent"),
-                    "%",
-                    _BTN_DANGER_CLASS,
-                    _("Remove"),
                 )
-                for row in tiers
+                for months in _PREMIUM_MONTHS
             ),
         )
-
         hint = self.hint or _(
-            "Add tiers: from this quantity (or months for Premium), apply this discount %%. "
-            "Largest matching tier wins. Leave empty for no volume discount."
+            "Set discount %% for each Premium duration. Leave empty or 0 for no discount on that tier."
         )
         return format_html(
-            '<div class="vol-disc-widget" id="{}" data-name="{}">'
+            '<div class="vol-disc-premium-widget" id="{}">'
             "{}"
-            '<div class="vol-disc-list" id="{}">{}</div>'
-            '<button type="button" class="vol-disc-add {}">{}</button>'
             '<p class="vol-disc-hint help">{}</p>'
             "</div>",
             widget_id,
-            name,
-            header,
-            list_id,
             rows,
-            _BTN_CLASS,
-            _("Add tier"),
             hint,
         )
 
 
-class VolumeDiscountTiersField(forms.Field):
-    """JSONField stand-in: structured min_qty / percent rows."""
+class PremiumMonthsVolumeField(forms.Field):
+    """JSONField stand-in for Premium 3/6/12 volume percents."""
 
-    def __init__(self, *args, qty_label: str = "", percent_label: str = "", hint: str = "", **kwargs):
+    def __init__(self, *args, hint: str = "", **kwargs):
         kwargs.setdefault("required", False)
-        kwargs.setdefault(
-            "widget",
-            VolumeDiscountTiersWidget(qty_label=qty_label, percent_label=percent_label, hint=hint),
-        )
+        kwargs.setdefault("widget", PremiumMonthsVolumeWidget(hint=hint))
         super().__init__(*args, **kwargs)
 
     def to_python(self, value):
@@ -315,20 +354,16 @@ class VolumeDiscountTiersField(forms.Field):
         super().validate(value)
         if not value:
             return
-        if not isinstance(value, list):
-            raise forms.ValidationError(_("Invalid volume discount tiers."), code="invalid")
         for row in value:
-            if not isinstance(row, dict):
-                raise forms.ValidationError(_("Invalid volume discount tiers."), code="invalid")
             try:
                 min_qty = int(row.get("min_qty"))
                 percent = float(row.get("percent") or 0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, AttributeError):
+                raise forms.ValidationError(_("Invalid Premium volume discounts."), code="invalid") from None
+            if min_qty not in _PREMIUM_MONTHS:
                 raise forms.ValidationError(
-                    _("Each tier needs a quantity and a discount percent (0–50)."),
+                    _("Premium discounts only support 3, 6, or 12 months."),
                     code="invalid",
-                ) from None
-            if min_qty <= 0:
-                raise forms.ValidationError(_("Quantity must be greater than 0."), code="invalid")
+                )
             if percent < 0 or percent > 50:
                 raise forms.ValidationError(_("Discount percent must be between 0 and 50."), code="invalid")

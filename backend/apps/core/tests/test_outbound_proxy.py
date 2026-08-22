@@ -209,6 +209,13 @@ class OutboundProxyTests(SimpleTestCase):
                 RuntimeError("Failed to perform, curl: (28) Connection timed out")
             )
         )
+        self.assertTrue(
+            is_proxy_transport_failure(
+                RuntimeError(
+                    "BoringSSL SSL_read: OPENSSL_internal:WRONG_VERSION_NUMBER"
+                )
+            )
+        )
         self.assertFalse(
             is_proxy_transport_failure(RuntimeError("cookies may be invalid or expired"))
         )
