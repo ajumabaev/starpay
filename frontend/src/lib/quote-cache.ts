@@ -5,12 +5,17 @@ import type { SubscriptionsMe } from "@/lib/subscriptions";
 /** Display order matches BuyPremiumForm. */
 export const PREMIUM_QUOTE_MONTHS = [12, 6, 3] as const;
 
-export function starsQuoteCacheKey(quantity: number): string {
-  return `orders:quote:STARS:UZS:${quantity}`;
+function configVersionSuffix(configVersion?: number | null): string {
+  const v = Number(configVersion);
+  return Number.isFinite(v) && v > 0 ? String(Math.floor(v)) : "0";
 }
 
-export function premiumQuoteCacheKey(months: number): string {
-  return `orders:quote:PREMIUM:UZS:${months}`;
+export function starsQuoteCacheKey(quantity: number, configVersion?: number | null): string {
+  return `orders:quote:STARS:UZS:v${configVersionSuffix(configVersion)}:${quantity}`;
+}
+
+export function premiumQuoteCacheKey(months: number, configVersion?: number | null): string {
+  return `orders:quote:PREMIUM:UZS:v${configVersionSuffix(configVersion)}:${months}`;
 }
 
 export function giftsListCacheKey(locale: string, userId?: number | null): string {
@@ -24,8 +29,8 @@ export function discountFromSubscriptionsMe(): number | null {
   return Number.isFinite(pct) && pct > 0 ? pct : null;
 }
 
-export function peekStarsQuote(quantity: number): Quote | undefined {
-  return peekQueryCache<Quote>(starsQuoteCacheKey(quantity));
+export function peekStarsQuote(quantity: number, configVersion?: number | null): Quote | undefined {
+  return peekQueryCache<Quote>(starsQuoteCacheKey(quantity, configVersion));
 }
 
 export type StarsQuoteHydration = {
@@ -34,8 +39,11 @@ export type StarsQuoteHydration = {
   discountPercent: number | null;
 };
 
-export function peekStarsQuoteHydration(quantity: number): StarsQuoteHydration {
-  const cached = peekStarsQuote(quantity);
+export function peekStarsQuoteHydration(
+  quantity: number,
+  configVersion?: number | null,
+): StarsQuoteHydration {
+  const cached = peekStarsQuote(quantity, configVersion);
   const rates = cached ? quoteRates(cached) : null;
   const discQuote = Number(cached?.subscription_discount_percent);
   const disc =
@@ -58,12 +66,13 @@ export type PremiumQuotesHydration = {
 
 export function peekPremiumQuotesHydration(
   months: readonly number[] = PREMIUM_QUOTE_MONTHS,
+  configVersion?: number | null,
 ): PremiumQuotesHydration {
   const priceByMonths: Partial<Record<number, string>> = {};
   const quoteByMonths: Partial<Record<number, Quote>> = {};
   let missingCount = 0;
   for (const m of months) {
-    const cached = peekQueryCache<Quote>(premiumQuoteCacheKey(m));
+    const cached = peekQueryCache<Quote>(premiumQuoteCacheKey(m, configVersion));
     if (cached) {
       priceByMonths[m] = cached.amount_fiat;
       quoteByMonths[m] = cached;

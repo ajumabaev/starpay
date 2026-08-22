@@ -509,6 +509,7 @@ def public_config(request):
     return {
         "maintenance_mode": maintenance,
         "ready": system_ready,
+        "config_version": int(getattr(cfg, "config_version", 0) or 0),
         "support_url": cfg.support_url or None,
         "community_url": cfg.community_url or None,
         "bot_username": cfg.bot_username or None,

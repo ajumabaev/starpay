@@ -188,13 +188,14 @@ class AppConfigForm(forms.ModelForm):
         ),
     )
     # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
+    # Empty last = do not re-sync that pair on save (avoids wiping exact UZS on unrelated edits).
     fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
-    fx_last_stars = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
-    fx_last_gifts = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
-    fx_last_nft = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
-    fx_last_premium_3 = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
-    fx_last_premium_6 = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
-    fx_last_premium_12 = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
+    fx_last_stars = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+    fx_last_gifts = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+    fx_last_nft = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+    fx_last_premium_3 = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+    fx_last_premium_6 = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+    fx_last_premium_12 = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
 
     class Meta:
         model = AppConfigSingleton
@@ -387,7 +388,7 @@ class AppConfigForm(forms.ModelForm):
             rate = Decimal("12500")
 
         for usd_f, uzs_f, last_f in self._FIXED_FX_PAIRS:
-            last = str(cleaned.get(last_f) or "usd").strip().lower()
+            last = str(cleaned.get(last_f) or "").strip().lower()
             try:
                 usd = Decimal(cleaned.get(usd_f) if cleaned.get(usd_f) is not None else 0)
             except Exception:  # noqa: BLE001
@@ -400,10 +401,11 @@ class AppConfigForm(forms.ModelForm):
                 if uzs > 0:
                     cleaned[usd_f] = (uzs / rate).quantize(Decimal("0.000001"))
                     cleaned[uzs_f] = uzs.quantize(Decimal("0.01"))
-            else:
+            elif last == "usd":
                 if usd > 0:
                     cleaned[usd_f] = usd.quantize(Decimal("0.000001"))
                     cleaned[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
+            # else: leave both sides as submitted — do not drift UZS on unrelated saves
 
         def _require_positive(flag: str, *fields: str) -> None:
             if not cleaned.get(flag):

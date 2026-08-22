@@ -38,6 +38,8 @@ export type PublicConfig = {
   maintenance_mode: boolean;
   /** False when client gate (db/redis/wallet session/…) is down — folded into maintenance_mode. */
   ready?: boolean;
+  /** Bumps when App Config is saved — used to bust quote caches. */
+  config_version?: number;
   support_url?: string;
   community_url?: string;
   bot_username?: string;
@@ -69,7 +71,11 @@ function isMaintenanceConfig(config: PublicConfig | null | undefined): boolean {
 type BootState = "splash" | "denied" | "session_expired" | "maintenance" | "blocked" | "ready";
 
 /** Kick home + catalog warm after gate — never blocks splash. */
-function kickWarmAppData(opts: { locale: string; userId?: number | null }) {
+function kickWarmAppData(opts: {
+  locale: string;
+  userId?: number | null;
+  configVersion?: number | null;
+}) {
   void warmAppData(opts);
 }
 
@@ -151,7 +157,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (cancelled) return;
           setUser(me);
           if (!cancelled) setBoot("ready");
-          kickWarmAppData({ locale: me.locale || locale, userId: me.id });
+          kickWarmAppData({
+            locale: me.locale || locale,
+            userId: me.id,
+            configVersion: config.config_version,
+          });
           return;
         }
 
@@ -189,7 +199,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser(me);
           startAnalyticsSession();
           setBoot("ready");
-          kickWarmAppData({ locale: me.locale || locale, userId: me.id });
+          kickWarmAppData({
+            locale: me.locale || locale,
+            userId: me.id,
+            configVersion: config.config_version,
+          });
           return;
         } catch (error) {
           const err = error as ClientApiError;
@@ -221,6 +235,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           kickWarmAppData({
             locale: login.user.locale || locale,
             userId: login.user.id,
+            configVersion: config.config_version,
           });
         } catch (error) {
           const err = error as ClientApiError;
@@ -239,7 +254,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setUser(me);
             startAnalyticsSession();
             setBoot("ready");
-            kickWarmAppData({ locale: me.locale || locale, userId: me.id });
+            kickWarmAppData({
+              locale: me.locale || locale,
+              userId: me.id,
+              configVersion: config.config_version,
+            });
             return;
           } catch {
             // fall through

@@ -25,6 +25,7 @@ type LeaderboardsPayload = {
 export type WarmAppDataOpts = {
   locale?: string;
   userId?: number | null;
+  configVersion?: number | null;
 };
 
 function nftsListCacheKey(userId: number | null | undefined): string {
@@ -54,6 +55,7 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
  * Pages use skeletons + useCachedQuery; this only pre-fills the query cache.
  */
 function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
+  const configVersion = opts.configVersion;
   const packagesPromise = fetchQueryCache("home:packages", () =>
     apiFetch<PackagesPayload>("/packages"),
   ).catch(() => undefined);
@@ -70,7 +72,7 @@ function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
   );
 
   for (const months of PREMIUM_QUOTE_MONTHS) {
-    void fetchQueryCache(premiumQuoteCacheKey(months), () =>
+    void fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
       apiFetch<Quote>("/orders/quote", {
         method: "POST",
         body: JSON.stringify({
@@ -87,7 +89,7 @@ function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
     const def = packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
     const qty = Number(def?.quantity) || 50;
     try {
-      await fetchQueryCache(starsQuoteCacheKey(qty), () =>
+      await fetchQueryCache(starsQuoteCacheKey(qty, configVersion), () =>
         apiFetch<Quote>("/orders/quote", {
           method: "POST",
           body: JSON.stringify({

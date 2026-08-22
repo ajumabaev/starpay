@@ -39,8 +39,8 @@ const QUOTE_STALE_MS = 60_000;
 /** Display order: 1 year → 6 months → 3 months. */
 export const PREMIUM_MONTHS = PREMIUM_QUOTE_MONTHS;
 
-async function fetchPremiumQuote(months: number): Promise<Quote> {
-  return fetchQueryCache(premiumQuoteCacheKey(months), () =>
+async function fetchPremiumQuote(months: number, configVersion?: number | null): Promise<Quote> {
+  return fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
     apiFetch<Quote>("/orders/quote", {
       method: "POST",
       body: JSON.stringify({
@@ -58,6 +58,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
   const fxRates = publicConfig;
+  const configVersion = publicConfig?.config_version;
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
     username: "",
@@ -76,16 +77,16 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const [selectedMonths, setSelectedMonths] = useState<number>(defaultMonths);
   /** Fiat amount (UZS) keyed by months — prices for every package row. */
   const [priceByMonths, setPriceByMonths] = useState<Partial<Record<number, string>>>(
-    () => peekPremiumQuotesHydration(monthsOptions).priceByMonths,
+    () => peekPremiumQuotesHydration(monthsOptions, configVersion).priceByMonths,
   );
   const [quoteByMonths, setQuoteByMonths] = useState<Partial<Record<number, Quote>>>(
-    () => peekPremiumQuotesHydration(monthsOptions).quoteByMonths,
+    () => peekPremiumQuotesHydration(monthsOptions, configVersion).quoteByMonths,
   );
   const [discountPercent, setDiscountPercent] = useState<number | null>(
-    () => peekPremiumQuotesHydration(monthsOptions).discountPercent,
+    () => peekPremiumQuotesHydration(monthsOptions, configVersion).discountPercent,
   );
   const [quotesLoading, setQuotesLoading] = useState(
-    () => peekPremiumQuotesHydration(monthsOptions).missingCount > 0,
+    () => peekPremiumQuotesHydration(monthsOptions, configVersion).missingCount > 0,
   );
   const [submitting, setSubmitting] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -123,7 +124,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     const seq = ++quoteSeq.current;
     let cancelled = false;
 
-    const hydrated = peekPremiumQuotesHydration(monthsOptions);
+    const hydrated = peekPremiumQuotesHydration(monthsOptions, configVersion);
     if (Object.keys(hydrated.priceByMonths).length) {
       setPriceByMonths((prev) => ({ ...prev, ...hydrated.priceByMonths }));
       setQuoteByMonths((prev) => ({ ...prev, ...hydrated.quoteByMonths }));
@@ -135,7 +136,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     let allFresh = hydrated.missingCount === 0;
     if (allFresh) {
       for (const months of monthsOptions) {
-        if (!isQueryCacheFresh(premiumQuoteCacheKey(months), QUOTE_STALE_MS)) {
+        if (!isQueryCacheFresh(premiumQuoteCacheKey(months, configVersion), QUOTE_STALE_MS)) {
           allFresh = false;
           break;
         }
@@ -153,7 +154,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       try {
         const results = await Promise.all(
           monthsOptions.map(async (months) => {
-            const quote = await fetchPremiumQuote(months);
+            const quote = await fetchPremiumQuote(months, configVersion);
             return [months, quote] as const;
           }),
         );
@@ -183,9 +184,9 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-    // Prefetch once per mount / locale; selection only reads from quoteByMonths.
+    // Prefetch when locale or App Config version changes (admin price edits bust quotes).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
-  }, [locale]);
+  }, [locale, configVersion]);
 
   // Skeleton only when no price has arrived yet (warm cache → first paint with prices).
   const pricesLoading =

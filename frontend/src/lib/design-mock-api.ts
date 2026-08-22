@@ -40,6 +40,7 @@ const MOCK_ME = {
 const MOCK_CONFIG = {
   maintenance_mode: false,
   ready: true,
+  config_version: 1,
   support_url: "https://t.me/starpay_support",
   community_url: "https://t.me/starpay_news",
   bot_username: "starpay_bot",

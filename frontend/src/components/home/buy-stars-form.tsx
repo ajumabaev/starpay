@@ -62,6 +62,7 @@ export function BuyStarsForm({
   packages: StarsPackage[];
 }) {
   const { locale, publicConfig } = useAuth();
+  const configVersion = publicConfig?.config_version;
   const { currencyId } = useAppCurrency();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
@@ -91,19 +92,19 @@ export function BuyStarsForm({
   const [selectedPackage, setSelectedPackage] = useState<number | null>(defaultPackageQty);
   const [packagesExpanded, setPackagesExpanded] = useState(false);
   const [liveQuote, setLiveQuote] = useState<Quote | null>(
-    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).liveQuote,
+    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty), configVersion).liveQuote,
   );
   const [quoteByQty, setQuoteByQty] = useState<Partial<Record<number, Quote>>>(() => {
     const qty = defaultStarsQty(packages, minQty);
-    const q = peekStarsQuoteHydration(qty).liveQuote;
+    const q = peekStarsQuoteHydration(qty, configVersion).liveQuote;
     return q ? { [qty]: q } : {};
   });
   /** Sticky pay-rate so package list never re-skeletons while typing / re-quoting. */
   const [anchorUzsPerStar, setAnchorUzsPerStar] = useState<number | null>(
-    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).anchorUzsPerStar,
+    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty), configVersion).anchorUzsPerStar,
   );
   const [discountPercent, setDiscountPercent] = useState<number | null>(
-    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty)).discountPercent,
+    () => peekStarsQuoteHydration(defaultStarsQty(packages, minQty), configVersion).discountPercent,
   );
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -115,6 +116,11 @@ export function BuyStarsForm({
     setSelectedPackage(defaultPackageQty);
     setCustomQty("");
   }, [defaultPackageQty]);
+
+  // Admin price / volume edits bump config_version — drop sticky retail so packages re-anchor.
+  useEffect(() => {
+    setAnchorUzsPerStar(null);
+  }, [configVersion]);
 
   const quantity = useMemo(() => {
     if (selectedPackage != null) return selectedPackage;
@@ -181,16 +187,31 @@ export function BuyStarsForm({
     .replace("{min}", formatInteger(minQty))
     .replace("{max}", formatInteger(maxQty));
 
-  const customDiscountBadge = quoteDiscountBadge(
-    liveQuote?.volume_discount_percent,
-    liveQuote?.subscription_discount_percent ?? discountPercent,
-  );
-
   const matchingQuote =
     (quantityValid ? quoteByQty[quantity] : null) ??
     (liveQuote && Number(liveQuote.quantity || liveQuote.amount_crypto) === quantity
       ? liveQuote
       : null);
+
+  const customDiscountBadge = useMemo(() => {
+    if (!customQty.trim() || !quantityValid) return "";
+    // Same source as customPriceLabel / package rows — don't wait for liveQuote.
+    const volumePct =
+      Number(matchingQuote?.volume_discount_percent) ||
+      resolveVolumeDiscountPercent(volumeTiers, quantity);
+    const subPct = Number(matchingQuote?.subscription_discount_percent);
+    return quoteDiscountBadge(
+      volumePct,
+      Number.isFinite(subPct) && subPct > 0 ? subPct : subscriptionPercent,
+    );
+  }, [
+    customQty,
+    quantityValid,
+    matchingQuote,
+    volumeTiers,
+    quantity,
+    subscriptionPercent,
+  ]);
 
   const customPriceLabel = useMemo(() => {
     if (!customQty.trim()) return "";
@@ -227,7 +248,7 @@ export function BuyStarsForm({
       setQuoteLoading(false);
       return;
     }
-    const cacheKey = starsQuoteCacheKey(quantity);
+    const cacheKey = starsQuoteCacheKey(quantity, configVersion);
     const cached = peekQueryCache<Quote>(cacheKey) ?? quoteByQty[quantity];
     if (cached && isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) {
       applyLiveQuote(cached);
@@ -265,12 +286,12 @@ export function BuyStarsForm({
     return () => window.clearTimeout(timer);
     // quoteByQty intentionally omitted — we only seed from it, not re-run on map writes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quantity, quantityValid, locale, applyLiveQuote]);
+  }, [quantity, quantityValid, applyLiveQuote, locale, configVersion]);
 
   const pickPackage = (qty: number) => {
     setSelectedPackage(qty);
     setCustomQty("");
-    const cached = peekQueryCache<Quote>(starsQuoteCacheKey(qty)) ?? quoteByQty[qty];
+    const cached = peekQueryCache<Quote>(starsQuoteCacheKey(qty, configVersion)) ?? quoteByQty[qty];
     if (cached) applyLiveQuote(cached);
   };
 
@@ -285,7 +306,7 @@ export function BuyStarsForm({
     setCustomQty("");
     setSelectedPackage(defaultPackageQty);
     const cached =
-      peekQueryCache<Quote>(starsQuoteCacheKey(defaultPackageQty)) ?? quoteByQty[defaultPackageQty];
+      peekQueryCache<Quote>(starsQuoteCacheKey(defaultPackageQty, configVersion)) ?? quoteByQty[defaultPackageQty];
     if (cached) applyLiveQuote(cached);
   };
 
