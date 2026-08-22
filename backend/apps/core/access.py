@@ -1,7 +1,7 @@
 """Access policy: maintenance and blocked-user gating."""
 
 from .exceptions import ClientError
-from .readiness import is_system_ready
+from .readiness import is_client_gate_ready
 from .services import get_or_create_app_config
 
 # Paths allowed even in maintenance (relative to /api).
@@ -24,11 +24,14 @@ MUTATION_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def is_maintenance_active() -> bool:
-    """Admin flag OR critical readiness failure (wallet/celery/env/…)."""
+    """Admin flag OR client-gate failure (DB/redis/fragment session/…).
+
+    Celery workers are ops-only (/ready/) — a worker blip must not hide the Mini App.
+    """
     cfg = get_or_create_app_config()
     if cfg.maintenance_mode:
         return True
-    return not is_system_ready()
+    return not is_client_gate_ready()
 
 
 def enforce_client_access(*, user, path: str, method: str, allow_staff_bypass: bool = True) -> None:

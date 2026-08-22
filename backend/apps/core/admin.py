@@ -169,6 +169,14 @@ class AppConfigForm(forms.ModelForm):
             "After sync, Telegram discovery wins. Not TON/Fragment contract addresses."
         ),
     )
+    # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
+    fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
+    fx_last_stars = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
+    fx_last_gifts = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
+    fx_last_nft = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
+    fx_last_premium_3 = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
+    fx_last_premium_6 = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
+    fx_last_premium_12 = forms.CharField(required=False, widget=forms.HiddenInput, initial="usd")
 
     class Meta:
         model = AppConfigSingleton
@@ -176,17 +184,23 @@ class AppConfigForm(forms.ModelForm):
             "buy_margin_percent",
             "buy_price_fixed_stars",
             "stars_usd_per_star",
+            "stars_uzs_per_star",
             "buy_margin_percent_premium",
             "buy_price_fixed_premium",
             "premium_usd_price_3",
+            "premium_uzs_price_3",
             "premium_usd_price_6",
+            "premium_uzs_price_6",
             "premium_usd_price_12",
+            "premium_uzs_price_12",
             "buy_margin_percent_gifts",
             "buy_price_fixed_gifts",
             "gifts_usd_per_star",
+            "gifts_uzs_per_star",
             "buy_margin_percent_nft",
             "buy_price_fixed_nft",
             "nft_usd_per_star",
+            "nft_uzs_per_star",
             "stars_volume_discounts",
             "premium_volume_discounts",
             "order_pending_ttl_minutes",
@@ -212,6 +226,15 @@ class AppConfigForm(forms.ModelForm):
             "whop_company_id",
             "prime_project_id",
         )
+
+    _FIXED_FX_PAIRS = (
+        ("stars_usd_per_star", "stars_uzs_per_star", "fx_last_stars"),
+        ("gifts_usd_per_star", "gifts_uzs_per_star", "fx_last_gifts"),
+        ("nft_usd_per_star", "nft_uzs_per_star", "fx_last_nft"),
+        ("premium_usd_price_3", "premium_uzs_price_3", "fx_last_premium_3"),
+        ("premium_usd_price_6", "premium_uzs_price_6", "fx_last_premium_6"),
+        ("premium_usd_price_12", "premium_uzs_price_12", "fx_last_premium_12"),
+    )
 
     _SECRET_SETTERS = (
         ("inpay_merchant_token", "set_inpay_merchant_token", "inpay_merchant_token"),
@@ -239,14 +262,43 @@ class AppConfigForm(forms.ModelForm):
             "Markup on collectible resale Stars cost (converted to USDT). 3 means +3%. "
             "Ignored when NFT fixed USD price is on."
         )
-        usd_star_help = _("USD charged per one Star for this product. Must be > 0 when fixed is on.")
+        usd_star_help = _(
+            "USD charged per one Star. Edit USD or UZS — the other side syncs via FX rate. "
+            "Must be > 0 when fixed is on."
+        )
         self.fields["stars_usd_per_star"].help_text = usd_star_help
         self.fields["gifts_usd_per_star"].help_text = usd_star_help
         self.fields["nft_usd_per_star"].help_text = usd_star_help
-        premium_usd_help = _("Fixed USD checkout price for this Premium duration. Must be > 0 when fixed is on.")
+        uzs_star_help = _(
+            "UZS charged per one Star. When you edit UZS, that amount stays exact and USD recalculates."
+        )
+        self.fields["stars_uzs_per_star"].help_text = uzs_star_help
+        self.fields["gifts_uzs_per_star"].help_text = uzs_star_help
+        self.fields["nft_uzs_per_star"].help_text = uzs_star_help
+        premium_usd_help = _(
+            "Fixed USD checkout price. Edit USD or UZS — the other side syncs via FX rate. "
+            "Must be > 0 when fixed is on."
+        )
         self.fields["premium_usd_price_3"].help_text = premium_usd_help
         self.fields["premium_usd_price_6"].help_text = premium_usd_help
         self.fields["premium_usd_price_12"].help_text = premium_usd_help
+        premium_uzs_help = _(
+            "Fixed UZS checkout price. When you edit UZS, that amount stays exact and USD recalculates."
+        )
+        self.fields["premium_uzs_price_3"].help_text = premium_uzs_help
+        self.fields["premium_uzs_price_6"].help_text = premium_uzs_help
+        self.fields["premium_uzs_price_12"].help_text = premium_uzs_help
+        from .fx import get_usd_uzs_rate
+
+        rate = get_usd_uzs_rate(getattr(self.instance, "usd_uzs_rate", None) if self.instance else None)
+        self.fields["fx_usd_uzs_rate"].initial = rate
+        # Fill empty UZS from USD for display when opening the form.
+        if self.instance and self.instance.pk and not self.is_bound:
+            for usd_f, uzs_f, _last in self._FIXED_FX_PAIRS:
+                usd = Decimal(getattr(self.instance, usd_f, 0) or 0)
+                uzs = Decimal(getattr(self.instance, uzs_f, 0) or 0)
+                if usd > 0 and uzs <= 0 and rate > 0:
+                    self.initial[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
         self.fields["fragment_send_anonymous"].help_text = _(
             "When enabled, Fragment Stars and Premium gifts are sent anonymously "
             "(recipient does not see the store wallet as the sender). On by default."
@@ -290,6 +342,37 @@ class AppConfigForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
         errors = {}
+
+        from .fx import get_usd_uzs_rate
+
+        rate = cleaned.get("fx_usd_uzs_rate")
+        try:
+            rate = Decimal(rate if rate is not None else 0)
+        except Exception:  # noqa: BLE001
+            rate = Decimal("0")
+        if rate <= 0:
+            rate = get_usd_uzs_rate(getattr(self.instance, "usd_uzs_rate", None))
+        if rate <= 0:
+            rate = Decimal("12500")
+
+        for usd_f, uzs_f, last_f in self._FIXED_FX_PAIRS:
+            last = str(cleaned.get(last_f) or "usd").strip().lower()
+            try:
+                usd = Decimal(cleaned.get(usd_f) if cleaned.get(usd_f) is not None else 0)
+            except Exception:  # noqa: BLE001
+                usd = Decimal("0")
+            try:
+                uzs = Decimal(cleaned.get(uzs_f) if cleaned.get(uzs_f) is not None else 0)
+            except Exception:  # noqa: BLE001
+                uzs = Decimal("0")
+            if last == "uzs":
+                if uzs > 0:
+                    cleaned[usd_f] = (uzs / rate).quantize(Decimal("0.000001"))
+                    cleaned[uzs_f] = uzs.quantize(Decimal("0.01"))
+            else:
+                if usd > 0:
+                    cleaned[usd_f] = usd.quantize(Decimal("0.000001"))
+                    cleaned[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
 
         def _require_positive(flag: str, *fields: str) -> None:
             if not cleaned.get(flag):
@@ -422,6 +505,9 @@ class AppConfigForm(forms.ModelForm):
 @admin.register(AppConfigSingleton, site=admin_site)
 class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     form = AppConfigForm
+    class Media:
+        js = ("core/js/admin_fixed_price_fx.js",)
+
     list_display = (
         "singleton_key",
         "bot_username_display",
@@ -482,27 +568,41 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             _("Pricing"),
             {
                 "fields": (
+                    "fx_usd_uzs_rate",
+                    "fx_last_stars",
+                    "fx_last_gifts",
+                    "fx_last_nft",
+                    "fx_last_premium_3",
+                    "fx_last_premium_6",
+                    "fx_last_premium_12",
                     "buy_price_fixed_stars",
                     "buy_margin_percent",
                     "stars_usd_per_star",
+                    "stars_uzs_per_star",
                     "buy_price_fixed_premium",
                     "buy_margin_percent_premium",
                     "premium_usd_price_3",
+                    "premium_uzs_price_3",
                     "premium_usd_price_6",
+                    "premium_uzs_price_6",
                     "premium_usd_price_12",
+                    "premium_uzs_price_12",
                     "buy_price_fixed_gifts",
                     "buy_margin_percent_gifts",
                     "gifts_usd_per_star",
+                    "gifts_uzs_per_star",
                     "buy_price_fixed_nft",
                     "buy_margin_percent_nft",
                     "nft_usd_per_star",
+                    "nft_uzs_per_star",
                     "fragment_send_anonymous",
                 ),
                 "description": _(
-                    "Each product has its own mode: margin %% on Fragment/Stars cost, "
-                    "or a fixed USD checkout price. When fixed is on, the margin field "
-                    "for that product is ignored. All fixed amounts are USD "
-                    "(converted to pay currency via the FX rate)."
+                    "Each product has margin %% or fixed checkout price. "
+                    "Fixed amounts can be entered in USD or UZS — they stay in sync via the "
+                    "current USD→UZS rate. Edit UZS to lock the som amount (USD recalculates); "
+                    "edit USD to lock the dollar amount (UZS recalculates). "
+                    "Checkout still charges from the stored USD/USDT side."
                 ),
             },
         ),
@@ -1675,7 +1775,11 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         if obj.status == BuyOrder.STATUS_COMPLETED:
             return []
         actions = list(super().get_actions_detail(request, object_id))
-        if obj.status == BuyOrder.STATUS_PENDING_PAYMENT:
+        # Cancel allowed for unpaid pending and terminal failed (ops cleanup).
+        if obj.status in {
+            BuyOrder.STATUS_PENDING_PAYMENT,
+            BuyOrder.STATUS_FAILED,
+        }:
             return actions
 
         def _action_name(action) -> str:
@@ -1730,7 +1834,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
     @action(description=_("Mark as cancelled"))
     def order_mark_cancelled(self, request, object_id):
-        """Cancel pending payment order and free the unique transfer amount."""
+        """Cancel pending payment (free pay slot) or mark failed orders cancelled."""
         try:
             admin_cancel_order(order_id=str(object_id))
             messages.success(request, _("Order cancelled."))

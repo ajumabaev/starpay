@@ -224,6 +224,12 @@ class AppConfigSingleton(models.Model):
         default=Decimal("0"),
         help_text="Fixed USD price for one Star (Stars product). Required when fixed is on.",
     )
+    stars_uzs_per_star = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Fixed UZS price for one Star (synced with USD via FX rate).",
+    )
     buy_margin_percent_premium = models.PositiveSmallIntegerField(
         default=3,
         help_text="Premium markup on Fragment USDT cost. 3 = +3%. Ignored when fixed price is on.",
@@ -238,17 +244,35 @@ class AppConfigSingleton(models.Model):
         default=Decimal("0"),
         help_text="Fixed USD price for 3 months Premium. Required when fixed is on.",
     )
+    premium_uzs_price_3 = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Fixed UZS price for 3 months Premium (synced with USD via FX rate).",
+    )
     premium_usd_price_6 = models.DecimalField(
         max_digits=18,
         decimal_places=6,
         default=Decimal("0"),
         help_text="Fixed USD price for 6 months Premium. Required when fixed is on.",
     )
+    premium_uzs_price_6 = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Fixed UZS price for 6 months Premium (synced with USD via FX rate).",
+    )
     premium_usd_price_12 = models.DecimalField(
         max_digits=18,
         decimal_places=6,
         default=Decimal("0"),
         help_text="Fixed USD price for 12 months Premium. Required when fixed is on.",
+    )
+    premium_uzs_price_12 = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Fixed UZS price for 12 months Premium (synced with USD via FX rate).",
     )
     buy_margin_percent_gifts = models.PositiveSmallIntegerField(
         default=3,
@@ -264,6 +288,12 @@ class AppConfigSingleton(models.Model):
         default=Decimal("0"),
         help_text="Fixed USD price for one Star when pricing gifts. Required when fixed is on.",
     )
+    gifts_uzs_per_star = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Fixed UZS price for one Star when pricing gifts (synced with USD via FX rate).",
+    )
     buy_margin_percent_nft = models.PositiveSmallIntegerField(
         default=3,
         help_text="NFT catalog markup on collectible resale Stars→USDT cost. 3 = +3%. Ignored when fixed.",
@@ -277,6 +307,12 @@ class AppConfigSingleton(models.Model):
         decimal_places=6,
         default=Decimal("0"),
         help_text="Fixed USD price for one Star when pricing NFT resales. Required when fixed is on.",
+    )
+    nft_uzs_per_star = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Fixed UZS price for one Star when pricing NFT resales (synced with USD via FX rate).",
     )
     nft_catalog_enabled = models.BooleanField(
         default=False,

@@ -494,10 +494,10 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
 def public_config(request):
     from .fx import get_usd_rub_rate, get_usd_uzs_rate
     from .payment_methods import list_payment_methods
-    from .readiness import evaluate_readiness
+    from .readiness import evaluate_client_gate
 
     cfg = get_or_create_app_config()
-    report = evaluate_readiness()
+    report = evaluate_client_gate()
     system_ready = bool(report.get("ready"))
     # Frontend treats this as the single maintenance switch (admin OR not ready).
     maintenance = bool(cfg.maintenance_mode) or (not system_ready)

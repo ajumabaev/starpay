@@ -51,6 +51,11 @@ AUTH_COOLDOWN_KEY = "fragment:auth_cooldown"
 AUTH_COOLDOWN_TTL = 10 * 60
 AUTH_ALERT_KEY = "fragment:auth_required_alert"
 AUTH_ALERT_TTL = 15 * 60
+# Fragment API hash (homepage) — shared across Stars/Premium; skip full page GET.
+FRAGMENT_HASH_CACHE_KEY = "fragment:api_hash_v1"
+FRAGMENT_HASH_CACHE_TTL = 90
+# Fail-fast for username validate only (fulfill keeps library default ~20s).
+VALIDATE_HTTP_TIMEOUT_SEC = 8.0
 
 
 def _run(coro):
@@ -141,6 +146,44 @@ def _is_fragment_auth_expiry(exc: BaseException) -> bool:
     return False
 
 
+def invalidate_fragment_hash_cache() -> None:
+    """Drop cached API hash after cookie death / reauth."""
+    from django.core.cache import cache
+
+    try:
+        cache.delete(FRAGMENT_HASH_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _fetch_fragment_hash_live(cookies, headers, page_url, timeout):
+    """Indirection so tests can mock without importing FragmentAPI."""
+    from FragmentAPI.utils.http import fetch_fragment_hash
+
+    return await fetch_fragment_hash(cookies, headers, page_url, timeout)
+
+
+async def _fragment_hash_cached(cookies, headers, page_url, timeout) -> str:
+    """Return Fragment API hash, reusing Redis for ~90s to avoid homepage GETs."""
+    from django.core.cache import cache
+
+    cached = cache.get(FRAGMENT_HASH_CACHE_KEY)
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+
+    try:
+        fragment_hash = await _fetch_fragment_hash_live(cookies, headers, page_url, timeout)
+    except Exception:
+        invalidate_fragment_hash_cache()
+        raise
+
+    if isinstance(fragment_hash, str) and fragment_hash.strip():
+        cache.set(FRAGMENT_HASH_CACHE_KEY, fragment_hash.strip(), timeout=FRAGMENT_HASH_CACHE_TTL)
+        return fragment_hash.strip()
+    invalidate_fragment_hash_cache()
+    return fragment_hash
+
+
 def _map_fragment_error(exc: BaseException) -> ClientError:
     name = exc.__class__.__name__
     message = str(exc) or name
@@ -159,6 +202,7 @@ def _map_fragment_error(exc: BaseException) -> ClientError:
             502,
         )
     if _is_fragment_auth_expiry(exc):
+        invalidate_fragment_hash_cache()
         return ClientError("FRAGMENT_AUTH_REQUIRED", "Fragment session expired — re-authenticate in admin", 503)
     if name in {"ConfigError"}:
         return ClientError("FRAGMENT_CONFIG", message[:200], 400)
@@ -1214,36 +1258,38 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
 
     Fragment intermittently returns empty payloads (e.g. Cloudflare 522) for
     valid usernames — we retry and try both ``@user`` / ``user`` query forms.
+    Does not start OAuth (fail-fast AUTH) so blur-validate stays snappy.
     """
     handle = normalize_username(username)
     # Premium-service always queries with @; bare handle also works when healthy.
     queries = (f"@{handle}", handle)
+    http_timeout = VALIDATE_HTTP_TIMEOUT_SEC
 
     async def _fn(client):
         import httpx
         from FragmentAPI.types.constants import STARS_PAGE
-        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, post_FragmentAPI
+        from FragmentAPI.utils.http import build_headers, post_FragmentAPI
 
         cookies = client._require_cookies()
         headers = build_headers(STARS_PAGE)
         last_fragment_error = ""
 
-        for attempt in range(3):
+        for attempt in range(2):
             try:
-                fragment_hash = await fetch_fragment_hash(
+                fragment_hash = await _fragment_hash_cached(
                     cookies,
                     headers,
                     STARS_PAGE,
-                    client.timeout,
+                    http_timeout,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Fragment hash fetch failed (attempt %s): %s", attempt + 1, exc)
-                if attempt < 2:
-                    await asyncio.sleep(0.4 * (attempt + 1))
+                if attempt < 1:
+                    await asyncio.sleep(0.15)
                     continue
                 raise
 
-            async with httpx.AsyncClient(cookies=cookies, timeout=client.timeout) as session:
+            async with httpx.AsyncClient(cookies=cookies, timeout=http_timeout) as session:
                 for query in queries:
                     try:
                         result = await post_FragmentAPI(
@@ -1299,8 +1345,8 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
                         "myself": bool(found.get("myself")),
                     }
 
-            if attempt < 2:
-                await asyncio.sleep(0.45 * (attempt + 1))
+            if attempt < 1:
+                await asyncio.sleep(0.3)
 
         if last_fragment_error:
             logger.info(
@@ -1311,7 +1357,7 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
         return None
 
     try:
-        found = _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
+        found = _run_with_client(_fn, require_cookies=True, allow_auto_auth=False)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1556,26 +1602,28 @@ def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, A
     """Resolve a Telegram Premium gift recipient via Fragment.
 
     Distinguishes «user not found» from «already subscribed to Premium».
+    Does not start OAuth (fail-fast AUTH) so blur-validate stays snappy.
     """
     handle = normalize_username(username)
     months_n = validate_premium_months(months)
     queries = (f"@{handle}", handle)
+    http_timeout = VALIDATE_HTTP_TIMEOUT_SEC
 
     async def _fn(client):
         from FragmentAPI.types.constants import PREMIUM_GIFT_PAGE
-        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, post_FragmentAPI
+        from FragmentAPI.utils.http import build_headers, post_FragmentAPI
 
         headers = build_headers(PREMIUM_GIFT_PAGE)
-        fragment_hash = await fetch_fragment_hash(
+        fragment_hash = await _fragment_hash_cached(
             client.cookies,
             headers,
             PREMIUM_GIFT_PAGE,
-            client.timeout,
+            http_timeout,
         )
         last_error = ""
         async with __import__("httpx").AsyncClient(
             cookies=client.cookies,
-            timeout=client.timeout,
+            timeout=http_timeout,
         ) as session:
             for query in queries:
                 try:
@@ -1633,7 +1681,7 @@ def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, A
         return None
 
     try:
-        found = _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
+        found = _run_with_client(_fn, require_cookies=True, allow_auto_auth=False)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001

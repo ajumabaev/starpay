@@ -27,9 +27,6 @@ export type WarmAppDataOpts = {
   userId?: number | null;
 };
 
-/** Splash must not wait forever — home paints; heavy catalogs continue in background. */
-const SPLASH_WARM_BUDGET_MS = 2500;
-
 function nftsListCacheKey(userId: number | null | undefined): string {
   const priceUserKey = userId != null ? String(userId) : "anon";
   return `nfts:list:mix:${priceUserKey}`;
@@ -52,88 +49,67 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
   });
 }
 
-function withBudget<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = globalThis.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve(undefined);
-    }, ms);
-    promise
-      .then((value) => {
-        if (settled) return;
-        settled = true;
-        globalThis.clearTimeout(timer);
-        resolve(value);
-      })
-      .catch(() => {
-        if (settled) return;
-        settled = true;
-        globalThis.clearTimeout(timer);
-        resolve(undefined);
-      });
-  });
-}
-
 /**
- * Critical warm for splash: home buy flow only.
- * Gifts/NFTs/Telethon catalogs are deferred — they can take seconds–minutes.
+ * Home buy-flow warm — fire-and-forget after splash gate.
+ * Pages use skeletons + useCachedQuery; this only pre-fills the query cache.
  */
-export async function warmAppData(opts: WarmAppDataOpts = {}): Promise<void> {
-  const locale = (opts.locale || "en").slice(0, 2);
-
+function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
   const packagesPromise = fetchQueryCache("home:packages", () =>
     apiFetch<PackagesPayload>("/packages"),
   ).catch(() => undefined);
 
-  const critical: Promise<unknown>[] = [
-    fetchQueryCache("home:assets", () => apiFetch<AssetsPayload>("/assets")).catch(() => undefined),
-    packagesPromise,
-    fetchQueryCache("subscriptions:me", () => apiFetch<SubscriptionsMe>("/subscriptions/me")).catch(
-      () => undefined,
-    ),
-    fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")).catch(
-      () => undefined,
-    ),
-    ...PREMIUM_QUOTE_MONTHS.map((months) =>
-      fetchQueryCache(premiumQuoteCacheKey(months), () =>
+  void fetchQueryCache("home:assets", () => apiFetch<AssetsPayload>("/assets")).catch(
+    () => undefined,
+  );
+  void packagesPromise;
+  void fetchQueryCache("subscriptions:me", () =>
+    apiFetch<SubscriptionsMe>("/subscriptions/me"),
+  ).catch(() => undefined);
+  void fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")).catch(
+    () => undefined,
+  );
+
+  for (const months of PREMIUM_QUOTE_MONTHS) {
+    void fetchQueryCache(premiumQuoteCacheKey(months), () =>
+      apiFetch<Quote>("/orders/quote", {
+        method: "POST",
+        body: JSON.stringify({
+          asset: "PREMIUM",
+          fiat_currency: "UZS",
+          quantity: months,
+        }),
+      }),
+    ).catch(() => undefined);
+  }
+
+  void packagesPromise.then(async (packagesPayload) => {
+    if (!packagesPayload?.items?.length) return;
+    const def = packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
+    const qty = Number(def?.quantity) || 50;
+    try {
+      await fetchQueryCache(starsQuoteCacheKey(qty), () =>
         apiFetch<Quote>("/orders/quote", {
           method: "POST",
           body: JSON.stringify({
-            asset: "PREMIUM",
+            asset: "STARS",
             fiat_currency: "UZS",
-            quantity: months,
+            quantity: qty,
           }),
         }),
-      ).catch(() => undefined),
-    ),
-    packagesPromise.then(async (packagesPayload) => {
-      if (!packagesPayload?.items?.length) return;
-      const def =
-        packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
-      const qty = Number(def?.quantity) || 50;
-      try {
-        await fetchQueryCache(starsQuoteCacheKey(qty), () =>
-          apiFetch<Quote>("/orders/quote", {
-            method: "POST",
-            body: JSON.stringify({
-              asset: "STARS",
-              fiat_currency: "UZS",
-              quantity: qty,
-            }),
-          }),
-        );
-      } catch {
-        /* ignore */
-      }
-    }),
-  ];
+      );
+    } catch {
+      /* ignore */
+    }
+  });
+}
 
-  await withBudget(Promise.all(critical), SPLASH_WARM_BUDGET_MS);
-
-  // Heavy / non-blocking: catalogs + lists that may hit Telethon.
-  void warmAppDataBackground({ locale, userId: opts.userId });
+/**
+ * After splash gate: kick home-critical + heavier catalogs. Never awaited by boot.
+ */
+export async function warmAppData(opts: WarmAppDataOpts = {}): Promise<void> {
+  const locale = (opts.locale || "en").slice(0, 2);
+  warmHomeCritical(opts);
+  warmAppDataBackground({ locale, userId: opts.userId });
 }
 
 /** Background warm after splash — safe to fail / take long. */

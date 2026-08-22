@@ -17,9 +17,12 @@ from django.db import connection
 
 logger = logging.getLogger(__name__)
 
-# Short TTL: recovers quickly, avoids per-request fan-out.
+# Full ops readiness (includes Celery ping) — /ready/ only.
 CACHE_KEY = "core:readiness:v5"
 CACHE_TTL_SECONDS = 20
+# Client splash / maintenance gate — no Celery ping (workers down ≠ hide the app).
+CLIENT_GATE_CACHE_KEY = "core:client_gate:v1"
+CLIENT_GATE_TTL_SECONDS = 60
 CELERY_TIMEOUT_SECONDS = 0.8
 
 
@@ -148,9 +151,9 @@ def _run_checkers(
     return _run_checkers_sequential(checkers)
 
 
-def _cached_report() -> dict[str, Any] | None:
+def _cached_report(cache_key: str = CACHE_KEY) -> dict[str, Any] | None:
     try:
-        cached = cache.get(CACHE_KEY)
+        cached = cache.get(cache_key)
     except Exception:  # noqa: BLE001
         return None
     if isinstance(cached, dict) and "ready" in cached:
@@ -158,34 +161,79 @@ def _cached_report() -> dict[str, Any] | None:
     return None
 
 
-def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
-    if not force:
-        cached = _cached_report()
-        if cached is not None:
-            return cached
-
-    # During process teardown (runserver autoreload), prefer last cache over a false
-    # maintenance flip from a failed ThreadPoolExecutor.
-    if sys.is_finalizing():
-        cached = _cached_report()
-        if cached is not None:
-            return cached
-
-    started = time.monotonic()
-    checkers = {
+def _client_gate_checkers() -> dict[str, Callable[[], dict[str, Any]]]:
+    return {
         "database": _check_database,
         "redis": _check_redis,
-        "celery": _check_celery,
         "env": _check_env,
         "fragment": _check_fragment,
         "payment_card": _check_payment_card,
         "asset": _check_asset,
     }
 
+
+def evaluate_client_gate(*, force: bool = False) -> dict[str, Any]:
+    """Splash / API maintenance gate — no Celery inspect (avoids ~0.8s + false maintenance)."""
+    if not force:
+        cached = _cached_report(CLIENT_GATE_CACHE_KEY)
+        if cached is not None:
+            return cached
+
+    if sys.is_finalizing():
+        cached = _cached_report(CLIENT_GATE_CACHE_KEY)
+        if cached is not None:
+            return cached
+
+    started = time.monotonic()
+    try:
+        checks = _run_checkers(_client_gate_checkers())
+    except RuntimeError:
+        cached = _cached_report(CLIENT_GATE_CACHE_KEY)
+        if cached is not None:
+            return cached
+        raise
+
+    ready = all(bool(item.get("ok")) for item in checks.values())
+    report = {
+        "ready": ready,
+        "checks": checks,
+        "checked_at": time.time(),
+        "duration_ms": int((time.monotonic() - started) * 1000),
+    }
+    try:
+        cache.set(CLIENT_GATE_CACHE_KEY, report, timeout=CLIENT_GATE_TTL_SECONDS)
+    except Exception:  # noqa: BLE001
+        logger.debug("client_gate_cache_set_failed", exc_info=True)
+    return report
+
+
+def is_client_gate_ready(*, force: bool = False) -> bool:
+    return bool(evaluate_client_gate(force=force).get("ready"))
+
+
+def evaluate_readiness(*, force: bool = False) -> dict[str, Any]:
+    if not force:
+        cached = _cached_report(CACHE_KEY)
+        if cached is not None:
+            return cached
+
+    # During process teardown (runserver autoreload), prefer last cache over a false
+    # maintenance flip from a failed ThreadPoolExecutor.
+    if sys.is_finalizing():
+        cached = _cached_report(CACHE_KEY)
+        if cached is not None:
+            return cached
+
+    started = time.monotonic()
+    checkers = {
+        **_client_gate_checkers(),
+        "celery": _check_celery,
+    }
+
     try:
         checks = _run_checkers(checkers)
     except RuntimeError:
-        cached = _cached_report()
+        cached = _cached_report(CACHE_KEY)
         if cached is not None:
             return cached
         raise
@@ -218,5 +266,6 @@ def evaluate_infra() -> dict[str, Any]:
 def invalidate_readiness_cache() -> None:
     try:
         cache.delete(CACHE_KEY)
+        cache.delete(CLIENT_GATE_CACHE_KEY)
     except Exception:  # noqa: BLE001
         pass

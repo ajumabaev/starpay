@@ -304,12 +304,13 @@ export function BuyStarsForm({
     !!stars &&
     recipient.valid &&
     quantityValid &&
-    matchingQuote != null &&
+    // Sticky retail is enough to buy — don't disable CTA while a new package quote loads.
+    retailUzsPerStar != null &&
     !submitting;
 
   const onSubmit = useCallback(async () => {
     setSubmitAttempted(true);
-    if (!canSubmit || !matchingQuote) {
+    if (!canSubmit) {
       if (!recipient.valid) recipientRef.current?.validate();
       return;
     }
@@ -335,7 +336,6 @@ export function BuyStarsForm({
     }
   }, [
     canSubmit,
-    matchingQuote,
     locale,
     quantity,
     recipient.normalized,

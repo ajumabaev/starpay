@@ -1807,7 +1807,7 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
 
 @transaction.atomic
 def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
-    """Admin: cancel a pending_payment buy order (frees amount_to_pay slot)."""
+    """Admin: cancel pending_payment (frees pay slot) or mark failed → cancelled."""
     order = (
         BuyOrder.objects.select_for_update()
         .select_related("asset", "user")
@@ -1816,10 +1816,23 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
     )
     if not order:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
-    if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
-        raise ClientError("ORDER_NOT_CANCELLABLE", "Only pending payment orders can be cancelled", 400)
-    _cancel_pending_order_locked(order)
-    return {"ok": True, "status": order.status}
+    if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
+        _cancel_pending_order_locked(order)
+        return {"ok": True, "status": order.status}
+    if order.status == BuyOrder.STATUS_FAILED:
+        order.status = BuyOrder.STATUS_CANCELLED
+        order.save(update_fields=["status", "updated_at"])
+        publish_user_event(
+            order.user_id,
+            ORDER_STATUS_CHANGED,
+            data={"order_id": str(order.id), "status": order.status},
+        )
+        return {"ok": True, "status": order.status}
+    raise ClientError(
+        "ORDER_NOT_CANCELLABLE",
+        "Only pending payment or failed orders can be cancelled",
+        400,
+    )
 
 
 def expire_pending_buy_orders(*, ttl_minutes: int | None = None) -> dict[str, int]:

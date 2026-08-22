@@ -36,7 +36,7 @@ export type Me = {
 
 export type PublicConfig = {
   maintenance_mode: boolean;
-  /** False when critical deps (db/celery/wallet/…) are down — folded into maintenance_mode. */
+  /** False when client gate (db/redis/wallet session/…) is down — folded into maintenance_mode. */
   ready?: boolean;
   support_url?: string;
   community_url?: string;
@@ -68,13 +68,9 @@ function isMaintenanceConfig(config: PublicConfig | null | undefined): boolean {
  */
 type BootState = "splash" | "denied" | "session_expired" | "maintenance" | "blocked" | "ready";
 
-async function prepareAppData(
-  setSplashLabel: (label: string | null) => void,
-  preparingLabel: string,
-  opts: { locale: string; userId?: number | null },
-) {
-  setSplashLabel(preparingLabel);
-  await warmAppData(opts);
+/** Kick home + catalog warm after gate — never blocks splash. */
+function kickWarmAppData(opts: { locale: string; userId?: number | null }) {
+  void warmAppData(opts);
 }
 
 type AuthContextValue = {
@@ -99,7 +95,7 @@ function readTelegramPhotoUrl(): string | null {
   return (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user?.photo_url || null;
 }
 
-async function ensureTelegramReady(timeoutMs = 2500): Promise<any | null> {
+async function ensureTelegramReady(timeoutMs = 1200): Promise<any | null> {
   if (typeof window === "undefined") return null;
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
@@ -158,21 +154,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const me = await apiFetch<Me>("/me");
           if (cancelled) return;
           setUser(me);
-          await prepareAppData(setSplashLabel, dict.splashBootData, {
-            locale: me.locale || locale,
-            userId: me.id,
-          });
           if (!cancelled) setBoot("ready");
+          kickWarmAppData({ locale: me.locale || locale, userId: me.id });
           return;
         }
 
         setSplashLabel(dict.splashBootTelegram);
-        const tg = await ensureTelegramReady();
-        setPhotoUrl(readTelegramPhotoUrl());
-
-        setSplashLabel(dict.splashBootConfig);
-        const config = await apiFetch<PublicConfig>("/public/config");
+        // Telegram poll + config in parallel — splash is gate-only.
+        const [tg, config] = await Promise.all([
+          ensureTelegramReady(),
+          apiFetch<PublicConfig>("/public/config"),
+        ]);
         if (cancelled) return;
+        setPhotoUrl(readTelegramPhotoUrl());
+        setSplashLabel(dict.splashBootConfig);
         setPublicConfig(config);
         if (isMaintenanceConfig(config)) {
           setBoot("maintenance");
@@ -200,11 +195,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (cancelled) return;
           setUser(me);
           startAnalyticsSession();
-          await prepareAppData(setSplashLabel, dict.splashBootData, {
-            locale: me.locale || locale,
-            userId: me.id,
-          });
-          if (!cancelled) setBoot("ready");
+          setBoot("ready");
+          kickWarmAppData({ locale: me.locale || locale, userId: me.id });
           return;
         } catch (error) {
           const err = error as ClientApiError;
@@ -232,11 +224,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (cancelled) return;
           setUser(login.user);
           startAnalyticsSession();
-          await prepareAppData(setSplashLabel, dict.splashBootData, {
+          setBoot("ready");
+          kickWarmAppData({
             locale: login.user.locale || locale,
             userId: login.user.id,
           });
-          if (!cancelled) setBoot("ready");
         } catch (error) {
           const err = error as ClientApiError;
           if (err.code === "USER_BLOCKED") {
@@ -253,11 +245,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (cancelled) return;
             setUser(me);
             startAnalyticsSession();
-            await prepareAppData(setSplashLabel, dict.splashBootData, {
-              locale: me.locale || locale,
-              userId: me.id,
-            });
-            if (!cancelled) setBoot("ready");
+            setBoot("ready");
+            kickWarmAppData({ locale: me.locale || locale, userId: me.id });
             return;
           } catch {
             // fall through

@@ -235,22 +235,29 @@ def wait_for_star_balance(account: Account, *, minimum: int) -> int:
 async def _resolve_username_async(account: Account, username: str) -> dict[str, Any]:
     handle = (username or "").strip().lstrip("@")
     client, session_path = _client_for(account)
-    with exclusive_session_lock_yielding(session_path, timeout=60):
-        client = await _ensure_connected(client, account)
-        try:
-            entity = await client.get_entity(handle)
-            telegram_id = int(getattr(entity, "id", 0) or 0)
-            return {
-                "username": getattr(entity, "username", None) or handle,
-                "telegram_id": telegram_id,
-                "name": (
-                    f"{getattr(entity, 'first_name', '') or ''} {getattr(entity, 'last_name', '') or ''}"
-                ).strip(),
-                # Lazy same-origin proxy — bytes fetched on GET, not during validate.
-                "photo_url": f"/api/recipients/photo/{telegram_id}" if telegram_id else None,
-            }
-        finally:
-            await client.disconnect()
+    try:
+        with exclusive_session_lock_yielding(session_path, timeout=12):
+            client = await _ensure_connected(client, account)
+            try:
+                entity = await client.get_entity(handle)
+                telegram_id = int(getattr(entity, "id", 0) or 0)
+                return {
+                    "username": getattr(entity, "username", None) or handle,
+                    "telegram_id": telegram_id,
+                    "name": (
+                        f"{getattr(entity, 'first_name', '') or ''} {getattr(entity, 'last_name', '') or ''}"
+                    ).strip(),
+                    # Lazy same-origin proxy — bytes fetched on GET, not during validate.
+                    "photo_url": f"/api/recipients/photo/{telegram_id}" if telegram_id else None,
+                }
+            finally:
+                await client.disconnect()
+    except TimeoutError as exc:
+        raise ClientError(
+            "GIFT_ACCOUNT_BUSY",
+            "Recipient lookup is busy — try again in a moment",
+            503,
+        ) from exc
 
 
 def resolve_gift_recipient(username: str, account: Account | None = None) -> dict[str, Any]:

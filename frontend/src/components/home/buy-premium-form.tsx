@@ -194,13 +194,13 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const canSubmit =
     !!premium &&
     recipient.valid &&
-    liveQuote != null &&
-    Number(liveQuote.quantity || liveQuote.amount_crypto) === selectedMonths &&
+    // Prefer matching quote when present; still allow CTA if prices already hydrated.
+    (liveQuote != null || Object.values(priceByMonths).some((p) => p != null)) &&
     !submitting;
 
   const onSubmit = useCallback(async () => {
     setSubmitAttempted(true);
-    if (!canSubmit || !liveQuote) {
+    if (!canSubmit) {
       if (!recipient.valid) recipientRef.current?.validate();
       return;
     }
@@ -226,7 +226,6 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     }
   }, [
     canSubmit,
-    liveQuote,
     locale,
     recipient.normalized,
     recipient.valid,
