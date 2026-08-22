@@ -48,21 +48,39 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     const fromUrl = getLocaleFromPathname(pathname);
+    const stored = readStoredLocale();
+
+    // Prefer last persisted preference (usually DB-synced) over Accept-Language URL.
+    if (stored && fromUrl && stored !== fromUrl) {
+      if (!intendedLocaleRef.current || intendedLocaleRef.current === stored) {
+        intendedLocaleRef.current = stored;
+        applyLocale(stored, false);
+        const nextPath = swapLocale(pathname, stored);
+        if (nextPath !== pathname) {
+          router.replace(nextPath);
+        } else {
+          intendedLocaleRef.current = null;
+        }
+        setReady(true);
+        return;
+      }
+    }
+
     if (fromUrl) {
       if (intendedLocaleRef.current && fromUrl !== intendedLocaleRef.current) {
         return;
       }
       intendedLocaleRef.current = null;
-      applyLocale(fromUrl, true);
+      // Do not persist URL alone — device Accept-Language must not overwrite DB locale cookie.
+      applyLocale(fromUrl, false);
       setReady(true);
       return;
     }
 
-    const stored = readStoredLocale();
     const next = stored ?? detectClientLocale();
-    applyLocale(next, false);
+    applyLocale(next, Boolean(stored));
     setReady(true);
-  }, [applyLocale, pathname]);
+  }, [applyLocale, pathname, router]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -75,7 +93,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       applyLocale(next, true);
       const nextPath = swapLocale(pathname, next);
       if (nextPath !== pathname) {
-        router.push(nextPath);
+        router.replace(nextPath);
       } else {
         intendedLocaleRef.current = null;
       }

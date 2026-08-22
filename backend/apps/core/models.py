@@ -360,8 +360,7 @@ class AppConfigSingleton(models.Model):
         default=Decimal("0"),
         help_text=(
             "Max Stars volume discount %% (0–50). When > 0, tiers are auto-spread across "
-            "enabled Stars packages from a small step (smallest) to this max (largest); "
-            "every package gets a discount (none at 0%), step ~0.5."
+            "enabled Stars packages from 0% (smallest) to this max (largest), step ~0.5."
         ),
     )
     premium_volume_discounts = models.JSONField(

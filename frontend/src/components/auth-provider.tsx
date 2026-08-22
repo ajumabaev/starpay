@@ -9,13 +9,14 @@ import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
 import { type Locale } from "@/lib/i18n";
-import { isKnownLanguage } from "@/lib/i18n/locale";
+import { getLocaleFromPathname, isKnownLanguage } from "@/lib/i18n/locale";
 import { useLocaleContext } from "@/components/locale-provider";
 import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
 import { isKnownCurrency } from "@/lib/i18n/locale";
+import { usePathname } from "next/navigation";
 import {
   clearSessionExpired,
   isSessionExpired,
@@ -116,19 +117,53 @@ async function ensureTelegramReady(timeoutMs = 1200): Promise<any | null> {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { locale, setLocale, ready } = useLocaleContext();
   const [boot, setBoot] = useState<BootState>("splash");
   const [user, setUser] = useState<Me | null>(null);
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const adoptedUserIdRef = useRef<number | null>(null);
+  /** Stay on splash until URL locale matches DB locale (avoids device-lang flash). */
+  const awaitingLocaleRef = useRef<Locale | null>(null);
+
+  const enterReadyWithUser = useCallback(
+    (me: Me) => {
+      setUser(me);
+      if (!isKnownLanguage(me.locale)) {
+        awaitingLocaleRef.current = null;
+        setBoot("ready");
+        return;
+      }
+      const pathLocale = getLocaleFromPathname(
+        typeof window !== "undefined" ? window.location.pathname : pathname,
+      );
+      if (pathLocale === me.locale) {
+        // Persist DB locale for proxy cookie; stay on splash only if state still wrong.
+        setLocale(me.locale);
+        awaitingLocaleRef.current = null;
+        setBoot("ready");
+        return;
+      }
+      // Apply DB locale while splash is still up; ready only after path catches up.
+      awaitingLocaleRef.current = me.locale;
+      setLocale(me.locale);
+    },
+    [pathname, setLocale],
+  );
+
+  useEffect(() => {
+    const want = awaitingLocaleRef.current;
+    if (!want || boot !== "splash") return;
+    if (locale === want && getLocaleFromPathname(pathname) === want) {
+      awaitingLocaleRef.current = null;
+      setBoot("ready");
+    }
+  }, [boot, locale, pathname]);
 
   useEffect(() => {
     if (!user || adoptedUserIdRef.current === user.id) return;
     adoptedUserIdRef.current = user.id;
-    if (isKnownLanguage(user.locale)) {
-      setLocale(user.locale);
-    }
     void syncPreferredCurrencyOnLogin(user)
       .then((patched) => {
         if (patched && isKnownCurrency(patched)) {
@@ -136,7 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch(() => undefined);
-  }, [setLocale, user]);
+  }, [user]);
 
   const refreshMe = useCallback(async () => {
     const me = await apiFetch<Me>("/me", { skipAuthRefresh: false });
@@ -155,8 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setPublicConfig(config);
           const me = await apiFetch<Me>("/me");
           if (cancelled) return;
-          setUser(me);
-          if (!cancelled) setBoot("ready");
+          enterReadyWithUser(me);
           kickWarmAppData({
             locale: me.locale || locale,
             userId: me.id,
@@ -196,9 +230,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             throw new ClientApiError("SESSION_MISMATCH", "", 401);
           }
           if (cancelled) return;
-          setUser(me);
           startAnalyticsSession();
-          setBoot("ready");
+          enterReadyWithUser(me);
           kickWarmAppData({
             locale: me.locale || locale,
             userId: me.id,
@@ -229,9 +262,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             skipAuthRefresh: true,
           });
           if (cancelled) return;
-          setUser(login.user);
           startAnalyticsSession();
-          setBoot("ready");
+          enterReadyWithUser(login.user);
           kickWarmAppData({
             locale: login.user.locale || locale,
             userId: login.user.id,
@@ -251,9 +283,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             const me = await apiFetch<Me>("/me", { skipAuthRefresh: true });
             if (cancelled) return;
-            setUser(me);
             startAnalyticsSession();
-            setBoot("ready");
+            enterReadyWithUser(me);
             kickWarmAppData({
               locale: me.locale || locale,
               userId: me.id,

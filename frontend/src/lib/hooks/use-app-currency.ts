@@ -16,9 +16,10 @@ function resolveCurrencyId(
   optimistic: AppCurrencyId | null,
 ): AppCurrencyId {
   if (optimistic) return optimistic;
+  // DB /me wins over localStorage (same sticky rule as locale).
+  if (isKnownCurrency(userCurrency)) return userCurrency;
   const stored = readStoredCurrency();
   if (stored) return stored;
-  if (isKnownCurrency(userCurrency)) return userCurrency;
   return "USD";
 }
 
