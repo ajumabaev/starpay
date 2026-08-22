@@ -24,7 +24,7 @@ from unfold.widgets import (
 from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
-from .admin_widgets import NftCollectionIdsField
+from .admin_widgets import NftCollectionIdsField, VolumeDiscountTiersField
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .decimal_fmt import format_stars_amount
 from .masking import mask_card_number, mask_ton_address
@@ -167,6 +167,26 @@ class AppConfigForm(forms.ModelForm):
         help_text=_(
             "Optional bootstrap IDs used only until auto-discovery fills Redis. "
             "After sync, Telegram discovery wins. Not TON/Fragment contract addresses."
+        ),
+    )
+    stars_volume_discounts = VolumeDiscountTiersField(
+        label=_("Stars volume discounts"),
+        required=False,
+        qty_label=_("From stars"),
+        percent_label=_("Discount %"),
+        hint=_(
+            "Example: From 50 → 0%, From 500 → 3%. "
+            "For a star count, the highest “From” that is ≤ quantity wins. Discount 0–50%."
+        ),
+    )
+    premium_volume_discounts = VolumeDiscountTiersField(
+        label=_("Premium volume discounts"),
+        required=False,
+        qty_label=_("From months"),
+        percent_label=_("Discount %"),
+        hint=_(
+            "Example: From 3 → 0%, From 12 → 7%. "
+            "min quantity is Premium months (3 / 6 / 12). Discount 0–50%."
         ),
     )
     # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
@@ -409,10 +429,10 @@ class AppConfigForm(forms.ModelForm):
                 try:
                     raw = json.loads(raw.strip() or "[]")
                 except (TypeError, ValueError, json.JSONDecodeError):
-                    errors[field] = _("Must be a JSON list of {min_qty, percent} objects.")
+                    errors[field] = _("Invalid volume discount tiers.")
                     continue
             if not isinstance(raw, list):
-                errors[field] = _("Must be a JSON list of {min_qty, percent} objects.")
+                errors[field] = _("Invalid volume discount tiers.")
                 continue
             tiers = parse_volume_discount_tiers(raw)
             cleaned[field] = [{"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in tiers]
@@ -615,9 +635,8 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "order_pending_ttl_minutes",
                 ),
                 "description": _(
-                    "JSON tiers: [{\"min_qty\":50,\"percent\":0},{\"min_qty\":500,\"percent\":3}]. "
-                    "For a quantity, the highest min_qty ≤ quantity wins. "
-                    "Stars min_qty is star count; Premium min_qty is months (3/6/12). "
+                    "Volume tiers by quantity (Stars) or months (Premium 3/6/12). "
+                    "Highest matching “From” wins. Leave rows empty for no discount. "
                     "Pending buy orders older than the TTL minutes are auto-cancelled."
                 ),
             },

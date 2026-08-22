@@ -1,0 +1,43 @@
+/* Volume discount tier rows (AppConfig admin). */
+.vol-disc-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 36rem;
+}
+
+.vol-disc-header,
+.vol-disc-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+  width: 100%;
+}
+
+.vol-disc-header {
+  font-size: 0.75rem;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.vol-disc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.vol-disc-row > .vol-disc-remove {
+  flex: 0 0 auto;
+}
+
+.vol-disc-add {
+  align-self: flex-start;
+}
+
+.vol-disc-hint {
+  margin: 0;
+  opacity: 0.8;
+}

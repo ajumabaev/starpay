@@ -178,3 +178,157 @@ class NftCollectionIdsField(forms.CharField):
         from .telethon_nft import parse_collectible_gift_ids
 
         return "\n".join(str(i) for i in parse_collectible_gift_ids(value or ""))
+
+
+def _normalize_volume_tiers(value) -> list[dict[str, float | int]]:
+    """Coerce widget / JSON / list into [{min_qty, percent}, ...]."""
+    from .services import parse_volume_discount_tiers
+
+    tiers = parse_volume_discount_tiers(value)
+    return [{"min_qty": int(min_qty), "percent": float(percent)} for min_qty, percent in tiers]
+
+
+class VolumeDiscountTiersWidget(forms.Widget):
+    """Rows of min quantity + discount %% with add/remove (no raw JSON)."""
+
+    class Media:
+        js = ("core/js/admin_volume_discounts.js",)
+        css = {"all": ("core/css/admin_volume_discounts.css",)}
+
+    def __init__(self, attrs=None, *, qty_label: str = "", percent_label: str = "", hint: str = ""):
+        super().__init__(attrs)
+        self.qty_label = qty_label or str(_("From quantity"))
+        self.percent_label = percent_label or str(_("Discount %"))
+        self.hint = hint
+
+    def value_from_datadict(self, data, files, name):
+        qtys = data.getlist(f"{name}_min_qty")
+        pcts = data.getlist(f"{name}_percent")
+        rows: list[dict[str, float | int]] = []
+        for raw_qty, raw_pct in zip(qtys, pcts):
+            qty_s = (raw_qty or "").strip()
+            pct_s = (raw_pct or "").strip()
+            if not qty_s and not pct_s:
+                continue
+            try:
+                min_qty = int(float(qty_s.replace(",", ".")))
+            except (TypeError, ValueError):
+                continue
+            try:
+                percent = float(pct_s.replace(",", ".") or "0")
+            except (TypeError, ValueError):
+                percent = 0.0
+            if min_qty <= 0:
+                continue
+            percent = max(0.0, min(percent, 50.0))
+            rows.append({"min_qty": min_qty, "percent": percent})
+        rows.sort(key=lambda r: int(r["min_qty"]))
+        return rows
+
+    def format_value(self, value):
+        return _normalize_volume_tiers(value)
+
+    def render(self, name, value, attrs=None, renderer=None):
+        tiers = self.format_value(value)
+        if not tiers:
+            tiers = [{"min_qty": "", "percent": ""}]
+
+        final_attrs = self.build_attrs(attrs or {})
+        widget_id = final_attrs.get("id") or f"id_{name}"
+        list_id = f"{widget_id}_list"
+
+        header = format_html(
+            '<div class="vol-disc-header">'
+            '<span class="vol-disc-col-qty">{}</span>'
+            '<span class="vol-disc-col-pct">{}</span>'
+            '<span class="vol-disc-col-act"></span>'
+            "</div>",
+            self.qty_label,
+            self.percent_label,
+        )
+
+        rows = format_html_join(
+            "",
+            (
+                '<div class="vol-disc-row">'
+                '<input type="number" name="{0}_min_qty" value="{1}" class="{2} vol-disc-col-qty" '
+                'min="1" step="1" inputmode="numeric" autocomplete="off" placeholder="{3}">'
+                '<input type="number" name="{0}_percent" value="{4}" class="{2} vol-disc-col-pct" '
+                'min="0" max="50" step="0.1" inputmode="decimal" autocomplete="off" placeholder="{5}">'
+                '<button type="button" class="vol-disc-remove {6}" aria-label="{7}">{7}</button>'
+                "</div>"
+            ),
+            (
+                (
+                    name,
+                    "" if row.get("min_qty") in ("", None) else row.get("min_qty"),
+                    _INPUT_CLASS,
+                    self.qty_label,
+                    "" if row.get("percent") in ("", None) else row.get("percent"),
+                    "%",
+                    _BTN_DANGER_CLASS,
+                    _("Remove"),
+                )
+                for row in tiers
+            ),
+        )
+
+        hint = self.hint or _(
+            "Add tiers: from this quantity (or months for Premium), apply this discount %%. "
+            "Largest matching tier wins. Leave empty for no volume discount."
+        )
+        return format_html(
+            '<div class="vol-disc-widget" id="{}" data-name="{}">'
+            "{}"
+            '<div class="vol-disc-list" id="{}">{}</div>'
+            '<button type="button" class="vol-disc-add {}">{}</button>'
+            '<p class="vol-disc-hint help">{}</p>'
+            "</div>",
+            widget_id,
+            name,
+            header,
+            list_id,
+            rows,
+            _BTN_CLASS,
+            _("Add tier"),
+            hint,
+        )
+
+
+class VolumeDiscountTiersField(forms.Field):
+    """JSONField stand-in: structured min_qty / percent rows."""
+
+    def __init__(self, *args, qty_label: str = "", percent_label: str = "", hint: str = "", **kwargs):
+        kwargs.setdefault("required", False)
+        kwargs.setdefault(
+            "widget",
+            VolumeDiscountTiersWidget(qty_label=qty_label, percent_label=percent_label, hint=hint),
+        )
+        super().__init__(*args, **kwargs)
+
+    def to_python(self, value):
+        if value in self.empty_values:
+            return []
+        return _normalize_volume_tiers(value)
+
+    def validate(self, value):
+        super().validate(value)
+        if not value:
+            return
+        if not isinstance(value, list):
+            raise forms.ValidationError(_("Invalid volume discount tiers."), code="invalid")
+        for row in value:
+            if not isinstance(row, dict):
+                raise forms.ValidationError(_("Invalid volume discount tiers."), code="invalid")
+            try:
+                min_qty = int(row.get("min_qty"))
+                percent = float(row.get("percent") or 0)
+            except (TypeError, ValueError):
+                raise forms.ValidationError(
+                    _("Each tier needs a quantity and a discount percent (0–50)."),
+                    code="invalid",
+                ) from None
+            if min_qty <= 0:
+                raise forms.ValidationError(_("Quantity must be greater than 0."), code="invalid")
+            if percent < 0 or percent > 50:
+                raise forms.ValidationError(_("Discount percent must be between 0 and 50."), code="invalid")

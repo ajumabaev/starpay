@@ -350,7 +350,7 @@ class AppConfigSingleton(models.Model):
         default=list,
         blank=True,
         help_text=(
-            'Stars volume tiers as JSON list: [{"min_qty":50,"percent":0},{"min_qty":500,"percent":3}]. '
+            "Stars volume tiers: from this star count, apply this discount %. "
             "Nearest lower min_qty wins. percent 0–50."
         ),
     )
@@ -358,8 +358,8 @@ class AppConfigSingleton(models.Model):
         default=list,
         blank=True,
         help_text=(
-            'Premium volume tiers as JSON list: [{"min_qty":3,"percent":0},{"min_qty":12,"percent":7}]. '
-            "min_qty is months (3/6/12). percent 0–50."
+            "Premium volume tiers: from this many months (3/6/12), apply this discount %. "
+            "Nearest lower min_qty wins. percent 0–50."
         ),
     )
 
