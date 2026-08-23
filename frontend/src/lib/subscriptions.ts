@@ -53,17 +53,28 @@ export function isSubscriptionAwaitingPayment(
   return order?.status === "pending_payment";
 }
 
-/** Localized plan title/description by code, with API strings as fallback. */
+/** Format plan discount for UI copy ({percent} placeholder). */
+export function formatPlanPercent(raw: string | number | null | undefined): string {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+/** Localized plan title/description by code. Description uses i18n + admin discount %. */
 export function localizedPlanCopy(
   locale: Locale,
-  plan: Pick<SubscriptionPlan, "code" | "title" | "description">,
+  plan: Pick<SubscriptionPlan, "code" | "title" | "discount_percent">,
 ): { title: string; description: string } {
   const t = dictionaries[locale];
   const titleKey = `planTitle_${plan.code}` as keyof typeof t;
   const descKey = `planDesc_${plan.code}` as keyof typeof t;
   const title = typeof t[titleKey] === "string" && t[titleKey] ? String(t[titleKey]) : plan.title;
-  const description =
-    typeof t[descKey] === "string" && t[descKey] ? String(t[descKey]) : plan.description || "";
+  const pct = formatPlanPercent(plan.discount_percent);
+  const template =
+    (typeof t[descKey] === "string" && t[descKey] ? String(t[descKey]) : "") ||
+    (typeof t.planDesc_default === "string" ? String(t.planDesc_default) : "");
+  const description = template.replace(/\{percent\}/g, pct);
   return { title, description };
 }
 

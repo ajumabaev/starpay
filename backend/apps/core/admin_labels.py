@@ -101,6 +101,9 @@ FIELD_LABELS = {
     "referral_invitee_percent_3": "Invitee bonus 3rd buy, %",
     "reward_withdraw_enabled": "Reward withdraw enabled",
     "subscription_discount_percent": "Subscription discount, %",
+    "discount_percent": "Buy discount, %",
+    "price_uzs": "Price (UZS)",
+    "duration_days": "Duration (days)",
     "amount_fiat_before_discount": "Fiat before discount",
 
     "contract_address": "Contract address",

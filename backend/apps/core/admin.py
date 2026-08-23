@@ -2863,23 +2863,58 @@ class ClaimableRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         return format_stars_amount(obj.amount)
 
 
+class SubscriptionPlanForm(forms.ModelForm):
+    class Meta:
+        model = SubscriptionPlan
+        fields = (
+            "code",
+            "title",
+            "discount_percent",
+            "price_uzs",
+            "duration_days",
+            "is_enabled",
+            "sort_order",
+        )
+
+    def clean_discount_percent(self):
+        raw = self.cleaned_data.get("discount_percent")
+        try:
+            pct = Decimal(str(raw).replace(",", "."))
+        except (ArithmeticError, ValueError, TypeError) as exc:
+            raise ValidationError(_("Enter a valid discount percent.")) from exc
+        if pct < 0 or pct > Decimal("50"):
+            raise ValidationError(_("Discount must be between 0 and 50."))
+        return pct.quantize(Decimal("0.01"))
+
+    def clean_price_uzs(self):
+        raw = self.cleaned_data.get("price_uzs")
+        try:
+            price = Decimal(str(raw).replace(",", "."))
+        except (ArithmeticError, ValueError, TypeError) as exc:
+            raise ValidationError(_("Enter a valid UZS price.")) from exc
+        if price <= 0:
+            raise ValidationError(_("Price must be greater than zero."))
+        return price.quantize(Decimal("0.01"))
+
+
 @admin.register(SubscriptionPlan, site=admin_site)
 class SubscriptionPlanAdmin(UnfoldModelAdmin):
+    form = SubscriptionPlanForm
     list_display = ("code", "title", "discount_percent", "price_uzs", "duration_days", "is_enabled", "sort_order")
-    list_editable = ("discount_percent", "price_uzs", "duration_days", "is_enabled", "sort_order")
+    list_display_links = ("code", "title")
     list_filter = ("is_enabled",)
-    search_fields = ("code", "title", "description")
+    search_fields = ("code", "title")
     ordering = ("sort_order", "id")
-    fields = (
-        "code",
-        "title",
-        "description",
-        "discount_percent",
-        "price_uzs",
-        "duration_days",
-        "is_enabled",
-        "sort_order",
+    fieldsets = (
+        (None, {"fields": ("code", "title")}),
+        (_("Pricing"), {"fields": ("discount_percent", "price_uzs", "duration_days")}),
+        (_("Visibility"), {"fields": ("is_enabled", "sort_order")}),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None:
+            return ("code",)
+        return ()
 
 
 @admin.register(SubscriptionOrder, site=admin_site)
