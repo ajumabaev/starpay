@@ -1,7 +1,7 @@
-import { StarPayLogo } from "@/components/icons/starpay-logo";
+import { StarIcon } from "@/components/icons/star-icon";
 import { cn } from "@/lib/cn";
 
-/** Reward / balance Stars glyph (same mark as brand logo). */
+/** Telegram Stars glyph for balances / rewards / quantity inputs — not the brand logo. */
 export function StarsMark({ className }: { className?: string }) {
-  return <StarPayLogo className={cn("block shrink-0", className)} />;
+  return <StarIcon className={cn("block shrink-0", className)} color="#F9A42F" />;
 }

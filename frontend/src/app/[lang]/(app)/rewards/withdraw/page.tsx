@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { StarPayLogo } from "@/components/icons/starpay-logo";
+import { StarsMark } from "@/components/icons/stars-mark";
 import { PageContainer } from "@/components/layout/page-section";
 import {
   RecipientUsernameField,
@@ -145,7 +145,7 @@ export default function WithdrawFormPage() {
 
         <div className="relative">
           <span className="pointer-events-none absolute left-5 top-1/2 flex h-[22px] w-[22px] -translate-y-1/2 items-center justify-center">
-            <StarPayLogo className="h-[18px] w-[18px]" />
+            <StarsMark className="h-[18px] w-[18px]" />
           </span>
           <input
             id="starpay-withdraw-amount"

@@ -4,7 +4,7 @@ import { CaretDown, CaretUp, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { StarPayLogo } from "@/components/icons/starpay-logo";
+import { StarsMark } from "@/components/icons/stars-mark";
 import {
   RecipientUsernameField,
   type RecipientUsernameFieldHandle,
@@ -438,7 +438,7 @@ export function BuyStarsForm({
         </div>
         <div className="relative">
           <span className="pointer-events-none absolute left-5 top-1/2 flex h-[22px] w-[22px] -translate-y-1/2 items-center justify-center">
-            <StarPayLogo className="h-[18px] w-[18px]" />
+            <StarsMark className="h-[18px] w-[18px]" />
           </span>
           <input
             id="starpay-stars"
@@ -541,7 +541,7 @@ export function BuyStarsForm({
                   {active ? <span className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
                 </span>
                 <div className="flex flex-1 items-center justify-start gap-1.5">
-                  <StarPayLogo className="h-[18px] w-[18px]" />
+                  <StarsMark className="h-[18px] w-[18px]" />
                   <span
                     className={cn(
                       "min-w-0 text-[13px] font-semibold",
