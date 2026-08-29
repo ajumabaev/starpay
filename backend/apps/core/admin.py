@@ -387,6 +387,8 @@ class AppConfigForm(forms.ModelForm):
             self.fields["deposit_gift_guide_media"].initial = deposit_gift_guide_frame_rows(
                 self.instance
             )
+
+    def _clean_margin_percent(self, field: str):
         value = int(self.cleaned_data.get(field) or 0)
         if value < 0 or value > 100:
             raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
