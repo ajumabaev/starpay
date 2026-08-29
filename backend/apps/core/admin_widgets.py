@@ -421,25 +421,23 @@ class DepositGiftGuideMediaWidget(forms.Widget):
         cards = format_html_join(
             "",
             (
-                '<div class="deposit-guide-row" data-index="{idx}">'
-                '<input type="hidden" name="{name}_frame_id_{idx}" value="{frame_id}">'
-                '<input type="hidden" name="{name}_media_id_{idx}" value="{media_id}">'
-                '<input type="hidden" name="{name}_removed_{idx}" value="0" class="deposit-guide-removed-flag">'
-                '<div class="deposit-guide-preview">'
-                "{preview}"
-                "</div>"
+                '<div class="deposit-guide-row" data-index="{}">'
+                '<input type="hidden" name="{}_frame_id_{}" value="{}">'
+                '<input type="hidden" name="{}_media_id_{}" value="{}">'
+                '<input type="hidden" name="{}_removed_{}" value="0" class="deposit-guide-removed-flag">'
+                '<div class="deposit-guide-preview">{}</div>'
                 '<div class="deposit-guide-fields">'
-                '<label class="deposit-guide-label">{title_label}'
-                '<input type="text" name="{name}_title_{idx}" value="{title}" class="{input_class}" '
-                'maxlength="128" autocomplete="off" placeholder="{title_placeholder}">'
+                '<label class="deposit-guide-label">{}'
+                '<input type="text" name="{}_title_{}" value="{}" class="{}" '
+                'maxlength="128" autocomplete="off" placeholder="{}">'
                 "</label>"
-                '<label class="deposit-guide-label">{file_label}'
-                '<input type="file" name="{name}_file_{idx}" accept="image/*" class="deposit-guide-file">'
+                '<label class="deposit-guide-label">{}'
+                '<input type="file" name="{}_file_{}" accept="image/*" class="deposit-guide-file">'
                 "</label>"
                 '<div class="deposit-guide-actions">'
-                '<button type="button" class="deposit-guide-move-up {btn_class}" aria-label="{move_up}">↑</button>'
-                '<button type="button" class="deposit-guide-move-down {btn_class}" aria-label="{move_down}">↓</button>'
-                '<button type="button" class="deposit-guide-remove {btn_danger_class}">{remove_label}</button>'
+                '<button type="button" class="deposit-guide-move-up {}" aria-label="{}">↑</button>'
+                '<button type="button" class="deposit-guide-move-down {}" aria-label="{}">↓</button>'
+                '<button type="button" class="deposit-guide-remove {}">{}</button>'
                 "</div>"
                 "</div>"
                 "</div>"
@@ -448,8 +446,13 @@ class DepositGiftGuideMediaWidget(forms.Widget):
                 (
                     idx,
                     name,
+                    idx,
                     row.get("frame_id") or "",
+                    name,
+                    idx,
                     row.get("media_id") or "",
+                    name,
+                    idx,
                     format_html(
                         '<img src="{}" alt="" class="deposit-guide-thumb">',
                         row.get("url") or "",
@@ -460,12 +463,17 @@ class DepositGiftGuideMediaWidget(forms.Widget):
                         _("No image"),
                     ),
                     _("Title"),
+                    name,
+                    idx,
                     row.get("title") or "",
                     _INPUT_CLASS,
                     _("Optional label"),
                     _("Upload / replace"),
+                    name,
+                    idx,
                     _BTN_CLASS,
                     _("Move up"),
+                    _BTN_CLASS,
                     _("Move down"),
                     _BTN_DANGER_CLASS,
                     _("Remove"),
@@ -484,6 +492,7 @@ class DepositGiftGuideMediaWidget(forms.Widget):
             name,
             next_index,
             list_id,
+            cards,
             _BTN_CLASS,
             _("Add image"),
             _(
