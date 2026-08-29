@@ -45,6 +45,9 @@ export type BalanceTopupOperation = {
   created_at: string;
   completed_at?: string | null;
   can_pay: boolean;
+  can_cancel?: boolean;
+  /** ISO timestamp — drives silent client refetch; never shown in UI. */
+  payment_expires_at?: string | null;
   payment: {
     amount_to_pay: string;
     fiat_currency: string;
@@ -86,4 +89,8 @@ export function createBalanceTopup(quantity: number, idempotencyKey?: string) {
 
 export function fetchBalanceTopup(id: string) {
   return apiFetch<BalanceTopupOperation>(`/balance/topup/${id}`);
+}
+
+export function cancelBalanceTopup(id: string) {
+  return apiFetch<BalanceTopupOperation>(`/balance/topup/${id}/cancel`, { method: "POST" });
 }

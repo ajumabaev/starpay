@@ -46,6 +46,52 @@ const MOCK_ME = {
   onboarding_elements_seen: [] as string[],
 };
 
+type MockBalanceTopup = {
+  id: string;
+  number: number;
+  op_type: "balance_topup";
+  status: "pending" | "completed" | "cancelled";
+  asset_symbol: "STARS";
+  amount: string;
+  quantity: number;
+  fiat_currency: "UZS";
+  amount_fiat: string;
+  created_at: string;
+  completed_at: string | null;
+  can_pay: boolean;
+  can_cancel: boolean;
+  payment_expires_at: string | null;
+  payment: {
+    amount_to_pay: string;
+    fiat_currency: "UZS";
+    card: { number: string; holder_name: string; last4: string };
+  } | null;
+};
+
+let MOCK_PENDING_TOPUP: MockBalanceTopup | null = null;
+
+function mockTopupExpiresAt(): string {
+  return new Date(Date.now() + 30 * 60_000).toISOString();
+}
+
+function refreshMockPendingTopup(): MockBalanceTopup | null {
+  if (!MOCK_PENDING_TOPUP || MOCK_PENDING_TOPUP.status !== "pending") {
+    return MOCK_PENDING_TOPUP;
+  }
+  const expiresMs = MOCK_PENDING_TOPUP.payment_expires_at
+    ? new Date(MOCK_PENDING_TOPUP.payment_expires_at).getTime()
+    : NaN;
+  if (Number.isFinite(expiresMs) && expiresMs <= Date.now()) {
+    MOCK_PENDING_TOPUP = {
+      ...MOCK_PENDING_TOPUP,
+      status: "cancelled",
+      can_pay: false,
+      can_cancel: false,
+    };
+  }
+  return MOCK_PENDING_TOPUP;
+}
+
 const MOCK_CONFIG = {
   maintenance_mode: false,
   ready: true,
@@ -690,6 +736,10 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       withdraw_enabled: true,
       withdraw_min: "50",
       withdraw_max: "3000",
+      pending_topup: (() => {
+        const row = refreshMockPendingTopup();
+        return row && row.status === "pending" && row.can_pay ? row : null;
+      })(),
     } as T;
   }
 
@@ -823,7 +873,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   if (pathname === "/balance/topup" && method === "POST") {
     const qty = Math.max(50, Number(body.quantity || 50));
     const id = `bt-${Date.now()}`;
-    return {
+    MOCK_PENDING_TOPUP = {
       id,
       number: 9001,
       op_type: "balance_topup",
@@ -836,6 +886,8 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       created_at: new Date().toISOString(),
       completed_at: null,
       can_pay: true,
+      can_cancel: true,
+      payment_expires_at: mockTopupExpiresAt(),
       payment: {
         amount_to_pay: String(qty * 250),
         fiat_currency: "UZS",
@@ -845,12 +897,34 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
           last4: "5678",
         },
       },
-    } as T;
+    };
+    return MOCK_PENDING_TOPUP as T;
+  }
+
+  const topupCancelMatch = pathname.match(/^\/balance\/topup\/([^/]+)\/cancel$/);
+  if (topupCancelMatch && method === "POST") {
+    const id = decodeURIComponent(topupCancelMatch[1]);
+    if (!MOCK_PENDING_TOPUP || MOCK_PENDING_TOPUP.id !== id) {
+      throw new MockApiError("OPERATION_NOT_FOUND", "Top-up not found", 404);
+    }
+    MOCK_PENDING_TOPUP = {
+      ...MOCK_PENDING_TOPUP,
+      status: "cancelled",
+      can_pay: false,
+      can_cancel: false,
+      payment_expires_at: null,
+    };
+    return MOCK_PENDING_TOPUP as T;
   }
 
   if (pathname.startsWith("/balance/topup/") && method === "GET") {
+    const id = pathname.split("/").pop() || "";
+    refreshMockPendingTopup();
+    if (MOCK_PENDING_TOPUP && MOCK_PENDING_TOPUP.id === id) {
+      return MOCK_PENDING_TOPUP as T;
+    }
     return {
-      id: pathname.split("/").pop(),
+      id,
       number: 9001,
       op_type: "balance_topup",
       status: "pending",
@@ -862,6 +936,8 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       created_at: new Date().toISOString(),
       completed_at: null,
       can_pay: true,
+      can_cancel: true,
+      payment_expires_at: mockTopupExpiresAt(),
       payment: {
         amount_to_pay: "12500",
         fiat_currency: "UZS",

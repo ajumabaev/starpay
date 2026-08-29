@@ -35,6 +35,8 @@ export type ReferralInviteesPage = {
   items: ReferralInvitee[];
 };
 
+import type { BalanceTopupOperation } from "@/lib/balance";
+
 export type RewardsBalance = {
   asset_symbol: string;
   available: string;
@@ -44,6 +46,7 @@ export type RewardsBalance = {
   withdraw_min: string;
   /** Max Stars per single withdraw; "0" means no cap. */
   withdraw_max?: string;
+  pending_topup?: BalanceTopupOperation | null;
 };
 
 export type CryptoOperation = {

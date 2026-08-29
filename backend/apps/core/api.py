@@ -1698,6 +1698,9 @@ def rewards_balance(request):
 
     bal = get_or_create_reward_balance(user)
     cfg = get_or_create_app_config()
+    from .balance_topup import get_user_pending_balance_topup, serialize_balance_topup
+
+    pending_topup = get_user_pending_balance_topup(user=user)
     return {
         "asset_symbol": REWARD_ASSET,
         "available": str(bal.available),
@@ -1706,6 +1709,7 @@ def rewards_balance(request):
         "withdraw_enabled": bool(cfg.reward_withdraw_enabled),
         "withdraw_min": str(effective_reward_withdraw_min()),
         "withdraw_max": str(effective_reward_withdraw_max()),
+        "pending_topup": None if not pending_topup else serialize_balance_topup(pending_topup),
     }
 
 
@@ -1765,10 +1769,20 @@ def balance_topup_detail(request, operation_id: str):
             user=user,
             op_type=CryptoOperation.OP_BALANCE_TOPUP,
         )
+        .prefetch_related("payments__card")
         .first()
     )
     if not op:
         raise ClientError("OPERATION_NOT_FOUND", "Top-up not found", 404)
+    return serialize_balance_topup(op)
+
+
+@router.post("/balance/topup/{operation_id}/cancel")
+def balance_topup_cancel(request, operation_id: str):
+    user = _require_user(request, mutation=True)
+    from .balance_topup import cancel_balance_topup, serialize_balance_topup
+
+    op = cancel_balance_topup(user=user, operation_id=operation_id)
     return serialize_balance_topup(op)
 
 

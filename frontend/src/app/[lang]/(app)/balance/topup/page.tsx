@@ -1,23 +1,35 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { AmountNumpad } from "@/components/balance/amount-numpad";
 import { useAuth } from "@/components/auth-provider";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { PageContainer } from "@/components/layout/page-section";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { createBalanceTopup, fetchBalanceTopupQuote } from "@/lib/balance";
+import {
+  cancelBalanceTopup,
+  createBalanceTopup,
+  fetchBalanceTopupQuote,
+} from "@/lib/balance";
+import {
+  balanceTopupPaymentExpiresAt,
+  isBalanceTopupAwaitingPayment,
+} from "@/lib/balance-topup-ui";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatCrypto, formatFiat } from "@/lib/format";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
+import { usePaymentExpiryReload } from "@/lib/hooks/use-payment-expiry-reload";
+import { useRewardsBalance } from "@/lib/hooks/use-rewards-balance";
 import { dictionaries } from "@/lib/i18n";
 import { formatInteger } from "@/lib/numbers";
 import { newIdempotencyKey } from "@/lib/orders";
-import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
+import { showToast } from "@/lib/toast-store";
 
 const QUOTE_DEBOUNCE_MS = 400;
 
@@ -45,6 +57,12 @@ export default function BalanceTopupPage() {
   const { locale } = useAuth();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
+  const { data: rewards, reload: reloadRewards } = useRewardsBalance();
+  const pendingTopup = isBalanceTopupAwaitingPayment(rewards?.pending_topup)
+    ? rewards?.pending_topup ?? null
+    : null;
+  const pendingLocked = Boolean(pendingTopup);
+
   const [digits, setDigits] = useState("");
   /** Settled amount — help / errors / quote wait until typing pauses (buy-stars pattern). */
   const [committedDigits, setCommittedDigits] = useState("");
@@ -52,23 +70,53 @@ export default function BalanceTopupPage() {
   const [bounds, setBounds] = useState<{ min: number; max: number } | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const hadPendingRef = useRef(false);
+  const skipPendingExitToastRef = useRef(false);
+
+  usePaymentExpiryReload(
+    balanceTopupPaymentExpiresAt(pendingTopup),
+    () => void reloadRewards(),
+    pendingLocked,
+  );
+
+  useEffect(() => {
+    if (pendingLocked) {
+      hadPendingRef.current = true;
+      return;
+    }
+    if (!hadPendingRef.current) return;
+    hadPendingRef.current = false;
+    if (skipPendingExitToastRef.current) {
+      skipPendingExitToastRef.current = false;
+      return;
+    }
+    showToast(t.balanceTopUpExpiredToast, "warning", 3500, "topup-expired:page", false);
+  }, [pendingLocked, t.balanceTopUpExpiredToast]);
 
   const typingPending = digits !== committedDigits;
 
   const quantity = useMemo(() => {
+    if (pendingTopup) {
+      return Number(pendingTopup.quantity || pendingTopup.amount) || 0;
+    }
     const n = Number(committedDigits);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-  }, [committedDigits]);
+  }, [committedDigits, pendingTopup]);
 
   const quantityOk =
     quantity > 0 &&
-    bounds != null &&
-    quantity >= bounds.min &&
-    quantity <= bounds.max;
+    (pendingLocked ||
+      (bounds != null && quantity >= bounds.min && quantity <= bounds.max));
 
-  const { amountClass, starClass } = amountTypeScale((digits || "0").length);
+  const displayDigits = pendingTopup
+    ? String(pendingTopup.quantity || pendingTopup.amount || "")
+    : digits;
+  const { amountClass, starClass } = amountTypeScale((displayDigits || "0").length);
 
   useEffect(() => {
+    if (pendingLocked) return;
     if (!digits) {
       setCommittedDigits("");
       return;
@@ -77,7 +125,7 @@ export default function BalanceTopupPage() {
       setCommittedDigits(digits);
     }, QUOTE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [digits]);
+  }, [digits, pendingLocked]);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,6 +143,7 @@ export default function BalanceTopupPage() {
   }, [locale]);
 
   useEffect(() => {
+    if (pendingLocked) return;
     if (typingPending) return;
     if (!quantityOk) {
       setQuoteFiat(null);
@@ -112,24 +161,30 @@ export default function BalanceTopupPage() {
         showApiErrorToast(err, locale);
       })
       .finally(() => setQuoteLoading(false));
-  }, [locale, quantity, quantityOk, typingPending]);
+  }, [locale, pendingLocked, quantity, quantityOk, typingPending]);
 
-  const onDigit = useCallback((digit: string) => {
-    setDigits((prev) => {
-      // Don't allow a leading / lone zero — amount starts from 1–9.
-      if (!prev && digit === "0") return prev;
-      const next = `${prev}${digit}`.replace(/^0+(?=\d)/, "");
-      if (next.length > 6) return prev;
-      return next;
-    });
-  }, []);
+  const onDigit = useCallback(
+    (digit: string) => {
+      if (pendingLocked) return;
+      setDigits((prev) => {
+        if (!prev && digit === "0") return prev;
+        const next = `${prev}${digit}`.replace(/^0+(?=\d)/, "");
+        if (next.length > 6) return prev;
+        return next;
+      });
+    },
+    [pendingLocked],
+  );
 
   const onBackspace = useCallback(() => {
+    if (pendingLocked) return;
     setDigits((prev) => prev.slice(0, -1));
-  }, []);
+  }, [pendingLocked]);
 
-  const onContinue = useCallback(async () => {
-    if (typingPending || !quantityOk || submitting || quoteLoading || !quoteFiat) return;
+  const onCreateTopup = useCallback(async () => {
+    if (pendingLocked || typingPending || !quantityOk || submitting || quoteLoading || !quoteFiat) {
+      return;
+    }
     setSubmitting(true);
     try {
       const op = await createBalanceTopup(quantity, newIdempotencyKey());
@@ -142,6 +197,7 @@ export default function BalanceTopupPage() {
     }
   }, [
     locale,
+    pendingLocked,
     quantity,
     quantityOk,
     quoteFiat,
@@ -151,6 +207,28 @@ export default function BalanceTopupPage() {
     typingPending,
   ]);
 
+  const onResumePending = useCallback(() => {
+    if (!pendingTopup) return;
+    router.push(`/balance/topup/${pendingTopup.id}/pay`);
+  }, [pendingTopup, router]);
+
+  const onCancelPending = useCallback(async () => {
+    if (!pendingTopup) return;
+    skipPendingExitToastRef.current = true;
+    setCancelling(true);
+    try {
+      await cancelBalanceTopup(pendingTopup.id);
+      noteLocalDomainMutation(["rewards"]);
+      setCancelOpen(false);
+      showToast(t.balanceTopUpCancelledToast, "success", 3200, `topup-cancel:${pendingTopup.id}`, false);
+      void reloadRewards();
+    } catch (err) {
+      showApiErrorToast(err, locale);
+    } finally {
+      setCancelling(false);
+    }
+  }, [locale, pendingTopup, reloadRewards, t.balanceTopUpCancelledToast]);
+
   const rangeHint =
     bounds != null
       ? t.starsPlaceholder
@@ -158,25 +236,30 @@ export default function BalanceTopupPage() {
           .replace("{max}", formatInteger(bounds.max))
       : null;
 
-  /** Error only after typing settles; range hint always stays unless replaced by error. */
   const amountError =
-    !typingPending && committedDigits && bounds && quantity > 0
-      ? quantity < bounds.min
+    pendingLocked || typingPending || !committedDigits || !bounds || quantity <= 0
+      ? null
+      : quantity < bounds.min
         ? t.amountTooLow
         : quantity > bounds.max
           ? t.amountTooHigh
-          : null
-      : null;
+          : null;
 
-  const amountHelp = amountError || rangeHint;
-  const amountEmpty = !digits;
-  const displayAmount = digits ? formatInteger(Number(digits)) : "0";
+  const amountHelp = pendingLocked ? t.balanceTopUpPendingTitle : amountError || rangeHint;
+  const amountEmpty = !displayDigits;
+  const displayAmount = displayDigits ? formatInteger(Number(displayDigits)) : "0";
 
-  const canContinue =
-    !typingPending && quantityOk && !!quoteFiat && !quoteLoading && !submitting;
-  const showQuoteCard = !typingPending && quantityOk;
+  const lockedQuoteFiat =
+    pendingTopup?.payment?.amount_to_pay || pendingTopup?.amount_fiat || null;
+  const lockedCurrency =
+    pendingTopup?.payment?.fiat_currency || pendingTopup?.fiat_currency || "UZS";
 
-  usePageOnboardingReady("/balance/topup", bounds != null);
+  const canContinue = pendingLocked
+    ? !cancelling
+    : !typingPending && quantityOk && !!quoteFiat && !quoteLoading && !submitting;
+  const showQuoteCard = pendingLocked || (!typingPending && quantityOk);
+
+  usePageOnboardingReady("/balance/topup", (bounds != null || pendingLocked) && !pendingLocked);
 
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col !pb-3 !pt-4">
@@ -213,7 +296,6 @@ export default function BalanceTopupPage() {
       </div>
 
       <div className="mt-auto flex flex-col gap-3 pt-4">
-        {/* Fixed-height slot so amount above never jumps when quote appears. */}
         <div className="min-h-[6.75rem]">
           {showQuoteCard ? (
             <div className="rounded-[12px] bg-surface px-3 divide-y divide-border-subtle">
@@ -224,7 +306,13 @@ export default function BalanceTopupPage() {
               <DetailRow
                 label={t.youPay}
                 value={
-                  quoteLoading ? (
+                  pendingLocked ? (
+                    lockedQuoteFiat ? (
+                      `${formatFiat(lockedQuoteFiat, lockedCurrency)} ${lockedCurrency}`
+                    ) : (
+                      "—"
+                    )
+                  ) : quoteLoading ? (
                     <Skeleton className="ml-auto h-3.5 w-24 rounded-full" />
                   ) : quoteFiat ? (
                     `${formatFiat(quoteFiat, "UZS")} UZS`
@@ -237,26 +325,79 @@ export default function BalanceTopupPage() {
           ) : null}
         </div>
 
-        <button
-          type="button"
-          disabled={!canContinue}
-          onClick={() => void onContinue()}
-          data-onboard="balance-topup-cta"
-          className={cn(
-            "flex h-12 w-full items-center justify-center rounded-full",
-            "bg-primary text-sm font-semibold text-primary-foreground",
-            "transition hover:bg-primary-hover",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            "disabled:pointer-events-none disabled:opacity-60",
-          )}
-        >
-          {submitting ? <Spinner size={22} className="text-current" label={t.balanceTopUpCta} /> : t.balanceTopUpCta}
-        </button>
+        {pendingLocked ? (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setCancelOpen(true)}
+              disabled={cancelling}
+              className={cn(
+                "flex h-12 min-w-0 flex-1 items-center justify-center rounded-full",
+                "bg-surface-elevated text-sm font-semibold text-foreground",
+                "transition hover:bg-surface-hover",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "disabled:pointer-events-none disabled:opacity-60",
+              )}
+            >
+              {t.cancel}
+            </button>
+            <button
+              type="button"
+              disabled={!canContinue}
+              onClick={onResumePending}
+              data-onboard="balance-topup-cta"
+              className={cn(
+                "flex h-12 min-w-0 flex-1 items-center justify-center rounded-full",
+                "bg-primary text-sm font-semibold text-primary-foreground",
+                "transition hover:bg-primary-hover",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "disabled:pointer-events-none disabled:opacity-60",
+              )}
+            >
+              {t.balanceTopUpCta}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={!canContinue}
+            onClick={() => void onCreateTopup()}
+            data-onboard="balance-topup-cta"
+            className={cn(
+              "flex h-12 w-full items-center justify-center rounded-full",
+              "bg-primary text-sm font-semibold text-primary-foreground",
+              "transition hover:bg-primary-hover",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "disabled:pointer-events-none disabled:opacity-60",
+            )}
+          >
+            {submitting ? (
+              <Spinner size={22} className="text-current" label={t.balanceTopUpCta} />
+            ) : (
+              t.balanceTopUpCta
+            )}
+          </button>
+        )}
 
         <div data-onboard="balance-topup-numpad">
-          <AmountNumpad onDigit={onDigit} onBackspace={onBackspace} />
+          <AmountNumpad
+            onDigit={onDigit}
+            onBackspace={onBackspace}
+            disabled={pendingLocked || submitting || cancelling}
+          />
         </div>
       </div>
+
+      <ConfirmModal
+        open={cancelOpen}
+        onClose={() => {
+          if (!cancelling) setCancelOpen(false);
+        }}
+        description={t.balanceTopUpCancelText}
+        onConfirm={() => void onCancelPending()}
+        loading={cancelling}
+        confirmVariant="ghost"
+      />
     </PageContainer>
   );
 }

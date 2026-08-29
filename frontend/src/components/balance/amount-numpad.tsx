@@ -11,21 +11,28 @@ const KEYS = [
   ["", "0", "back"],
 ] as const;
 
-/** Telegram-style on-screen numeric keypad for Stars amount entry. */
+/** On-screen numeric keypad for Stars amount entry. */
 export function AmountNumpad({
   onDigit,
   onBackspace,
   className,
+  disabled = false,
 }: {
   onDigit: (digit: string) => void;
   onBackspace: () => void;
   className?: string;
+  disabled?: boolean;
 }) {
   return (
     <div
-      className={cn("mx-auto grid w-full max-w-sm grid-cols-3 gap-y-1", className)}
+      className={cn(
+        "mx-auto grid w-full max-w-sm grid-cols-3 gap-y-1",
+        disabled && "pointer-events-none opacity-40",
+        className,
+      )}
       role="group"
       aria-label="Keypad"
+      aria-disabled={disabled || undefined}
     >
       {KEYS.flat().map((key, index) => {
         if (key === "") {
@@ -36,6 +43,7 @@ export function AmountNumpad({
             <button
               key="back"
               type="button"
+              disabled={disabled}
               onClick={onBackspace}
               className={cn(
                 "flex h-14 items-center justify-center rounded-full",
@@ -52,6 +60,7 @@ export function AmountNumpad({
           <button
             key={key}
             type="button"
+            disabled={disabled}
             onClick={() => onDigit(key)}
             className={cn(
               "flex h-14 items-center justify-center rounded-full",

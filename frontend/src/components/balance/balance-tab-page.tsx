@@ -7,6 +7,7 @@ import {
   BalanceLedgerCard,
   BalanceLedgerDetailSheet,
 } from "@/components/balance/balance-ledger-card";
+import { PendingBalanceTopupCard } from "@/components/balance/pending-balance-topup-card";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
@@ -14,6 +15,7 @@ import { UnderlineTabNav } from "@/components/ui/underline-tab-nav";
 import { Skeleton } from "@/components/ui/skeleton";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { fetchRewardLedger, type RewardLedgerEntry } from "@/lib/balance";
+import { isBalanceTopupAwaitingPayment } from "@/lib/balance-topup-ui";
 import { cn } from "@/lib/cn";
 import { REWARDS_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import { formatCrypto } from "@/lib/format";
@@ -59,8 +61,11 @@ export function BalanceTabPage({ tab }: { tab: BalanceHistoryTab }) {
   const { locale } = useAuth();
   const t = dictionaries[locale];
   const active = TABS.find((row) => row.id === tab) || TABS[0];
-  const { data: rewards, loading: balanceLoading } = useRewardsBalance();
+  const { data: rewards, loading: balanceLoading, reload: reloadRewards } = useRewardsBalance();
   const available = rewards?.available ?? "0";
+  const pendingTopup = isBalanceTopupAwaitingPayment(rewards?.pending_topup)
+    ? rewards?.pending_topup ?? null
+    : null;
   const [selectedEntry, setSelectedEntry] = useState<RewardLedgerEntry | null>(null);
 
   const ledger = useInfinitePagedQuery<RewardLedgerEntry>({
@@ -134,6 +139,16 @@ export function BalanceTabPage({ tab }: { tab: BalanceHistoryTab }) {
             {t.balanceWithdraw}
           </LocalizedLink>
         </div>
+
+        {pendingTopup ? (
+          <div className="mt-5 w-full" data-onboard="balance-pending-topup">
+            <PendingBalanceTopupCard
+              topup={pendingTopup}
+              compact
+              onChanged={() => void reloadRewards()}
+            />
+          </div>
+        ) : null}
       </section>
 
       <div className="h-3 w-full shrink-0 bg-surface" role="separator" aria-hidden />

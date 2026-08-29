@@ -6,10 +6,14 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
+from datetime import timedelta
 
 from apps.core.balance_topup import (
+    cancel_balance_topup,
     complete_balance_topup_from_payment,
     create_balance_topup,
+    get_user_pending_balance_topup,
     quote_balance_topup,
 )
 from apps.core.models import (
@@ -92,3 +96,33 @@ class BalanceTopupTests(TestCase):
             RewardLedgerEntry.objects.filter(reason=RewardLedgerEntry.REASON_BALANCE_TOPUP).count(),
             1,
         )
+
+    @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("1.00"))
+    def test_pending_topup_expires_on_read(self, _mock_price):
+        op = create_balance_topup(user=self.user, quantity=50, idempotency_key="bt-expire")
+        payment = op.payments.get()
+        payment.expires_at = timezone.now() - timedelta(minutes=1)
+        payment.save(update_fields=["expires_at", "updated_at"])
+
+        from apps.core.balance_topup import get_user_pending_balance_topup, serialize_balance_topup
+
+        self.assertIsNone(get_user_pending_balance_topup(user=self.user))
+        op.refresh_from_db()
+        self.assertEqual(op.status, CryptoOperation.STATUS_CANCELLED)
+        payload = serialize_balance_topup(op)
+        self.assertFalse(payload["can_pay"])
+        self.assertEqual(payload["status"], CryptoOperation.STATUS_CANCELLED)
+
+    @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("1.00"))
+    def test_pending_topup_and_cancel(self, _mock_price):
+        op = create_balance_topup(user=self.user, quantity=50, idempotency_key="bt-cancel")
+        pending = get_user_pending_balance_topup(user=self.user)
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.id, op.id)
+
+        cancelled = cancel_balance_topup(user=self.user, operation_id=str(op.id))
+        self.assertEqual(cancelled.status, CryptoOperation.STATUS_CANCELLED)
+        payment = op.payments.get()
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.STATUS_CANCELLED)
+        self.assertIsNone(get_user_pending_balance_topup(user=self.user))

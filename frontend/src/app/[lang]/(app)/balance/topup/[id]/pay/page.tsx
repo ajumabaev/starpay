@@ -2,31 +2,36 @@
 
 import { Copy } from "@phosphor-icons/react";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
 import { PaymentCard } from "@/components/orders/payment-card";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { PayPageSkeleton } from "@/components/ui/skeleton";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
-import { fetchBalanceTopup, type BalanceTopupOperation } from "@/lib/balance";
+import { cancelBalanceTopup, fetchBalanceTopup, type BalanceTopupOperation } from "@/lib/balance";
+import {
+  balanceTopupPaymentExpiresAt,
+  isBalanceTopupAwaitingPayment,
+} from "@/lib/balance-topup-ui";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import {
   CRYPTO_OPERATION_STATUS_CHANGED,
   REWARD_BALANCE_CHANGED,
   SSE_CONNECTED,
+  noteLocalDomainMutation,
 } from "@/lib/domain-sync";
 import { formatFiat } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
+import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
+import { usePaymentExpiryReload } from "@/lib/hooks/use-payment-expiry-reload";
 import { dictionaries } from "@/lib/i18n";
 import { stripGrouping } from "@/lib/numbers";
 import { copyWithFeedback } from "@/lib/copy";
-
-function isAwaitingPayment(op: BalanceTopupOperation | null | undefined): boolean {
-  return Boolean(op && op.status === "pending" && op.can_pay);
-}
+import { showToast } from "@/lib/toast-store";
 
 export default function BalanceTopupPayPage() {
   const params = useParams<{ id: string }>();
@@ -34,6 +39,9 @@ export default function BalanceTopupPayPage() {
   const { locale } = useAuth();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const skipExitToastRef = useRef(false);
 
   const fetcher = useCallback(() => {
     if (!opId) return Promise.reject(new Error("missing id"));
@@ -62,6 +70,8 @@ export default function BalanceTopupPayPage() {
     },
   );
 
+  usePaymentExpiryReload(balanceTopupPaymentExpiresAt(op), reload, Boolean(opId && isBalanceTopupAwaitingPayment(op)));
+
   useEffect(() => {
     if (!opId || isNotFoundError(error)) {
       router.replace("/balance");
@@ -76,14 +86,24 @@ export default function BalanceTopupPayPage() {
       router.replace("/balance");
       return;
     }
-    if (!isAwaitingPayment(op)) {
+    if (!isBalanceTopupAwaitingPayment(op)) {
       router.replace("/balance");
     }
   }, [op, opId, router]);
 
   useEffect(() => {
+    if (!op || !opId) return;
+    if (isBalanceTopupAwaitingPayment(op)) return;
+    if (op.status === "completed") return;
+    if (skipExitToastRef.current) return;
+    if (op.status === "cancelled") {
+      showToast(t.balanceTopUpExpiredToast, "warning", 3500, `topup-expired:${opId}`, false);
+    }
+  }, [op, opId, t.balanceTopUpExpiredToast]);
+
+  useEffect(() => {
     if (!opId || isNotFoundError(error)) return;
-    if (op && !isAwaitingPayment(op)) return;
+    if (op && !isBalanceTopupAwaitingPayment(op)) return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void reload();
     };
@@ -95,7 +115,7 @@ export default function BalanceTopupPayPage() {
     };
   }, [error, op, opId, reload]);
 
-  const awaiting = isAwaitingPayment(op);
+  const awaiting = isBalanceTopupAwaitingPayment(op);
   const payment = op?.payment;
   const amountToPay = payment?.amount_to_pay || op?.amount_fiat || "";
   const currency = payment?.fiat_currency || op?.fiat_currency || "UZS";
@@ -104,6 +124,43 @@ export default function BalanceTopupPayPage() {
   const copyAmount = () => {
     copyWithFeedback(stripGrouping(String(amountToPay)), t.amountCopied, t.actionFailed);
   };
+
+  const copyCard = useCallback(() => {
+    const number = card?.number;
+    if (!number) return;
+    copyWithFeedback(number.replace(/\s|-/g, ""), t.cardCopied, t.actionFailed);
+  }, [card?.number, t.actionFailed, t.cardCopied]);
+
+  const onCancel = useCallback(async () => {
+    if (!opId) return;
+    skipExitToastRef.current = true;
+    setCancelling(true);
+    try {
+      await cancelBalanceTopup(opId);
+      noteLocalDomainMutation(["rewards"]);
+      setCancelOpen(false);
+      showToast(t.balanceTopUpCancelledToast, "success", 3200, `topup-cancel:${opId}`, false);
+      router.replace("/balance");
+    } catch (error) {
+      showApiErrorToast(error, locale);
+    } finally {
+      setCancelling(false);
+    }
+  }, [locale, opId, router, t.balanceTopUpCancelledToast]);
+
+  useBottomCta({
+    enabled: awaiting,
+    label: t.payCopyCard,
+    disabled: cancelling || cancelOpen || !card?.number,
+    onClick: copyCard,
+    secondary: {
+      label: t.cancel,
+      ariaLabel: t.cancel,
+      disabled: cancelling,
+      onClick: () => setCancelOpen(true),
+    },
+    secondaryFirst: true,
+  });
 
   return (
     <PageContainer className="flex flex-col justify-center gap-[var(--space-section)]">
@@ -142,6 +199,16 @@ export default function BalanceTopupPayPage() {
           </div>
         </div>
       )}
+      <ConfirmModal
+        open={cancelOpen}
+        onClose={() => {
+          if (!cancelling) setCancelOpen(false);
+        }}
+        description={t.balanceTopUpCancelText}
+        onConfirm={() => void onCancel()}
+        loading={cancelling}
+        confirmVariant="ghost"
+      />
     </PageContainer>
   );
 }

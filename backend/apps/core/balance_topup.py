@@ -130,6 +130,97 @@ def cancel_user_pending_topups(*, user: User) -> int:
     return len(pending)
 
 
+def _payment_awaiting(payment: Payment | None) -> bool:
+    if not payment or payment.status != Payment.STATUS_PENDING:
+        return False
+    if payment.expires_at and payment.expires_at <= timezone.now():
+        return False
+    return True
+
+
+def _topup_awaiting_payment(op: CryptoOperation, payment: Payment | None) -> bool:
+    return op.status == CryptoOperation.STATUS_PENDING and _payment_awaiting(payment)
+
+
+@transaction.atomic
+def refresh_pending_topup_for_read(op: CryptoOperation) -> CryptoOperation:
+    """Lazy-expire stale pending top-ups on read (same TTL as buy orders)."""
+    if op.op_type != CryptoOperation.OP_BALANCE_TOPUP:
+        return op
+    if op.status != CryptoOperation.STATUS_PENDING:
+        return op
+
+    payment = op.payments.select_for_update(of=("self",)).order_by("-created_at").first()
+    expired = False
+    if payment and payment.expires_at and payment.expires_at <= timezone.now():
+        expired = True
+    else:
+        cfg = get_or_create_app_config()
+        ttl = order_pending_ttl_minutes(cfg)
+        cutoff = timezone.now() - timedelta(minutes=max(5, min(ttl, 24 * 60)))
+        if op.created_at < cutoff:
+            expired = True
+
+    if not expired:
+        return op
+
+    locked = (
+        CryptoOperation.objects.select_for_update(of=("self",))
+        .filter(
+            id=op.id,
+            op_type=CryptoOperation.OP_BALANCE_TOPUP,
+            status=CryptoOperation.STATUS_PENDING,
+        )
+        .first()
+    )
+    if locked:
+        _cancel_pending_topup_locked(locked)
+        locked.refresh_from_db()
+        return locked
+    op.refresh_from_db()
+    return op
+
+
+def get_user_pending_balance_topup(*, user: User) -> CryptoOperation | None:
+    op = (
+        CryptoOperation.objects.filter(
+            user=user,
+            op_type=CryptoOperation.OP_BALANCE_TOPUP,
+            status=CryptoOperation.STATUS_PENDING,
+        )
+        .prefetch_related("payments__card")
+        .order_by("-created_at")
+        .first()
+    )
+    if not op:
+        return None
+    op = refresh_pending_topup_for_read(op)
+    payment = op.payments.order_by("-created_at").first()
+    if not _topup_awaiting_payment(op, payment):
+        return None
+    return op
+
+
+@transaction.atomic
+def cancel_balance_topup(*, user: User, operation_id: str) -> CryptoOperation:
+    op = (
+        CryptoOperation.objects.select_for_update(of=("self",))
+        .filter(
+            id=operation_id,
+            user=user,
+            op_type=CryptoOperation.OP_BALANCE_TOPUP,
+        )
+        .first()
+    )
+    if not op:
+        raise ClientError("OPERATION_NOT_FOUND", "Top-up not found", 404)
+    if op.status != CryptoOperation.STATUS_PENDING:
+        raise ClientError("OPERATION_NOT_CANCELLABLE", "Top-up cannot be cancelled", 409)
+    _cancel_pending_topup_locked(op)
+    op.refresh_from_db()
+    return op
+
+
 def _create_topup_payment(
     *,
     op: CryptoOperation,
@@ -240,8 +331,10 @@ def create_balance_topup(
 
 
 def serialize_balance_topup(op: CryptoOperation) -> dict[str, Any]:
+    op = refresh_pending_topup_for_read(op)
     payment = op.payments.select_related("card").order_by("-created_at").first()
     meta = op.metadata if isinstance(op.metadata, dict) else {}
+    awaiting = _topup_awaiting_payment(op, payment)
     return {
         "id": str(op.id),
         "number": op.number,
@@ -254,8 +347,9 @@ def serialize_balance_topup(op: CryptoOperation) -> dict[str, Any]:
         "amount_fiat": str(meta.get("amount_fiat") or (payment.amount_fiat if payment else "0")),
         "created_at": op.created_at.isoformat(),
         "completed_at": op.completed_at.isoformat() if op.completed_at else None,
-        "can_pay": op.status == CryptoOperation.STATUS_PENDING
-        and (payment is None or payment.status == Payment.STATUS_PENDING),
+        "can_pay": awaiting,
+        "can_cancel": awaiting,
+        "payment_expires_at": payment.expires_at.isoformat() if payment and payment.expires_at else None,
         "payment": serialize_payment(payment),
     }
 
