@@ -35,6 +35,7 @@ import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 import {
   extractImageEdgeColor,
@@ -218,6 +219,11 @@ export default function NftDetailPage() {
   usePageHeaderTitle(nft?.name ?? null, {
     loading: Boolean(slug) && !nft && loading,
   });
+
+  usePageOnboardingReady(
+    inventoryDetail ? "/inventory/detail" : "/nfts/detail",
+    Boolean(nft),
+  );
 
   const isOwner = Boolean(nft?.is_owner);
   const price = formatNftStarsPrice(nft);
@@ -465,6 +471,7 @@ export default function NftDetailPage() {
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
       <div
         ref={heroRef}
+        data-onboard="nft-detail-hero"
         className={cn(
           "relative aspect-square w-full overflow-hidden",
           !extractedBg && "transition-colors duration-300",
@@ -557,16 +564,18 @@ export default function NftDetailPage() {
 
       <div className="flex flex-col gap-3 px-[var(--space-page-x)] pb-[var(--space-page-y)]">
         {!isOwner && !inventoryMarketplace ? (
-          <RecipientUsernameField
-            ref={recipientRef}
-            asset="NFT"
-            forceError={forceError}
-            onStateChange={setRecipient}
-          />
+          <div data-onboard="nft-detail-recipient">
+            <RecipientUsernameField
+              ref={recipientRef}
+              asset="NFT"
+              forceError={forceError}
+              onStateChange={setRecipient}
+            />
+          </div>
         ) : null}
 
         {attrRows.length > 0 ? (
-          <div className="overflow-hidden rounded-[16px] bg-surface">
+          <div className="overflow-hidden rounded-[16px] bg-surface" data-onboard="nft-detail-attributes">
             {attrRows.map((row, i) => (
               <div
                 key={row.label}

@@ -123,7 +123,6 @@ export function PendingBalanceTopupCard({
           description={t.balanceTopUpCancelText}
           onConfirm={() => void onCancel()}
           loading={cancelling}
-          confirmVariant="ghost"
         />
       </>
     );
@@ -152,7 +151,6 @@ export function PendingBalanceTopupCard({
         description={t.balanceTopUpCancelText}
         onConfirm={() => void onCancel()}
         loading={cancelling}
-        confirmVariant="ghost"
       />
     </>
   );

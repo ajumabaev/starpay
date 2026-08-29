@@ -113,7 +113,7 @@ export function TasksTabPage({ tab }: { tab: TasksTab }) {
       ) : (
         <div className="relative flex flex-col gap-1.5">
           {items.map((task, index) => (
-            <div key={task.code} data-onboard={index === 0 ? "list-first-item" : undefined}>
+            <div key={task.code} data-onboard={index === 0 ? "tasks-card" : undefined}>
               <TaskCard task={task} onChanged={reload} />
             </div>
           ))}

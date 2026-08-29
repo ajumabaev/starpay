@@ -356,14 +356,22 @@ def facets_from_qs(qs: QuerySet[UserNft]) -> dict[str, Any]:
     models: set[str] = set()
     backdrops: set[str] = set()
     symbols: set[str] = set()
-    for row in qs.only(
-        "asset__collection_name",
-        "asset__title",
-        "asset__model",
-        "asset__backdrop",
-        "asset__symbol",
-        "asset__slug",
-    ).select_related("asset"):
+    # Re-query by pk so we don't inherit nested select_related from list/detail qs
+    # (only + asset__collection_ref select_related triggers FieldError).
+    facet_qs = (
+        UserNft.objects.filter(pk__in=qs.values("pk"))
+        .only(
+            "asset_id",
+            "asset__collection_name",
+            "asset__title",
+            "asset__model",
+            "asset__backdrop",
+            "asset__symbol",
+            "asset__slug",
+        )
+        .select_related("asset")
+    )
+    for row in facet_qs:
         asset = row.asset
         name = (asset.collection_name or asset.title or "").strip()
         if name:

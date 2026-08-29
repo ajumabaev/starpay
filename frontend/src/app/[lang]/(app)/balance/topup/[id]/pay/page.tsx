@@ -2,15 +2,14 @@
 
 import { Copy } from "@phosphor-icons/react";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
 import { PaymentCard } from "@/components/orders/payment-card";
-import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { PayPageSkeleton } from "@/components/ui/skeleton";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
-import { cancelBalanceTopup, fetchBalanceTopup, type BalanceTopupOperation } from "@/lib/balance";
+import { fetchBalanceTopup, type BalanceTopupOperation } from "@/lib/balance";
 import {
   balanceTopupPaymentExpiresAt,
   isBalanceTopupAwaitingPayment,
@@ -21,7 +20,6 @@ import {
   CRYPTO_OPERATION_STATUS_CHANGED,
   REWARD_BALANCE_CHANGED,
   SSE_CONNECTED,
-  noteLocalDomainMutation,
 } from "@/lib/domain-sync";
 import { formatFiat } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
@@ -39,8 +37,6 @@ export default function BalanceTopupPayPage() {
   const { locale } = useAuth();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
-  const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
   const skipExitToastRef = useRef(false);
 
   const fetcher = useCallback(() => {
@@ -131,35 +127,11 @@ export default function BalanceTopupPayPage() {
     copyWithFeedback(number.replace(/\s|-/g, ""), t.cardCopied, t.actionFailed);
   }, [card?.number, t.actionFailed, t.cardCopied]);
 
-  const onCancel = useCallback(async () => {
-    if (!opId) return;
-    skipExitToastRef.current = true;
-    setCancelling(true);
-    try {
-      await cancelBalanceTopup(opId);
-      noteLocalDomainMutation(["rewards"]);
-      setCancelOpen(false);
-      showToast(t.balanceTopUpCancelledToast, "success", 3200, `topup-cancel:${opId}`, false);
-      router.replace("/balance");
-    } catch (error) {
-      showApiErrorToast(error, locale);
-    } finally {
-      setCancelling(false);
-    }
-  }, [locale, opId, router, t.balanceTopUpCancelledToast]);
-
   useBottomCta({
     enabled: awaiting,
     label: t.payCopyCard,
-    disabled: cancelling || cancelOpen || !card?.number,
+    disabled: !card?.number,
     onClick: copyCard,
-    secondary: {
-      label: t.cancel,
-      ariaLabel: t.cancel,
-      disabled: cancelling,
-      onClick: () => setCancelOpen(true),
-    },
-    secondaryFirst: true,
   });
 
   return (
@@ -199,16 +171,6 @@ export default function BalanceTopupPayPage() {
           </div>
         </div>
       )}
-      <ConfirmModal
-        open={cancelOpen}
-        onClose={() => {
-          if (!cancelling) setCancelOpen(false);
-        }}
-        description={t.balanceTopUpCancelText}
-        onConfirm={() => void onCancel()}
-        loading={cancelling}
-        confirmVariant="ghost"
-      />
     </PageContainer>
   );
 }

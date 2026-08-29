@@ -367,7 +367,7 @@ function NftCard({
       id={anchorId || undefined}
       href={href}
       prefetch
-      data-onboard={onboard ? "list-first-item" : undefined}
+      data-onboard={onboard ? "nfts-card" : undefined}
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       onClick={() => {

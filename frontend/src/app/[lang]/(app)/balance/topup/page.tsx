@@ -10,10 +10,12 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { apiFetch } from "@/lib/api";
 import {
   cancelBalanceTopup,
   createBalanceTopup,
-  fetchBalanceTopupQuote,
+  fetchBalanceTopupQuoteCached,
+  type BalanceTopupQuote,
 } from "@/lib/balance";
 import {
   balanceTopupPaymentExpiresAt,
@@ -23,15 +25,26 @@ import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatCrypto, formatFiat } from "@/lib/format";
+import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { usePaymentExpiryReload } from "@/lib/hooks/use-payment-expiry-reload";
 import { useRewardsBalance } from "@/lib/hooks/use-rewards-balance";
 import { dictionaries } from "@/lib/i18n";
+import type { Asset } from "@/lib/orders";
 import { formatInteger } from "@/lib/numbers";
 import { newIdempotencyKey } from "@/lib/orders";
+import { isQueryCacheFresh, peekQueryCache } from "@/lib/query-cache";
+import {
+  balanceTopupQuoteCacheKey,
+  peekBalanceTopupQuoteHydration,
+} from "@/lib/quote-cache";
 import { showToast } from "@/lib/toast-store";
 
 const QUOTE_DEBOUNCE_MS = 400;
+const QUOTE_STALE_MS = 60_000;
+const ANCHOR_SEED_QTY = 50;
+
+type AssetsPayload = { items: Asset[] };
 
 function amountTypeScale(digitCount: number): { amountClass: string; starClass: string } {
   if (digitCount >= 6) return { amountClass: "text-4xl", starClass: "h-9 w-9" };
@@ -53,8 +66,16 @@ function DetailRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+function starsBoundsFromAsset(stars: Asset | null | undefined): { min: number; max: number } | null {
+  if (!stars) return null;
+  const min = Math.max(50, Number(stars.min_buy_amount || 50));
+  const max = Math.max(min, Number(stars.max_buy_amount || 3000));
+  return { min, max };
+}
+
 export default function BalanceTopupPage() {
-  const { locale } = useAuth();
+  const { locale, publicConfig } = useAuth();
+  const configVersion = publicConfig?.config_version;
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
   const { data: rewards, reload: reloadRewards } = useRewardsBalance();
@@ -63,17 +84,37 @@ export default function BalanceTopupPage() {
     : null;
   const pendingLocked = Boolean(pendingTopup);
 
+  const initialHydration = peekBalanceTopupQuoteHydration(ANCHOR_SEED_QTY, configVersion);
+
   const [digits, setDigits] = useState("");
   /** Settled amount — help / errors / quote wait until typing pauses (buy-stars pattern). */
   const [committedDigits, setCommittedDigits] = useState("");
-  const [quoteFiat, setQuoteFiat] = useState<string | null>(null);
-  const [bounds, setBounds] = useState<{ min: number; max: number } | null>(null);
+  const [quoteFiat, setQuoteFiat] = useState<string | null>(
+    () => initialHydration.quote?.amount_fiat ?? null,
+  );
+  const [quoteByQty, setQuoteByQty] = useState<Partial<Record<number, BalanceTopupQuote>>>(() => {
+    const q = initialHydration.quote;
+    return q ? { [q.quantity]: q } : {};
+  });
+  const [anchorUzsPerStar, setAnchorUzsPerStar] = useState<number | null>(
+    () => initialHydration.anchorUzsPerStar,
+  );
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const hadPendingRef = useRef(false);
   const skipPendingExitToastRef = useRef(false);
+  const quoteSeq = useRef(0);
+
+  const assetsQuery = useCachedQuery<AssetsPayload>("home:assets", () =>
+    apiFetch<AssetsPayload>("/assets"),
+  );
+  const starsAsset = useMemo(
+    () => assetsQuery.data?.items?.find((a) => a.symbol === "STARS") ?? null,
+    [assetsQuery.data?.items],
+  );
+  const bounds = useMemo(() => starsBoundsFromAsset(starsAsset), [starsAsset]);
 
   usePaymentExpiryReload(
     balanceTopupPaymentExpiresAt(pendingTopup),
@@ -95,6 +136,10 @@ export default function BalanceTopupPage() {
     showToast(t.balanceTopUpExpiredToast, "warning", 3500, "topup-expired:page", false);
   }, [pendingLocked, t.balanceTopUpExpiredToast]);
 
+  useEffect(() => {
+    setAnchorUzsPerStar(null);
+  }, [configVersion]);
+
   const typingPending = digits !== committedDigits;
 
   const quantity = useMemo(() => {
@@ -107,8 +152,7 @@ export default function BalanceTopupPage() {
 
   const quantityOk =
     quantity > 0 &&
-    (pendingLocked ||
-      (bounds != null && quantity >= bounds.min && quantity <= bounds.max));
+    (pendingLocked || (bounds != null && quantity >= bounds.min && quantity <= bounds.max));
 
   const displayDigits = pendingTopup
     ? String(pendingTopup.quantity || pendingTopup.amount || "")
@@ -127,41 +171,72 @@ export default function BalanceTopupPage() {
     return () => window.clearTimeout(timer);
   }, [digits, pendingLocked]);
 
+  const applyTopupQuote = useCallback((quote: BalanceTopupQuote) => {
+    setQuoteFiat(quote.amount_fiat);
+    const qty = Number(quote.quantity);
+    if (Number.isFinite(qty) && qty > 0) {
+      setQuoteByQty((prev) => ({ ...prev, [qty]: quote }));
+    }
+    const fiat = Number(quote.amount_fiat);
+    if (Number.isFinite(qty) && qty > 0 && Number.isFinite(fiat) && fiat > 0) {
+      setAnchorUzsPerStar((prev) => (prev == null ? fiat / qty : prev));
+    }
+  }, []);
+
+  // Seed anchor from a default quote — same warm path as stars packages.
   useEffect(() => {
-    let cancelled = false;
-    void fetchBalanceTopupQuote(50)
-      .then((q) => {
-        if (cancelled) return;
-        setBounds({ min: q.min_quantity, max: q.max_quantity });
-      })
-      .catch((err) => {
-        if (!cancelled) showApiErrorToast(err, locale);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [locale]);
+    if (pendingLocked) return;
+    const cacheKey = balanceTopupQuoteCacheKey(ANCHOR_SEED_QTY, configVersion);
+    if (isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) return;
+    void fetchBalanceTopupQuoteCached(ANCHOR_SEED_QTY, configVersion)
+      .then(applyTopupQuote)
+      .catch(() => undefined);
+  }, [applyTopupQuote, configVersion, pendingLocked]);
 
   useEffect(() => {
     if (pendingLocked) return;
     if (typingPending) return;
     if (!quantityOk) {
-      setQuoteFiat(null);
       setQuoteLoading(false);
       return;
     }
-    setQuoteLoading(true);
-    void fetchBalanceTopupQuote(quantity)
-      .then((q) => {
-        setQuoteFiat(q.amount_fiat);
-        setBounds({ min: q.min_quantity, max: q.max_quantity });
+
+    const cacheKey = balanceTopupQuoteCacheKey(quantity, configVersion);
+    const cached = peekQueryCache<BalanceTopupQuote>(cacheKey) ?? quoteByQty[quantity];
+    if (cached && isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) {
+      applyTopupQuote(cached);
+      setQuoteLoading(false);
+      return;
+    }
+    if (cached) {
+      applyTopupQuote(cached);
+      setQuoteLoading(false);
+    }
+
+    const seq = ++quoteSeq.current;
+    if (!cached) setQuoteLoading(true);
+    void fetchBalanceTopupQuoteCached(quantity, configVersion)
+      .then((quote) => {
+        if (seq !== quoteSeq.current) return;
+        applyTopupQuote(quote);
       })
       .catch((err) => {
+        if (seq !== quoteSeq.current) return;
         setQuoteFiat(null);
         showApiErrorToast(err, locale);
       })
-      .finally(() => setQuoteLoading(false));
-  }, [locale, pendingLocked, quantity, quantityOk, typingPending]);
+      .finally(() => {
+        if (seq === quoteSeq.current) setQuoteLoading(false);
+      });
+    // quoteByQty intentionally omitted — seed only, not re-run on map writes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyTopupQuote, configVersion, locale, pendingLocked, quantity, quantityOk, typingPending]);
+
+  const estimatedFiat = useMemo(() => {
+    if (quoteFiat) return quoteFiat;
+    if (!quantityOk || anchorUzsPerStar == null) return null;
+    return String(Math.round(anchorUzsPerStar * quantity));
+  }, [anchorUzsPerStar, quantity, quantityOk, quoteFiat]);
 
   const onDigit = useCallback(
     (digit: string) => {
@@ -182,7 +257,14 @@ export default function BalanceTopupPage() {
   }, [pendingLocked]);
 
   const onCreateTopup = useCallback(async () => {
-    if (pendingLocked || typingPending || !quantityOk || submitting || quoteLoading || !quoteFiat) {
+    if (
+      pendingLocked ||
+      typingPending ||
+      !quantityOk ||
+      submitting ||
+      quoteLoading ||
+      !estimatedFiat
+    ) {
       return;
     }
     setSubmitting(true);
@@ -196,11 +278,11 @@ export default function BalanceTopupPage() {
       setSubmitting(false);
     }
   }, [
+    estimatedFiat,
     locale,
     pendingLocked,
     quantity,
     quantityOk,
-    quoteFiat,
     quoteLoading,
     router,
     submitting,
@@ -254,9 +336,10 @@ export default function BalanceTopupPage() {
   const lockedCurrency =
     pendingTopup?.payment?.fiat_currency || pendingTopup?.fiat_currency || "UZS";
 
+  const payLabelLoading = quoteLoading && !estimatedFiat;
   const canContinue = pendingLocked
     ? !cancelling
-    : !typingPending && quantityOk && !!quoteFiat && !quoteLoading && !submitting;
+    : !typingPending && quantityOk && !!estimatedFiat && !payLabelLoading && !submitting;
   const showQuoteCard = pendingLocked || (!typingPending && quantityOk);
 
   usePageOnboardingReady("/balance/topup", (bounds != null || pendingLocked) && !pendingLocked);
@@ -312,10 +395,10 @@ export default function BalanceTopupPage() {
                     ) : (
                       "—"
                     )
-                  ) : quoteLoading ? (
+                  ) : payLabelLoading ? (
                     <Skeleton className="ml-auto h-3.5 w-24 rounded-full" />
-                  ) : quoteFiat ? (
-                    `${formatFiat(quoteFiat, "UZS")} UZS`
+                  ) : estimatedFiat ? (
+                    `${formatFiat(estimatedFiat, "UZS")} UZS`
                   ) : (
                     "—"
                   )
@@ -396,7 +479,6 @@ export default function BalanceTopupPage() {
         description={t.balanceTopUpCancelText}
         onConfirm={() => void onCancelPending()}
         loading={cancelling}
-        confirmVariant="ghost"
       />
     </PageContainer>
   );

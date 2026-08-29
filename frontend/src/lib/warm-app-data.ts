@@ -1,12 +1,13 @@
 import { apiFetch } from "@/lib/api";
 import type { RewardLedgerEntry } from "@/lib/balance";
-import { fetchRewardLedger } from "@/lib/balance";
+import { fetchBalanceTopupQuote, fetchRewardLedger } from "@/lib/balance";
 import type { TelegramGift } from "@/lib/gifts";
 import type { NftFacetsPayload, NftListing, NftsPage } from "@/lib/nfts";
 import { NFT_FACETS_CACHE_KEY, mapNftFacetsPayload } from "@/lib/nfts";
 import type { Asset, Order, OrdersPage, Quote, StarsPackage } from "@/lib/orders";
 import { fetchQueryCache, peekQueryCache, writeQueryCache } from "@/lib/query-cache";
 import {
+  balanceTopupQuoteCacheKey,
   giftsListCacheKey,
   PREMIUM_QUOTE_MONTHS,
   premiumQuoteCacheKey,
@@ -238,6 +239,11 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
         const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
         return { items: res.items, total: res.total, page: 1 };
       }),
+    );
+    run(() =>
+      fetchQueryCache(balanceTopupQuoteCacheKey(50, opts.configVersion), () =>
+        fetchBalanceTopupQuote(50),
+      ),
     );
     return;
   }

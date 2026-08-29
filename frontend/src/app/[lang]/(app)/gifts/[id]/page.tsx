@@ -25,6 +25,7 @@ import { useAutoResizeTextarea } from "@/lib/hooks/use-auto-resize-textarea";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders";
 import { showToast } from "@/lib/toast-store";
@@ -117,6 +118,8 @@ export default function GiftDetailPage() {
   const title = giftDisplayTitle(gift, locale);
   usePageHeaderTitle(gift ? title : null, { loading: Boolean(giftId) && !gift && loading });
 
+  usePageOnboardingReady("/gifts/detail", Boolean(gift));
+
   const price =
     gift?.amount_fiat != null
       ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
@@ -193,6 +196,7 @@ export default function GiftDetailPage() {
       {/* Width-locked square — no vh so Telegram keyboard can't shrink the hero. */}
       <div
         ref={heroRef}
+        data-onboard="gift-detail-hero"
         className={cn(
           "relative aspect-square w-full overflow-hidden",
           "-mt-[var(--mobile-top-clearance)]",
@@ -263,12 +267,14 @@ export default function GiftDetailPage() {
       </div>
 
       <div className="flex flex-col gap-4 px-[var(--space-page-x)] pb-[var(--space-page-y)]">
-        <RecipientUsernameField
-          ref={recipientRef}
-          asset="GIFTS"
-          forceError={forceError}
-          onStateChange={setRecipient}
-        />
+        <div data-onboard="gift-detail-recipient">
+          <RecipientUsernameField
+            ref={recipientRef}
+            asset="GIFTS"
+            forceError={forceError}
+            onStateChange={setRecipient}
+          />
+        </div>
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">

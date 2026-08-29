@@ -345,7 +345,7 @@ function InventoryHistory({
     <>
       <div className="flex flex-col gap-2">
         {items.map((event, index) => (
-          <div key={event.id} data-onboard={index === 0 ? "list-first-item" : undefined}>
+          <div key={event.id} data-onboard={index === 0 ? "inventory-history-card" : undefined}>
             <InventoryHistoryCard
               event={event}
               t={t}
@@ -393,7 +393,7 @@ function InventoryCard({
     <LocalizedLink
       href={href}
       prefetch
-      data-onboard={onboard ? "list-first-item" : undefined}
+      data-onboard={onboard ? "inventory-card" : undefined}
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       className={cn(

@@ -114,7 +114,7 @@ export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
       ) : (
         <div className="relative flex flex-col gap-2">
           {items.map((order, index) => (
-            <div key={order.id} data-onboard={index === 0 ? "list-first-item" : undefined}>
+            <div key={order.id} data-onboard={index === 0 ? "orders-card" : undefined}>
               <OrderListItem
                 order={order}
                 locale={locale}

@@ -1,4 +1,5 @@
 import { peekQueryCache } from "@/lib/query-cache";
+import type { BalanceTopupQuote } from "@/lib/balance";
 import { quoteRates, type Quote } from "@/lib/orders";
 import type { SubscriptionsMe } from "@/lib/subscriptions";
 
@@ -16,6 +17,13 @@ export function starsQuoteCacheKey(quantity: number, configVersion?: number | nu
 
 export function premiumQuoteCacheKey(months: number, configVersion?: number | null): string {
   return `orders:quote:PREMIUM:UZS:v${configVersionSuffix(configVersion)}:${months}`;
+}
+
+export function balanceTopupQuoteCacheKey(
+  quantity: number,
+  configVersion?: number | null,
+): string {
+  return `balance:topup:quote:v${configVersionSuffix(configVersion)}:${quantity}`;
 }
 
 export function giftsListCacheKey(locale: string, userId?: number | null): string {
@@ -89,4 +97,28 @@ export function peekPremiumQuotesHydration(
       ? discQuote
       : discountFromSubscriptionsMe();
   return { priceByMonths, quoteByMonths, discountPercent, missingCount };
+}
+
+export function peekBalanceTopupQuote(
+  quantity: number,
+  configVersion?: number | null,
+): BalanceTopupQuote | undefined {
+  return peekQueryCache<BalanceTopupQuote>(balanceTopupQuoteCacheKey(quantity, configVersion));
+}
+
+export type BalanceTopupQuoteHydration = {
+  quote: BalanceTopupQuote | null;
+  anchorUzsPerStar: number | null;
+};
+
+export function peekBalanceTopupQuoteHydration(
+  quantity: number,
+  configVersion?: number | null,
+): BalanceTopupQuoteHydration {
+  const cached = peekBalanceTopupQuote(quantity, configVersion);
+  const qty = Number(cached?.quantity ?? quantity);
+  const fiat = Number(cached?.amount_fiat);
+  const anchorUzsPerStar =
+    Number.isFinite(qty) && qty > 0 && Number.isFinite(fiat) && fiat > 0 ? fiat / qty : null;
+  return { quote: cached ?? null, anchorUzsPerStar };
 }

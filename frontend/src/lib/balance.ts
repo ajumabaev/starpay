@@ -1,4 +1,6 @@
 import { apiFetch } from "@/lib/api";
+import { fetchQueryCache } from "@/lib/query-cache";
+import { balanceTopupQuoteCacheKey } from "@/lib/quote-cache";
 import { newIdempotencyKey } from "@/lib/orders";
 
 export type RewardLedgerEntry = {
@@ -75,6 +77,15 @@ export function fetchRewardLedger(opts: {
 
 export function fetchBalanceTopupQuote(quantity: number) {
   return apiFetch<BalanceTopupQuote>(`/balance/topup/quote?quantity=${quantity}`);
+}
+
+export function fetchBalanceTopupQuoteCached(
+  quantity: number,
+  configVersion?: number | null,
+) {
+  return fetchQueryCache(balanceTopupQuoteCacheKey(quantity, configVersion), () =>
+    fetchBalanceTopupQuote(quantity),
+  );
 }
 
 export function createBalanceTopup(quantity: number, idempotencyKey?: string) {

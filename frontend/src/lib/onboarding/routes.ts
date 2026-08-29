@@ -40,8 +40,22 @@ export const DEFERRED_ONBOARDING_FLOWS = new Set([
   "profile-settings-currency",
 ]);
 
+const DETAIL_ROUTE_PATTERNS: { pattern: RegExp; binding: OnboardingRouteBinding }[] = [
+  { pattern: /^\/gifts\/[^/]+$/, binding: { flowId: "/gifts/detail", readyPage: "/gifts/detail" } },
+  { pattern: /^\/nfts\/[^/]+$/, binding: { flowId: "/nfts/detail", readyPage: "/nfts/detail" } },
+  {
+    pattern: /^\/inventory\/[^/]+$/,
+    binding: { flowId: "/inventory/detail", readyPage: "/inventory/detail" },
+  },
+];
+
 export function resolveOnboardingRouteBinding(pathname: string): OnboardingRouteBinding | null {
-  return ROUTE_BINDINGS[pathname] ?? null;
+  const exact = ROUTE_BINDINGS[pathname];
+  if (exact) return exact;
+  for (const row of DETAIL_ROUTE_PATTERNS) {
+    if (row.pattern.test(pathname)) return row.binding;
+  }
+  return null;
 }
 
 export function isDeferredOnboardingFlow(flowId: string): boolean {

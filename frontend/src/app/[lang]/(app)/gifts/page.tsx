@@ -177,7 +177,7 @@ function GiftCard({
       id={anchorId}
       href={`/gifts/${encodeURIComponent(gift.gift_id)}`}
       prefetch
-      data-onboard={onboard ? "list-first-item" : undefined}
+      data-onboard={onboard ? "gifts-card" : undefined}
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       onClick={() => {

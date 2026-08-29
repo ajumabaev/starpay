@@ -16,10 +16,13 @@ from apps.core.nft_inventory import (
     compute_nft_sale_fee_stars,
     compute_nft_sale_seller_net,
     deposit_gift_guide_images,
+    facets_from_qs,
     fulfill_inventory_nft_transfer,
     get_marketplace_listed_nft,
     ingest_custody_gift,
+    inventory_qs_for_user,
     list_user_nft,
+    listed_user_nfts_qs,
     reconcile_nft_custody,
     reserve_listed_nft,
     unlist_user_nft,
@@ -612,3 +615,36 @@ class NftSaleFeeTests(TestCase):
         cfg.save()
         self.assertEqual(compute_nft_sale_fee_stars(1, cfg=cfg), 1)
         self.assertEqual(compute_nft_sale_seller_net(1, cfg=cfg), 0)
+
+
+class NftFacetsTests(TestCase):
+    def setUp(self):
+        _enable_inventory()
+        self.user = User.objects.create_user(username="facets_user", password="x", telegram_id=303)
+
+    def test_facets_from_listed_qs_with_nested_select_related(self):
+        ingest_custody_gift(
+            slug="facet-gift",
+            from_telegram_id=303,
+            custody_msg_id=99,
+            raw={"title": "Cool Collection", "model": "Neo", "backdrop": "Blue", "symbol": "Star"},
+        )
+        list_user_nft(self.user, "facet-gift", price_stars=100)
+
+        facets = facets_from_qs(listed_user_nfts_qs())
+        self.assertIn("Cool Collection", [row["name"] for row in facets["collections"]])
+        self.assertIn("Neo", facets["models"])
+        self.assertIn("Blue", facets["backdrops"])
+        self.assertIn("Star", facets["symbols"])
+
+    def test_facets_from_inventory_qs_with_nested_select_related(self):
+        ingest_custody_gift(
+            slug="inv-facet",
+            from_telegram_id=303,
+            custody_msg_id=100,
+            raw={"title": "My Set", "model": "Basic"},
+        )
+
+        facets = facets_from_qs(inventory_qs_for_user(self.user))
+        self.assertIn("My Set", [row["name"] for row in facets["collections"]])
+        self.assertIn("Basic", facets["models"])
