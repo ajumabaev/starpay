@@ -259,11 +259,15 @@ export function MobileBottomNav() {
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       "disabled:pointer-events-none disabled:opacity-60",
     );
+    const primaryClassName =
+      pageCta.variant === "secondary" && !pageCta.secondary
+        ? cn(secondaryClassName, "w-full flex-none")
+        : cn(ctaClassName, pageCta.secondary && "min-w-0 flex-1");
     const primaryButton = (
       <button
         type="button"
         data-onboard="page-cta"
-        className={cn(ctaClassName, pageCta.secondary && "min-w-0 flex-1")}
+        className={primaryClassName}
         disabled={pageCta.disabled || pageCta.loading}
         aria-busy={pageCta.loading || undefined}
         onClick={pageCta.onClick}

@@ -16,6 +16,8 @@ export type BottomCtaState = {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  /** Primary button style; defaults to filled primary. */
+  variant?: "primary" | "secondary";
   secondary?: BottomCtaSecondary;
   /** Render labeled secondary before primary (e.g. withdraw left, sell right). */
   secondaryFirst?: boolean;

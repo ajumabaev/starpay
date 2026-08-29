@@ -411,6 +411,7 @@ export default function NftDetailPage() {
       ? {
           enabled: Boolean(nft),
           label: t.inventoryUnlist,
+          variant: "secondary" as const,
           disabled: inventoryAction || unlistConfirmOpen,
           loading: inventoryAction,
           onClick: openUnlistConfirm,

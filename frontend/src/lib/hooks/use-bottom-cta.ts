@@ -25,6 +25,7 @@ export function useBottomCta(opts: {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  variant?: "primary" | "secondary";
   secondary?: BottomCtaSecondary;
   secondaryFirst?: boolean;
 }) {
@@ -34,6 +35,7 @@ export function useBottomCta(opts: {
     disabled = false,
     loading = false,
     onClick,
+    variant = "primary",
     secondary,
     secondaryFirst = false,
   } = opts;
@@ -43,9 +45,9 @@ export function useBottomCta(opts: {
       clearBottomCta();
       return;
     }
-    setBottomCta({ label, disabled, loading, onClick, secondary, secondaryFirst });
+    setBottomCta({ label, disabled, loading, onClick, variant, secondary, secondaryFirst });
     return () => {
       clearBottomCta();
     };
-  }, [enabled, label, disabled, loading, onClick, secondary, secondaryFirst]);
+  }, [enabled, label, disabled, loading, onClick, variant, secondary, secondaryFirst]);
 }
