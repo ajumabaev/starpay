@@ -134,6 +134,31 @@ export async function ensureSession(opts?: { force?: boolean }): Promise<boolean
   return ensureSessionPromise;
 }
 
+async function readResponseJson<T>(res: Response): Promise<T> {
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  const trimmed = text.trim();
+  if (!trimmed) {
+    throw new ClientApiError("INVALID_RESPONSE", "", res.status || 0);
+  }
+  if (trimmed.startsWith("<")) {
+    throw new ClientApiError("INVALID_RESPONSE", "", res.status || 0);
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new ClientApiError("INVALID_RESPONSE", "", res.status || 0);
+  }
+}
+
+function errorFromJsonPayload(data: Record<string, unknown>, status: number): ClientApiError {
+  return new ClientApiError(
+    String(data.code || "REQUEST_FAILED"),
+    String(data.client_message || ""),
+    status,
+  );
+}
+
 export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise<T> {
   if (isDesignMode()) {
     try {
@@ -193,11 +218,15 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
       }
     }
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new ClientApiError(data.code || "REQUEST_FAILED", data.client_message || "", res.status);
+      try {
+        const data = await readResponseJson<Record<string, unknown>>(res);
+        throw errorFromJsonPayload(data, res.status);
+      } catch (error) {
+        if (error instanceof ClientApiError) throw error;
+        throw new ClientApiError("REQUEST_FAILED", "", res.status);
+      }
     }
-    if (res.status === 204) return undefined as T;
-    return res.json();
+    return readResponseJson<T>(res);
   } catch (error) {
     if (error instanceof ClientApiError) throw error;
     throw new ClientApiError("NETWORK_ERROR", "", 0);

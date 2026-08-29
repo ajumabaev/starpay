@@ -1,19 +1,16 @@
 "use client";
 
-import { useEffect, useId, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X } from "@phosphor-icons/react";
+import { CaretLeft, X } from "@phosphor-icons/react";
 
 import { useAuth } from "@/components/auth-provider";
 import { cn } from "@/lib/cn";
 import { useBodyScrollLock } from "@/lib/hooks/use-body-scroll-lock";
-import {
-  claimOverlay,
-  getActiveOverlayId,
-  releaseOverlay,
-  subscribeOverlay,
-} from "@/lib/overlay-store";
+import { useDismissWhenOverlayDisplaced } from "@/lib/hooks/use-dismiss-when-overlay-displaced";
+import { OVERLAY_Z } from "@/lib/overlay-z-index";
+import { claimOverlay, releaseOverlay } from "@/lib/overlay-store";
 import { dictionaries } from "@/lib/i18n";
 
 type ActionSheetProps = {
@@ -40,6 +37,16 @@ type ActionSheetProps = {
    */
   bodyScroll?: boolean;
   bodyClassName?: string;
+  /** Hide the title bar; keep a floating close button (title still used for aria-label). */
+  headerless?: boolean;
+  /** Title alignment in the standard header. Default center. */
+  titleAlign?: "center" | "left";
+  /** Optional back control on the left of the header (confirm / multi-step sheets). */
+  onBack?: () => void;
+  /** Panel slide-in duration (seconds). Default 0.24. */
+  panelDuration?: number;
+  /** Backdrop fade duration (seconds). Default 0.2. */
+  backdropDuration?: number;
 };
 
 export function ActionSheet({
@@ -53,12 +60,17 @@ export function ActionSheet({
   height,
   bodyScroll = true,
   bodyClassName,
+  headerless = false,
+  titleAlign = "center",
+  onBack,
+  panelDuration = 0.24,
+  backdropDuration = 0.2,
 }: ActionSheetProps) {
   const { locale } = useAuth();
   const t = dictionaries[locale];
   const overlayId = useId();
-  const activeId = useSyncExternalStore(subscribeOverlay, getActiveOverlayId, () => null);
   useBodyScrollLock(open);
+  useDismissWhenOverlayDisplaced(open, overlayId, onClose);
 
   useEffect(() => {
     if (!open) {
@@ -68,12 +80,6 @@ export function ActionSheet({
     claimOverlay(overlayId);
     return () => releaseOverlay(overlayId);
   }, [open, overlayId]);
-
-  // Another sheet/modal claimed exclusivity — dismiss this one.
-  useEffect(() => {
-    if (!open) return;
-    if (activeId != null && activeId !== overlayId) onClose();
-  }, [activeId, open, overlayId, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -91,17 +97,33 @@ export function ActionSheet({
   if (fill) panelStyle.height = height || maxHeight || "78%";
   else if (height) panelStyle.height = height;
 
+  const leftControl = onBack ? (
+    <button
+      type="button"
+      onClick={onBack}
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+      aria-label={t.back}
+    >
+      <CaretLeft className="h-5 w-5" weight="bold" />
+    </button>
+  ) : titleAlign === "center" ? (
+    <div className="w-10 shrink-0" aria-hidden />
+  ) : null;
+
   return createPortal(
     <AnimatePresence>
       {open ? (
-        <div className="fixed inset-0 z-[110]">
+        <div
+          className="starpay-overlay-root fixed inset-0"
+          style={{ zIndex: OVERLAY_Z.sheet }}
+        >
           <motion.button
             type="button"
             aria-label={t.close}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
+            transition={{ duration: backdropDuration, ease: "easeOut" }}
             className="absolute inset-0 cursor-default bg-background/70 backdrop-blur-[2px]"
             onClick={onClose}
           />
@@ -112,34 +134,64 @@ export function ActionSheet({
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
-              transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+              transition={{ duration: panelDuration, ease: [0.32, 0.72, 0, 1] }}
               style={panelStyle}
               className={cn(
-                "pointer-events-auto flex w-full max-w-[var(--app-shell-max-width)]",
+                "pointer-events-auto relative flex w-full max-w-[var(--app-shell-max-width)]",
                 !maxHeight && !fill && "max-h-[min(88dvh,720px)]",
-                "transform-gpu flex-col rounded-t-[12px] bg-surface px-3.5 pb-8 pt-3 will-change-transform",
+                "transform-gpu flex-col rounded-t-[12px] bg-surface px-4 pb-8 will-change-transform",
+                headerless ? "pt-7" : "pt-3",
                 className,
               )}
               role="dialog"
               aria-modal="true"
               aria-label={title}
+              data-overlay-scroll
             >
-              <div className="mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle pb-2.5">
-                <div className="w-10 shrink-0" aria-hidden />
-                <div className="flex flex-1 flex-col items-center gap-1 pt-1">
-                  {title ? (
-                    <h3 className="px-1.5 text-center text-base font-semibold text-foreground">{title}</h3>
-                  ) : null}
-                </div>
+              {headerless ? (
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+                  className="absolute right-4 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
                   aria-label={t.close}
                 >
                   <X className="h-5 w-5" weight="bold" />
                 </button>
-              </div>
+              ) : (
+                <div
+                  className={cn(
+                    "mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle pb-2.5",
+                    titleAlign === "left" && !onBack && "px-1",
+                  )}
+                >
+                  {leftControl}
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-col gap-1 pt-1",
+                      titleAlign === "center" || onBack ? "items-center" : "items-start",
+                    )}
+                  >
+                    {title ? (
+                      <h3
+                        className={cn(
+                          "text-base font-semibold text-foreground",
+                          titleAlign === "center" || onBack ? "px-1.5 text-center" : "text-left",
+                        )}
+                      >
+                        {title}
+                      </h3>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+                    aria-label={t.close}
+                  >
+                    <X className="h-5 w-5" weight="bold" />
+                  </button>
+                </div>
+              )}
 
               <div
                 className={cn(

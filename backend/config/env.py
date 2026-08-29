@@ -25,6 +25,19 @@ def public_origin() -> str:
     return env("PUBLIC_ORIGIN", "http://127.0.0.1").rstrip("/")
 
 
+def webapp_entry_url() -> str:
+    """Mini App entry — must include /{locale} so a root 307 does not drop #tgWebAppData."""
+    origin = public_origin()
+    try:
+        parsed = urlparse(origin)
+    except Exception:  # noqa: BLE001
+        return f"{origin}/en"
+    segments = [s for s in parsed.path.split("/") if s]
+    if segments and segments[-1] in {"en", "ru", "uz"}:
+        return origin
+    return f"{origin}/en"
+
+
 def allowed_hosts() -> list[str]:
     host = urlparse(public_origin()).hostname or "127.0.0.1"
     hosts = ["127.0.0.1", "localhost", "backend", host]

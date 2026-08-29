@@ -1,12 +1,15 @@
 "use client";
 
-import { PageContainer } from "@/components/layout/page-section";
-import { ProfileCurrencyList } from "@/components/profile/profile-currency-list";
+import { useEffect } from "react";
+
+import { useLocalizedRouter } from "@/components/ui/localized-link";
 
 export default function ProfileCurrencyPage() {
-  return (
-    <PageContainer>
-      <ProfileCurrencyList />
-    </PageContainer>
-  );
+  const router = useLocalizedRouter();
+
+  useEffect(() => {
+    router.replace("/profile/settings");
+  }, [router]);
+
+  return null;
 }

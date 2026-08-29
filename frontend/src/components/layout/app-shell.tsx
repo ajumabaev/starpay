@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { AppHeader } from "@/components/layout/app-header";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
+import { OnboardingProvider } from "@/components/onboarding/onboarding-provider";
 import { PaymentMethodSheet } from "@/components/payments/payment-method-sheet";
 import { RouteWarmup } from "@/components/route-warmup";
 import { ScrollToTopOnNavigate } from "@/components/scroll-to-top-on-navigate";
@@ -23,6 +24,7 @@ function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
   if (pathname === "/stars" || pathname === "/premium") return true;
   if (pathname === "/gifts" || pathname.startsWith("/gifts/")) return true;
   if (pathname === "/nfts" || pathname.startsWith("/nfts/")) return true;
+  if (pathname === "/inventory" || pathname.startsWith("/inventory/")) return true;
   if (ORDERS_LIST.has(pathname)) return true;
   if (pathname === "/tasks" || pathname.startsWith("/tasks/")) return true;
   // Pay / success keep room for the copy/pay CTA while the order awaits payment.
@@ -50,6 +52,7 @@ export function AppShell({
       <ScrollToTopOnNavigate />
       <TelegramBackButton />
       <AppHeader />
+      <OnboardingProvider />
       <ChannelSubscribeSheet />
       <PaymentMethodSheet />
       <div

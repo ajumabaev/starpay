@@ -13,6 +13,7 @@ import { showApiErrorToast } from "@/lib/api-errors";
 import { ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { useOrdersInfiniteQuery } from "@/lib/hooks/use-orders-infinite-query";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 
 export type OrdersListTab = "all" | "completed" | "cancelled";
@@ -79,18 +80,23 @@ export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
   }, [tab]);
 
   const emptyCopy = t[active.emptyKey] || t.emptyOrders;
+  usePageOnboardingReady(active.href, !loading, {
+    emptyList: !loading && items.length === 0,
+  });
 
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3 !pt-0">
-      <UnderlineTabNav
-        ariaLabel={t.navOrders}
-        activeId={tab}
-        items={TABS.map((row) => ({
-          id: row.id,
-          href: row.href,
-          label: t[row.labelKey],
-        }))}
-      />
+      <div data-onboard="orders-tabs">
+        <UnderlineTabNav
+          ariaLabel={t.navOrders}
+          activeId={tab}
+          items={TABS.map((row) => ({
+            id: row.id,
+            href: row.href,
+            label: t[row.labelKey],
+          }))}
+        />
+      </div>
 
       {loading && items.length === 0 ? (
         <OrdersListSkeleton count={10} />
@@ -107,18 +113,19 @@ export function OrdersTabPage({ tab }: { tab: OrdersListTab }) {
         </div>
       ) : (
         <div className="relative flex flex-col gap-2">
-          {items.map((order) => (
-            <OrderListItem
-              key={order.id}
-              order={order}
-              locale={locale}
-              timeZone={user?.timezone}
-              onChanged={reload}
-              detailsExpanded={expandedOrderId === order.id}
-              onDetailsExpandedChange={(open) => {
-                setExpandedOrderId(open ? order.id : null);
-              }}
-            />
+          {items.map((order, index) => (
+            <div key={order.id} data-onboard={index === 0 ? "list-first-item" : undefined}>
+              <OrderListItem
+                order={order}
+                locale={locale}
+                timeZone={user?.timezone}
+                onChanged={reload}
+                detailsExpanded={expandedOrderId === order.id}
+                onDetailsExpandedChange={(open) => {
+                  setExpandedOrderId(open ? order.id : null);
+                }}
+              />
+            </div>
           ))}
           <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
           {loadingMore ? <OrderListItemSkeleton /> : null}

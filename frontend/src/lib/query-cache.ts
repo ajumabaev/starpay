@@ -10,6 +10,26 @@ type CacheBucket = {
   inflight: Map<string, Promise<unknown>>;
 };
 
+/** Module-level fallback for infinite lists (survives hard cache delete). */
+const pagedLastByKey = new Map<string, unknown>();
+
+type PagedCacheListener = (prefix: string) => void;
+const pagedCacheListeners = new Set<PagedCacheListener>();
+
+/** Live-sync mounted infinite lists when cache is patched (buy/sell/unlist). */
+export function subscribePagedQueryCache(listener: PagedCacheListener): () => void {
+  pagedCacheListeners.add(listener);
+  return () => {
+    pagedCacheListeners.delete(listener);
+  };
+}
+
+function notifyPagedQueryCache(prefix: string): void {
+  for (const listener of pagedCacheListeners) {
+    listener(prefix);
+  }
+}
+
 /**
  * Survive Next.js Fast Refresh / HMR in dev — otherwise every hot reload
  * wipes the Map and pages flash skeletons even with data already known.
@@ -32,6 +52,86 @@ export function peekQueryCache<T>(key: string): T | undefined {
 
 export function writeQueryCache<T>(key: string, data: T): void {
   getBucket().store.set(key, { data, updatedAt: Date.now() });
+}
+
+export function peekPagedQueryLast<T>(key: string): T | undefined {
+  return pagedLastByKey.get(key) as T | undefined;
+}
+
+export function writePagedQueryLast(key: string, data: unknown): void {
+  pagedLastByKey.set(key, data);
+}
+
+/** Drop infinite-list session snapshots (used with {@link invalidateQueryCache}). */
+export function clearPagedQueryCache(prefixOrKey?: string): void {
+  if (!prefixOrKey) {
+    pagedLastByKey.clear();
+    return;
+  }
+  for (const key of [...pagedLastByKey.keys()]) {
+    if (key === prefixOrKey || key.startsWith(prefixOrKey)) {
+      pagedLastByKey.delete(key);
+    }
+  }
+}
+
+export type PagedCacheShape<T> = {
+  items: T[];
+  total: number;
+  page?: number;
+};
+
+/** Patch infinite-list caches in both the global store and pagedLastByKey. */
+export function patchPagedQueryCache<T>(
+  prefix: string,
+  mutator: (items: T[]) => T[],
+): void {
+  const apply = (key: string, entry: PagedCacheShape<T>) => {
+    const nextItems = mutator([...entry.items]);
+    if (nextItems.length === entry.items.length && nextItems.every((row, i) => row === entry.items[i])) {
+      return;
+    }
+    const delta = nextItems.length - entry.items.length;
+    const next: PagedCacheShape<T> = {
+      items: nextItems,
+      total: Math.max(nextItems.length, entry.total + delta),
+      page: entry.page,
+    };
+    writeQueryCache(key, next);
+    writePagedQueryLast(key, next);
+  };
+
+  for (const [key, raw] of pagedLastByKey.entries()) {
+    if (!key.startsWith(prefix)) continue;
+    const entry = raw as PagedCacheShape<T>;
+    if (Array.isArray(entry?.items)) apply(key, entry);
+  }
+
+  patchQueryCacheByPrefix<PagedCacheShape<T>>(prefix, (entry) => {
+    if (!Array.isArray(entry?.items)) return entry;
+    const nextItems = mutator([...entry.items]);
+    if (nextItems.length === entry.items.length && nextItems.every((row, i) => row === entry.items[i])) {
+      return entry;
+    }
+    const delta = nextItems.length - entry.items.length;
+    return {
+      ...entry,
+      items: nextItems,
+      total: Math.max(nextItems.length, entry.total + delta),
+    };
+  });
+
+  for (const [key, raw] of pagedLastByKey.entries()) {
+    if (!key.startsWith(prefix)) continue;
+    const fromStore = peekQueryCache<PagedCacheShape<T>>(key);
+    if (fromStore) pagedLastByKey.set(key, fromStore);
+  }
+
+  notifyPagedQueryCache(prefix);
+}
+
+export function removePagedQueryItem<T>(prefix: string, shouldRemove: (item: T) => boolean): void {
+  patchPagedQueryCache<T>(prefix, (items) => items.filter((item) => !shouldRemove(item)));
 }
 
 /**
@@ -58,9 +158,8 @@ export function invalidateQueryCache(prefixOrKey?: string): void {
   const { store, inflight } = getBucket();
   if (!prefixOrKey) {
     store.clear();
-    // Drop in-flight fetches too — otherwise a stale promise can rewrite the cache
-    // after SSE invalidation and freeze the UI on an old order status.
     inflight.clear();
+    clearPagedQueryCache();
     return;
   }
   for (const key of [...store.keys()]) {
@@ -72,6 +171,23 @@ export function invalidateQueryCache(prefixOrKey?: string): void {
     if (key === prefixOrKey || key.startsWith(prefixOrKey)) {
       inflight.delete(key);
     }
+  }
+  clearPagedQueryCache(prefixOrKey);
+}
+
+/** Patch cached entries whose keys start with `prefix`. Return null to delete. */
+export function patchQueryCacheByPrefix<T>(
+  prefix: string,
+  patch: (data: T, key: string) => T | null,
+): void {
+  const { store } = getBucket();
+  for (const key of [...store.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    const entry = store.get(key);
+    if (!entry) continue;
+    const next = patch(entry.data as T, key);
+    if (next === null) store.delete(key);
+    else store.set(key, { data: next, updatedAt: Date.now() });
   }
 }
 

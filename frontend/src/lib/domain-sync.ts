@@ -8,7 +8,13 @@
  * - {@link SSE_CONNECTED} covers missed pub/sub events after a reconnect.
  */
 
-export type DomainSyncScope = "wallet" | "orders" | "home" | "rewards" | "subscriptions";
+export type DomainSyncScope =
+  | "wallet"
+  | "orders"
+  | "home"
+  | "rewards"
+  | "subscriptions"
+  | "inventory";
 
 const DEFAULT_SUPPRESS_MS = 2_000;
 const suppressedUntil = new Map<DomainSyncScope, number>();
@@ -33,6 +39,7 @@ export const REWARD_BALANCE_CHANGED = "reward.balance_changed";
 export const REWARD_CLAIMED = "reward.claimed";
 export const SUBSCRIPTION_STATUS_CHANGED = "subscription.status_changed";
 export const CRYPTO_OPERATION_STATUS_CHANGED = "crypto.operation_status_changed";
+export const INVENTORY_CHANGED = "inventory.changed";
 /** Client-side: stream (re)opened — safe to soft-resync (no Redis backlog). */
 export const SSE_CONNECTED = "sse.connected";
 
@@ -55,6 +62,8 @@ export const SUBSCRIPTIONS_DOMAIN_EVENTS = [
 
 /** Events that mean the home buy flow may want a soft refresh. */
 export const HOME_DOMAIN_EVENTS = [ORDER_STATUS_CHANGED] as const;
+
+export const INVENTORY_DOMAIN_EVENTS = [INVENTORY_CHANGED, SSE_CONNECTED] as const;
 
 export function isOrdersDomainEvent(event: string): boolean {
   return event === ORDER_STATUS_CHANGED || event === SSE_CONNECTED;

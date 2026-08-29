@@ -80,6 +80,28 @@
     display: none !important;
   }
 
+  /* Onboarding spotlight — lift focused targets above the scrim (z 118). */
+  [data-onboarding-focused="true"] {
+    opacity: 1 !important;
+    filter: brightness(1.08) saturate(1.06) !important;
+    transition:
+      transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+      filter 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  [data-onboarding-focused="true"]:disabled {
+    opacity: 1 !important;
+  }
+
+  /* Overlay scroll lock: freeze page scroll without position:fixed (avoids
+     bottom letterbox gap behind translucent modal/sheet backdrops). */
+  html.starpay-scroll-locked,
+  html.starpay-scroll-locked body {
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
+    background: var(--background);
+  }
+
   a {
     color: inherit;
     text-decoration: none;
@@ -90,7 +112,8 @@
     cursor: pointer;
     /* Don't use `background: none` shorthand — it fights utility bg-* classes. */
     background-color: transparent;
-    border: none;
+    /* Width 0 only — keep solid style from Preflight so divide-y / border-* utilities work. */
+    border-width: 0;
   }
 
   ::selection {

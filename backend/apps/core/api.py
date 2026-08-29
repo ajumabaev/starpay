@@ -55,6 +55,13 @@ from .services import (
 )
 from .sse import iter_user_event_stream
 from .telegram_auth import verify_telegram_webapp_init_data
+from .telegram_profile import (
+    apply_telegram_profile as _sync_telegram_profile,
+    apply_tg_user_snapshot,
+    maybe_sync_user_from_init_data as _maybe_sync_user_from_init_data,
+    normalize_telegram_username as _normalize_telegram_username,
+    snapshot_from_tg_user,
+)
 
 User = get_user_model()
 api = NinjaAPI(title="StarPay API", csrf=False)
@@ -70,6 +77,20 @@ class ProfileUpdateIn(Schema):
     locale: str | None = None
     preferred_currency: str | None = None
     timezone: str | None = None
+    privacy_transparent: bool | None = None
+    privacy_show_channel: bool | None = None
+    privacy_show_leaderboard: bool | None = None
+    privacy_show_purchases_stars: bool | None = None
+    privacy_show_purchases_premium: bool | None = None
+    privacy_show_purchases_gifts: bool | None = None
+    privacy_show_purchases_nft: bool | None = None
+
+
+class OnboardingSyncIn(Schema):
+    """Merge onboarding progress — frontend decides what was shown."""
+
+    pages: list[str] = Field(default_factory=list)
+    elements: list[str] = Field(default_factory=list)
 
 
 class QuoteIn(Schema):
@@ -85,7 +106,7 @@ class QuoteIn(Schema):
 class CreateOrderIn(Schema):
     asset: str = "STARS"
     fiat_currency: str = "UZS"
-    recipient: str
+    recipient: str = ""
     idempotency_key: str
     quantity: int | None = None
     amount_crypto: str | None = None
@@ -94,6 +115,14 @@ class CreateOrderIn(Schema):
     gift_anonymous: bool = False
     gift_message: str = ""
     nft_slug: str | None = None
+
+
+class NftPriceIn(Schema):
+    price_stars: int
+
+
+class NftWithdrawIn(Schema):
+    recipient: str = ""
 
 
 class ValidateRecipientIn(Schema):
@@ -123,6 +152,11 @@ class RewardWithdrawIn(Schema):
 
 class RewardClaimIn(Schema):
     ids: list[int] = Field(default_factory=list)
+
+
+class BalanceTopupIn(Schema):
+    quantity: int
+    idempotency_key: str
 
 
 class SubscriptionOrderIn(Schema):
@@ -190,6 +224,15 @@ def _user_payload(user) -> dict:
         "locale": user.locale,
         "timezone": user.timezone,
         "preferred_currency": user.preferred_currency,
+        "privacy_transparent": user.privacy_transparent,
+        "privacy_show_channel": user.privacy_show_channel,
+        "privacy_show_leaderboard": user.privacy_show_leaderboard,
+        "privacy_show_purchases_stars": user.privacy_show_purchases_stars,
+        "privacy_show_purchases_premium": user.privacy_show_purchases_premium,
+        "privacy_show_purchases_gifts": user.privacy_show_purchases_gifts,
+        "privacy_show_purchases_nft": user.privacy_show_purchases_nft,
+        "onboarding_pages_visited": list(user.onboarding_pages_visited or []),
+        "onboarding_elements_seen": list(user.onboarding_elements_seen or []),
         "referral_code": link.code,
         "reward_stars": str(bal.available),
     }
@@ -207,10 +250,6 @@ def _detect_currency(*, timezone_name: str | None) -> str:
     return detect_preferred_currency(timezone_name=timezone_name)
 
 
-def _normalize_telegram_username(value: str | None) -> str:
-    return (value or "").lstrip("@").strip()[:32]
-
-
 def _parse_decimal(value: str | None, field: str) -> Decimal | None:
     if value is None or str(value).strip() == "":
         return None
@@ -221,78 +260,6 @@ def _parse_decimal(value: str | None, field: str) -> Decimal | None:
     if amount <= 0:
         raise ClientError("INVALID_AMOUNT", f"Invalid {field}", 400)
     return amount
-
-
-def _sync_telegram_profile(
-    user,
-    *,
-    first_name: str | None = None,
-    last_name: str | None = None,
-    telegram_username: str | None = None,
-    locale: str | None = None,
-    timezone_name: str | None = None,
-) -> list[str]:
-    """Update mutable Telegram profile fields only (never Django username / first_name / last_name)."""
-    updated: list[str] = []
-    if first_name is not None:
-        fn = (first_name or "")[:150]
-        if fn != (user.telegram_first_name or ""):
-            user.telegram_first_name = fn
-            updated.append("telegram_first_name")
-    if last_name is not None:
-        ln = (last_name or "")[:150]
-        if ln != (user.telegram_last_name or ""):
-            user.telegram_last_name = ln
-            updated.append("telegram_last_name")
-    if telegram_username is not None:
-        handle = _normalize_telegram_username(telegram_username)
-        if handle != (user.telegram_username or ""):
-            user.telegram_username = handle
-            updated.append("telegram_username")
-    # Locale is sticky once set (profile / create). Telegram language_code must not
-    # overwrite a saved preference on /me, re-login, or bot /start.
-    if locale:
-        loc = _normalize_locale(locale)
-        current = (user.locale or "").strip()
-        if not current and loc:
-            user.locale = loc
-            updated.append("locale")
-    if timezone_name:
-        tz = timezone_name.strip()[:64]
-        if tz and tz != (user.timezone or ""):
-            from .currency_detect import auto_currency_upgrade
-
-            new_currency = auto_currency_upgrade(
-                previous_timezone=user.timezone,
-                previous_currency=user.preferred_currency,
-                new_timezone=tz,
-            )
-            user.timezone = tz
-            updated.append("timezone")
-            if new_currency:
-                user.preferred_currency = new_currency
-                updated.append("preferred_currency")
-    return updated
-
-
-def _maybe_sync_user_from_init_data(request, user) -> None:
-    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
-    if not init_data or not user.telegram_id:
-        return
-    try:
-        tg_user = verify_telegram_webapp_init_data(init_data)
-    except ClientError:
-        return
-    if int(tg_user["id"]) != int(user.telegram_id):
-        return
-    updated = _sync_telegram_profile(
-        user,
-        first_name=tg_user.get("first_name"),
-        last_name=tg_user.get("last_name"),
-        telegram_username=tg_user.get("username"),
-    )
-    if updated:
-        user.save(update_fields=updated)
 
 
 @router.get("/health/")
@@ -344,18 +311,16 @@ def auth_telegram(request, payload: TGAuthIn):
     tg_user = verify_telegram_webapp_init_data(init_data)
     telegram_id = int(tg_user["id"])
     locale = _normalize_locale(tg_user.get("language_code"))
-    first_name = tg_user.get("first_name")
-    last_name = tg_user.get("last_name")
-    telegram_username = tg_user.get("username")
+    snap = snapshot_from_tg_user(tg_user)
     timezone_name = (payload.timezone or "").strip()[:64]
     preferred_currency = _detect_currency(timezone_name=timezone_name)
     user, created = User.objects.get_or_create(
         telegram_id=telegram_id,
         defaults={
             "username": f"tg_{telegram_id}",
-            "telegram_first_name": (first_name or "")[:150],
-            "telegram_last_name": (last_name or "")[:150],
-            "telegram_username": _normalize_telegram_username(telegram_username),
+            "telegram_first_name": snap["first_name"],
+            "telegram_last_name": snap["last_name"],
+            "telegram_username": snap["telegram_username"],
             "locale": locale,
             "timezone": timezone_name or "UTC",
             "preferred_currency": preferred_currency,
@@ -365,13 +330,7 @@ def auth_telegram(request, payload: TGAuthIn):
         raise ClientError("USER_BLOCKED", "User is blocked", 403)
 
     if not created:
-        updated = _sync_telegram_profile(
-            user,
-            first_name=first_name,
-            last_name=last_name,
-            telegram_username=telegram_username,
-            timezone_name=timezone_name,
-        )
+        updated = apply_tg_user_snapshot(user, tg_user, timezone_name=timezone_name)
         if updated:
             user.save(update_fields=updated)
 
@@ -423,7 +382,7 @@ def internal_bot_config(request):
             "bot_enabled": cfg.bot_enabled,
             "bot_token": cfg.bot_token,
             "bot_username": cfg.bot_username,
-            "webapp_url": settings.PUBLIC_ORIGIN,
+            "webapp_url": settings.WEBAPP_ENTRY_URL,
             "config_version": cfg.config_version,
             "runnable": cfg.is_runnable(),
         }
@@ -448,14 +407,18 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
     locale = _normalize_locale(payload.language_code)
     timezone_name = (payload.timezone or "").strip()[:64]
     preferred_currency = _detect_currency(timezone_name=timezone_name)
+    # Bot always has a live Telegram User — missing username means cleared.
+    first_name = (payload.first_name or "")[:150]
+    last_name = (payload.last_name or "")[:150]
+    telegram_username = _normalize_telegram_username(payload.telegram_username)
 
     user, created = User.objects.get_or_create(
         telegram_id=telegram_id,
         defaults={
             "username": f"tg_{telegram_id}",
-            "telegram_first_name": (payload.first_name or "")[:150],
-            "telegram_last_name": (payload.last_name or "")[:150],
-            "telegram_username": _normalize_telegram_username(payload.telegram_username),
+            "telegram_first_name": first_name,
+            "telegram_last_name": last_name,
+            "telegram_username": telegram_username,
             "locale": locale,
             "timezone": timezone_name or "UTC",
             "preferred_currency": preferred_currency,
@@ -463,9 +426,9 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
     )
     updated = _sync_telegram_profile(
         user,
-        first_name=payload.first_name,
-        last_name=payload.last_name,
-        telegram_username=payload.telegram_username,
+        first_name=first_name,
+        last_name=last_name,
+        telegram_username=telegram_username,
         # Only fill locale when unset (new rows already get it via defaults).
         locale=None if (user.locale or "").strip() else locale,
         timezone_name=timezone_name,
@@ -480,7 +443,7 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
 
     bind_ops_alert_recipient(
         telegram_id=telegram_id,
-        telegram_username=user.telegram_username or payload.telegram_username,
+        telegram_username=user.telegram_username or telegram_username,
     )
 
     return _no_store_json(
@@ -508,6 +471,12 @@ def public_config(request):
     maintenance = bool(cfg.maintenance_mode) or (not system_ready)
     usd_uzs = get_usd_uzs_rate(cfg.usd_uzs_rate)
     usd_rub = get_usd_rub_rate(cfg.usd_rub_rate)
+    from .nft_inventory import (
+        effective_nft_list_price_bounds,
+        effective_nft_withdraw_fee_stars,
+    )
+
+    nft_list_min, nft_list_max = effective_nft_list_price_bounds(cfg)
     return {
         "maintenance_mode": maintenance,
         "ready": system_ready,
@@ -517,6 +486,12 @@ def public_config(request):
         "bot_username": cfg.bot_username or None,
         "referral_enabled": bool(cfg.referral_enabled),
         "reward_withdraw_enabled": bool(cfg.reward_withdraw_enabled),
+        "nft_inventory_enabled": bool(getattr(cfg, "nft_inventory_enabled", False)),
+        "nft_list_min_stars": nft_list_min,
+        "nft_list_max_stars": nft_list_max,
+        "nft_withdraw_fee_stars": effective_nft_withdraw_fee_stars(cfg),
+        "nft_sale_fee_percent": str(getattr(cfg, "nft_sale_fee_percent", 1) or 0),
+        "nft_sale_fee_min_stars": int(getattr(cfg, "nft_sale_fee_min_stars", 1) or 0),
         "usd_uzs_rate": str(usd_uzs),
         "usd_rub_rate": str(usd_rub),
         "payment_methods": list_payment_methods(),
@@ -567,6 +542,9 @@ def recipients_photo(request, telegram_id: int):
 def me(request):
     user = _require_user(request)
     _maybe_sync_user_from_init_data(request, user)
+    from .nft_inventory import claim_pending_nfts_for_user
+
+    claim_pending_nfts_for_user(user)
     return _user_payload(user)
 
 
@@ -620,9 +598,46 @@ def update_me(request, payload: ProfileUpdateIn):
                     updated.append("preferred_currency")
             user.timezone = tz
             updated.append("timezone")
+    for field in (
+        "privacy_transparent",
+        "privacy_show_channel",
+        "privacy_show_leaderboard",
+        "privacy_show_purchases_stars",
+        "privacy_show_purchases_premium",
+        "privacy_show_purchases_gifts",
+        "privacy_show_purchases_nft",
+    ):
+        value = getattr(payload, field)
+        if value is not None and value != getattr(user, field):
+            setattr(user, field, value)
+            updated.append(field)
     if updated:
         user.save(update_fields=updated)
     return _user_payload(user)
+
+
+@router.patch("/me/onboarding")
+def sync_onboarding(request, payload: OnboardingSyncIn):
+    """Persist pages visited and elements seen (union merge)."""
+    user = _require_user(request, mutation=True)
+    pages = [str(p).strip() for p in (user.onboarding_pages_visited or []) if str(p).strip()]
+    elements = [str(e).strip() for e in (user.onboarding_elements_seen or []) if str(e).strip()]
+    changed = False
+    for raw in payload.pages:
+        key = (raw or "").strip()
+        if key and key not in pages:
+            pages.append(key)
+            changed = True
+    for raw in payload.elements:
+        key = (raw or "").strip()
+        if key and key not in elements:
+            elements.append(key)
+            changed = True
+    if changed:
+        user.onboarding_pages_visited = pages
+        user.onboarding_elements_seen = elements
+        user.save(update_fields=["onboarding_pages_visited", "onboarding_elements_seen"])
+    return {"pages": pages, "elements": elements}
 
 
 @router.get("/assets")
@@ -895,6 +910,7 @@ def _attach_nft_prices(payloads: list[dict[str, Any]], *, user=None) -> None:
             fiat_before = usdt_to_fiat(usdt_full, "UZS", cfg)
             fiat_amount = usdt_to_fiat(usdt_charged, "UZS", cfg)
         payload["amount_fiat"] = str(fiat_amount)
+        payload["price_uzs"] = str(fiat_amount)
         payload["fiat_currency"] = "UZS"
         if sub_pct > 0:
             payload["amount_fiat_before_discount"] = str(fiat_before)
@@ -944,6 +960,172 @@ def _load_live_nft_catalog() -> list[dict[str, Any]]:
     return fetch_live_resale_catalog(gift_ids, use_cache=True, allow_refresh=False)
 
 
+def _inventory_row_payload(row, *, user):
+    from .nft_inventory import user_nft_to_api_dict
+
+    out = user_nft_to_api_dict(row, viewer=user)
+    _attach_nft_prices([out], user=user)
+    return out
+
+
+@router.get("/inventory")
+def inventory_list(
+    request,
+    q: str = "",
+    collection: str = "",
+    model: str = "",
+    backdrop: str = "",
+    symbol: str = "",
+    sort: str = "newest",
+    page: int = 1,
+    page_size: int = 12,
+):
+    user = _require_user(request)
+    page = max(int(page or 1), 1)
+    page_size = min(clamp_page_size(page_size or 12), 48)
+    from .nft_inventory import (
+        apply_user_nft_filters,
+        assert_nft_inventory_enabled,
+        facets_from_qs,
+        inventory_qs_for_user,
+    )
+
+    assert_nft_inventory_enabled()
+    base_qs = inventory_qs_for_user(user)
+    facets = facets_from_qs(base_qs)
+    qs = apply_user_nft_filters(
+        base_qs,
+        q=q,
+        collection=collection,
+        model=model,
+        backdrop=backdrop,
+        symbol=symbol,
+    )
+    sort_key = (sort or "newest").strip().lower()
+    orderings = {
+        "price_asc": ("list_price_stars", "id"),
+        "price_desc": ("-list_price_stars", "-id"),
+        "newest": ("-updated_at", "-id"),
+        "oldest": ("updated_at", "id"),
+        "num_asc": ("asset__num", "id"),
+        "num_desc": ("-asset__num", "-id"),
+    }
+    qs = qs.order_by(*orderings.get(sort_key, ("-updated_at", "-id")))
+    total = qs.count()
+    start = (page - 1) * page_size
+    items = [_inventory_row_payload(row, user=user) for row in qs[start : start + page_size]]
+    return {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": items,
+        "collections": facets["collections"],
+        "facets": facets,
+        "expanding": False,
+    }
+
+
+@router.get("/inventory/facets")
+def inventory_facets(request):
+    user = _require_user(request)
+    from .nft_inventory import assert_nft_inventory_enabled, facets_from_qs, inventory_qs_for_user
+
+    assert_nft_inventory_enabled()
+    return facets_from_qs(inventory_qs_for_user(user))
+
+
+@router.get("/inventory/deposit-info")
+def inventory_deposit_info(request):
+    _require_user(request)
+    from .nft_inventory import (
+        assert_nft_inventory_enabled,
+        custody_deposit_username,
+        deposit_gift_guide_images,
+    )
+
+    assert_nft_inventory_enabled()
+    username = custody_deposit_username()
+    if not username:
+        raise ClientError("NFT_CUSTODY_NOT_CONFIGURED", "NFT custody account is unavailable", 503)
+    return {
+        "username": username,
+        "gift_guide_images": deposit_gift_guide_images(),
+        "instructions": [
+            f"Open @{username} in Telegram.",
+            "Send the collectible gift to this account.",
+            "Return to StarPay; the gift will appear in your inventory automatically.",
+        ],
+    }
+
+
+@router.get("/inventory/history")
+def inventory_history(request, page: int = 1, page_size: int = 20):
+    user = _require_user(request)
+    from .nft_inventory import assert_nft_inventory_enabled, user_nft_event_to_api_dict
+
+    assert_nft_inventory_enabled()
+    page = max(int(page or 1), 1)
+    page_size = min(clamp_page_size(page_size or 20), 100)
+    qs = user.nft_events.select_related("asset").order_by("-created_at", "-id")
+    total = qs.count()
+    start = (page - 1) * page_size
+    items = [user_nft_event_to_api_dict(event) for event in qs[start : start + page_size]]
+    return {"page": page, "page_size": page_size, "total": total, "items": items}
+
+
+@router.get("/inventory/{slug}")
+def inventory_detail(request, slug: str):
+    user = _require_user(request)
+    from .nft_inventory import assert_nft_inventory_enabled, inventory_qs_for_user
+
+    assert_nft_inventory_enabled()
+    row = inventory_qs_for_user(user).filter(asset__slug=str(slug or "").strip()).first()
+    if not row:
+        raise ClientError("NFT_NOT_OWNED", "NFT not found in your inventory", 404)
+    return _inventory_row_payload(row, user=user)
+
+
+@router.post("/inventory/{slug}/list")
+def inventory_list_nft(request, slug: str, payload: NftPriceIn):
+    user = _require_user(request, mutation=True)
+    from .nft_inventory import list_user_nft
+
+    return _inventory_row_payload(
+        list_user_nft(user, slug, price_stars=payload.price_stars),
+        user=user,
+    )
+
+
+@router.post("/inventory/{slug}/unlist")
+def inventory_unlist_nft(request, slug: str):
+    user = _require_user(request, mutation=True)
+    from .nft_inventory import unlist_user_nft
+
+    return _inventory_row_payload(unlist_user_nft(user, slug), user=user)
+
+
+@router.patch("/inventory/{slug}/price")
+def inventory_update_price(request, slug: str, payload: NftPriceIn):
+    user = _require_user(request, mutation=True)
+    from .nft_inventory import update_list_price
+
+    return _inventory_row_payload(
+        update_list_price(user, slug, price_stars=payload.price_stars),
+        user=user,
+    )
+
+
+@router.post("/inventory/{slug}/withdraw")
+def inventory_withdraw_nft(request, slug: str, payload: NftWithdrawIn):
+    user = _require_user(request, mutation=True)
+    from .nft_inventory import withdraw_user_nft
+
+    return _inventory_row_payload(
+        withdraw_user_nft(user, slug, recipient=payload.recipient or ""),
+        user=user,
+    )
+
+
 @router.get("/nfts")
 def nfts_list(
     request,
@@ -962,6 +1144,49 @@ def nfts_list(
     page_size = min(clamp_page_size(page_size or 12), 48)
     cfg = get_or_create_app_config()
     purchase_ok = nft_purchase_available(config=cfg)
+
+    if getattr(cfg, "nft_inventory_enabled", False):
+        from .nft_inventory import (
+            apply_user_nft_filters,
+            facets_from_qs,
+            listed_user_nfts_qs,
+            user_nft_to_api_dict,
+        )
+
+        base_qs = listed_user_nfts_qs()
+        facets = facets_from_qs(base_qs)
+        qs = apply_user_nft_filters(
+            base_qs,
+            q=q,
+            collection=collection,
+            model=model,
+            backdrop=backdrop,
+            symbol=symbol,
+        )
+        sort_key = (sort or "mix").strip().lower()
+        orderings = {
+            "price_asc": ("list_price_stars", "id"),
+            "price_desc": ("-list_price_stars", "-id"),
+            "newest": ("-listed_at", "-updated_at"),
+            "oldest": ("listed_at", "updated_at"),
+            "num_asc": ("asset__num", "id"),
+            "num_desc": ("-asset__num", "-id"),
+        }
+        qs = qs.order_by(*orderings.get(sort_key, ("-listed_at", "-updated_at")))
+        total = qs.count()
+        start = (page - 1) * page_size
+        items = [user_nft_to_api_dict(row, viewer=user) for row in qs[start : start + page_size]]
+        _attach_nft_prices(items, user=user)
+        return {
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "items": items,
+            "collections": facets["collections"],
+            "facets": facets,
+            "purchase_available": purchase_ok,
+            "expanding": False,
+        }
 
     from .nft_catalog import (
         active_listings_qs,
@@ -1059,6 +1284,10 @@ def nfts_facets(request):
     """Lightweight filter options — independent of catalog list cache/pagination."""
     _require_user(request)
     cfg = get_or_create_app_config()
+    if getattr(cfg, "nft_inventory_enabled", False):
+        from .nft_inventory import facets_from_qs, listed_user_nfts_qs
+
+        return facets_from_qs(listed_user_nfts_qs())
     from .nft_catalog import facets_payload
 
     if not getattr(cfg, "nft_catalog_enabled", False):
@@ -1207,6 +1436,17 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
 def nfts_detail(request, slug: str):
     user = _require_user(request)
     cfg = get_or_create_app_config()
+    if getattr(cfg, "nft_inventory_enabled", False):
+        from .nft_inventory import get_marketplace_listed_nft, user_nft_to_api_dict
+
+        # Unlisted / owned-by-someone-else custody rows → 404 (do not leak existence).
+        row = get_marketplace_listed_nft(slug)
+        out = user_nft_to_api_dict(row, viewer=user)
+        out["purchase_available"] = bool(
+            out["purchase_available"] and nft_purchase_available(config=cfg)
+        )
+        _attach_nft_prices([out], user=user)
+        return out
     if not getattr(cfg, "nft_catalog_enabled", False):
         raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
@@ -1470,31 +1710,66 @@ def rewards_balance(request):
 
 
 @router.get("/rewards/ledger")
-def rewards_ledger(request, page: int = 1, page_size: int = 20):
+def rewards_ledger(request, page: int = 1, page_size: int = 20, entry_type: str = ""):
     user = _require_user(request)
     from .models import RewardLedgerEntry
+    from .rewards import serialize_reward_ledger_entry
 
     page = max(int(page or 1), 1)
     page_size = clamp_page_size(page_size)
-    qs = RewardLedgerEntry.objects.filter(user=user)
+    qs = RewardLedgerEntry.objects.filter(user=user).select_related("crypto_operation")
+    et = (entry_type or "").strip().lower()
+    if et in {RewardLedgerEntry.CREDIT, RewardLedgerEntry.DEBIT}:
+        qs = qs.filter(entry_type=et)
     total = qs.count()
     items = qs.order_by("-created_at")[(page - 1) * page_size : page * page_size]
     return {
         "page": page,
         "page_size": page_size,
         "total": total,
-        "items": [
-            {
-                "id": e.id,
-                "entry_type": e.entry_type,
-                "asset_symbol": e.asset_symbol,
-                "amount": str(e.amount),
-                "reason": e.reason,
-                "created_at": e.created_at.isoformat(),
-            }
-            for e in items
-        ],
+        "items": [serialize_reward_ledger_entry(e) for e in items],
     }
+
+
+@router.get("/balance/topup/quote")
+def balance_topup_quote(request, quantity: int = 50):
+    user = _require_user(request)
+    from .balance_topup import quote_balance_topup
+
+    _ = user
+    return quote_balance_topup(quantity=int(quantity or 0))
+
+
+@router.post("/balance/topup")
+def balance_topup_create(request, payload: BalanceTopupIn):
+    user = _require_user(request, mutation=True)
+    from .balance_topup import create_balance_topup, serialize_balance_topup
+
+    op = create_balance_topup(
+        user=user,
+        quantity=int(payload.quantity),
+        idempotency_key=payload.idempotency_key or "",
+    )
+    return serialize_balance_topup(op)
+
+
+@router.get("/balance/topup/{operation_id}")
+def balance_topup_detail(request, operation_id: str):
+    user = _require_user(request)
+    from .balance_topup import serialize_balance_topup
+    from .models import CryptoOperation
+
+    op = (
+        CryptoOperation.objects.filter(
+            id=operation_id,
+            user=user,
+            op_type=CryptoOperation.OP_BALANCE_TOPUP,
+        )
+        .first()
+    )
+    if not op:
+        raise ClientError("OPERATION_NOT_FOUND", "Top-up not found", 404)
+    return serialize_balance_topup(op)
 
 
 @router.post("/rewards/withdraw")

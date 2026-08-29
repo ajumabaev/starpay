@@ -290,12 +290,21 @@ def _create_bot_container() -> None:
         return
     detail = data
     if isinstance(data, dict) and "No such image" in str(data):
-        detail = (
-            f"{data} — resolved image={image!r}. "
-            "On VPS: source deploy/images.env && docker pull \"$STARPAY_BOT_IMAGE\" "
-            "&& docker tag \"$STARPAY_BOT_IMAGE\" starpay-bot:local "
-            "then recreate backend with STARPAY_BOT_IMAGE from images.env"
-        )
+        env_name = (os.environ.get("ENVIRONMENT") or "").strip().lower()
+        if env_name in {"development", "dev", "local"}:
+            detail = (
+                f"{data} — resolved image={image!r}. "
+                "Dev: bot is profiled and was not built. Run `npm run build:bot` "
+                "(or `npm run up:dev`, which builds the bot image without starting it), "
+                "then Start bot again."
+            )
+        else:
+            detail = (
+                f"{data} — resolved image={image!r}. "
+                "On VPS: source deploy/images.env && docker pull \"$STARPAY_BOT_IMAGE\" "
+                "&& docker tag \"$STARPAY_BOT_IMAGE\" starpay-bot:local "
+                "then recreate backend with STARPAY_BOT_IMAGE from images.env"
+            )
     raise BotDockerError(_("Failed to create bot: %(details)s") % {"details": detail})
 
 

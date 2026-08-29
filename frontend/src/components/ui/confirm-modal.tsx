@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-provider";
 import { cn } from "@/lib/cn";
 import { useBodyScrollLock } from "@/lib/hooks/use-body-scroll-lock";
+import { useDismissWhenOverlayDisplaced } from "@/lib/hooks/use-dismiss-when-overlay-displaced";
 import { useOverlayPresence } from "@/lib/hooks/use-overlay-presence";
 import { claimOverlay, releaseOverlay } from "@/lib/overlay-store";
+import { OVERLAY_Z } from "@/lib/overlay-z-index";
 import { dictionaries } from "@/lib/i18n";
 
 interface ConfirmModalProps {
@@ -34,22 +36,33 @@ export function ConfirmModal({
   const overlayId = useId();
   const { mounted, visible, durationMs } = useOverlayPresence(open);
   useBodyScrollLock(mounted);
+  useDismissWhenOverlayDisplaced(open, overlayId, onClose);
 
-  // Register as the exclusive overlay so floating nav / other sheets step aside.
+  // Register as the exclusive overlay so other sheets/modals step aside.
   useEffect(() => {
     if (!open) {
       releaseOverlay(overlayId);
       return;
     }
-    claimOverlay(overlayId, { hideNav: false });
+    claimOverlay(overlayId);
     return () => releaseOverlay(overlayId);
   }, [open, overlayId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!mounted || typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+      className="starpay-overlay-root fixed inset-0 flex items-center justify-center p-4"
+      style={{ zIndex: OVERLAY_Z.sheet }}
       role="dialog"
       aria-modal
       aria-labelledby="confirm-modal-title"
@@ -65,6 +78,7 @@ export function ConfirmModal({
         onClick={onClose}
       />
       <div
+        data-overlay-scroll
         className={cn(
           "relative z-10 w-full max-w-[22rem] overflow-hidden rounded-[18px] bg-surface",
           "border border-border-subtle",

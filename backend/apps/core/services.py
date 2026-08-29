@@ -531,6 +531,34 @@ def mark_nft_parse_account_busy(account: Account | None, *, seconds: int = 30) -
     cache.set(f"nft_parse_busy_v1:{account.pk}", "1", timeout=max(5, min(int(seconds), 300)))
 
 
+def get_dedicated_nft_custody_account() -> Account | None:
+    """Dedicated nft_custody phone (not used when custody reuses gift-ops)."""
+    return Account.objects.filter(nft_custody=True).order_by("id").first()
+
+
+def get_nft_custody_account() -> Account | None:
+    """Authorized Telethon account that holds deposited user NFTs.
+
+    When App Config ``nft_custody_use_gift_ops_account`` is True (default), reuse
+    the gift-ops session (which may itself be the monitor). Otherwise require a
+    dedicated ``nft_custody`` account.
+    """
+    cfg = get_or_create_app_config()
+    if bool(getattr(cfg, "nft_custody_use_gift_ops_account", True)):
+        return get_gift_ops_account()
+    row = (
+        Account.objects.filter(nft_custody=True, is_authorized=True)
+        .order_by("id")
+        .first()
+    )
+    return row
+
+
+def nft_inventory_enabled(*, config: AppConfigSingleton | None = None) -> bool:
+    cfg = config or get_or_create_app_config()
+    return bool(getattr(cfg, "nft_inventory_enabled", False))
+
+
 def get_wallet() -> Wallet | None:
     return Wallet.objects.order_by("id").first()
 
@@ -830,6 +858,8 @@ def fiat_amounts_for_gift_stars(
 
 def nft_purchase_available(*, config: AppConfigSingleton | None = None) -> bool:
     cfg = config or get_or_create_app_config()
+    if nft_inventory_enabled(config=cfg):
+        return get_nft_custody_account() is not None
     if not getattr(cfg, "nft_catalog_enabled", False):
         return False
     return get_gift_ops_account() is not None
@@ -869,58 +899,69 @@ def build_quote(
         from .nft_persist import persist_collectible_catalog
         from .telethon_nft import fetch_live_nft_by_slug, fragment_nft_media
 
-        if not getattr(config, "nft_catalog_enabled", False):
-            raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
         slug = (nft_slug or "").strip()
         if not slug:
             raise ClientError("INVALID_AMOUNT", "Provide nft_slug", 400)
 
-        db_listing = CollectibleGiftListing.objects.filter(slug=slug).first()
-        if db_listing and not db_listing.is_listed:
-            raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
+        if nft_inventory_enabled(config=config):
+            from .nft_inventory import build_inventory_nft_quote_snapshot
 
-        # Purchase path: one live Telethon peek (browse never does this).
-        try:
-            listing = fetch_live_nft_by_slug(slug, allow_refresh=True)
-        except ClientError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("nft_live_verify_failed slug=%s", slug)
-            raise ClientError("NFT_UNAVAILABLE", "Could not verify NFT listing", 503) from exc
+            if not nft_purchase_available(config=config):
+                raise ClientError("NFT_UNAVAILABLE", "NFT marketplace is unavailable", 503)
+            nft_snapshot = build_inventory_nft_quote_snapshot(slug)
+            qty = int(nft_snapshot["list_price_stars"])
+            # Stars-balance settlement — no Fragment USDT pricing.
+            usdt_cost = Decimal("0")
+        else:
+            if not getattr(config, "nft_catalog_enabled", False):
+                raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
-        live_price = int((listing or {}).get("stars_price") or 0) if listing else 0
-        if not listing or live_price <= 0:
-            if db_listing and db_listing.is_listed:
-                soft_delist_listing(db_listing)
-            raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
+            db_listing = CollectibleGiftListing.objects.filter(slug=slug).first()
+            if db_listing and not db_listing.is_listed:
+                raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
 
-        # Persist fresh price/attrs for this slug only — never full-sync delist.
-        try:
-            persist_collectible_catalog([listing], deactivate_missing=False)
-        except Exception:  # noqa: BLE001
-            logger.exception("nft_quote_persist_failed slug=%s", slug)
+            # Purchase path: one live Telethon peek (browse never does this).
+            try:
+                listing = fetch_live_nft_by_slug(slug, allow_refresh=True)
+            except ClientError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("nft_live_verify_failed slug=%s", slug)
+                raise ClientError("NFT_UNAVAILABLE", "Could not verify NFT listing", 503) from exc
 
-        qty = live_price
-        usdt_cost = stars_usdt_cost_linear(qty)
-        media = fragment_nft_media(slug)
-        nft_snapshot = {
-            "slug": listing.get("slug") or slug,
-            "num": int(listing.get("num") or 0),
-            "title": listing.get("title") or "",
-            "collection_name": listing.get("collection_name") or "",
-            "name": listing.get("name") or slug,
-            "model": listing.get("model") or "",
-            "backdrop": listing.get("backdrop") or "",
-            "symbol": listing.get("symbol") or "",
-            "stars_price": qty,
-            "telegram_url": listing.get("telegram_url") or f"https://t.me/nft/{slug}",
-            "preview_url": listing.get("preview_url") or media["preview_url"],
-            "thumb_url": listing.get("thumb_url") or media["thumb_url"],
-            "animated_url": listing.get("animated_url") or media["animated_url"],
-            "is_animated": True,
-        }
-        if db_listing and int(db_listing.stars_price or 0) != qty:
-            nft_snapshot["price_changed"] = True
+            live_price = int((listing or {}).get("stars_price") or 0) if listing else 0
+            if not listing or live_price <= 0:
+                if db_listing and db_listing.is_listed:
+                    soft_delist_listing(db_listing)
+                raise ClientError("NFT_NOT_FOR_SALE", "This NFT is no longer for sale", 409)
+
+            # Persist fresh price/attrs for this slug only — never full-sync delist.
+            try:
+                persist_collectible_catalog([listing], deactivate_missing=False)
+            except Exception:  # noqa: BLE001
+                logger.exception("nft_quote_persist_failed slug=%s", slug)
+
+            qty = live_price
+            usdt_cost = stars_usdt_cost_linear(qty)
+            media = fragment_nft_media(slug)
+            nft_snapshot = {
+                "slug": listing.get("slug") or slug,
+                "num": int(listing.get("num") or 0),
+                "title": listing.get("title") or "",
+                "collection_name": listing.get("collection_name") or "",
+                "name": listing.get("name") or slug,
+                "model": listing.get("model") or "",
+                "backdrop": listing.get("backdrop") or "",
+                "symbol": listing.get("symbol") or "",
+                "stars_price": qty,
+                "telegram_url": listing.get("telegram_url") or f"https://t.me/nft/{slug}",
+                "preview_url": listing.get("preview_url") or media["preview_url"],
+                "thumb_url": listing.get("thumb_url") or media["thumb_url"],
+                "animated_url": listing.get("animated_url") or media["animated_url"],
+                "is_animated": True,
+            }
+            if db_listing and int(db_listing.stars_price or 0) != qty:
+                nft_snapshot["price_changed"] = True
     elif product == PRODUCT_GIFTS:
         from .models import TelegramGift
 
@@ -1077,14 +1118,28 @@ def build_quote(
         "expires_at": expires_at.isoformat(),
         "fragment": {
             "provider": (
-                "telethon+fragment" if product in {PRODUCT_GIFTS, PRODUCT_NFT} else "fragment"
+                "custody"
+                if product == PRODUCT_NFT and bool((nft_snapshot or {}).get("inventory"))
+                else (
+                    "telethon+fragment"
+                    if product in {PRODUCT_GIFTS, PRODUCT_NFT}
+                    else "fragment"
+                )
             ),
             "product_type": product,
-            "payment_method": "auto",
-            "payment_methods": [
-                fragment_client.FRAGMENT_PAYMENT_USDT,
-                fragment_client.FRAGMENT_PAYMENT_TON,
-            ],
+            "payment_method": (
+                "inventory"
+                if product == PRODUCT_NFT and bool((nft_snapshot or {}).get("inventory"))
+                else "auto"
+            ),
+            "payment_methods": (
+                []
+                if product == PRODUCT_NFT and bool((nft_snapshot or {}).get("inventory"))
+                else [
+                    fragment_client.FRAGMENT_PAYMENT_USDT,
+                    fragment_client.FRAGMENT_PAYMENT_TON,
+                ]
+            ),
             "quantity": qty,
             "usd_price": str(usdt_cost),
         },
@@ -1144,9 +1199,26 @@ def _cancel_pending_order_locked(order: BuyOrder) -> None:
         payment.save(update_fields=["status", "archived_payment_id", "payment_id", "updated_at"])
     order.status = BuyOrder.STATUS_CANCELLED
     order.save(update_fields=["status", "updated_at"])
-    publish_user_event(
-        order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
-    )
+    from .nft_inventory import release_nft_reservation
+
+    try:
+        release_nft_reservation(order=order, restore=True)
+    except Exception:
+        logger.exception("nft_reservation_release_failed order=%s", order.id)
+        try:
+            from .ops_alerts import enqueue_ops_alert
+
+            enqueue_ops_alert(f"NFT reservation release failed on cancel: order={order.id}")
+        except Exception:  # noqa: BLE001
+            logger.exception("nft_release_ops_alert_failed order=%s", order.id)
+        raise
+    reason = ""
+    if isinstance(order.metadata, dict):
+        reason = str(order.metadata.get("cancel_reason") or "")
+    data: dict[str, Any] = {"order_id": str(order.id), "status": order.status}
+    if reason:
+        data["reason"] = reason
+    publish_user_event(order.user_id, ORDER_STATUS_CHANGED, data=data)
 
 
 def cancel_user_pending_orders(*, user: User) -> int:
@@ -1188,7 +1260,16 @@ def create_buy_order(
             raise ClientError("IDEMPOTENCY_CONFLICT", "Idempotency key already used", 409)
         return existing
 
-    handle = fragment_client.normalize_username(recipient)
+    inventory_nft = False
+    pre_quote_asset = get_enabled_asset(asset_symbol or DEFAULT_STARS_ASSET)
+    if asset_product_type(pre_quote_asset) == PRODUCT_NFT and nft_inventory_enabled():
+        inventory_nft = True
+
+    handle = ""
+    if inventory_nft:
+        handle = (user.telegram_username or f"user{user.telegram_id}" or "buyer").lstrip("@")
+    else:
+        handle = fragment_client.normalize_username(recipient)
     quote = build_quote(
         asset_symbol=asset_symbol or DEFAULT_STARS_ASSET,
         fiat_currency=fiat_currency,
@@ -1203,9 +1284,11 @@ def create_buy_order(
     product = str(quote.get("product_type") or asset_product_type(asset))
     if product == PRODUCT_NFT and not nft_purchase_available():
         raise ClientError("NFT_UNAVAILABLE", "NFT purchases are temporarily unavailable", 503)
+    if product == PRODUCT_NFT and bool((quote.get("nft") or {}).get("inventory")):
+        inventory_nft = True
     qty = int(quote["quantity"])
     recipient_telegram_id = 0
-    if validate_recipient_live:
+    if validate_recipient_live and not inventory_nft:
         if product == PRODUCT_PREMIUM:
             fragment_client.validate_premium_recipient(handle, months=qty)
         elif product in {PRODUCT_GIFTS, PRODUCT_NFT}:
@@ -1267,11 +1350,14 @@ def create_buy_order(
     if product == PRODUCT_NFT:
         nft_snap = dict(quote.get("nft") or {})
         nft_snap["recipient_telegram_id"] = recipient_telegram_id
+        if inventory_nft:
+            nft_snap["inventory"] = True
         fragment_snap["nft"] = nft_snap
         meta.update(
             {
                 "nft_slug": nft_snap.get("slug") or nft_slug,
                 "stars_price": nft_snap.get("stars_price") or qty,
+                "list_price_stars": nft_snap.get("list_price_stars") or qty,
                 "recipient_telegram_id": recipient_telegram_id,
                 "media_revision_id": nft_snap.get("media_revision_id"),
                 "title": nft_snap.get("title") or "",
@@ -1284,6 +1370,8 @@ def create_buy_order(
                 "thumb_url": nft_snap.get("thumb_url"),
                 "animated_url": nft_snap.get("animated_url"),
                 "telegram_url": nft_snap.get("telegram_url"),
+                "inventory": bool(inventory_nft),
+                "pay_with_stars": bool(inventory_nft),
             }
         )
     order = BuyOrder.objects.create(
@@ -1295,11 +1383,13 @@ def create_buy_order(
         recipient=handle,
         destination_address=handle,
         fiat_currency=quote["fiat_currency"],
-        amount_fiat=Decimal(quote["amount_fiat"]),
-        amount_fiat_before_discount=Decimal(before) if before else None,
-        amount_usdt_cost=Decimal(quote["amount_usdt_cost"]),
-        amount_usdt_charged=Decimal(quote["amount_usdt_charged"]),
-        margin_percent=int(quote["margin_percent"]),
+        amount_fiat=Decimal("0") if inventory_nft else Decimal(quote["amount_fiat"]),
+        amount_fiat_before_discount=(
+            None if inventory_nft else (Decimal(before) if before else None)
+        ),
+        amount_usdt_cost=Decimal("0") if inventory_nft else Decimal(quote["amount_usdt_cost"]),
+        amount_usdt_charged=Decimal("0") if inventory_nft else Decimal(quote["amount_usdt_charged"]),
+        margin_percent=0 if inventory_nft else int(quote["margin_percent"]),
         subscription_discount_percent=Decimal(str(quote.get("subscription_discount_percent") or "0")),
         subscription_plan_id=quote.get("subscription_plan_id"),
         stonfi_raw=fragment_snap,
@@ -1307,8 +1397,31 @@ def create_buy_order(
         idempotency_key=key,
         metadata=meta,
     )
-    _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
-    publish_user_event(user.id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status})
+    if inventory_nft:
+        from .nft_inventory_admin import assert_user_nft_ops_allowed
+
+        assert_user_nft_ops_allowed(user)
+        from .nft_inventory import settle_inventory_nft_stars_purchase
+
+        # Instant Stars settlement: debit buyer → transfer → credit seller.
+        # No card payment / Celery fulfill for custody marketplace.
+        settle_inventory_nft_stars_purchase(order=order)
+        tx_id = f"nft_stars:{order.id}"
+        order.payout_tx_hash = tx_id
+        order.swap_tx_hash = tx_id
+        order.save(update_fields=["payout_tx_hash", "swap_tx_hash", "updated_at"])
+        _complete_order_from_transfers(
+            order,
+            dry_run=False,
+            swap_tx=tx_id,
+            payout_tx=tx_id,
+        )
+        order.refresh_from_db()
+    else:
+        _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
+        publish_user_event(
+            user.id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
+        )
     return order
 
 
@@ -1521,6 +1634,13 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
                 if "is_animated" in nft
                 else (nft.get("animated_url") or meta.get("animated_url"))
             ),
+            "inventory": bool(nft.get("inventory") or meta.get("inventory")),
+            "pay_with_stars": bool(
+                nft.get("pay_with_stars")
+                or meta.get("pay_with_stars")
+                or nft.get("inventory")
+                or meta.get("inventory")
+            ),
         }
     return out
 
@@ -1652,7 +1772,7 @@ def confirm_card_payment_match(
     source: str = "humo_bot",
 ) -> Payment | None:
     """Match scraped HUMO notification to a pending payment (exact amount + last4)."""
-    from .models import SubscriptionOrder
+    from .models import CryptoOperation, SubscriptionOrder
     from .subscriptions import _mark_subscription_paid
 
     amount = Decimal(amount).quantize(FIAT_DECIMALS)
@@ -1678,10 +1798,12 @@ def confirm_card_payment_match(
         .select_related(
             "order",
             "subscription_order",
+            "crypto_operation",
             "card",
             "order__user",
             "order__asset",
             "subscription_order__plan",
+            "crypto_operation__user",
         )
         .filter(
             status=Payment.STATUS_PENDING,
@@ -1714,6 +1836,14 @@ def confirm_card_payment_match(
             payment.subscription_order_id
             and payment.subscription_order
             and payment.subscription_order.status == SubscriptionOrder.STATUS_PENDING_PAYMENT
+        ):
+            matched = payment
+            break
+        if (
+            payment.crypto_operation_id
+            and payment.crypto_operation
+            and payment.crypto_operation.op_type == CryptoOperation.OP_BALANCE_TOPUP
+            and payment.crypto_operation.status == CryptoOperation.STATUS_PENDING
         ):
             matched = payment
             break
@@ -1764,6 +1894,15 @@ def confirm_card_payment_match(
     if matched.subscription_order_id:
         _mark_subscription_paid(
             order=matched.subscription_order,
+            payment=matched,
+            provider_ref=f"humo:{telegram_message_id or event.id}",
+            metadata={"payment_event_id": str(event.id), "card_last4": last4},
+        )
+    elif matched.crypto_operation_id:
+        from .balance_topup import complete_balance_topup_from_payment
+
+        complete_balance_topup_from_payment(
+            op=matched.crypto_operation,
             payment=matched,
             provider_ref=f"humo:{telegram_message_id or event.id}",
             metadata={"payment_event_id": str(event.id), "card_last4": last4},
@@ -1830,11 +1969,44 @@ def _record_broadcast_hash(
 
 
 def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
+    from .nft_inventory import inventory_nft_sale_settled, release_nft_reservation
+
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    inventory_nft = bool(meta.get("inventory")) or bool(
+        ((order.stonfi_raw or {}).get("nft") or {}).get("inventory")
+    )
+    # Inventory transfer already committed — never mark FAILED / re-list the NFT.
+    if inventory_nft and inventory_nft_sale_settled(order=order):
+        logger.warning(
+            "fulfill_recover_settled_inventory order=%s code=%s — completing instead of fail",
+            order.id,
+            code,
+        )
+        tx_id = (order.payout_tx_hash or f"nft:{order.id}:recovered").strip()
+        _complete_order_from_transfers(
+            order,
+            dry_run=False,
+            swap_tx=tx_id,
+            payout_tx=tx_id,
+        )
+        return
+
     order.status = BuyOrder.STATUS_FAILED
     order.failed_at = timezone.now()
     order.failure_code = (code or "FULFILLMENT_FAILED")[:64]
     order.failure_reason = (reason or "Fulfillment failed")[:255]
     order.save(update_fields=["status", "failed_at", "failure_reason", "failure_code", "updated_at"])
+    try:
+        release_nft_reservation(order=order, restore=True)
+    except Exception:
+        logger.exception("nft_reservation_release_on_fail order=%s", order.id)
+        try:
+            from .ops_alerts import enqueue_ops_alert
+
+            enqueue_ops_alert(f"NFT reservation release failed on fail: order={order.id}")
+        except Exception:  # noqa: BLE001
+            logger.exception("nft_release_ops_alert_failed order=%s", order.id)
+        raise
     publish_user_event(
         order.user_id,
         ORDER_STATUS_CHANGED,
@@ -2138,7 +2310,18 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     - prepare claims + treasury debit before calling Fragment
     - payout claim tx_hash = Fragment transaction id (idempotent resume)
     - COMPLETED only after a successful Fragment purchase result
+    - Redis fulfill lock prevents two workers racing the same order
     """
+    from .locks import try_named_lock
+
+    with try_named_lock(f"fulfill:{order_id}", ttl_seconds=900) as owned:
+        if not owned:
+            logger.info("fulfill_skipped_lock order=%s", order_id)
+            return {"ok": False, "error": "fulfill_in_progress"}
+        return _fulfill_order_locked(order_id)
+
+
+def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
     prepared = _fulfill_prepare(order_id)
     if prepared.get("done"):
         return prepared["result"]
@@ -2339,13 +2522,21 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         if order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
             return {"ok": False, "error": f"bad_status:{order.status}"}
 
-        if not fragment_client.is_configured() or not execution_enabled():
-            _mark_order_failed(
-                order,
-                code="LIVE_EXECUTION_REQUIRED",
-                reason="Live execution is disabled or Fragment wallet is not configured",
-            )
-            return {"ok": False, "error": "LIVE_EXECUTION_REQUIRED"}
+        meta_gate = order.metadata if isinstance(order.metadata, dict) else {}
+        inventory_gate = bool(meta_gate.get("inventory")) or bool(
+            ((order.stonfi_raw or {}).get("nft") or {}).get("inventory")
+        )
+        product_gate = str(
+            meta_gate.get("product_type") or asset_product_type(order.asset)
+        ).strip().lower()
+        if not (product_gate == PRODUCT_NFT and inventory_gate):
+            if not fragment_client.is_configured() or not execution_enabled():
+                _mark_order_failed(
+                    order,
+                    code="LIVE_EXECUTION_REQUIRED",
+                    reason="Live execution is disabled or Fragment wallet is not configured",
+                )
+                return {"ok": False, "error": "LIVE_EXECUTION_REQUIRED"}
 
         order.dry_run = False
         order.status = BuyOrder.STATUS_FULFILLING
@@ -2359,9 +2550,17 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
             product = str(meta.get("product_type") or asset_product_type(order.asset)).strip().lower()
             if product not in {PRODUCT_STARS, PRODUCT_PREMIUM, PRODUCT_GIFTS, PRODUCT_NFT}:
                 product = PRODUCT_STARS
+            inventory_nft = product == PRODUCT_NFT and (
+                bool(meta.get("inventory"))
+                or bool(((order.stonfi_raw or {}).get("nft") or {}).get("inventory"))
+            )
 
             need_usdt = Decimal(order.amount_usdt_cost or 0)
-            if need_usdt <= 0:
+            if inventory_nft:
+                need_usdt = Decimal("0")
+                order.amount_usdt_cost = need_usdt
+                order.save(update_fields=["amount_usdt_cost", "updated_at"])
+            elif need_usdt <= 0:
                 if product == PRODUCT_PREMIUM:
                     need_usdt = fragment_client.get_premium_usd_price(order.quantity)
                 else:
@@ -2404,7 +2603,9 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 order.save(update_fields=["amount_usdt_cost", "stonfi_raw", "updated_at"])
 
             username = (order.recipient or order.destination_address or "").lstrip("@")
-            if not username:
+            if inventory_nft:
+                username = username or "inventory"
+            elif not username:
                 raise ClientError("INVALID_RECIPIENT", "Order is missing recipient username", 400)
             quantity = order.quantity
 
@@ -2429,6 +2630,10 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 treasury_reason = "fragment_gifts_buy"
                 treasury_key = f"fragment_gifts:{order.id}"
                 product_label = "gifts"
+            elif product == PRODUCT_NFT and inventory_nft:
+                treasury_reason = "nft_inventory_sale"
+                treasury_key = f"nft_inventory:{order.id}"
+                product_label = "nft"
             elif product == PRODUCT_NFT:
                 treasury_reason = "fragment_nft_buy"
                 treasury_key = f"fragment_nft:{order.id}"
@@ -2438,26 +2643,30 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 treasury_key = f"fragment_stars:{order.id}"
                 product_label = "stars"
             provider_label = (
-                "telethon+fragment" if product in {PRODUCT_GIFTS, PRODUCT_NFT} else "fragment"
+                "custody"
+                if inventory_nft
+                else ("telethon+fragment" if product in {PRODUCT_GIFTS, PRODUCT_NFT} else "fragment")
             )
-            treasury_row = apply_treasury_entry(
-                entry_type=TreasuryLedgerEntry.DEBIT,
-                amount=need_usdt,
-                reason=treasury_reason,
-                idempotency_key=treasury_key,
-                order=order,
-                metadata={
-                    "asset": order.asset.symbol,
-                    "product_type": product,
-                    "quantity": quantity,
-                    "recipient": username,
-                    "payment_method": "auto",
-                    "payment_methods": [
-                        fragment_client.FRAGMENT_PAYMENT_USDT,
-                        fragment_client.FRAGMENT_PAYMENT_TON,
-                    ],
-                },
-            )
+            treasury_row = None
+            if need_usdt > 0:
+                treasury_row = apply_treasury_entry(
+                    entry_type=TreasuryLedgerEntry.DEBIT,
+                    amount=need_usdt,
+                    reason=treasury_reason,
+                    idempotency_key=treasury_key,
+                    order=order,
+                    metadata={
+                        "asset": order.asset.symbol,
+                        "product_type": product,
+                        "quantity": quantity,
+                        "recipient": username,
+                        "payment_method": "auto",
+                        "payment_methods": [
+                            fragment_client.FRAGMENT_PAYMENT_USDT,
+                            fragment_client.FRAGMENT_PAYMENT_TON,
+                        ],
+                    },
+                )
 
             OnChainTransfer.objects.get_or_create(
                 idempotency_key=f"swap:{order.id}",
@@ -2467,7 +2676,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "status": OnChainTransfer.STATUS_SUBMITTED,
                     "asset_symbol": "USDT",
                     "amount": need_usdt,
-                    "from_address": "fragment:wallet",
+                    "from_address": "custody:inventory" if inventory_nft else "fragment:wallet",
                     "to_address": f"{product_label}:@{username}",
                     "tx_hash": (order.swap_tx_hash or ""),
                     "treasury_entry": treasury_row,
@@ -2487,7 +2696,9 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     "asset_symbol": order.asset.symbol,
                     "amount": order.amount_crypto,
                     "from_address": (
-                        "telethon:gifts"
+                        "custody:inventory"
+                        if inventory_nft
+                        else "telethon:gifts"
                         if product == PRODUCT_GIFTS
                         else "telethon:nft"
                         if product == PRODUCT_NFT

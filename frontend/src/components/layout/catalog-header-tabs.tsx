@@ -40,6 +40,7 @@ export function CatalogHeaderPill({ className }: { className?: string }) {
       )}
       role="tablist"
       aria-label={t.catalogTabsAria}
+      data-onboard="catalog-tabs"
     >
       {!activeId ? (
         <span

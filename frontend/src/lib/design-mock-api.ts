@@ -30,11 +30,20 @@ const MOCK_ME = {
   telegram_username: "starpay_user",
   telegram_first_name: "Star",
   telegram_last_name: "Pay",
-  locale: "ru",
+  locale: "en",
   timezone: "Asia/Tashkent",
   preferred_currency: "USD",
+  privacy_transparent: true,
+  privacy_show_channel: true,
+  privacy_show_leaderboard: true,
+  privacy_show_purchases_stars: true,
+  privacy_show_purchases_premium: true,
+  privacy_show_purchases_gifts: true,
+  privacy_show_purchases_nft: true,
   referral_code: "STARDEMO",
   reward_stars: "125",
+  onboarding_pages_visited: [] as string[],
+  onboarding_elements_seen: [] as string[],
 };
 
 const MOCK_CONFIG = {
@@ -46,6 +55,12 @@ const MOCK_CONFIG = {
   bot_username: "starpay_bot",
   referral_enabled: true,
   reward_withdraw_enabled: true,
+  nft_inventory_enabled: true,
+  nft_list_min_stars: 1,
+  nft_list_max_stars: 1_000_000,
+  nft_withdraw_fee_stars: 25,
+  nft_sale_fee_percent: "1",
+  nft_sale_fee_min_stars: 1,
   usd_uzs_rate: "12500",
   usd_rub_rate: "90",
   stars_volume_discounts: [],
@@ -91,6 +106,126 @@ const MOCK_PACKAGES: StarsPackage[] = [
   { quantity: 2500, is_default: false, sort_order: 7 },
   { quantity: 3000, is_default: false, sort_order: 8 },
 ];
+
+const MOCK_NFT_COLLECTION = {
+  address: "demo-collection",
+  name: "Demo Gifts",
+};
+
+const MOCK_CATALOG_NFTS = [
+  {
+    slug: "demo-lunar-snake",
+    address: "demo-lunar-snake",
+    name: "Lunar Snake",
+    title: "Lunar Snake",
+    collection_address: MOCK_NFT_COLLECTION.address,
+    collection_name: MOCK_NFT_COLLECTION.name,
+    display_number: 42,
+    stars_price: 250,
+    amount_fiat: "45000",
+    fiat_currency: "UZS",
+    model: "Albino",
+    backdrop: "Midnight",
+    symbol: "Snake",
+    purchase_available: true,
+    verified: true,
+    telegram_url: "https://t.me/nft/demo-lunar-snake",
+  },
+  {
+    slug: "demo-jelly-bunny",
+    address: "demo-jelly-bunny",
+    name: "Jelly Bunny",
+    title: "Jelly Bunny",
+    collection_address: MOCK_NFT_COLLECTION.address,
+    collection_name: MOCK_NFT_COLLECTION.name,
+    display_number: 7,
+    stars_price: 180,
+    amount_fiat: "32400",
+    fiat_currency: "UZS",
+    model: "Grape",
+    backdrop: "Sky",
+    symbol: "Bunny",
+    purchase_available: true,
+    verified: true,
+    telegram_url: "https://t.me/nft/demo-jelly-bunny",
+  },
+  {
+    slug: "demo-crystal-ball",
+    address: "demo-crystal-ball",
+    name: "Crystal Ball",
+    title: "Crystal Ball",
+    collection_address: MOCK_NFT_COLLECTION.address,
+    collection_name: MOCK_NFT_COLLECTION.name,
+    display_number: 101,
+    stars_price: 320,
+    amount_fiat: "57600",
+    fiat_currency: "UZS",
+    model: "Aurora",
+    backdrop: "Violet",
+    symbol: "Orb",
+    purchase_available: true,
+    verified: true,
+    telegram_url: "https://t.me/nft/demo-crystal-ball",
+  },
+];
+
+const MOCK_OWNED_NFTS = [
+  {
+    slug: "demo-owned-star",
+    address: "demo-owned-star",
+    name: "Owned Star",
+    title: "Owned Star",
+    collection_address: MOCK_NFT_COLLECTION.address,
+    collection_name: MOCK_NFT_COLLECTION.name,
+    display_number: 3,
+    stars_price: 0,
+    list_price_stars: 0,
+    status: "in_inventory",
+    is_owner: true,
+    purchase_available: false,
+    verified: true,
+    model: "Gold",
+    backdrop: "Black",
+    symbol: "Star",
+    telegram_url: "https://t.me/nft/demo-owned-star",
+  },
+];
+
+function findOwnedNft(slug: string) {
+  return MOCK_OWNED_NFTS.find((row) => row.slug === slug);
+}
+
+function updateOwnedNftListing(
+  slug: string,
+  patch: Partial<(typeof MOCK_OWNED_NFTS)[number]>,
+) {
+  const item = findOwnedNft(slug);
+  if (!item) throw new MockApiError("NOT_FOUND", "NFT not found", 404);
+  Object.assign(item, patch);
+  return { ...item };
+}
+
+function mockNftFacets() {
+  const models = [...new Set([...MOCK_CATALOG_NFTS, ...MOCK_OWNED_NFTS].map((n) => n.model).filter(Boolean))] as string[];
+  const backdrops = [...new Set([...MOCK_CATALOG_NFTS, ...MOCK_OWNED_NFTS].map((n) => n.backdrop).filter(Boolean))] as string[];
+  const symbols = [...new Set([...MOCK_CATALOG_NFTS, ...MOCK_OWNED_NFTS].map((n) => n.symbol).filter(Boolean))] as string[];
+  return {
+    collections: [MOCK_NFT_COLLECTION],
+    models,
+    backdrops,
+    symbols,
+  };
+}
+
+function paginate<T>(items: T[], page: number, pageSize: number) {
+  const start = (page - 1) * pageSize;
+  return {
+    page,
+    page_size: pageSize,
+    total: items.length,
+    items: items.slice(start, start + pageSize),
+  };
+}
 
 function iso(offsetMs = 0): string {
   return new Date(Date.now() + offsetMs).toISOString();
@@ -306,7 +441,42 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     if (typeof body.locale === "string") {
       MOCK_ME.locale = body.locale;
     }
+    if (typeof body.privacy_transparent === "boolean") {
+      MOCK_ME.privacy_transparent = body.privacy_transparent;
+    }
+    if (typeof body.privacy_show_channel === "boolean") {
+      MOCK_ME.privacy_show_channel = body.privacy_show_channel;
+    }
+    for (const field of [
+      "privacy_show_leaderboard",
+      "privacy_show_purchases_stars",
+      "privacy_show_purchases_premium",
+      "privacy_show_purchases_gifts",
+      "privacy_show_purchases_nft",
+    ] as const) {
+      if (typeof body[field] === "boolean") {
+        MOCK_ME[field] = body[field];
+      }
+    }
     return MOCK_ME as T;
+  }
+  if (pathname === "/me/onboarding" && method === "PATCH") {
+    const pages = Array.isArray(body.pages) ? body.pages.map(String) : [];
+    const elements = Array.isArray(body.elements) ? body.elements.map(String) : [];
+    for (const p of pages) {
+      if (p && !MOCK_ME.onboarding_pages_visited.includes(p)) {
+        MOCK_ME.onboarding_pages_visited.push(p);
+      }
+    }
+    for (const e of elements) {
+      if (e && !MOCK_ME.onboarding_elements_seen.includes(e)) {
+        MOCK_ME.onboarding_elements_seen.push(e);
+      }
+    }
+    return {
+      pages: MOCK_ME.onboarding_pages_visited,
+      elements: MOCK_ME.onboarding_elements_seen,
+    } as T;
   }
   if (pathname.match(/^\/orders\/[^/]+\/checkout$/) && method === "POST") {
     const methodId = String(body.method || "");
@@ -520,6 +690,187 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       withdraw_enabled: true,
       withdraw_min: "50",
       withdraw_max: "3000",
+    } as T;
+  }
+
+  if (pathname === "/rewards/ledger" && method === "GET") {
+    const entryType = String(query.get("entry_type") || "");
+    const all = [
+      {
+        id: 1,
+        entry_type: "credit",
+        asset_symbol: "STARS",
+        amount: "500",
+        reason: "balance_topup",
+        created_at: iso(-3_600_000),
+        status: "completed",
+        metadata: { amount_fiat: "125000", fiat_currency: "UZS" },
+      },
+      {
+        id: 2,
+        entry_type: "debit",
+        asset_symbol: "STARS",
+        amount: "120",
+        reason: "order_payment",
+        created_at: iso(-5_400_000),
+        status: "completed",
+        metadata: { order_id: "1042", product_type: "NFT", product: "Plush Pepe #7" },
+      },
+      {
+        id: 3,
+        entry_type: "debit",
+        asset_symbol: "STARS",
+        amount: "75",
+        reason: "order_nft",
+        created_at: iso(-6_000_000),
+        status: "completed",
+        metadata: { order_id: "1038", slug: "Plush Pepe" },
+      },
+      {
+        id: 4,
+        entry_type: "debit",
+        asset_symbol: "STARS",
+        amount: "200",
+        reason: "reward_withdraw",
+        created_at: iso(-7_200_000),
+        status: "failed",
+        failure_code: "fragment_error",
+        failure_reason: "Recipient not found on Fragment",
+        metadata: { destination_address: "@unknown_user" },
+      },
+      {
+        id: 5,
+        entry_type: "credit",
+        asset_symbol: "STARS",
+        amount: "10",
+        reason: "referral_referrer",
+        created_at: iso(-86_400_000),
+        status: "completed",
+      },
+      {
+        id: 6,
+        entry_type: "credit",
+        asset_symbol: "STARS",
+        amount: "15",
+        reason: "claim",
+        created_at: iso(-172_800_000),
+        status: "completed",
+      },
+      {
+        id: 7,
+        entry_type: "credit",
+        asset_symbol: "STARS",
+        amount: "250",
+        reason: "nft_sale",
+        created_at: iso(-259_200_000),
+        status: "completed",
+        metadata: { slug: "Plush Pepe #42", order_id: "990" },
+      },
+      {
+        id: 8,
+        entry_type: "credit",
+        asset_symbol: "STARS",
+        amount: "5",
+        reason: "reward_withdraw_refund",
+        created_at: iso(-345_600_000),
+        status: "completed",
+      },
+      {
+        id: 9,
+        entry_type: "debit",
+        asset_symbol: "STARS",
+        amount: "50",
+        reason: "order_premium",
+        created_at: iso(-432_000_000),
+        status: "completed",
+        metadata: { order_id: "1011", quantity: 12 },
+      },
+      {
+        id: 10,
+        entry_type: "debit",
+        asset_symbol: "STARS",
+        amount: "150",
+        reason: "reward_withdraw",
+        created_at: iso(-518_400_000),
+        status: "pending",
+        metadata: { destination_address: "@carla_ng" },
+      },
+    ].filter((row) => !entryType || row.entry_type === entryType);
+    const page = Math.max(1, Number(query.get("page") || 1));
+    const pageSize = Math.max(1, Number(query.get("page_size") || 20));
+    const start = (page - 1) * pageSize;
+    return {
+      page,
+      page_size: pageSize,
+      total: all.length,
+      items: all.slice(start, start + pageSize),
+    } as T;
+  }
+
+  if (pathname === "/balance/topup/quote" && method === "GET") {
+    const qty = Math.max(50, Number(query.get("quantity") || 50));
+    return {
+      quantity: qty,
+      asset_symbol: "STARS",
+      fiat_currency: "UZS",
+      amount_fiat: String(qty * 250),
+      amount_usdt_charged: String((qty * 0.015).toFixed(4)),
+      min_quantity: 50,
+      max_quantity: 3000,
+    } as T;
+  }
+
+  if (pathname === "/balance/topup" && method === "POST") {
+    const qty = Math.max(50, Number(body.quantity || 50));
+    const id = `bt-${Date.now()}`;
+    return {
+      id,
+      number: 9001,
+      op_type: "balance_topup",
+      status: "pending",
+      asset_symbol: "STARS",
+      amount: String(qty),
+      quantity: qty,
+      fiat_currency: "UZS",
+      amount_fiat: String(qty * 250),
+      created_at: new Date().toISOString(),
+      completed_at: null,
+      can_pay: true,
+      payment: {
+        amount_to_pay: String(qty * 250),
+        fiat_currency: "UZS",
+        card: {
+          number: "8600123412345678",
+          holder_name: "STARPAY",
+          last4: "5678",
+        },
+      },
+    } as T;
+  }
+
+  if (pathname.startsWith("/balance/topup/") && method === "GET") {
+    return {
+      id: pathname.split("/").pop(),
+      number: 9001,
+      op_type: "balance_topup",
+      status: "pending",
+      asset_symbol: "STARS",
+      amount: "50",
+      quantity: 50,
+      fiat_currency: "UZS",
+      amount_fiat: "12500",
+      created_at: new Date().toISOString(),
+      completed_at: null,
+      can_pay: true,
+      payment: {
+        amount_to_pay: "12500",
+        fiat_currency: "UZS",
+        card: {
+          number: "8600123412345678",
+          holder_name: "STARPAY",
+          last4: "5678",
+        },
+      },
     } as T;
   }
 
@@ -789,6 +1140,190 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
 
   if (pathname === "/subscriptions/orders" && method === "POST") {
     throw new MockApiError("ALREADY_SUBSCRIBED", "An active subscription already exists", 409);
+  }
+
+  if (pathname === "/nfts/facets" && method === "GET") {
+    return mockNftFacets() as T;
+  }
+
+  if (pathname === "/nfts" && method === "GET") {
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 12);
+    const facets = mockNftFacets();
+    return {
+      ...paginate(MOCK_CATALOG_NFTS, page, pageSize),
+      collections: facets.collections,
+      facets,
+      purchase_available: true,
+    } as T;
+  }
+
+  const nftSlugMatch = pathname.match(/^\/nfts\/([^/]+)$/);
+  if (nftSlugMatch && method === "GET") {
+    const slug = decodeURIComponent(nftSlugMatch[1]);
+    const catalog = MOCK_CATALOG_NFTS.find((row) => row.slug === slug);
+    if (catalog) return catalog as T;
+    // Marketplace only exposes actively listed inventory rows (same as backend).
+    const owned = findOwnedNft(slug);
+    if (owned?.status === "listed") {
+      return {
+        ...owned,
+        purchase_available: !owned.is_owner,
+      } as T;
+    }
+    throw new MockApiError("NFT_UNAVAILABLE", "NFT not found", 404);
+  }
+
+  if (pathname === "/inventory/facets" && method === "GET") {
+    return mockNftFacets() as T;
+  }
+
+  if (pathname === "/inventory/deposit-info" && method === "GET") {
+    return {
+      username: MOCK_ME.telegram_username || "starpay_user",
+      gift_guide_images: [
+        "/inventory/deposit-guide/step-1.svg",
+        "/inventory/deposit-guide/step-2.svg",
+        "/inventory/deposit-guide/step-3.svg",
+        "/inventory/deposit-guide/step-4.svg",
+      ],
+      instructions: ["Send a gift to @starpay_bot to deposit into your inventory."],
+    } as T;
+  }
+
+  if (pathname === "/inventory/history" && method === "GET") {
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 20);
+    const owned = MOCK_OWNED_NFTS[0];
+    const events = [
+      {
+        id: "evt-1",
+        slug: owned.slug,
+        kind: "deposited",
+        status: "completed",
+        payload: {},
+        created_at: iso(-86_400_000 * 3),
+        title: owned.title,
+        name: owned.name,
+        preview_url: `/api/nfts/${owned.slug}/preview-image`,
+      },
+      {
+        id: "evt-2",
+        slug: owned.slug,
+        kind: "listed",
+        status: "completed",
+        payload: { price_stars: 12_500 },
+        created_at: iso(-86_400_000 * 2),
+        title: owned.title,
+        name: owned.name,
+        preview_url: `/api/nfts/${owned.slug}/preview-image`,
+      },
+      {
+        id: "evt-3",
+        slug: owned.slug,
+        kind: "sold",
+        status: "completed",
+        payload: { price_stars: 12_500, order_id: "ord-demo-1" },
+        created_at: iso(-86_400_000),
+        title: owned.title,
+        name: owned.name,
+        preview_url: `/api/nfts/${owned.slug}/preview-image`,
+      },
+      {
+        id: "evt-4",
+        slug: "demo-catalog-star",
+        kind: "bought",
+        status: "completed",
+        payload: { price_stars: 9800, order_id: "ord-demo-2" },
+        created_at: iso(-43_200_000),
+        title: "Demo Star",
+        name: "Demo Star #1",
+        preview_url: "/api/nfts/demo-catalog-star/preview-image",
+      },
+      {
+        id: "evt-5",
+        slug: owned.slug,
+        kind: "sold",
+        status: "failed",
+        payload: { status: "failed", price_stars: 12_500, order_id: "ord-demo-fail" },
+        created_at: iso(-21_600_000),
+        title: owned.title,
+        name: owned.name,
+        preview_url: `/api/nfts/${owned.slug}/preview-image`,
+      },
+      {
+        id: "evt-6",
+        slug: owned.slug,
+        kind: "missing",
+        status: "failed",
+        payload: { status: "failed" },
+        created_at: iso(-10_800_000),
+        title: owned.title,
+        name: owned.name,
+        preview_url: `/api/nfts/${owned.slug}/preview-image`,
+      },
+    ];
+    return paginate(events, page, pageSize) as T;
+  }
+
+  if (pathname === "/inventory" && method === "GET") {
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 12);
+    const tab = (query.get("tab") || "owned").toLowerCase();
+    const items = tab === "history" ? [] : MOCK_OWNED_NFTS;
+    const facets = mockNftFacets();
+    return {
+      ...paginate(items, page, pageSize),
+      collections: facets.collections,
+      facets,
+    } as T;
+  }
+
+  const inventorySlugMatch = pathname.match(/^\/inventory\/([^/]+)$/);
+  if (inventorySlugMatch && method === "GET") {
+    const slug = decodeURIComponent(inventorySlugMatch[1]);
+    const item = findOwnedNft(slug);
+    if (!item) throw new MockApiError("NOT_FOUND", "NFT not found", 404);
+    return { ...item } as T;
+  }
+
+  const inventoryListMatch = pathname.match(/^\/inventory\/([^/]+)\/list$/);
+  if (inventoryListMatch && method === "POST") {
+    const slug = decodeURIComponent(inventoryListMatch[1]);
+    const price = Math.max(1, Number(body.price_stars || 0));
+    return updateOwnedNftListing(slug, {
+      status: "listed",
+      list_price_stars: price,
+      stars_price: price,
+      purchase_available: false,
+    }) as T;
+  }
+
+  const inventoryUnlistMatch = pathname.match(/^\/inventory\/([^/]+)\/unlist$/);
+  if (inventoryUnlistMatch && method === "POST") {
+    const slug = decodeURIComponent(inventoryUnlistMatch[1]);
+    return updateOwnedNftListing(slug, {
+      status: "in_inventory",
+      list_price_stars: 0,
+      stars_price: 0,
+      purchase_available: false,
+    }) as T;
+  }
+
+  const inventoryPriceMatch = pathname.match(/^\/inventory\/([^/]+)\/price$/);
+  if (inventoryPriceMatch && method === "PATCH") {
+    const slug = decodeURIComponent(inventoryPriceMatch[1]);
+    const price = Math.max(1, Number(body.price_stars || 0));
+    return updateOwnedNftListing(slug, {
+      status: "listed",
+      list_price_stars: price,
+      stars_price: price,
+      purchase_available: false,
+    }) as T;
+  }
+
+  if (pathname.match(/^\/inventory\/[^/]+\/withdraw$/) && method === "POST") {
+    return { ok: true, status: "withdraw_pending" } as T;
   }
 
   const subOrderMatch = pathname.match(/^\/subscriptions\/orders\/([^/]+)$/);

@@ -230,16 +230,18 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <RecipientUsernameField
-        ref={recipientRef}
-        inputId="starpay-premium-username"
-        forceError={submitAttempted}
-        onStateChange={setRecipient}
-        asset="PREMIUM"
-        months={selectedMonths}
-      />
+      <div data-onboard="premium-recipient">
+        <RecipientUsernameField
+          ref={recipientRef}
+          inputId="starpay-premium-username"
+          forceError={submitAttempted}
+          onStateChange={setRecipient}
+          asset="PREMIUM"
+          months={selectedMonths}
+        />
+      </div>
 
-      <section>
+      <section data-onboard="premium-plans">
         <div className="mb-2 flex items-center justify-between gap-2">
           <p className="px-0.5 text-[12.5px] font-semibold text-foreground">{t.premiumMonthsLabel}</p>
         </div>

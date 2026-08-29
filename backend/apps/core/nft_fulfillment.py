@@ -1,4 +1,4 @@
-"""Fulfill NFT BuyOrders via Telethon InputInvoiceStarGiftResale."""
+"""Fulfill NFT BuyOrders — inventory custody transfer or Telethon resale."""
 
 from __future__ import annotations
 
@@ -30,12 +30,18 @@ def _order_nft_fields(order: BuyOrder) -> dict[str, Any]:
         "recipient_telegram_id": int(
             nft.get("recipient_telegram_id") or meta.get("recipient_telegram_id") or 0
         ),
+        "inventory": bool(nft.get("inventory") or meta.get("inventory")),
     }
 
 
 def fulfill_nft_order(order: BuyOrder) -> dict[str, Any]:
     fields = _order_nft_fields(order)
     slug = fields["slug"]
+    if fields["inventory"]:
+        from .nft_inventory import fulfill_inventory_nft_transfer
+
+        return fulfill_inventory_nft_transfer(order=order)
+
     star_cost = int(fields["stars_price"])
     recipient_id = int(fields["recipient_telegram_id"])
     if not slug or star_cost <= 0:

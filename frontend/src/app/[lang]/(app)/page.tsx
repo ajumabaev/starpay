@@ -13,6 +13,7 @@ import { LocalizedLink } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { copyWithFeedback } from "@/lib/copy";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { useReferralSummary } from "@/lib/hooks/use-referral";
 import { dictionaries } from "@/lib/i18n";
 import { formatDecimal } from "@/lib/numbers";
@@ -34,6 +35,7 @@ export default function HomeHubPage() {
 
   const inviteLink = summary?.deep_link || "";
   const summaryBusy = summaryLoading && !summary;
+  usePageOnboardingReady("/", !summaryBusy);
   const actionsDisabled = summaryBusy || !inviteLink || sharing;
 
   const inviteHint = useMemo(() => {
@@ -60,7 +62,10 @@ export default function HomeHubPage() {
 
   return (
     <PageContainer className="flex flex-col gap-3">
-      <div className="flex justify-between items-center gap-2">
+      <div
+        className="flex items-center justify-between gap-2"
+        data-onboard="home-products"
+      >
         {(
           [
             { href: "/stars", label: t.productStars, Icon: StarIcon },
@@ -93,7 +98,7 @@ export default function HomeHubPage() {
         ))}
       </div>
 
-      <section className="rounded-[14px] bg-surface p-4">
+      <section className="rounded-[14px] bg-surface p-4" data-onboard="home-referral">
         <div className="flex items-center gap-3">
           <span
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"

@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.db.models import F, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone as dj_timezone
 
@@ -67,27 +66,54 @@ def _display_name(user: User) -> str:
 
 
 def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
-    rows = (
+    """Aggregate completed spend; respect privacy_show_leaderboard + per-product flags."""
+    qs = (
         BuyOrder.objects.filter(status=BuyOrder.STATUS_COMPLETED)
         .annotate(spent_at=Coalesce("completed_at", "updated_at"))
         .filter(spent_at__gte=starts_at, spent_at__lt=ends_at)
-        .values("user_id")
-        .annotate(total_spent=Sum("amount_fiat"))
-        .order_by(F("total_spent").desc())[:LEADERBOARD_LIMIT]
+        .filter(user__privacy_transparent=True, user__privacy_show_leaderboard=True)
+        .select_related("user", "asset")
     )
-    user_ids = [row["user_id"] for row in rows]
-    users = User.objects.in_bulk(user_ids)
+    # Sum per user with product privacy filters applied in Python (metadata-driven).
+    totals: dict[int, Decimal] = {}
+    for order in qs.iterator(chunk_size=500):
+        user = order.user
+        if not user or not getattr(user, "privacy_transparent", True):
+            continue
+        if not getattr(user, "privacy_show_leaderboard", True):
+            continue
+        meta = order.metadata if isinstance(order.metadata, dict) else {}
+        product = str(meta.get("product_type") or "").strip().lower()
+        if not product:
+            from .services import asset_product_type
+
+            try:
+                product = asset_product_type(order.asset)
+            except Exception:  # noqa: BLE001
+                product = "stars"
+        flag_map = {
+            "stars": "privacy_show_purchases_stars",
+            "premium": "privacy_show_purchases_premium",
+            "gifts": "privacy_show_purchases_gifts",
+            "nft": "privacy_show_purchases_nft",
+        }
+        flag = flag_map.get(product)
+        if flag and not bool(getattr(user, flag, True)):
+            continue
+        totals[user.id] = totals.get(user.id, Decimal("0")) + Decimal(order.amount_fiat or 0)
+
+    ranked = sorted(totals.items(), key=lambda item: item[1], reverse=True)[:LEADERBOARD_LIMIT]
+    users = User.objects.in_bulk([uid for uid, _ in ranked])
     out: list[dict[str, Any]] = []
-    for row in rows:
-        user = users.get(row["user_id"])
+    for uid, total in ranked:
+        user = users.get(uid)
         if not user:
             continue
-        total = Decimal(row["total_spent"] or 0).quantize(FIAT_DECIMALS)
         out.append(
             {
                 "user_id": int(user.id),
                 "name": _display_name(user),
-                "total_spent": str(total),
+                "total_spent": str(total.quantize(FIAT_DECIMALS)),
             }
         )
     return out

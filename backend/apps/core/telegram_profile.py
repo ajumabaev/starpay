@@ -1,0 +1,145 @@
+"""Apply live Telegram user snapshots onto our User rows.
+
+Telegram omits ``username`` (and sometimes last_name) when cleared. Callers that
+have a full TG user object must treat missing keys as empty strings — never as
+"leave DB unchanged", or stale handles stick forever.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from typing import Any, Mapping
+
+from django.core.cache import cache
+
+from .exceptions import ClientError
+from .telegram_auth import verify_telegram_webapp_init_data
+
+logger = logging.getLogger(__name__)
+
+_PROFILE_SYNC_CACHE_PREFIX = "core:tg_profile_sync:v1:"
+# Same Mini App initData is reused for the session; skip HMAC + save spam.
+_PROFILE_SYNC_TTL_SECONDS = 120
+
+
+def normalize_telegram_username(value: str | None) -> str:
+    return (value or "").lstrip("@").strip()[:32]
+
+
+def normalize_locale(value: str | None) -> str:
+    raw = (value or "").strip().lower().replace("_", "-")
+    primary = raw.split("-", 1)[0] if raw else "en"
+    return primary if primary in {"en", "ru", "uz"} else "en"
+
+
+def snapshot_from_tg_user(tg_user: Mapping[str, Any]) -> dict[str, str]:
+    """Authoritative profile fields from a full Telegram user object."""
+    return {
+        "first_name": (tg_user.get("first_name") or "")[:150],
+        "last_name": (tg_user.get("last_name") or "")[:150],
+        "telegram_username": normalize_telegram_username(tg_user.get("username")),
+    }
+
+
+def apply_telegram_profile(
+    user,
+    *,
+    first_name: str | None = None,
+    last_name: str | None = None,
+    telegram_username: str | None = None,
+    locale: str | None = None,
+    timezone_name: str | None = None,
+) -> list[str]:
+    """Patch mutable TG fields. ``None`` = leave unchanged; ``""`` = clear.
+
+    Never touches Django ``username`` / ``first_name`` / ``last_name``.
+    Locale is sticky once set (Telegram ``language_code`` must not overwrite).
+    """
+    updated: list[str] = []
+    if first_name is not None:
+        fn = (first_name or "")[:150]
+        if fn != (user.telegram_first_name or ""):
+            user.telegram_first_name = fn
+            updated.append("telegram_first_name")
+    if last_name is not None:
+        ln = (last_name or "")[:150]
+        if ln != (user.telegram_last_name or ""):
+            user.telegram_last_name = ln
+            updated.append("telegram_last_name")
+    if telegram_username is not None:
+        handle = normalize_telegram_username(telegram_username)
+        if handle != (user.telegram_username or ""):
+            user.telegram_username = handle
+            updated.append("telegram_username")
+    if locale:
+        loc = normalize_locale(locale)
+        current = (user.locale or "").strip()
+        if not current and loc:
+            user.locale = loc
+            updated.append("locale")
+    if timezone_name:
+        tz = timezone_name.strip()[:64]
+        if tz and tz != (user.timezone or ""):
+            from .currency_detect import auto_currency_upgrade
+
+            new_currency = auto_currency_upgrade(
+                previous_timezone=user.timezone,
+                previous_currency=user.preferred_currency,
+                new_timezone=tz,
+            )
+            user.timezone = tz
+            updated.append("timezone")
+            if new_currency:
+                user.preferred_currency = new_currency
+                updated.append("preferred_currency")
+    return updated
+
+
+def apply_tg_user_snapshot(
+    user,
+    tg_user: Mapping[str, Any],
+    *,
+    locale: str | None = None,
+    timezone_name: str | None = None,
+) -> list[str]:
+    """Apply a full Telegram user dict (missing username → clear in DB)."""
+    snap = snapshot_from_tg_user(tg_user)
+    return apply_telegram_profile(
+        user,
+        first_name=snap["first_name"],
+        last_name=snap["last_name"],
+        telegram_username=snap["telegram_username"],
+        locale=locale,
+        timezone_name=timezone_name,
+    )
+
+
+def maybe_sync_user_from_init_data(request, user) -> None:
+    """Refresh profile from Mini App initData (throttled per identical payload)."""
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    if not init_data or not user.telegram_id:
+        return
+
+    digest = hashlib.sha256(init_data.encode("utf-8")).hexdigest()[:40]
+    cache_key = f"{_PROFILE_SYNC_CACHE_PREFIX}{user.id}"
+    if cache.get(cache_key) == digest:
+        return
+
+    try:
+        tg_user = verify_telegram_webapp_init_data(init_data)
+    except ClientError:
+        return
+    if int(tg_user["id"]) != int(user.telegram_id):
+        return
+
+    updated = apply_tg_user_snapshot(user, tg_user)
+    if updated:
+        user.save(update_fields=updated)
+        logger.info(
+            "tg_profile_synced user=%s fields=%s username=%r",
+            user.id,
+            ",".join(updated),
+            user.telegram_username or "",
+        )
+    cache.set(cache_key, digest, _PROFILE_SYNC_TTL_SECONDS)

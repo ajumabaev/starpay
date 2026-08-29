@@ -17,8 +17,9 @@ import type { Locale } from "@/lib/i18n";
 import { isKnownLanguage } from "@/lib/i18n/locale";
 import {
   applyClientLocale,
-  detectClientLocale,
+  readPersistedLocale,
   readStoredLocale,
+  resolveBootLocale,
   writeStoredLocale,
 } from "@/lib/locale-preference";
 import { getLocaleFromPathname, swapLocale } from "@/lib/i18n/locale";
@@ -31,11 +32,22 @@ type LocaleContextValue = {
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
+function localeFromPath(pathname: string | null | undefined): Locale | null {
+  return getLocaleFromPathname(pathname || "");
+}
+
+/**
+ * First paint must match persisted / Telegram locale — not bare URL /en from Accept-Language.
+ */
+function resolveInitialLocale(pathname: string | null | undefined): Locale {
+  return resolveBootLocale(pathname ?? undefined);
+}
+
 export function LocaleProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [locale, setLocaleState] = useState<Locale>("en");
-  const [ready, setReady] = useState(false);
+  const [locale, setLocaleState] = useState<Locale>(() => resolveInitialLocale(pathname));
+  const [ready, setReady] = useState(() => Boolean(localeFromPath(pathname)));
   const intendedLocaleRef = useRef<Locale | null>(null);
 
   const applyLocale = useCallback((next: Locale, persist: boolean) => {
@@ -47,15 +59,17 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useLayoutEffect(() => {
-    const fromUrl = getLocaleFromPathname(pathname);
+    const fromUrl = localeFromPath(pathname);
     const stored = readStoredLocale();
+    const persisted = readPersistedLocale();
+    const boot = resolveBootLocale(pathname);
 
-    // Prefer last persisted preference (usually DB-synced) over Accept-Language URL.
-    if (stored && fromUrl && stored !== fromUrl) {
-      if (!intendedLocaleRef.current || intendedLocaleRef.current === stored) {
-        intendedLocaleRef.current = stored;
-        applyLocale(stored, false);
-        const nextPath = swapLocale(pathname, stored);
+    // Persisted preference (localStorage/cookie) wins — sync URL without flashing URL locale.
+    if (persisted && fromUrl && persisted !== fromUrl) {
+      if (!intendedLocaleRef.current || intendedLocaleRef.current === persisted) {
+        intendedLocaleRef.current = persisted;
+        applyLocale(persisted, true);
+        const nextPath = swapLocale(pathname, persisted);
         if (nextPath !== pathname) {
           router.replace(nextPath);
         } else {
@@ -71,14 +85,16 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
         return;
       }
       intendedLocaleRef.current = null;
-      // Do not persist URL alone — device Accept-Language must not overwrite DB locale cookie.
-      applyLocale(fromUrl, false);
+      const shouldPersist = Boolean(stored && stored === boot);
+      applyLocale(boot, shouldPersist);
+      if (boot !== fromUrl) {
+        router.replace(swapLocale(pathname, boot));
+      }
       setReady(true);
       return;
     }
 
-    const next = stored ?? detectClientLocale();
-    applyLocale(next, Boolean(stored));
+    applyLocale(boot, Boolean(stored));
     setReady(true);
   }, [applyLocale, pathname, router]);
 

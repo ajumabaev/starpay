@@ -16,6 +16,8 @@ const DATA_ROUTES = [
   "/tasks/special",
   "/referral",
   "/subscriptions",
+  "/balance",
+  "/inventory/owned",
 ] as const;
 
 /**
@@ -35,6 +37,9 @@ export function RouteWarmup() {
     router.prefetch("/tasks/buys");
     router.prefetch("/profile");
     router.prefetch("/rewards/withdraw");
+    router.prefetch("/inventory/history");
+    router.prefetch("/balance/incoming");
+    router.prefetch("/balance/outgoing");
 
     const warm = () => {
       for (const href of DATA_ROUTES) {

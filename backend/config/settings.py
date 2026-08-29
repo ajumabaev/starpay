@@ -23,6 +23,7 @@ LOCALE_PATHS = [BASE_DIR / "locale"]
 DEFAULT_CURRENCY = envcfg.DEFAULT_CURRENCY
 TELEGRAM_INIT_DATA_TTL_SECONDS = envcfg.TELEGRAM_INIT_DATA_TTL_SECONDS
 PUBLIC_ORIGIN = envcfg.public_origin()
+WEBAPP_ENTRY_URL = envcfg.webapp_entry_url()
 DJANGO_ADMIN_URL_PATH = envcfg.admin_url_path()
 ADMIN_URL_PATH = DJANGO_ADMIN_URL_PATH
 
@@ -136,7 +137,8 @@ STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "apps.core.staticfiles.VersionedStaticFilesStorage"},
 }
-# Telegram WebApp runs inside an iframe — DENY would break the UI.
+# Django-served routes only (admin/static/API). Next.js frontend is proxied separately —
+# see deploy/caddy/Caddyfile (no X-Frame-Options there; Telegram WebView embeds cross-origin).
 X_FRAME_OPTIONS = "SAMEORIGIN"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "core.User"
@@ -181,6 +183,10 @@ CELERY_BEAT_SCHEDULE = {
     "sync-telegram-gifts-hourly": {
         "task": "apps.core.tasks.sync_telegram_gifts_task",
         "schedule": 3600.0,
+    },
+    "reconcile-nft-custody-every-90-sec": {
+        "task": "apps.core.tasks.reconcile_nft_custody_task",
+        "schedule": 90.0,
     },
     "binance-usdt-pending-every-10-min": {
         "task": "apps.core.tasks.poll_binance_pending_topup_task",

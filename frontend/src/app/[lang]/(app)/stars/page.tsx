@@ -5,6 +5,7 @@ import { PageContainer } from "@/components/layout/page-section";
 import { BuyFormSkeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import type { Asset, StarsPackage } from "@/lib/orders";
 
 type AssetsPayload = { items: Asset[] };
@@ -22,6 +23,7 @@ export default function StarsBuyPage() {
   const packages = packagesQuery.data?.items ?? [];
   const loading =
     (assetsQuery.loading && assets.length === 0) || (packagesQuery.loading && packages.length === 0);
+  usePageOnboardingReady("/stars", !loading);
 
   return (
     <PageContainer className="flex flex-col gap-[var(--space-section)]">

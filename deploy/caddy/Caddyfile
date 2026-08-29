@@ -28,8 +28,6 @@
 	header {
 		-Server
 		X-Content-Type-Options "nosniff"
-		# SAMEORIGIN (not DENY) so Telegram WebApp iframe can load the site.
-		X-Frame-Options "SAMEORIGIN"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	}
@@ -37,6 +35,8 @@
 	# API + admin UI assets + obfuscated admin path + uploaded media → backend (WhiteNoise serves /static).
 	@backend path /api* /{$DJANGO_ADMIN_URL_PATH:admin}* /static* /media*
 	handle @backend {
+		# Clickjacking protection for admin/API — not used inside Telegram WebView.
+		header X-Frame-Options "SAMEORIGIN"
 		reverse_proxy backend:8000 {
 			header_up Host {host}
 			header_up X-Real-IP {client_ip}
@@ -59,6 +59,9 @@
 	}
 
 	handle {
+		# Mini App UI: must be embeddable in Telegram WebView (incl. AyuGram iframe).
+		# SAMEORIGIN breaks cross-origin/null-origin parents — see wallet.ton.org / getgems.
+		header -X-Frame-Options
 		reverse_proxy frontend:3000 {
 			header_up Host {host}
 			header_up X-Real-IP {client_ip}

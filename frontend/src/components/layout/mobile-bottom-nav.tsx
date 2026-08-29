@@ -98,14 +98,11 @@ function useOverlayHidesNav() {
   );
 }
 
-/** Hide floating nav under modals and while the soft keyboard is up.
- * Withdraw confirm has no inputs — keep CTA visible even if keyboard state sticks. */
+/** Hide floating nav under modals and while the soft keyboard is up. */
 function useNavHidden() {
   const overlay = useOverlayHidesNav();
   const keyboard = useVirtualKeyboardOpen();
-  const pathname = stripLocale(usePathname());
   if (overlay) return true;
-  if (pathname === "/rewards/withdraw/confirm") return false;
   return keyboard;
 }
 
@@ -117,14 +114,12 @@ function NavCtaFrame({
   children: ReactNode;
 }) {
   const hidden = useNavHidden();
-  const pathname = stripLocale(usePathname());
-  const keepVisibleOnKeyboard = pathname === "/rewards/withdraw/confirm";
   if (hidden) return null;
   return (
     <nav
       className={cn(
         "starpay-fixed-frame fixed z-40 shrink-0",
-        !keepVisibleOnKeyboard && "starpay-keyboard-hide",
+        "starpay-keyboard-hide",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
       )}
       aria-label={label}
@@ -142,6 +137,7 @@ function DefaultNav({ pathname }: { pathname: string }) {
 
   return (
     <nav
+      data-onboard="nav-bar"
       className={cn(
         "starpay-fixed-frame starpay-keyboard-hide fixed z-40 shrink-0",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
@@ -256,40 +252,70 @@ export function MobileBottomNav() {
 
   // Page-registered CTA (e.g. withdraw continue / confirm) replaces the default nav.
   if (pageCta) {
+    const secondaryClassName = cn(
+      "flex h-[var(--mobile-bottom-nav-height)] min-w-0 flex-1 items-center justify-center rounded-full",
+      "bg-surface-elevated text-sm font-semibold text-foreground",
+      "transition hover:bg-surface-hover",
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      "disabled:pointer-events-none disabled:opacity-60",
+    );
+    const primaryButton = (
+      <button
+        type="button"
+        data-onboard="page-cta"
+        className={cn(ctaClassName, pageCta.secondary && "min-w-0 flex-1")}
+        disabled={pageCta.disabled || pageCta.loading}
+        aria-busy={pageCta.loading || undefined}
+        onClick={pageCta.onClick}
+      >
+        {pageCta.loading ? (
+          <Spinner size={22} className="text-current" label={pageCta.label} />
+        ) : (
+          pageCta.label
+        )}
+      </button>
+    );
+    const secondaryButton = pageCta.secondary ? (
+      pageCta.secondary.label ? (
+        <button
+          type="button"
+          className={secondaryClassName}
+          disabled={pageCta.secondary.disabled || pageCta.secondary.loading}
+          aria-busy={pageCta.secondary.loading || undefined}
+          aria-label={pageCta.secondary.ariaLabel}
+          onClick={pageCta.secondary.onClick}
+        >
+          {pageCta.secondary.loading ? (
+            <Spinner size={22} className="text-current" label={pageCta.secondary.label} />
+          ) : (
+            pageCta.secondary.label
+          )}
+        </button>
+      ) : (
+        <button
+          type="button"
+          aria-label={pageCta.secondary.ariaLabel}
+          disabled={pageCta.secondary.disabled}
+          onClick={pageCta.secondary.onClick}
+          className={cn(
+            "flex h-[var(--mobile-bottom-nav-height)] w-[var(--mobile-bottom-nav-height)] shrink-0 items-center justify-center rounded-full",
+            "bg-nav-active text-foreground transition hover:bg-surface-hover",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "disabled:pointer-events-none disabled:opacity-60",
+          )}
+        >
+          {pageCta.secondary.icon === "copy" ? (
+            <CopySimple size={21} weight="bold" aria-hidden />
+          ) : null}
+        </button>
+      )
+    ) : null;
+
     return (
       <NavCtaFrame label={pageCta.label}>
         <div className="flex gap-2">
-          <button
-            type="button"
-            className={cn(ctaClassName, pageCta.secondary && "min-w-0 flex-1")}
-            disabled={pageCta.disabled || pageCta.loading}
-            aria-busy={pageCta.loading || undefined}
-            onClick={pageCta.onClick}
-          >
-            {pageCta.loading ? (
-              <Spinner size={22} className="text-current" label={pageCta.label} />
-            ) : (
-              pageCta.label
-            )}
-          </button>
-          {pageCta.secondary ? (
-            <button
-              type="button"
-              aria-label={pageCta.secondary.ariaLabel}
-              disabled={pageCta.secondary.disabled}
-              onClick={pageCta.secondary.onClick}
-              className={cn(
-                "flex h-[var(--mobile-bottom-nav-height)] w-[var(--mobile-bottom-nav-height)] shrink-0 items-center justify-center rounded-full",
-                "bg-nav-active text-foreground transition hover:bg-surface-hover",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                "disabled:pointer-events-none disabled:opacity-60",
-              )}
-            >
-              {pageCta.secondary.icon === "copy" ? (
-                <CopySimple size={21} weight="bold" aria-hidden />
-              ) : null}
-            </button>
-          ) : null}
+          {pageCta.secondaryFirst && secondaryButton ? secondaryButton : primaryButton}
+          {pageCta.secondaryFirst && secondaryButton ? primaryButton : secondaryButton}
         </div>
       </NavCtaFrame>
     );

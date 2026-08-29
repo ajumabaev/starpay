@@ -257,11 +257,30 @@ def catalog_product_type(order: BuyOrder) -> str:
     return product if product in _NOTIFY_PRODUCTS else ""
 
 
+_PRODUCT_PRIVACY_ATTR = {
+    "stars": "privacy_show_purchases_stars",
+    "premium": "privacy_show_purchases_premium",
+    "gifts": "privacy_show_purchases_gifts",
+    "nft": "privacy_show_purchases_nft",
+}
+
+
 def is_order_notify_eligible(order: BuyOrder) -> bool:
-    """True only for completed non-dry Stars/Premium/Gifts BuyOrders."""
+    """True only for completed non-dry catalog buys when the buyer allows channel logs."""
     if order.status != BuyOrder.STATUS_COMPLETED or order.dry_run:
         return False
-    return catalog_product_type(order) in _NOTIFY_PRODUCTS
+    product = catalog_product_type(order)
+    if product not in _NOTIFY_PRODUCTS:
+        return False
+    attr = _PRODUCT_PRIVACY_ATTR.get(product)
+    user = getattr(order, "user", None)
+    if user is not None and not bool(getattr(user, "privacy_transparent", True)):
+        return False
+    if user is not None and not bool(getattr(user, "privacy_show_channel", True)):
+        return False
+    if attr and user is not None and not bool(getattr(user, attr, True)):
+        return False
+    return True
 
 
 def _order_quantity(order: BuyOrder) -> int:

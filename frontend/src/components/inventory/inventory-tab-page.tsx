@@ -1,0 +1,440 @@
+"use client";
+
+import { ClockCounterClockwise, Cube } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { useAuth } from "@/components/auth-provider";
+import { PageContainer } from "@/components/layout/page-section";
+import {
+  NftCatalogToolbar,
+  type NftCatalogFacets,
+  type NftCatalogFilters,
+} from "@/components/nfts/nft-catalog-toolbar";
+import { InventoryDepositSheet } from "@/components/inventory/inventory-deposit-sheet";
+import {
+  InventoryHistoryCard,
+  InventoryHistoryDetailSheet,
+} from "@/components/inventory/inventory-history-card";
+import type { InventoryDepositInfo } from "@/lib/inventory-deposit";
+import type { InventoryHistoryEvent } from "@/lib/inventory-history-ui";
+import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
+import { LocalizedLink } from "@/components/ui/localized-link";
+import { Skeleton } from "@/components/ui/skeleton";
+import { UnderlineTabNav } from "@/components/ui/underline-tab-nav";
+import { apiFetch } from "@/lib/api";
+import { showApiErrorToast } from "@/lib/api-errors";
+import { cn } from "@/lib/cn";
+import { INVENTORY_DOMAIN_EVENTS } from "@/lib/domain-sync";
+import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
+import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
+import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
+import { dictionaries } from "@/lib/i18n";
+import {
+  mapNftFacetsPayload,
+  nftPreviewProxyUrl,
+  nftRouteId,
+  type NftFacetsPayload,
+  type NftListing,
+  type NftsPage,
+} from "@/lib/nfts";
+import { fetchQueryCache } from "@/lib/query-cache";
+import { seedInventoryDetailCache } from "@/lib/warm-app-data";
+import { warmImageUrl, warmImageUrls } from "@/lib/warm-media";
+
+export type InventoryTab = "owned" | "history";
+
+type DepositInfo = InventoryDepositInfo;
+type HistoryPage = { items: InventoryHistoryEvent[]; total: number };
+
+const PAGE_SIZE = 12;
+const FACETS_KEY = "inventory:facets:v1";
+const DEFAULT_FILTERS: NftCatalogFilters = {
+  q: "",
+  sort: "mix",
+  collection: [],
+  model: [],
+  backdrop: [],
+  symbol: [],
+};
+
+function csv(values: string[]) {
+  return values.filter(Boolean).join(",");
+}
+
+export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
+  const { locale, user } = useAuth();
+  const t = dictionaries[locale];
+  const [filters, setFilters] = useState<NftCatalogFilters>(DEFAULT_FILTERS);
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [facets, setFacets] = useState<NftCatalogFacets>({
+    collections: [],
+    models: [],
+    backdrops: [],
+    symbols: [],
+  });
+  const [facetsReady, setFacetsReady] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [deposit, setDeposit] = useState<DepositInfo | null>(null);
+  const [depositLoading, setDepositLoading] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(filters.q.trim()), 280);
+    return () => window.clearTimeout(timer);
+  }, [filters.q]);
+
+  useEffect(() => {
+    if (tab !== "owned") return;
+    let cancelled = false;
+    void fetchQueryCache(FACETS_KEY, async () => {
+      const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
+      return mapNftFacetsPayload(payload);
+    })
+      .then((value) => {
+        if (!cancelled) setFacets(value);
+      })
+      .finally(() => {
+        if (!cancelled) setFacetsReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+
+  const queryFilters = useMemo(() => ({ ...filters, q: debouncedQ }), [filters, debouncedQ]);
+  const ownedKey = useMemo(
+    () =>
+      [
+        "inventory:list",
+        queryFilters.sort,
+        queryFilters.q.toLowerCase(),
+        csv(queryFilters.collection),
+        csv(queryFilters.model),
+        csv(queryFilters.backdrop),
+        csv(queryFilters.symbol),
+      ].join(":"),
+    [queryFilters],
+  );
+
+  const fetchOwnedPage = useCallback(
+    async (page: number, pageSize: number) => {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+        sort: queryFilters.sort,
+      });
+      if (queryFilters.q) params.set("q", queryFilters.q);
+      for (const key of ["collection", "model", "backdrop", "symbol"] as const) {
+        const value = csv(queryFilters[key]);
+        if (value) params.set(key, value);
+      }
+      const data = await apiFetch<NftsPage>(`/inventory?${params.toString()}`);
+      return { items: data.items || [], total: Number(data.total) || 0 };
+    },
+    [queryFilters],
+  );
+
+  const fetchHistoryPage = useCallback(async (page: number, pageSize: number) => {
+    const data = await apiFetch<HistoryPage>(
+      `/inventory/history?page=${page}&page_size=${pageSize}`,
+    );
+    return { items: data.items || [], total: Number(data.total) || 0 };
+  }, []);
+
+  const owned = useInfinitePagedQuery<NftListing>({
+    key: tab === "owned" ? ownedKey : null,
+    pageSize: PAGE_SIZE,
+    staleMs: 3 * 60 * 60_000,
+    fetchPage: fetchOwnedPage,
+    getItemId: nftRouteId,
+  });
+  const history = useInfinitePagedQuery<InventoryHistoryEvent>({
+    key: tab === "history" ? "inventory:history" : null,
+    pageSize: 20,
+    staleMs: 60_000,
+    fetchPage: fetchHistoryPage,
+    getItemId: (item) => item.id,
+  });
+  const activeQuery = tab === "owned" ? owned : history;
+
+  useDomainEventReload(INVENTORY_DOMAIN_EVENTS, activeQuery.reload, {
+    scope: "inventory",
+    debounceMs: 180,
+    invalidatePrefix: tab === "owned" ? "inventory:" : "inventory:history",
+  });
+
+  useEffect(() => {
+    if (activeQuery.error) showApiErrorToast(activeQuery.error, locale);
+  }, [activeQuery.error, locale]);
+
+  usePageOnboardingReady(
+    tab === "owned" ? "/inventory/owned" : "/inventory/history",
+    tab === "owned" ? !owned.loading : !history.loading,
+    {
+      emptyList:
+        tab === "owned"
+          ? !owned.loading && owned.items.length === 0
+          : !history.loading && history.items.length === 0,
+    },
+  );
+
+  useEffect(() => {
+    if (tab !== "owned" || owned.items.length === 0) return;
+    warmImageUrls(owned.items.map((item) => nftPreviewProxyUrl(nftRouteId(item))), PAGE_SIZE);
+  }, [owned.items, tab]);
+
+  const openDeposit = useCallback(() => {
+    setDepositOpen(true);
+    if (deposit?.username && (deposit.gift_guide_images?.length || 0) >= 4) return;
+    setDepositLoading(true);
+    void apiFetch<DepositInfo>("/inventory/deposit-info")
+      .then(setDeposit)
+      .catch((err) => showApiErrorToast(err, locale))
+      .finally(() => setDepositLoading(false));
+  }, [deposit?.gift_guide_images?.length, deposit?.username, locale]);
+
+  useBottomCta({
+    enabled: tab === "owned",
+    label: t.inventoryAddGift,
+    onClick: openDeposit,
+  });
+
+  return (
+    <>
+      <PageContainer className="flex min-h-0 flex-1 flex-col gap-3 !pt-0">
+        <div data-onboard="inventory-tabs">
+          <UnderlineTabNav
+            ariaLabel={t.inventoryTitle}
+            activeId={tab}
+            items={[
+              { id: "owned", href: "/inventory/owned", label: t.inventoryTabOwned },
+              { id: "history", href: "/inventory/history", label: t.inventoryTabHistory },
+            ]}
+          />
+        </div>
+        {tab === "owned" ? (
+          <OwnedInventory
+            items={owned.items}
+            loading={owned.loading}
+            loadingMore={owned.loadingMore}
+            hasMore={owned.hasMore}
+            sentinelRef={owned.sentinelRef}
+            filters={filters}
+            facets={facets}
+            facetsReady={facetsReady}
+            userId={user?.id}
+            onFiltersChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+          />
+        ) : (
+          <InventoryHistory
+            items={history.items}
+            loading={history.loading}
+            loadingMore={history.loadingMore}
+            hasMore={history.hasMore}
+            sentinelRef={history.sentinelRef}
+          />
+        )}
+      </PageContainer>
+
+      <InventoryDepositSheet
+        open={depositOpen}
+        onClose={() => setDepositOpen(false)}
+        locale={locale}
+        username={deposit?.username}
+        giftGuideImages={deposit?.gift_guide_images}
+        loading={depositLoading}
+        onboardingReady={!depositLoading && Boolean(deposit?.username)}
+      />
+    </>
+  );
+}
+
+function OwnedInventory({
+  items,
+  loading,
+  loadingMore,
+  hasMore,
+  sentinelRef,
+  filters,
+  facets,
+  facetsReady,
+  userId,
+  onFiltersChange,
+}: {
+  items: NftListing[];
+  loading: boolean;
+  loadingMore: boolean;
+  hasMore: boolean;
+  sentinelRef: (node: HTMLDivElement | null) => void;
+  filters: NftCatalogFilters;
+  facets: NftCatalogFacets;
+  facetsReady: boolean;
+  userId?: number | null;
+  onFiltersChange: (patch: Partial<NftCatalogFilters>) => void;
+}) {
+  const { locale } = useAuth();
+  const t = dictionaries[locale];
+
+  return (
+    <>
+      <NftCatalogToolbar
+        t={t}
+        filters={filters}
+        facets={facets}
+        facetsLoading={!facetsReady}
+        onChange={onFiltersChange}
+      />
+      {loading && items.length === 0 ? (
+        <InventoryGridSkeleton />
+      ) : items.length === 0 ? (
+        <InventoryEmpty icon={<Cube size={34} weight="duotone" />} copy={t.inventoryEmpty} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          {items.map((nft, index) => (
+            <InventoryCard
+              key={nftRouteId(nft)}
+              nft={nft}
+              userId={userId}
+              onboard={index === 0}
+            />
+          ))}
+          {loadingMore ? (
+            <>
+              <Skeleton className="aspect-square rounded-[14px]" />
+              <Skeleton className="aspect-square rounded-[14px]" />
+            </>
+          ) : null}
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function InventoryHistory({
+  items,
+  loading,
+  loadingMore,
+  hasMore,
+  sentinelRef,
+}: {
+  items: InventoryHistoryEvent[];
+  loading: boolean;
+  loadingMore: boolean;
+  hasMore: boolean;
+  sentinelRef: (node: HTMLDivElement | null) => void;
+}) {
+  const { locale, user } = useAuth();
+  const t = dictionaries[locale];
+  const [selectedEvent, setSelectedEvent] = useState<InventoryHistoryEvent | null>(null);
+
+  if (loading && items.length === 0) {
+    return (
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <Skeleton key={i} className="h-[72px] w-full rounded-full" />
+        ))}
+      </div>
+    );
+  }
+  if (items.length === 0) {
+    return <InventoryEmpty icon={<ClockCounterClockwise size={34} weight="duotone" />} copy={t.inventoryHistoryEmpty} />;
+  }
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        {items.map((event, index) => (
+          <div key={event.id} data-onboard={index === 0 ? "list-first-item" : undefined}>
+            <InventoryHistoryCard
+              event={event}
+              t={t}
+              locale={locale}
+              onOpen={() => setSelectedEvent(event)}
+            />
+          </div>
+        ))}
+        <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+        {loadingMore ? <Skeleton className="h-[72px] w-full rounded-full" /> : null}
+      </div>
+      <InventoryHistoryDetailSheet
+        event={selectedEvent}
+        open={selectedEvent != null}
+        onClose={() => setSelectedEvent(null)}
+        t={t}
+        locale={locale}
+        timezone={user?.timezone}
+      />
+    </>
+  );
+}
+
+function InventoryCard({
+  nft,
+  userId,
+  onboard = false,
+}: {
+  nft: NftListing;
+  userId?: number | null;
+  onboard?: boolean;
+}) {
+  const { locale } = useAuth();
+  const t = dictionaries[locale];
+  const id = nftRouteId(nft);
+  const listed = nft.status === "listed";
+  const href = `/inventory/${encodeURIComponent(id)}`;
+
+  const warmDetail = () => {
+    warmImageUrl(nftPreviewProxyUrl(id));
+    seedInventoryDetailCache(nft, { userId });
+  };
+
+  return (
+    <LocalizedLink
+      href={href}
+      prefetch
+      data-onboard={onboard ? "list-first-item" : undefined}
+      onPointerEnter={warmDetail}
+      onFocus={warmDetail}
+      className={cn(
+        "group flex flex-col overflow-hidden rounded-[14px] bg-surface transition hover:bg-surface-hover",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      )}
+    >
+      <CatalogMediaImage
+        src={nftPreviewProxyUrl(id)}
+        variant="nft"
+        fit="cover"
+        className="aspect-square w-full"
+        loading="lazy"
+      />
+      <div className="flex flex-col gap-2 p-2.5">
+        <span className="truncate text-sm font-medium text-foreground">{nft.name}</span>
+        <span
+          className={cn(
+            "flex h-9 w-full shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+            listed
+              ? "bg-surface-elevated text-muted-foreground"
+              : "bg-primary text-primary-foreground",
+          )}
+          aria-hidden
+        >
+          {listed ? t.inventoryListed : t.inventoryList}
+        </span>
+      </div>
+    </LocalizedLink>
+  );
+}
+
+function InventoryGridSkeleton() {
+  return <div className="grid grid-cols-2 gap-3">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="aspect-square rounded-[14px]" />)}</div>;
+}
+
+function InventoryEmpty({ icon, copy }: { icon: React.ReactNode; copy: string }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-16">
+      <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/15 text-primary">{icon}</span>
+      <p className="text-center text-sm text-muted-foreground">{copy}</p>
+    </div>
+  );
+}

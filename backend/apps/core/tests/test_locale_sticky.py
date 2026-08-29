@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from apps.core.api import _sync_telegram_profile
+from apps.core.telegram_profile import apply_telegram_profile
 
 
 class LocaleStickyTests(SimpleTestCase):
@@ -19,7 +19,7 @@ class LocaleStickyTests(SimpleTestCase):
             timezone="UTC",
             preferred_currency="UZS",
         )
-        updated = _sync_telegram_profile(user, locale="en")
+        updated = apply_telegram_profile(user, locale="en")
         self.assertEqual(user.locale, "ru")
         self.assertNotIn("locale", updated)
 
@@ -32,7 +32,7 @@ class LocaleStickyTests(SimpleTestCase):
             timezone="UTC",
             preferred_currency="UZS",
         )
-        updated = _sync_telegram_profile(user, locale="uz")
+        updated = apply_telegram_profile(user, locale="uz")
         self.assertEqual(user.locale, "uz")
         self.assertIn("locale", updated)
 
@@ -45,8 +45,21 @@ class LocaleStickyTests(SimpleTestCase):
             timezone="UTC",
             preferred_currency="UZS",
         )
-        updated = _sync_telegram_profile(user, telegram_username="newname", locale="en")
+        updated = apply_telegram_profile(user, telegram_username="newname", locale="en")
         self.assertEqual(user.telegram_username, "newname")
         self.assertEqual(user.locale, "ru")
         self.assertIn("telegram_username", updated)
         self.assertNotIn("locale", updated)
+
+    def test_empty_username_clears_stale(self):
+        user = SimpleNamespace(
+            telegram_first_name="A",
+            telegram_last_name="",
+            telegram_username="stale",
+            locale="ru",
+            timezone="UTC",
+            preferred_currency="UZS",
+        )
+        updated = apply_telegram_profile(user, telegram_username="")
+        self.assertEqual(user.telegram_username, "")
+        self.assertIn("telegram_username", updated)

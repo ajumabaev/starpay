@@ -6,8 +6,9 @@ import { showToast } from "@/lib/toast-store";
 /** API / fulfill errors where the user should contact support. */
 const SUPPORT_ERROR_CODES = new Set([
   "INSUFFICIENT_TREASURY",
-  "INSUFFICIENT_BALANCE",
-  "INSUFFICIENT_REWARD_BALANCE",
+  "REWARD_BALANCE_FROZEN",
+  "NFT_INVENTORY_FROZEN",
+  "NFT_FROZEN",
   "COST_EXCEEDED",
   "SWAP_EXECUTOR_UNAVAILABLE",
   "TREASURY_NOT_CONFIGURED",
@@ -108,13 +109,30 @@ const ORDER_STATUS_TOAST: Record<
  */
 export function showOrderStatusToast(
   locale: Locale,
-  opts: { status: string; orderId?: string | null; failureCode?: string | null },
+  opts: {
+    status: string;
+    orderId?: string | null;
+    failureCode?: string | null;
+    reason?: string | null;
+  },
 ) {
   const status = (opts.status || "").trim().toLowerCase();
   if (!status) return;
 
   if (status === "failed") {
     showOrderFailedToast(locale, { code: opts.failureCode, orderId: opts.orderId });
+    return;
+  }
+
+  if (status === "cancelled" && opts.reason === "nft_unavailable") {
+    const message = dictionaries[locale].orderToast_nftUnavailable;
+    showToast(
+      message,
+      "warning",
+      4500,
+      `order-status:cancelled:nft-unavailable:${opts.orderId || "x"}`,
+      false,
+    );
     return;
   }
 

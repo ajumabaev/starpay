@@ -14,6 +14,7 @@ import {
   CRYPTO_OPERATION_STATUS_CHANGED,
   isDomainMutationSuppressed,
   isHomeDomainEvent,
+  INVENTORY_CHANGED,
   ORDER_STATUS_CHANGED,
   REWARD_BALANCE_CHANGED,
   REWARD_CLAIMED,
@@ -108,6 +109,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
           status: String(evt.data?.status || ""),
           orderId: typeof evt.data?.order_id === "string" ? evt.data.order_id : "",
           failureCode: typeof evt.data?.failure_code === "string" ? evt.data.failure_code : "",
+          reason: typeof evt.data?.reason === "string" ? evt.data.reason : "",
         });
       }
 
@@ -137,10 +139,18 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      if (evt.event === INVENTORY_CHANGED) {
+        markQueryCacheStale("inventory:");
+        markQueryCacheStale("nfts:");
+        return;
+      }
+
       if (evt.event === SSE_CONNECTED) {
         markQueryCacheStale("orders:list:");
         markQueryCacheStale("orders:detail:");
         markQueryCacheStale("subscriptions:");
+        markQueryCacheStale("inventory:");
+        markQueryCacheStale("nfts:");
         return;
       }
       if (evt.event === ORDER_STATUS_CHANGED) {

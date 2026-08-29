@@ -6,8 +6,7 @@ import { StatusPage } from "@/components/status-page";
 import { useClientLocale } from "@/lib/use-client-locale";
 
 export function NetworkGuard({ children }: { children: ReactNode }) {
-  const { locale, ready } = useClientLocale();
-  const resolvedLocale = ready ? locale : "en";
+  const { locale } = useClientLocale();
   const [offline, setOffline] = useState(false);
 
   const refresh = useCallback(() => {
@@ -30,7 +29,7 @@ export function NetworkGuard({ children }: { children: ReactNode }) {
     return (
       <StatusPage
         kind="offline"
-        locale={resolvedLocale}
+        locale={locale}
         onRetry={() => {
           refresh();
           if (navigator.onLine) window.location.reload();

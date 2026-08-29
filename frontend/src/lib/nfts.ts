@@ -1,3 +1,5 @@
+import { formatInteger } from "@/lib/numbers";
+
 export type NftCollectionOption = {
   address: string;
   name: string;
@@ -33,6 +35,11 @@ export type NftListing = {
   fiat_currency?: string;
   verified?: boolean;
   purchase_available?: boolean;
+  is_owner?: boolean;
+  is_frozen?: boolean;
+  owner_id?: number | null;
+  status?: string;
+  list_price_stars?: number | string;
 };
 
 export type NftsPage = {
@@ -84,6 +91,24 @@ export function mapNftFacetsPayload(data: {
 
 export function nftRouteId(nft: Pick<NftListing, "slug" | "address" | "id">): string {
   return (nft.slug || nft.id || nft.address || "").trim();
+}
+
+/** Listed/buy price in Stars (never fiat). */
+export function nftStarsAmount(
+  nft: Pick<NftListing, "stars_price" | "list_price_stars"> | null | undefined,
+): number | null {
+  if (!nft) return null;
+  const raw = nft.list_price_stars ?? nft.stars_price ?? 0;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return Math.trunc(value);
+}
+
+export function formatNftStarsPrice(
+  nft: Pick<NftListing, "stars_price" | "list_price_stars"> | null | undefined,
+): string | null {
+  const stars = nftStarsAmount(nft);
+  return stars == null ? null : formatInteger(stars);
 }
 
 /** Same-origin Fragment JPEG proxy — works inside Telegram WebView. */

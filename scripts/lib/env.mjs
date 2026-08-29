@@ -68,6 +68,7 @@ export function deriveFromPublicOrigin(originRaw) {
   return {
     origin,
     hostname,
+    webappEntryUrl: `${origin}/en`,
     apiPublicPath: "/api",
     allowedHosts: Array.from(new Set(["127.0.0.1", "localhost", "backend", hostname])),
   };

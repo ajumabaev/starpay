@@ -1,0 +1,93 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div class="flex flex-col gap-6 max-w-xl">
+  <div>
+    <a href="{{ hub_url }}" class="text-sm text-primary-600 hover:underline dark:text-primary-500">← {% trans "Accounts" %}</a>
+    <h1 class="mt-2 text-xl font-semibold text-font-important-light dark:text-font-important-dark">
+      {% trans "NFT custody" %}
+    </h1>
+    <p class="mt-1 text-sm text-muted-foreground">
+      {% trans "Holds user-deposited collectible NFTs. Deposit username is shown to Mini App users." %}
+    </p>
+    {% if deposit_username %}
+    <p class="mt-2 text-sm font-medium">
+      {% trans "Deposit @" %}{{ deposit_username }}
+    </p>
+    {% endif %}
+  </div>
+
+  <form method="post" class="flex flex-col gap-3 rounded-default border border-base-200 bg-white p-4 dark:border-base-800 dark:bg-base-900">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="save_toggle" />
+    <label class="flex items-start gap-3 cursor-pointer">
+      {{ toggle_form.nft_custody_use_gift_ops_account }}
+      <span>
+        <span class="block text-sm font-medium">{{ toggle_form.nft_custody_use_gift_ops_account.label }}</span>
+        {% if toggle_form.nft_custody_use_gift_ops_account.help_text %}
+        <span class="mt-0.5 block text-xs text-muted-foreground">{{ toggle_form.nft_custody_use_gift_ops_account.help_text }}</span>
+        {% endif %}
+      </span>
+    </label>
+    <button type="submit" class="inline-flex w-fit justify-center rounded-default bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">
+      {% trans "Save" %}
+    </button>
+  </form>
+
+  <div class="{% if use_gift_ops %}pointer-events-none opacity-40{% endif %} flex flex-col gap-4">
+    {% if use_gift_ops %}
+    <p class="text-sm text-muted-foreground">
+      {% trans "Dedicated custody phone is disabled while gift-ops is reused for custody." %}
+      {% if active and active.telegram_username %}
+        ({% trans "Active" %}: @{{ active.telegram_username }})
+      {% endif %}
+    </p>
+    {% endif %}
+
+    {% if not api_ready and not use_gift_ops %}
+    <div class="rounded-default border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+      {% trans "Set API ID & hash first." %}
+      <a href="{% url 'admin:core_account_api' %}" class="underline">{% trans "Open API settings" %}</a>
+    </div>
+    {% endif %}
+
+    <form method="post" class="flex flex-col gap-4 rounded-default border border-base-200 bg-white p-4 dark:border-base-800 dark:bg-base-900">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_phone" />
+      <div>
+        <label class="mb-1 block text-sm font-medium" for="{{ phone_form.phone.id_for_label }}">{{ phone_form.phone.label }}</label>
+        {{ phone_form.phone }}
+        {% if phone_form.phone.help_text %}<p class="mt-1 text-xs text-muted-foreground">{{ phone_form.phone.help_text }}</p>{% endif %}
+      </div>
+      {% if account %}
+      <dl class="grid grid-cols-2 gap-2 text-sm">
+        <dt class="text-muted-foreground">{% trans "Authorized" %}</dt>
+        <dd>{% if account.is_authorized %}{% trans "Yes" %}{% else %}{% trans "No" %}{% endif %}</dd>
+        {% if account.telegram_username %}
+        <dt class="text-muted-foreground">{% trans "Telegram" %}</dt>
+        <dd>@{{ account.telegram_username }}</dd>
+        {% endif %}
+      </dl>
+      {% endif %}
+      <button type="submit" class="inline-flex justify-center rounded-default bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700" {% if use_gift_ops %}disabled{% endif %}>
+        {% trans "Save phone" %}
+      </button>
+    </form>
+
+    {% if account and account.phone and not use_gift_ops %}
+    <div class="flex flex-wrap gap-2">
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="auth" />
+        <button type="submit" class="rounded-default border border-base-200 bg-white px-3 py-2 text-sm dark:border-base-700 dark:bg-base-900">{% trans "Auth" %}</button>
+      </form>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="check" />
+        <button type="submit" class="rounded-default border border-base-200 bg-white px-3 py-2 text-sm dark:border-base-700 dark:bg-base-900">{% trans "Check" %}</button>
+      </form>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="logout" />
+        <button type="submit" class="rounded-default border border-base-200 bg-white px-3 py-2 text-sm dark:border-base-700 dark:bg-base-900">{% trans "Logout" %}</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

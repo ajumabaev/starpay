@@ -54,7 +54,7 @@ def match_payment_to_order(
     raw_text: str = "",
     telegram_message_id: int | None = None,
 ) -> bool:
-    """Find PENDING card payment and mark order paid. Enqueues fulfill."""
+    """Find PENDING card payment and mark target paid. Enqueues fulfill for buy orders."""
     from .services import confirm_card_payment_match
 
     # No global rate-limit drop — missing a real HUMO credit loses money for the user.
@@ -68,7 +68,9 @@ def match_payment_to_order(
     if not payment:
         return False
 
-    from .tasks import fulfill_buy_order
+    if payment.order_id:
+        from .tasks import fulfill_buy_order
 
-    fulfill_buy_order.delay(str(payment.order_id))
+        fulfill_buy_order.delay(str(payment.order_id))
+    # Subscription + balance top-up are finalized inside confirm_card_payment_match.
     return True

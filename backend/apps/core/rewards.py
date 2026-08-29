@@ -173,6 +173,12 @@ def apply_reward_ledger_entry(
         },
     )
 
+    if entry_type == RewardLedgerEntry.DEBIT and reason != RewardLedgerEntry.REASON_ADMIN_ADJUST:
+        from .nft_inventory_admin import user_reward_balance_frozen
+
+        if user_reward_balance_frozen(user):
+            raise ClientError("REWARD_BALANCE_FROZEN", "Reward balance is frozen", 403)
+
     if entry_type == RewardLedgerEntry.DEBIT and bal.available < amount:
         raise ClientError("INSUFFICIENT_REWARD_BALANCE", "Not enough reward balance", 400)
 
@@ -183,6 +189,8 @@ def apply_reward_ledger_entry(
             RewardLedgerEntry.REASON_INVITEE_STAGE,
             RewardLedgerEntry.REASON_ADMIN_ADJUST,
             RewardLedgerEntry.REASON_CLAIM,
+            RewardLedgerEntry.REASON_NFT_SALE,
+            RewardLedgerEntry.REASON_BALANCE_TOPUP,
         }:
             bal.lifetime_earned = bal.lifetime_earned + amount
         # WITHDRAW_REFUND only restores available — lifetime_withdrawn is bumped on complete only.
@@ -1024,6 +1032,37 @@ def _admin_mark_crypto_operation_complete_locked(operation_id: str) -> dict[str,
     _bump_lifetime_withdrawn(op)
     _publish_crypto_operation_status(op)
     return {"ok": True, "status": op.status, "manual": True}
+
+
+def serialize_reward_ledger_entry(entry: RewardLedgerEntry) -> dict[str, Any]:
+    status = "completed"
+    failure_code = ""
+    failure_reason = ""
+    op = entry.crypto_operation
+    if op is not None:
+        if op.status == CryptoOperation.STATUS_FAILED:
+            status = "failed"
+            failure_code = op.failure_code or ""
+            failure_reason = op.failure_reason or ""
+        elif op.status in {CryptoOperation.STATUS_PENDING, CryptoOperation.STATUS_SUBMITTING}:
+            status = "pending"
+    meta = entry.metadata if isinstance(entry.metadata, dict) else {}
+    detail = str(meta.get("destination_address") or meta.get("detail") or "").strip()
+    if not detail and op is not None:
+        detail = (op.destination_address or "").strip()
+    return {
+        "id": entry.id,
+        "entry_type": entry.entry_type,
+        "asset_symbol": entry.asset_symbol,
+        "amount": str(entry.amount),
+        "reason": entry.reason,
+        "created_at": entry.created_at.isoformat(),
+        "status": status,
+        "failure_code": failure_code or None,
+        "failure_reason": failure_reason or None,
+        "detail": detail or None,
+        "metadata": meta,
+    }
 
 
 def serialize_crypto_operation(op: CryptoOperation) -> dict[str, Any]:

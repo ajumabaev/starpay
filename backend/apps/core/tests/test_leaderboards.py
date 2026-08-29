@@ -99,3 +99,33 @@ class LeaderboardTests(TestCase):
             data = build_leaderboards(viewer=self.viewer)
 
         self.assertEqual(data["daily"][0]["name"], "Alice Johnson")
+
+    def test_privacy_hide_leaderboard(self):
+        visible = self._user(9301, "Visible")
+        hidden = self._user(9302, "Hidden")
+        hidden.privacy_show_leaderboard = False
+        hidden.save(update_fields=["privacy_show_leaderboard"])
+        day_local = self.now_utc.astimezone(self.tz).replace(hour=10, minute=0, second=0, microsecond=0)
+        self._order(visible, "1000", day_local.astimezone(dt_timezone.utc))
+        self._order(hidden, "9000", day_local.astimezone(dt_timezone.utc))
+
+        with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now_utc):
+            data = build_leaderboards(viewer=self.viewer)
+
+        names = [row["name"] for row in data["daily"]]
+        self.assertIn("Visible", names)
+        self.assertNotIn("Hidden", names)
+
+    def test_privacy_hide_product_spend(self):
+        user = self._user(9401, "Partial")
+        user.privacy_show_purchases_stars = False
+        user.save(update_fields=["privacy_show_purchases_stars"])
+        day_local = self.now_utc.astimezone(self.tz).replace(hour=10, minute=0, second=0, microsecond=0)
+        order = self._order(user, "5000", day_local.astimezone(dt_timezone.utc))
+        order.metadata = {"product_type": "stars"}
+        order.save(update_fields=["metadata"])
+
+        with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now_utc):
+            data = build_leaderboards(viewer=self.viewer)
+
+        self.assertEqual(data["daily"], [])

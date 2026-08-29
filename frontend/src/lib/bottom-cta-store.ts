@@ -1,16 +1,24 @@
 "use client";
 
+export type BottomCtaSecondary = {
+  ariaLabel: string;
+  disabled?: boolean;
+  loading?: boolean;
+  onClick: () => void;
+  /** Text button (e.g. dual inventory actions). */
+  label?: string;
+  /** Icon-only affordance (e.g. copy). */
+  icon?: "copy";
+};
+
 export type BottomCtaState = {
   label: string;
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
-  secondary?: {
-    ariaLabel: string;
-    disabled?: boolean;
-    onClick: () => void;
-    icon: "copy";
-  };
+  secondary?: BottomCtaSecondary;
+  /** Render labeled secondary before primary (e.g. withdraw left, sell right). */
+  secondaryFirst?: boolean;
 } | null;
 
 type Listener = () => void;

@@ -11,6 +11,7 @@
     "up": "npm run setup:env && npm run verify:env:prod && node scripts/compose.mjs prod up --build -d --wait",
     "up:dev": "npm run setup:env && npm run verify:env && node scripts/compose.mjs dev up --build -d --wait",
     "up:proxy": "npm run setup:env && npm run verify:env:prod && npm run ensure:web-proxy && node scripts/compose.mjs proxy up --build -d --wait",
+    "build:bot": "docker compose -f docker-compose.yml --profile bot build bot",
     "down": "node scripts/compose.mjs bare down",
     "down:volumes": "node scripts/compose.mjs bare down -v",
     "ps": "node scripts/compose.mjs bare ps",

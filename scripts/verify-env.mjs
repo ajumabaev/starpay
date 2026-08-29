@@ -93,7 +93,7 @@ console.log(`  DATABASE_URL         postgres://***@db:5432/${env.POSTGRES_DB}`);
 console.log(`  REDIS_URL            redis://:***@redis:6379/0`);
 console.log(`  DEBUG                ${environment !== "production"}`);
 console.log(`  Bot token            admin panel (Fernet-encrypted at rest)`);
-console.log(`  WebApp URL           PUBLIC_ORIGIN (.env)`);
+console.log(`  WebApp URL           ${derived.webappEntryUrl} (PUBLIC_ORIGIN + /en)`);
 console.log(`  Fragment wallet      admin panel (mnemonic + session cookies)`);
 const binanceKey = (env.BINANCE_API_KEY || "").trim();
 const binanceSecret = (env.BINANCE_API_SECRET || "").trim();

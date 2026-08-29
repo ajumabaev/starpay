@@ -84,7 +84,7 @@ function ToastItemUI({
         damping: 25,
         mass: 1,
       }}
-      className="absolute left-0 right-0 touch-none pointer-events-auto"
+      className="absolute left-0 right-0 touch-pan-x pointer-events-auto"
       style={{ cursor: index === 0 ? "grab" : undefined }}
     >
       <div className="starpay-toast">

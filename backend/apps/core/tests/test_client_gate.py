@@ -36,8 +36,9 @@ class ClientGateTests(SimpleTestCase):
             checkers_seen.extend(checkers.keys())
             return {name: {"ok": True, "detail": ""} for name in checkers}
 
-        with patch("apps.core.readiness._run_checkers", side_effect=_capture):
-            report = evaluate_client_gate(force=True)
+        with patch("config.env.is_production", return_value=True):
+            with patch("apps.core.readiness._run_checkers", side_effect=_capture):
+                report = evaluate_client_gate(force=True)
         self.assertTrue(report["ready"])
         self.assertNotIn("celery", checkers_seen)
         self.assertIn("database", checkers_seen)
@@ -67,3 +68,18 @@ class ClientGateTests(SimpleTestCase):
         run.assert_not_called()
         # Ops cache must stay independent.
         self.assertIsNone(cache.get(CACHE_KEY))
+
+    def test_dev_client_gate_skips_ops_checkers(self):
+        checkers_seen: list[str] = []
+
+        def _capture(checkers):
+            checkers_seen.extend(checkers.keys())
+            return {name: {"ok": True, "detail": ""} for name in checkers}
+
+        with patch("config.env.is_production", return_value=False):
+            with patch("apps.core.readiness._run_checkers", side_effect=_capture):
+                report = evaluate_client_gate(force=True)
+        self.assertTrue(report["ready"])
+        self.assertEqual(checkers_seen, ["database", "redis", "env", "asset"])
+        self.assertNotIn("fragment", checkers_seen)
+        self.assertNotIn("payment_card", checkers_seen)

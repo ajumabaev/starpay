@@ -4,10 +4,10 @@ import { usePathname } from "next/navigation";
 import {
   Broadcast,
   CaretRight,
-  CurrencyDollar,
   Crown,
+  Cube,
+  GearSix,
   Headset,
-  Translate,
   UsersThree,
 } from "@phosphor-icons/react";
 
@@ -16,10 +16,9 @@ import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-lin
 import { Skeleton } from "@/components/ui/skeleton";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
-import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useSubscriptionsMe } from "@/lib/hooks/use-subscriptions-me";
 import { dictionaries } from "@/lib/i18n";
-import { getLanguageLabel, stripLocale } from "@/lib/i18n/locale";
+import { stripLocale } from "@/lib/i18n/locale";
 import { applyExternalLinks, normalizeExternalUrl } from "@/lib/navigation/external-links";
 import { startPayFlow } from "@/lib/payment-flow";
 import { resolvePaymentMethods } from "@/lib/payment-methods";
@@ -39,9 +38,9 @@ type MenuItem = {
 function ProfileNavIcon({ id }: { id: string }) {
   const className = "h-[22px] w-[22px]";
   if (id === "referrals") return <UsersThree className={className} weight="regular" />;
-  if (id === "language") return <Translate className={className} weight="regular" />;
-  if (id === "currency") return <CurrencyDollar className={className} weight="regular" />;
+  if (id === "settings") return <GearSix className={className} weight="regular" />;
   if (id === "support") return <Headset className={className} weight="regular" />;
+  if (id === "inventory") return <Cube className={className} weight="duotone" />;
   if (id === "subscribe" || id === "subscription") {
     return <Crown className={className} weight="regular" />;
   }
@@ -63,7 +62,6 @@ export function ProfileNavPanels() {
   const { locale, publicConfig } = useAuth();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
-  const { currencyId } = useAppCurrency();
   const { data: subMe, loading: subLoading } = useSubscriptionsMe();
   const paymentMethods = resolvePaymentMethods(publicConfig);
 
@@ -119,29 +117,22 @@ export function ProfileNavPanels() {
     });
   }
 
-  const currencyTrailing = currencyId;
-
   const groups: { id: string; items: MenuItem[] }[] = [
-    {
-      id: "settings",
-      items: [
-        {
-          id: "language",
-          label: t.profileLanguage,
-          href: "/profile/language",
-          trailing: getLanguageLabel(locale),
-        },
-        {
-          id: "currency",
-          label: t.profileCurrency,
-          href: "/profile/currency",
-          trailing: currencyTrailing,
-        },
-      ],
-    },
+    ...(publicConfig?.nft_inventory_enabled
+      ? [
+          {
+            id: "inventory",
+            items: [{ id: "inventory", label: t.inventoryTitle, href: "/inventory/owned" }],
+          },
+        ]
+      : []),
     {
       id: "account",
       items: accountItems,
+    },
+    {
+      id: "settings",
+      items: [{ id: "settings", label: t.profileSettings, href: "/profile/settings" }],
     },
   ];
 
@@ -161,7 +152,7 @@ export function ProfileNavPanels() {
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" data-onboard="profile-menu">
       {groups.map((group) => {
         if (group.items.length === 0 && !(group.id === "account" && subPending)) return null;
 

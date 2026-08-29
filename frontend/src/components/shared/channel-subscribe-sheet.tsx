@@ -1,27 +1,41 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Broadcast } from "@phosphor-icons/react";
 
 import { useAuth } from "@/components/auth-provider";
 import { ActionSheet } from "@/components/ui/action-sheet";
 import { Button } from "@/components/ui/button";
 import { useChannelSubscription } from "@/lib/hooks/use-channel-subscription";
+import { useOnboardingSessionActive } from "@/lib/hooks/use-onboarding-session-active";
 import { dictionaries } from "@/lib/i18n";
+import { stripLocale } from "@/lib/i18n/locale";
+import { isPageOnboardingComplete } from "@/lib/onboarding/registry";
+import {
+  requestOnboardingFlow,
+  subscribeOnboardingPageComplete,
+  cancelOnboardingFlow,
+} from "@/lib/onboarding/deferred";
+import { getOnboardingSessionActive } from "@/lib/onboarding/session";
 import { normalizeExternalUrl } from "@/lib/navigation/external-links";
 import {
   normalizeTelegramChannelUrl,
   openTelegramContactLink,
 } from "@/lib/telegram-channel";
 
-/** Once per auth session — do not re-prompt on resume / visibility. */
-const promptedUserIds = new Set<number>();
+/** Wait after home tour before showing the sheet — avoids stacking with spotlight exit. */
+const SHEET_OPEN_DELAY_MS = 880;
+/** Wait for sheet animation to settle before the in-sheet onboarding step. */
+const SHEET_ONBOARDING_DELAY_MS = 1_120;
 
 /**
- * News-channel sheet: show once after auth only when membership is checkable
- * and the user is not subscribed. Never prompt when the bot cannot verify.
+ * News-channel sheet: after home onboarding, when membership is checkable
+ * and the user is not subscribed.
  */
 export function ChannelSubscribeSheet() {
+  const pathname = stripLocale(usePathname() || "/");
+  const onboardingActive = useOnboardingSessionActive();
   const { user, locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const enabled = Boolean(user);
@@ -38,11 +52,32 @@ export function ChannelSubscribeSheet() {
   const fetched = enabled && !loading;
   const failed = Boolean(error);
 
+  const homeOnboardingDone = isPageOnboardingComplete(
+    "/",
+    new Set(user?.onboarding_pages_visited ?? []),
+  );
+
   const [open, setOpen] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
-  const shownRef = useRef(false);
+  const [homeDone, setHomeDone] = useState(homeOnboardingDone);
+  const armedRef = useRef(false);
+  const channelTourPendingRef = useRef(false);
+  const channelSheetWasOpenRef = useRef(false);
+  const openTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setHomeDone(homeOnboardingDone);
+  }, [homeOnboardingDone]);
+
+  useEffect(() => {
+    return subscribeOnboardingPageComplete((page) => {
+      if (page === "/") setHomeDone(true);
+    });
+  }, []);
 
   const canPrompt =
+    pathname === "/" &&
+    homeDone &&
     fetched &&
     !failed &&
     checkable &&
@@ -51,24 +86,70 @@ export function ChannelSubscribeSheet() {
     Boolean(normalizeExternalUrl(channelUrl));
 
   useEffect(() => {
+    if (!open) {
+      channelTourPendingRef.current = false;
+      return;
+    }
+    if (onboardingActive && !channelTourPendingRef.current) {
+      setOpen(false);
+      armedRef.current = false;
+    }
+  }, [onboardingActive, open]);
+
+  useEffect(() => {
+    if (pathname !== "/" && open) {
+      setOpen(false);
+    }
+  }, [open, pathname]);
+
+  useEffect(() => {
     setPhotoFailed(false);
   }, [photoUrl]);
 
   useEffect(() => {
     if (!user?.id) {
-      shownRef.current = false;
+      armedRef.current = false;
       setOpen(false);
+      if (openTimerRef.current != null) {
+        window.clearTimeout(openTimerRef.current);
+        openTimerRef.current = null;
+      }
       return;
     }
-    if (!canPrompt) {
-      setOpen(false);
+
+    if (!canPrompt || armedRef.current || onboardingActive) return;
+
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      if (!canPrompt || armedRef.current) return;
+      if (pathname !== "/") return;
+      if (getOnboardingSessionActive()) return;
+      armedRef.current = true;
+      setOpen(true);
+    }, SHEET_OPEN_DELAY_MS);
+
+    return () => {
+      if (openTimerRef.current != null) {
+        window.clearTimeout(openTimerRef.current);
+        openTimerRef.current = null;
+      }
+    };
+  }, [canPrompt, onboardingActive, pathname, user?.id]);
+
+  useEffect(() => {
+    if (!open) {
+      if (channelSheetWasOpenRef.current) cancelOnboardingFlow("channel-subscribe");
+      channelSheetWasOpenRef.current = false;
+      channelTourPendingRef.current = false;
       return;
     }
-    if (promptedUserIds.has(user.id) || shownRef.current) return;
-    promptedUserIds.add(user.id);
-    shownRef.current = true;
-    setOpen(true);
-  }, [canPrompt, user?.id]);
+    channelSheetWasOpenRef.current = true;
+    const timer = window.setTimeout(() => {
+      channelTourPendingRef.current = true;
+      requestOnboardingFlow("channel-subscribe");
+    }, SHEET_ONBOARDING_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   const handleClose = useCallback(() => {
     setOpen(false);
@@ -85,8 +166,14 @@ export function ChannelSubscribeSheet() {
   const showPhoto = Boolean(photoUrl) && !photoFailed;
 
   return (
-    <ActionSheet open={open} onClose={handleClose} title={t.channelSheetTitle}>
-      <div className="flex flex-col items-center gap-4 pb-2 pt-1">
+    <ActionSheet
+      open={open}
+      onClose={handleClose}
+      title={t.channelSheetTitle}
+      panelDuration={0.38}
+      backdropDuration={0.32}
+    >
+      <div className="flex flex-col items-center gap-4 pb-2 pt-1" data-onboard="channel-body">
         <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full bg-surface-elevated">
           {showPhoto ? (
             // eslint-disable-next-line @next/next/no-img-element

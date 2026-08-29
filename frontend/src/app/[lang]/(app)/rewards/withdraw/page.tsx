@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { PlusCircle } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { WithdrawConfirmSheet } from "@/components/balance/withdraw-confirm-sheet";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { PageContainer } from "@/components/layout/page-section";
 import {
@@ -10,7 +12,7 @@ import {
   type RecipientUsernameFieldHandle,
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
-import { useLocalizedRouter } from "@/components/ui/localized-link";
+import { LocalizedLink } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { formatCrypto } from "@/lib/format";
@@ -20,10 +22,11 @@ import { dictionaries } from "@/lib/i18n";
 import { applyIntegerInput, formatInteger, stripGrouping } from "@/lib/numbers";
 import { setRewardWithdrawDraft } from "@/lib/reward-withdraw-draft-store";
 
+const AMOUNT_DEBOUNCE_MS = 400;
+
 export default function WithdrawFormPage() {
   const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
-  const router = useLocalizedRouter();
   const { data: rewards, loading } = useRewardsBalance();
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
@@ -33,7 +36,10 @@ export default function WithdrawFormPage() {
     checking: false,
   });
   const [amount, setAmount] = useState("");
+  /** Settled amount — validation waits until typing pauses (buy-stars pattern). */
+  const [committedAmount, setCommittedAmount] = useState("");
   const [continueAttempted, setContinueAttempted] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const availableRaw = rewards?.available ?? "0";
   const available = Number(availableRaw);
@@ -46,7 +52,21 @@ export default function WithdrawFormPage() {
   const maxFillable = maxWithdraw > 0 ? Math.min(available, maxWithdraw) : available;
   const canUseMax = Number.isFinite(maxFillable) && maxFillable > 0 && withdrawEnabled;
 
-  const amountNum = Number(stripGrouping(amount) || 0);
+  useEffect(() => {
+    if (!amount.trim()) {
+      setCommittedAmount("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCommittedAmount(amount);
+    }, AMOUNT_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [amount]);
+
+  const amountPending =
+    stripGrouping(amount).trim() !== stripGrouping(committedAmount).trim();
+
+  const amountNum = Number(stripGrouping(committedAmount) || 0);
   const amountOk =
     Number.isFinite(amountNum) &&
     amountNum > 0 &&
@@ -54,9 +74,9 @@ export default function WithdrawFormPage() {
     (maxWithdraw <= 0 || amountNum <= maxWithdraw) &&
     (minWithdraw <= 0 || amountNum >= minWithdraw);
 
-  // Empty fields never show errors (home buy-form pattern).
+  // Empty / still-typing never show errors (buy-stars pattern).
   const amountError = useMemo(() => {
-    if (!amount.trim()) return null;
+    if (amountPending || !committedAmount.trim()) return null;
     if (!Number.isFinite(amountNum) || amountNum <= 0) return t.invalidAmount;
     if (minWithdraw > 0 && amountNum < minWithdraw) {
       return t.withdrawMinHint.replace("{min}", formatCrypto(minWithdraw));
@@ -66,10 +86,19 @@ export default function WithdrawFormPage() {
     }
     if (amountNum > available) return t.withdrawInsufficient;
     return null;
-  }, [amount, amountNum, available, maxWithdraw, minWithdraw, t]);
+  }, [
+    amountNum,
+    amountPending,
+    available,
+    committedAmount,
+    maxWithdraw,
+    minWithdraw,
+    t,
+  ]);
 
   const canContinue =
     withdrawEnabled &&
+    !amountPending &&
     amountOk &&
     recipient.valid &&
     !recipient.checking &&
@@ -85,7 +114,9 @@ export default function WithdrawFormPage() {
 
   const setMax = () => {
     if (!canUseMax) return;
-    setAmount(applyIntegerInput(String(Math.floor(maxFillable))));
+    const next = applyIntegerInput(String(Math.floor(maxFillable)));
+    setAmount(next);
+    setCommittedAmount(next);
   };
 
   const onContinue = useCallback(() => {
@@ -99,12 +130,18 @@ export default function WithdrawFormPage() {
       amount: String(amountNum),
       destination_address: recipient.normalized,
     });
-    router.push("/rewards/withdraw/confirm");
-  }, [amountNum, canContinue, recipient.normalized, recipient.valid, router]);
+    setConfirmOpen(true);
+  }, [amountNum, canContinue, recipient.normalized, recipient.valid]);
+
+  const onSubmitted = useCallback(() => {
+    setAmount("");
+    setCommittedAmount("");
+    setContinueAttempted(false);
+  }, []);
 
   useBottomCta({
     label: t.withdrawContinue,
-    disabled: !canContinue,
+    disabled: !canContinue || confirmOpen,
     onClick: onContinue,
   });
 
@@ -132,14 +169,26 @@ export default function WithdrawFormPage() {
           {loading && !rewards ? (
             <Skeleton className="h-3.5 w-24 rounded-full" />
           ) : (
-            <span className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-muted-foreground">
-              <span className="shrink-0 leading-tight underline decoration-dotted underline-offset-4">
-                {t.withdrawBalanceLabel}
+            <LocalizedLink
+              href="/balance/topup"
+              prefetch
+              className={cn(
+                "flex min-w-0 items-center gap-[7px] rounded-full",
+                "text-muted-foreground transition hover:text-foreground",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+              aria-label={t.balanceTopUp}
+            >
+              <span className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium">
+                <span className="shrink-0 leading-tight underline decoration-dotted underline-offset-4">
+                  {t.withdrawBalanceLabel}
+                </span>
+                <span className="truncate tabular-nums leading-tight">
+                  {`${formatCrypto(availableRaw)} ${t.starsUnit}`}
+                </span>
               </span>
-              <span className="truncate tabular-nums leading-tight">
-                {`${formatCrypto(availableRaw)} ${t.starsUnit}`}
-              </span>
-            </span>
+              <PlusCircle size={22} weight="regular" className="shrink-0 text-primary" aria-hidden />
+            </LocalizedLink>
           )}
         </div>
 
@@ -186,6 +235,14 @@ export default function WithdrawFormPage() {
           {amountError || "\u00a0"}
         </p>
       </section>
+
+      <WithdrawConfirmSheet
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        amount={String(amountNum)}
+        destination={recipient.normalized}
+        onSubmitted={onSubmitted}
+      />
     </PageContainer>
   );
 }

@@ -7,6 +7,7 @@ import {
   getBottomCta,
   setBottomCta,
   subscribeBottomCta,
+  type BottomCtaSecondary,
 } from "@/lib/bottom-cta-store";
 
 /** Read the currently registered bottom CTA (for MobileBottomNav). */
@@ -24,12 +25,8 @@ export function useBottomCta(opts: {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
-  secondary?: {
-    ariaLabel: string;
-    disabled?: boolean;
-    onClick: () => void;
-    icon: "copy";
-  };
+  secondary?: BottomCtaSecondary;
+  secondaryFirst?: boolean;
 }) {
   const {
     enabled = true,
@@ -38,6 +35,7 @@ export function useBottomCta(opts: {
     loading = false,
     onClick,
     secondary,
+    secondaryFirst = false,
   } = opts;
 
   useEffect(() => {
@@ -45,9 +43,9 @@ export function useBottomCta(opts: {
       clearBottomCta();
       return;
     }
-    setBottomCta({ label, disabled, loading, onClick, secondary });
+    setBottomCta({ label, disabled, loading, onClick, secondary, secondaryFirst });
     return () => {
       clearBottomCta();
     };
-  }, [enabled, label, disabled, loading, onClick, secondary]);
+  }, [enabled, label, disabled, loading, onClick, secondary, secondaryFirst]);
 }

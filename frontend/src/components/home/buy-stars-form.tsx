@@ -419,15 +419,17 @@ export function BuyStarsForm({
 
   return (
     <div className="flex flex-col gap-4">
-      <RecipientUsernameField
-        ref={recipientRef}
-        inputId="starpay-username"
-        forceError={submitAttempted}
-        onStateChange={setRecipient}
-      />
+      <div data-onboard="stars-recipient">
+        <RecipientUsernameField
+          ref={recipientRef}
+          inputId="starpay-username"
+          forceError={submitAttempted}
+          onStateChange={setRecipient}
+        />
+      </div>
 
       {/* Custom stars */}
-      <section>
+      <section data-onboard="stars-amount">
         <div className="mb-2 flex items-center justify-between gap-2">
           <label
             htmlFor="starpay-stars"
@@ -548,7 +550,7 @@ export function BuyStarsForm({
                       active ? "text-primary" : "text-foreground",
                     )}
                   >
-                    {pkg.quantity}
+                    {formatInteger(pkg.quantity)}
                   </span>
                 </div>
                 {pricesLoading || !price ? (

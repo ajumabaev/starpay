@@ -193,8 +193,18 @@ class OrderNotifyFormatTests(SimpleTestCase):
             metadata={"product_type": "stars"},
             asset_id=1,
             asset=SimpleNamespace(symbol="STARS"),
+            user=SimpleNamespace(privacy_show_purchases_stars=True),
         )
         self.assertFalse(is_order_notify_eligible(dry))
+        private = SimpleNamespace(
+            status="completed",
+            dry_run=False,
+            metadata={"product_type": "stars"},
+            asset_id=1,
+            asset=SimpleNamespace(symbol="STARS"),
+            user=SimpleNamespace(privacy_show_purchases_stars=False),
+        )
+        self.assertFalse(is_order_notify_eligible(private))
 
 
 class OrderNotifyVerifyTests(SimpleTestCase):

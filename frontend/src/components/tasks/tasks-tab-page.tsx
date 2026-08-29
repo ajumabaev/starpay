@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { useTasksInfiniteQuery } from "@/lib/hooks/use-tasks";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 import { markQueryCacheStale } from "@/lib/query-cache";
 import type { TasksTab } from "@/lib/tasks";
@@ -76,17 +77,23 @@ export function TasksTabPage({ tab }: { tab: TasksTab }) {
     if (error) showApiErrorToast(error, locale);
   }, [error, locale]);
 
+  usePageOnboardingReady(active.href, !loading, {
+    emptyList: !loading && items.length === 0,
+  });
+
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
-      <SegmentedTabNav
-        ariaLabel={t.navTasks}
-        activeId={tab}
-        items={TABS.map((row) => ({
-          id: row.id,
-          href: row.href,
-          label: t[row.labelKey],
-        }))}
-      />
+      <div data-onboard="tasks-tabs">
+        <SegmentedTabNav
+          ariaLabel={t.navTasks}
+          activeId={tab}
+          items={TABS.map((row) => ({
+            id: row.id,
+            href: row.href,
+            label: t[row.labelKey],
+          }))}
+        />
+      </div>
 
       {loading && items.length === 0 ? (
         <TaskListSkeleton />
@@ -105,8 +112,10 @@ export function TasksTabPage({ tab }: { tab: TasksTab }) {
         </div>
       ) : (
         <div className="relative flex flex-col gap-1.5">
-          {items.map((task) => (
-            <TaskCard key={task.code} task={task} onChanged={reload} />
+          {items.map((task, index) => (
+            <div key={task.code} data-onboard={index === 0 ? "list-first-item" : undefined}>
+              <TaskCard task={task} onChanged={reload} />
+            </div>
           ))}
           <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
           {loadingMore ? <Skeleton className="h-[72px] w-full rounded-[12px]" /> : null}

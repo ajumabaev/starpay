@@ -1,12 +1,15 @@
 "use client";
 
-import { PageContainer } from "@/components/layout/page-section";
-import { ProfileLanguageList } from "@/components/profile/profile-language-list";
+import { useEffect } from "react";
+
+import { useLocalizedRouter } from "@/components/ui/localized-link";
 
 export default function ProfileLanguagePage() {
-  return (
-    <PageContainer>
-      <ProfileLanguageList />
-    </PageContainer>
-  );
+  const router = useLocalizedRouter();
+
+  useEffect(() => {
+    router.replace("/profile/settings");
+  }, [router]);
+
+  return null;
 }

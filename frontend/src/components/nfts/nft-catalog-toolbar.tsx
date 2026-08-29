@@ -11,6 +11,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { NftFacetSheet, type FacetOption } from "@/components/nfts/nft-facet-sheet";
 import { NftFilterSheet } from "@/components/nfts/nft-filter-sheet";
+import { HorizontalScrollFade } from "@/components/ui/horizontal-scroll-fade";
 import { cn } from "@/lib/cn";
 import type { dictionaries } from "@/lib/i18n";
 
@@ -139,7 +140,7 @@ export function NftCatalogToolbar({ t, filters, facets, facetsLoading = false, o
   );
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2.5" data-onboard="nfts-toolbar">
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <span className="pointer-events-none absolute left-5 top-1/2 flex h-[22px] w-[22px] -translate-y-1/2 items-center justify-center text-muted">
@@ -189,7 +190,7 @@ export function NftCatalogToolbar({ t, filters, facets, facetsLoading = false, o
         >
           <Funnel size={20} weight={activeFilterCount > 0 ? "fill" : "regular"} aria-hidden />
         </IconBtn>
-        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <HorizontalScrollFade className="min-w-0 flex-1 gap-2 pb-0.5">
           <ChipBtn
             label={chipLabel(filters.collection, facets.collections, t.nftsFilterCollection)}
             active={filters.collection.length > 0}
@@ -210,7 +211,7 @@ export function NftCatalogToolbar({ t, filters, facets, facetsLoading = false, o
             active={filters.symbol.length > 0}
             onClick={() => setSheet("symbol")}
           />
-        </div>
+        </HorizontalScrollFade>
       </div>
 
       <NftFacetSheet

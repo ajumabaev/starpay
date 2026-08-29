@@ -34,7 +34,11 @@ const PERIODS: LeaderboardPeriod[] = ["daily", "weekly", "monthly"];
 /** Reveal page size — matches tasks/referral progressive feel; API may return more. */
 const REVEAL_PAGE = 5;
 
-export function HomeLeaderboardCard() {
+export function HomeLeaderboardCard({
+  onReadyChange,
+}: {
+  onReadyChange?: (ready: boolean) => void;
+}) {
   const { locale, user, publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
   const t = dictionaries[locale];
@@ -50,6 +54,10 @@ export function HomeLeaderboardCard() {
 
   const entries = useMemo(() => data?.[period] ?? [], [data, period]);
   const busy = loading && !data;
+
+  useEffect(() => {
+    onReadyChange?.(!busy);
+  }, [busy, onReadyChange]);
 
   useEffect(() => {
     setVisibleCount(REVEAL_PAGE);

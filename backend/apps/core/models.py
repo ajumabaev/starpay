@@ -180,6 +180,32 @@ class User(AbstractUser):
     timezone = models.CharField(max_length=64, default="UTC")
     preferred_currency = models.CharField(max_length=3, default="USD")
     is_blocked = models.BooleanField(default=False)
+    reward_balance_frozen = models.BooleanField(
+        default=False,
+        help_text="When True, Stars debits (buy, withdraw, NFT fees) are blocked.",
+    )
+    nft_inventory_frozen = models.BooleanField(
+        default=False,
+        help_text="When True, user cannot list/unlist/withdraw NFTs or buy from inventory.",
+    )
+    # Privacy: default True = transparent (appear in public surfaces).
+    privacy_transparent = models.BooleanField(default=True)
+    privacy_show_channel = models.BooleanField(default=True)
+    privacy_show_leaderboard = models.BooleanField(default=True)
+    privacy_show_purchases_stars = models.BooleanField(default=True)
+    privacy_show_purchases_premium = models.BooleanField(default=True)
+    privacy_show_purchases_gifts = models.BooleanField(default=True)
+    privacy_show_purchases_nft = models.BooleanField(default=True)
+    onboarding_pages_visited = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Page ids where onboarding flow was completed or skipped.",
+    )
+    onboarding_elements_seen = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Onboarding element ids the user has seen.",
+    )
     # Reserved for future multi-asset wallet feature (not used in buy-flow MVP).
     balance_usdt = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("0"))
     referred_by = models.ForeignKey(
@@ -334,6 +360,49 @@ class AppConfigSingleton(models.Model):
     gifts_use_monitor_account = models.BooleanField(
         default=True,
         help_text="When True, gift catalog/send uses the HUMO monitor Telethon session.",
+    )
+    # User-owned NFT custody marketplace (deposit → inventory → list on /nfts).
+    nft_inventory_enabled = models.BooleanField(
+        default=False,
+        help_text="Enable user NFT inventory + marketplace (custody account required).",
+    )
+    nft_custody_use_gift_ops_account = models.BooleanField(
+        default=True,
+        help_text=(
+            "When True, NFT custody (deposits/withdraws) uses the gift-ops session "
+            "(or monitor when gifts_use_monitor_account is on). When False, use a "
+            "dedicated Account with nft_custody=True."
+        ),
+    )
+    nft_deposit_gift_guide_images = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Up to 4 image URLs for the gift-deposit guide carousel in the Mini App "
+            "(1:1, scroll-x). Empty slots fall back to built-in placeholders."
+        ),
+    )
+    nft_list_min_stars = models.PositiveIntegerField(
+        default=1,
+        help_text="Minimum Stars price when listing an NFT for sale.",
+    )
+    nft_list_max_stars = models.PositiveIntegerField(
+        default=1_000_000,
+        help_text="Maximum Stars price when listing an NFT for sale.",
+    )
+    nft_withdraw_fee_stars = models.PositiveIntegerField(
+        default=25,
+        help_text="Stars fee debited from the owner when withdrawing an NFT to Telegram.",
+    )
+    nft_sale_fee_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("1.00"),
+        help_text="Platform fee on inventory NFT sales (% of list price). Default 1%%.",
+    )
+    nft_sale_fee_min_stars = models.PositiveIntegerField(
+        default=1,
+        help_text="Minimum platform fee (Stars) on inventory NFT sales.",
     )
     stonfi_slippage = models.DecimalField(
         max_digits=8,
@@ -535,6 +604,13 @@ class Account(models.Model):
         default=False,
         help_text="Use this session in the NFT resale catalog parse pool (Celery background).",
     )
+    nft_custody = models.BooleanField(
+        default=False,
+        help_text=(
+            "Dedicated custody session that holds user-deposited collectible NFTs "
+            "(ignored when App Config reuses gift-ops for custody)."
+        ),
+    )
     telegram_username = models.CharField(
         max_length=64,
         blank=True,
@@ -630,6 +706,12 @@ class Account(models.Model):
                 gifts = gifts.exclude(pk=self.pk)
             if gifts.exists():
                 raise ValidationError("Only one dedicated gift-ops account is allowed.")
+        if self.nft_custody:
+            custody = Account.objects.filter(nft_custody=True)
+            if self.pk:
+                custody = custody.exclude(pk=self.pk)
+            if custody.exists():
+                raise ValidationError("Only one dedicated NFT custody account is allowed.")
 
     def save(self, *args, **kwargs):
         from django.core.exceptions import ValidationError
@@ -664,6 +746,10 @@ class Account(models.Model):
             roles.append("HUMO")
         if self.gift_ops:
             roles.append("Gifts")
+        if self.nft_custody:
+            roles.append("NFT custody")
+        if self.nft_parse:
+            roles.append("NFT parse")
         if roles:
             bits.append("+".join(roles))
         return " · ".join(bits)
@@ -978,6 +1064,233 @@ class CollectibleMediaRevision(models.Model):
 
     def __str__(self) -> str:
         return f"{self.listing_id}:{self.telegram_file_unique_id or self.id}"
+
+
+class NftAsset(models.Model):
+    """Canonical Telegram collectible identity (unique slug). Custody marketplace."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    slug = models.CharField(max_length=128, unique=True, db_index=True)
+    base_gift_id = models.BigIntegerField(db_index=True, default=0)
+    num = models.PositiveIntegerField(default=0)
+    title = models.CharField(max_length=256, blank=True, default="")
+    collection_name = models.CharField(max_length=256, blank=True, default="")
+    model = models.CharField(max_length=128, blank=True, default="")
+    backdrop = models.CharField(max_length=128, blank=True, default="")
+    symbol = models.CharField(max_length=128, blank=True, default="")
+    collection_ref = models.ForeignKey(
+        NftGiftCollection,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_assets",
+    )
+    model_ref = models.ForeignKey(
+        NftGiftModel,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_assets",
+    )
+    backdrop_ref = models.ForeignKey(
+        NftGiftBackdrop,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_assets",
+    )
+    symbol_ref = models.ForeignKey(
+        NftGiftSymbol,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_assets",
+    )
+    attributes_json = models.JSONField(default=dict, blank=True)
+    telegram_url = models.URLField(blank=True, default="")
+    # Optional link to catalog listing media when available.
+    catalog_listing = models.ForeignKey(
+        CollectibleGiftListing,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    media_revision = models.ForeignKey(
+        CollectibleMediaRevision,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    custody_msg_id = models.BigIntegerField(null=True, blank=True, default=None)
+    raw_json = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["slug"]
+        verbose_name = "NFT asset"
+        verbose_name_plural = "NFT assets"
+
+    def display_name(self) -> str:
+        title = (self.title or "").strip() or (self.collection_name or "").strip() or self.slug
+        if self.num:
+            return f"{title} #{self.num}"
+        return title
+
+    def __str__(self) -> str:
+        return self.display_name()
+
+
+class UserNft(models.Model):
+    """Single live ownership row per collectible slug (custody marketplace)."""
+
+    STATUS_PENDING_CLAIM = "pending_claim"
+    STATUS_IN_INVENTORY = "in_inventory"
+    STATUS_LISTED = "listed"
+    STATUS_RESERVED = "reserved"
+    STATUS_WITHDRAWING = "withdrawing"
+    STATUS_WITHDRAWN = "withdrawn"
+    STATUS_MISSING = "missing"
+    STATUS_CHOICES = (
+        (STATUS_PENDING_CLAIM, "Pending claim"),
+        (STATUS_IN_INVENTORY, "In inventory"),
+        (STATUS_LISTED, "Listed"),
+        (STATUS_RESERVED, "Reserved"),
+        (STATUS_WITHDRAWING, "Withdrawing"),
+        (STATUS_WITHDRAWN, "Withdrawn"),
+        (STATUS_MISSING, "Missing from custody"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    asset = models.OneToOneField(
+        NftAsset,
+        on_delete=models.CASCADE,
+        related_name="ownership",
+    )
+    owner = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_nfts",
+    )
+    status = models.CharField(
+        max_length=24,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING_CLAIM,
+        db_index=True,
+    )
+    # Seller asking price in Stars when listed (marketplace).
+    list_price_stars = models.PositiveIntegerField(default=0)
+    # Snapshot before reserve so cancel can restore listed vs inventory.
+    pre_reserve_status = models.CharField(max_length=24, blank=True, default="")
+    reserved_order = models.ForeignKey(
+        "BuyOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reserved_nfts",
+    )
+    deposited_from_telegram_id = models.BigIntegerField(db_index=True, null=True, blank=True)
+    deposited_at = models.DateTimeField(null=True, blank=True)
+    listed_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    is_frozen = models.BooleanField(
+        default=False,
+        help_text="When True, owner cannot list/withdraw; hidden from marketplace.",
+    )
+    admin_note = models.TextField(blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        verbose_name = "User NFT"
+        verbose_name_plural = "User NFTs"
+        indexes = [
+            models.Index(fields=["status", "list_price_stars"]),
+            models.Index(fields=["owner", "status"]),
+            models.Index(fields=["deposited_from_telegram_id", "status"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["reserved_order"],
+                condition=models.Q(reserved_order__isnull=False),
+                name="usernft_unique_reserved_order",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.asset.slug} · {self.status}"
+
+
+class UserNftEvent(models.Model):
+    """Per-user NFT inventory history (list/unlist/sold/bought/withdraw/…)."""
+
+    KIND_DEPOSITED = "deposited"
+    KIND_CLAIMED = "claimed"
+    KIND_LISTED = "listed"
+    KIND_UNLISTED = "unlisted"
+    KIND_PRICE_CHANGED = "price_changed"
+    KIND_SOLD = "sold"
+    KIND_BOUGHT = "bought"
+    KIND_WITHDRAWN = "withdrawn"
+    KIND_MISSING = "missing"
+    KIND_ADMIN_TRANSFER = "admin_transfer"
+    KIND_ADMIN_ASSIGN = "admin_assign"
+    KIND_ADMIN_SEIZE = "admin_seize"
+    KIND_ADMIN_RESTORE = "admin_restore"
+    KIND_ADMIN_FREEZE = "admin_freeze"
+    KIND_ADMIN_UNFREEZE = "admin_unfreeze"
+    KIND_ADMIN_FORCE_LIST = "admin_force_list"
+    KIND_ADMIN_RELEASE = "admin_release"
+    KIND_CHOICES = (
+        (KIND_DEPOSITED, "Deposited"),
+        (KIND_CLAIMED, "Claimed"),
+        (KIND_LISTED, "Listed"),
+        (KIND_UNLISTED, "Unlisted"),
+        (KIND_PRICE_CHANGED, "Price changed"),
+        (KIND_SOLD, "Sold"),
+        (KIND_BOUGHT, "Bought"),
+        (KIND_WITHDRAWN, "Withdrawn"),
+        (KIND_MISSING, "Missing"),
+        (KIND_ADMIN_TRANSFER, "Admin transfer"),
+        (KIND_ADMIN_ASSIGN, "Admin assign"),
+        (KIND_ADMIN_SEIZE, "Admin seize"),
+        (KIND_ADMIN_RESTORE, "Admin restore"),
+        (KIND_ADMIN_FREEZE, "Admin freeze"),
+        (KIND_ADMIN_UNFREEZE, "Admin unfreeze"),
+        (KIND_ADMIN_FORCE_LIST, "Admin force list"),
+        (KIND_ADMIN_RELEASE, "Admin release"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="nft_events")
+    asset = models.ForeignKey(
+        NftAsset,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="events",
+    )
+    slug = models.CharField(max_length=128, db_index=True)
+    kind = models.CharField(max_length=24, choices=KIND_CHOICES, db_index=True)
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "User NFT event"
+        verbose_name_plural = "User NFT events"
+        indexes = [
+            models.Index(fields=["user", "-created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.slug} · {self.kind}"
 
 
 class Wallet(models.Model):
@@ -1365,7 +1678,7 @@ class PaymentCard(models.Model):
 
 
 class Payment(models.Model):
-    """Fiat payment against a buy or subscription order."""
+    """Fiat payment against a buy order, subscription order, or crypto operation."""
 
     PROVIDER_MOCK = "mock"
     PROVIDER_CARD_TG = "card_tg"
@@ -1405,6 +1718,13 @@ class Payment(models.Model):
     )
     subscription_order = models.ForeignKey(
         "SubscriptionOrder",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="payments",
+    )
+    crypto_operation = models.ForeignKey(
+        "CryptoOperation",
         null=True,
         blank=True,
         on_delete=models.CASCADE,
@@ -1457,8 +1777,21 @@ class Payment(models.Model):
             ),
             models.CheckConstraint(
                 check=(
-                    models.Q(order__isnull=False, subscription_order__isnull=True)
-                    | models.Q(order__isnull=True, subscription_order__isnull=False)
+                    models.Q(
+                        order__isnull=False,
+                        subscription_order__isnull=True,
+                        crypto_operation__isnull=True,
+                    )
+                    | models.Q(
+                        order__isnull=True,
+                        subscription_order__isnull=False,
+                        crypto_operation__isnull=True,
+                    )
+                    | models.Q(
+                        order__isnull=True,
+                        subscription_order__isnull=True,
+                        crypto_operation__isnull=False,
+                    )
                 ),
                 name="payment_exactly_one_target",
             ),
@@ -1606,10 +1939,14 @@ class RewardBalance(models.Model):
 
 
 class CryptoOperation(models.Model):
-    """Non-order ops (reward withdraw via Fragment). Not a BuyOrder."""
+    """Non-order ops (reward withdraw via Fragment, Stars balance top-up). Not a BuyOrder."""
 
     OP_REWARD_WITHDRAW = "reward_withdraw"
-    OP_TYPE_CHOICES = [(OP_REWARD_WITHDRAW, _("Reward withdraw"))]
+    OP_BALANCE_TOPUP = "balance_topup"
+    OP_TYPE_CHOICES = [
+        (OP_REWARD_WITHDRAW, _("Reward withdraw")),
+        (OP_BALANCE_TOPUP, _("Balance top-up")),
+    ]
 
     STATUS_PENDING = "pending"
     STATUS_SUBMITTING = "submitting"
@@ -1720,6 +2057,11 @@ class RewardLedgerEntry(models.Model):
     REASON_WITHDRAW_REFUND = "reward_withdraw_refund"
     REASON_ADMIN_ADJUST = "admin_adjust"
     REASON_CLAIM = "claim"
+    REASON_NFT_SALE = "nft_sale"
+    REASON_ORDER_NFT = "order_nft"
+    REASON_NFT_WITHDRAW_FEE = "nft_withdraw_fee"
+    REASON_NFT_WITHDRAW_FEE_REFUND = "nft_withdraw_fee_refund"
+    REASON_BALANCE_TOPUP = "balance_topup"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reward_ledger_entries")
     entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)

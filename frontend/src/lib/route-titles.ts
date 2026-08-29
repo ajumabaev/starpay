@@ -14,6 +14,11 @@ export function resolveAppHeaderTitle(
   if (/^\/gifts\/[^/]+$/.test(path)) return t.productGifts;
   if (path === "/nfts") return t.productNfts;
   if (/^\/nfts\/[^/]+$/.test(path)) return t.productNfts;
+  if (path === "/inventory" || path === "/inventory/owned" || path === "/inventory/history") {
+    return t.inventoryTitle;
+  }
+  if (/^\/inventory\/[^/]+\/withdraw$/.test(path)) return t.inventoryWithdraw;
+  if (/^\/inventory\/[^/]+$/.test(path)) return t.inventoryTitle;
   if (
     path === "/orders" ||
     path === "/orders/all" ||
@@ -26,8 +31,15 @@ export function resolveAppHeaderTitle(
   if (/^\/orders\/[^/]+\/success$/.test(path)) return t.successTitle;
   if (/^\/orders\/[^/]+$/.test(path)) return t.orderDetailTitle;
   if (path === "/profile") return t.profileTitle;
+  if (path === "/profile/settings") return t.profileSettings;
   if (path === "/profile/language") return t.profileLanguage;
   if (path === "/profile/currency") return t.profileCurrency;
+  if (path === "/profile/privacy") return t.profilePrivacy;
+  if (path === "/balance" || path === "/balance/incoming" || path === "/balance/outgoing") {
+    return t.balanceTitle;
+  }
+  if (path === "/balance/topup") return t.balanceTopUpTitle;
+  if (/^\/balance\/topup\/[^/]+\/pay$/.test(path)) return t.balanceTopUpPayTitle;
   if (path === "/referral") return t.referralTitle;
   if (path === "/subscriptions") return t.subscriptionTitle;
   if (/^\/subscriptions\/orders\/[^/]+\/pay$/.test(path)) return t.payTitle;

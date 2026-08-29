@@ -4,7 +4,11 @@ type Listener = () => void;
 
 type OverlayEntry = {
   id: string;
-  /** When true, floating bottom nav / page CTA hide. Centered confirm dialogs set false. */
+  /**
+   * When true, floating bottom nav / page CTA hide.
+   * Prefer false for sheets/modals — backdrop already covers chrome; unmounting
+   * nav causes a bottom flash / layout jump in Telegram WebView.
+   */
   hideNav: boolean;
 };
 
@@ -33,7 +37,7 @@ export function getActiveOverlayHidesNav() {
 
 /** Open this overlay; any previously active overlay closes automatically. */
 export function claimOverlay(id: string, opts?: { hideNav?: boolean }) {
-  const hideNav = opts?.hideNav !== false;
+  const hideNav = opts?.hideNav === true;
   if (activeOverlay?.id === id && activeOverlay.hideNav === hideNav) return;
   activeOverlay = { id, hideNav };
   emit();

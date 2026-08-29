@@ -1,7 +1,8 @@
 /**
- * Local UI-only mode (`npm run dev:ui`): mock API, no backend / Telegram.
- * Must be exactly `"1"` — docker `up:dev` sets `"0"` so a shared frontend
- * volume cannot keep serving mocks after a design session.
+ * Client-side mock API — no real backend calls.
+ * - `npm run dev:ui` → always on (port 3001)
+ * - `npm run up:dev` → on by default (docker-compose.dev.yml); set `"0"` for integration tests
+ * Production images never set this env var.
  */
 export function isDesignMode(): boolean {
   return process.env.NEXT_PUBLIC_DESIGN_MODE === "1";

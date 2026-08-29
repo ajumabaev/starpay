@@ -9,6 +9,7 @@ from django import forms
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
@@ -41,6 +42,7 @@ from .models import (
     CryptoOperation,
     GiftMediaRevision,
     MediaAsset,
+    NftAsset,
     OnChainTransfer,
     Payment,
     PaymentCard,
@@ -56,6 +58,8 @@ from .models import (
     TelegramGift,
     TreasuryLedgerEntry,
     User,
+    UserNft,
+    UserNftEvent,
     UserSubscription,
     UserTaskProgress,
     Wallet,
@@ -81,6 +85,7 @@ apply_admin_model_labels(
         CryptoOperation,
         GiftMediaRevision,
         MediaAsset,
+        NftAsset,
         OnChainTransfer,
         Payment,
         PaymentCard,
@@ -95,6 +100,8 @@ apply_admin_model_labels(
         TelegramGift,
         TreasuryLedgerEntry,
         User,
+        UserNft,
+        UserNftEvent,
         UserSubscription,
         UserTaskProgress,
         Wallet,
@@ -227,6 +234,13 @@ class AppConfigForm(forms.ModelForm):
             "order_pending_ttl_minutes",
             "nft_catalog_enabled",
             "nft_collections",
+            "nft_inventory_enabled",
+            "nft_custody_use_gift_ops_account",
+            "nft_list_min_stars",
+            "nft_list_max_stars",
+            "nft_withdraw_fee_stars",
+            "nft_sale_fee_percent",
+            "nft_sale_fee_min_stars",
             "fragment_send_anonymous",
             "support_url",
             "community_url",
@@ -677,9 +691,27 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             {
                 "fields": ("nft_catalog_enabled", "nft_collections"),
                 "description": _(
-                    "Live Collectible Gift resale catalog from Telegram. "
-                    "Add one base gift type ID per row (Add / Remove). "
-                    "Buyers pay fiat; fulfillment purchases the resale gift for Stars."
+                    "Legacy Collectible Gift resale catalog from Telegram. "
+                    "Prefer NFT inventory marketplace when enabled."
+                ),
+            },
+        ),
+        (
+            _("NFT inventory marketplace"),
+            {
+                "fields": (
+                    "nft_inventory_enabled",
+                    "nft_custody_use_gift_ops_account",
+                    "nft_list_min_stars",
+                    "nft_list_max_stars",
+                    "nft_withdraw_fee_stars",
+                    "nft_sale_fee_percent",
+                    "nft_sale_fee_min_stars",
+                    "nft_deposit_gift_guide_images",
+                ),
+                "description": _(
+                    "User custody marketplace: deposit → inventory → list on /nfts. "
+                    "Requires a custody Telethon account (gift-ops by default)."
                 ),
             },
         ),
@@ -1038,12 +1070,22 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "locale",
         "preferred_currency",
         "is_blocked",
+        "reward_balance_frozen",
+        "nft_inventory_frozen",
         "is_active",
         "is_staff",
         "date_joined",
     )
     list_select_related = ("referred_by",)
-    list_filter = ("is_blocked", "is_active", "is_staff", "locale", "preferred_currency")
+    list_filter = (
+        "is_blocked",
+        "reward_balance_frozen",
+        "nft_inventory_frozen",
+        "is_active",
+        "is_staff",
+        "locale",
+        "preferred_currency",
+    )
     search_fields = (
         "username",
         "telegram_id",
@@ -1095,7 +1137,13 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         (
             _("Access"),
             {
-                "fields": ("is_blocked", "is_active", "is_staff"),
+                "fields": (
+                    "is_blocked",
+                    "reward_balance_frozen",
+                    "nft_inventory_frozen",
+                    "is_active",
+                    "is_staff",
+                ),
             },
         ),
         (
@@ -1122,7 +1170,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         ),
         (_("Dates"), {"fields": ("last_login", "date_joined")}),
     )
-    actions_detail = ["adjust_reward", "manage_subscription"]
+    actions_detail = ["adjust_reward", "manage_subscription", "grant_nft_inventory"]
     change_form_template = "admin/core/user/change_form.html"
 
     def has_add_permission(self, request):
@@ -1506,6 +1554,74 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         }
         return TemplateResponse(request, "admin/change_form.html", context)
 
+    @action(description=_("Grant NFT to user"))
+    def grant_nft_inventory(self, request, object_id):
+        """Manual custody NFT assignment (recovery / support)."""
+        obj = self.get_object(request, object_id)
+        if obj is None:
+            messages.error(request, _("User not found"))
+            return HttpResponseRedirect(reverse("admin:core_user_changelist"))
+        if not self.has_change_permission(request, obj):
+            messages.error(request, _("Permission denied"))
+            return self._user_change_redirect(obj)
+
+        from .nft_inventory_admin import admin_grant_nft_to_user
+
+        admin_username = getattr(request.user, "username", "") or ""
+        if request.method == "POST":
+            form = AdminNftGrantForm(request.POST)
+            if form.is_valid():
+                try:
+                    row = admin_grant_nft_to_user(
+                        slug=form.cleaned_data["slug"],
+                        to_user=obj,
+                        admin_username=admin_username,
+                        note=form.cleaned_data.get("note") or "",
+                    )
+                    messages.success(
+                        request,
+                        _("Granted NFT %(slug)s to user (status: %(status)s)")
+                        % {"slug": row.asset.slug, "status": row.status},
+                    )
+                    return HttpResponseRedirect(
+                        reverse("admin:core_usernft_change", args=[row.pk]),
+                    )
+                except ClientError as exc:
+                    messages.error(request, exc.client_message)
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("admin_grant_nft_failed user=%s", obj.pk)
+                    messages.error(request, _("Grant failed: %(error)s") % {"error": exc})
+        else:
+            form = AdminNftGrantForm()
+
+        admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
+        context = {
+            **self.admin_site.each_context(request),
+            "title": _("Grant NFT — %(user)s") % {"user": obj},
+            "adminform": admin_form,
+            "object_id": object_id,
+            "original": obj,
+            "form_url": "",
+            "is_popup": False,
+            "media": self.media + admin_form.media,
+            "inline_admin_formsets": [],
+            "errors": admin.helpers.AdminErrorList(form, []),
+            "app_label": self.model._meta.app_label,
+            "opts": self.model._meta,
+            "has_view_permission": True,
+            "has_add_permission": False,
+            "has_change_permission": True,
+            "has_delete_permission": False,
+            "has_editable_inline_admin_formsets": False,
+            "add": False,
+            "change": True,
+            "save_as": False,
+            "show_delete": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+        }
+        return TemplateResponse(request, "admin/change_form.html", context)
+
     @action(description=_("Manage subscription"))
     def manage_subscription(self, request, object_id):
         """Grant or revoke a subscription plan (no payment)."""
@@ -1644,6 +1760,60 @@ class AdminRewardAdjustForm(forms.Form):
         max_length=200,
         widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
         help_text=_("Optional reason stored in the reward ledger."),
+    )
+
+
+class AdminNftGrantForm(forms.Form):
+    slug = forms.CharField(
+        label=_("NFT slug"),
+        max_length=128,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off"}),
+        help_text=_("Collectible slug (e.g. from Fragment / custody)."),
+    )
+    note = forms.CharField(
+        label=_("Note"),
+        required=False,
+        max_length=500,
+        widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
+    )
+
+
+class AdminNftTransferForm(forms.Form):
+    target_user = forms.CharField(
+        label=_("Target user"),
+        max_length=128,
+        required=False,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off"}),
+        help_text=_("Telegram ID, internal user ID, or @username. Required if NFT has no owner."),
+    )
+    note = forms.CharField(
+        label=_("Note"),
+        required=False,
+        max_length=500,
+        widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
+    )
+
+
+class AdminNftForceListForm(forms.Form):
+    price_stars = forms.IntegerField(
+        label=_("List price (Stars)"),
+        min_value=1,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+    )
+    note = forms.CharField(
+        label=_("Note"),
+        required=False,
+        max_length=500,
+        widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
+    )
+
+
+class AdminNftNoteForm(forms.Form):
+    note = forms.CharField(
+        label=_("Note"),
+        required=False,
+        max_length=500,
+        widget=UnfoldAdminTextareaWidget(attrs={"rows": 2, "autocomplete": "off"}),
     )
 
 
@@ -2148,6 +2318,344 @@ class CollectibleGiftListingAdmin(UnfoldModelAdmin):
     def sync_nfts_list(self, request):
         self._run_nft_sync(request)
         return HttpResponseRedirect(reverse("admin:core_collectiblegiftlisting_changelist"))
+
+
+@admin.register(NftAsset, site=admin_site)
+class NftAssetAdmin(UnfoldModelAdmin):
+    list_display = ("slug", "title", "num", "collection_name", "updated_at")
+    search_fields = ("slug", "title", "collection_name", "model", "backdrop", "symbol")
+    readonly_fields = ("slug", "created_at", "updated_at")
+
+
+@admin.register(UserNft, site=admin_site)
+class UserNftAdmin(UnfoldModelAdmin):
+    list_display = (
+        "slug_display",
+        "status",
+        "is_frozen",
+        "owner",
+        "list_price_stars",
+        "deposited_from_telegram_id",
+        "updated_at",
+    )
+    list_filter = ("status", "is_frozen")
+    search_fields = (
+        "asset__slug",
+        "asset__title",
+        "owner__telegram_username",
+        "owner__telegram_id",
+        "deposited_from_telegram_id",
+        "admin_note",
+    )
+    raw_id_fields = ("asset", "owner", "reserved_order")
+    readonly_fields = ("created_at", "updated_at", "deposited_at", "listed_at", "withdrawn_at")
+    fields = (
+        "asset",
+        "owner",
+        "status",
+        "is_frozen",
+        "list_price_stars",
+        "pre_reserve_status",
+        "reserved_order",
+        "deposited_from_telegram_id",
+        "admin_note",
+        "metadata",
+        "deposited_at",
+        "listed_at",
+        "withdrawn_at",
+        "created_at",
+        "updated_at",
+    )
+    actions = [
+        "bulk_force_inventory",
+        "bulk_freeze",
+        "bulk_unfreeze",
+        "bulk_force_withdrawn",
+    ]
+    actions_detail = [
+        "nft_transfer",
+        "nft_seize",
+        "nft_release_reservation",
+        "nft_restore_inventory",
+        "nft_restore_withdrawn",
+        "nft_force_list",
+    ]
+
+    @admin.display(description=_("Slug"))
+    def slug_display(self, obj=None):
+        return obj.asset.slug if obj and obj.asset_id else "—"
+
+    def _nft_change_redirect(self, obj):
+        return HttpResponseRedirect(reverse("admin:core_usernft_change", args=[obj.pk]))
+
+    def _admin_username(self, request) -> str:
+        return getattr(request.user, "username", "") or ""
+
+    @admin.action(description=_("Force → inventory (unlist)"))
+    def bulk_force_inventory(self, request, queryset):
+        from .nft_inventory_admin import admin_force_nft_to_inventory
+
+        n = 0
+        admin_username = self._admin_username(request)
+        for row in queryset.select_related("asset"):
+            try:
+                admin_force_nft_to_inventory(row, admin_username=admin_username, note="bulk action")
+                n += 1
+            except ClientError:
+                continue
+        messages.success(request, _("Moved to inventory: %(n)s") % {"n": n})
+
+    @admin.action(description=_("Freeze NFT"))
+    def bulk_freeze(self, request, queryset):
+        from .nft_inventory_admin import admin_set_nft_frozen
+
+        n = 0
+        admin_username = self._admin_username(request)
+        for row in queryset.select_related("asset"):
+            admin_set_nft_frozen(row, frozen=True, admin_username=admin_username, note="bulk freeze")
+            n += 1
+        messages.success(request, _("Frozen: %(n)s") % {"n": n})
+
+    @admin.action(description=_("Unfreeze NFT"))
+    def bulk_unfreeze(self, request, queryset):
+        from .nft_inventory_admin import admin_set_nft_frozen
+
+        n = 0
+        admin_username = self._admin_username(request)
+        for row in queryset.select_related("asset"):
+            admin_set_nft_frozen(row, frozen=False, admin_username=admin_username, note="bulk unfreeze")
+            n += 1
+        messages.success(request, _("Unfrozen: %(n)s") % {"n": n})
+
+    @admin.action(description=_("Force mark withdrawn"))
+    def bulk_force_withdrawn(self, request, queryset):
+        from .models import UserNft as UN
+        from .nft_inventory import cancel_pending_orders_for_slug
+
+        n = 0
+        now = timezone.now()
+        for row in queryset.select_related("asset"):
+            if row.status == UN.STATUS_WITHDRAWN:
+                continue
+            cancel_pending_orders_for_slug(row.asset.slug, reason="admin_force_withdrawn")
+            row.status = UN.STATUS_WITHDRAWN
+            row.withdrawn_at = now
+            row.reserved_order = None
+            row.is_frozen = False
+            meta = dict(row.metadata or {})
+            meta["admin_force_withdrawn"] = now.isoformat()
+            row.metadata = meta
+            row.save(
+                update_fields=[
+                    "status",
+                    "withdrawn_at",
+                    "reserved_order",
+                    "is_frozen",
+                    "metadata",
+                    "updated_at",
+                ]
+            )
+            n += 1
+        messages.success(request, _("Marked withdrawn: %(n)s") % {"n": n})
+
+    def _nft_action_form(self, request, object_id, *, title: str, form_class, handler):
+        obj = self.get_object(request, object_id)
+        if obj is None:
+            messages.error(request, _("NFT not found"))
+            return HttpResponseRedirect(reverse("admin:core_usernft_changelist"))
+        if not self.has_change_permission(request, obj):
+            messages.error(request, _("Permission denied"))
+            return self._nft_change_redirect(obj)
+
+        admin_username = self._admin_username(request)
+        if request.method == "POST":
+            form = form_class(request.POST)
+            if form.is_valid():
+                try:
+                    handler(obj, form, admin_username)
+                    return self._nft_change_redirect(obj)
+                except ClientError as exc:
+                    messages.error(request, exc.client_message)
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("admin_nft_action_failed nft=%s", obj.pk)
+                    messages.error(request, _("Action failed: %(error)s") % {"error": exc})
+        else:
+            form = form_class()
+
+        admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
+        context = {
+            **self.admin_site.each_context(request),
+            "title": title,
+            "adminform": admin_form,
+            "object_id": object_id,
+            "original": obj,
+            "form_url": "",
+            "is_popup": False,
+            "media": self.media + admin_form.media,
+            "inline_admin_formsets": [],
+            "errors": admin.helpers.AdminErrorList(form, []),
+            "app_label": self.model._meta.app_label,
+            "opts": self.model._meta,
+            "has_view_permission": True,
+            "has_add_permission": False,
+            "has_change_permission": True,
+            "has_delete_permission": False,
+            "has_editable_inline_admin_formsets": False,
+            "add": False,
+            "change": True,
+            "save_as": False,
+            "show_delete": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+        }
+        return TemplateResponse(request, "admin/change_form.html", context)
+
+    @action(description=_("Transfer to user"))
+    def nft_transfer(self, request, object_id):
+        from .nft_inventory_admin import admin_transfer_nft, resolve_admin_target_user
+
+        def handler(obj, form, admin_username):
+            raw = (form.cleaned_data.get("target_user") or "").strip()
+            if not raw:
+                raise ClientError("INVALID_USER", "Target user is required", 400)
+            to_user = resolve_admin_target_user(raw)
+            admin_transfer_nft(
+                obj,
+                to_user=to_user,
+                admin_username=admin_username,
+                note=form.cleaned_data.get("note") or "",
+            )
+            messages.success(request, _("NFT transferred to %(user)s") % {"user": to_user})
+
+        return self._nft_action_form(
+            request,
+            object_id,
+            title=_("Transfer NFT"),
+            form_class=AdminNftTransferForm,
+            handler=handler,
+        )
+
+    @action(description=_("Seize (remove owner)"))
+    def nft_seize(self, request, object_id):
+        from .nft_inventory_admin import admin_seize_nft
+
+        def handler(obj, _form, admin_username):
+            admin_seize_nft(obj, admin_username=admin_username, note=_form.cleaned_data.get("note") or "")
+            messages.success(request, _("NFT seized — owner cleared"))
+
+        return self._nft_action_form(
+            request,
+            object_id,
+            title=_("Seize NFT"),
+            form_class=AdminNftNoteForm,
+            handler=handler,
+        )
+
+    @action(description=_("Release reservation"))
+    def nft_release_reservation(self, request, object_id):
+        from .nft_inventory_admin import admin_release_nft_reservation
+
+        def handler(obj, _form, admin_username):
+            admin_release_nft_reservation(
+                obj,
+                admin_username=admin_username,
+                note=_form.cleaned_data.get("note") or "",
+            )
+            messages.success(request, _("Reservation released"))
+
+        return self._nft_action_form(
+            request,
+            object_id,
+            title=_("Release reservation"),
+            form_class=AdminNftNoteForm,
+            handler=handler,
+        )
+
+    @action(description=_("Restore → inventory"))
+    def nft_restore_inventory(self, request, object_id):
+        from .nft_inventory_admin import admin_force_nft_to_inventory
+
+        def handler(obj, _form, admin_username):
+            admin_force_nft_to_inventory(
+                obj,
+                admin_username=admin_username,
+                note=_form.cleaned_data.get("note") or "",
+            )
+            messages.success(request, _("NFT restored to inventory"))
+
+        return self._nft_action_form(
+            request,
+            object_id,
+            title=_("Restore to inventory"),
+            form_class=AdminNftNoteForm,
+            handler=handler,
+        )
+
+    @action(description=_("Restore withdrawn → user"))
+    def nft_restore_withdrawn(self, request, object_id):
+        from .nft_inventory_admin import admin_restore_withdrawn_nft, resolve_admin_target_user
+
+        def handler(obj, form, admin_username):
+            to_user = obj.owner
+            if to_user is None:
+                raw = (form.cleaned_data.get("target_user") or "").strip()
+                if not raw:
+                    raise ClientError("INVALID_USER", "Target user is required", 400)
+                to_user = resolve_admin_target_user(raw)
+            admin_restore_withdrawn_nft(
+                obj,
+                to_user=to_user,
+                admin_username=admin_username,
+                note=form.cleaned_data.get("note") or "",
+            )
+            messages.success(request, _("Withdrawn NFT restored for %(user)s") % {"user": to_user})
+
+        return self._nft_action_form(
+            request,
+            object_id,
+            title=_("Restore withdrawn NFT"),
+            form_class=AdminNftTransferForm,
+            handler=handler,
+        )
+
+    @action(description=_("Force list for sale"))
+    def nft_force_list(self, request, object_id):
+        from .nft_inventory_admin import admin_force_list_nft
+
+        def handler(obj, form, admin_username):
+            admin_force_list_nft(
+                obj,
+                price_stars=int(form.cleaned_data["price_stars"]),
+                admin_username=admin_username,
+                note=form.cleaned_data.get("note") or "",
+            )
+            messages.success(request, _("NFT force-listed"))
+
+        return self._nft_action_form(
+            request,
+            object_id,
+            title=_("Force list NFT"),
+            form_class=AdminNftForceListForm,
+            handler=handler,
+        )
+
+
+@admin.register(UserNftEvent, site=admin_site)
+class UserNftEventAdmin(UnfoldModelAdmin):
+    list_display = ("slug", "kind", "user", "created_at")
+    list_filter = ("kind",)
+    search_fields = ("slug", "user__telegram_username", "user__telegram_id")
+    raw_id_fields = ("user", "asset")
+    readonly_fields = ("user", "asset", "slug", "kind", "payload", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class WalletForm(forms.ModelForm):
@@ -2730,13 +3238,18 @@ class RewardBalanceAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user",
         "asset_symbol",
         "available_display",
+        "balance_frozen_display",
         "lifetime_earned_display",
         "lifetime_withdrawn_display",
         "updated_at",
     )
-    list_filter = ("asset_symbol",)
+    list_filter = ("asset_symbol", "user__reward_balance_frozen")
     search_fields = ("user__telegram_id", "user__username")
     date_hierarchy = "updated_at"
+
+    @admin.display(description=_("Frozen"), boolean=True)
+    def balance_frozen_display(self, obj: RewardBalance):
+        return bool(getattr(obj.user, "reward_balance_frozen", False))
 
     @admin.display(description=_("Available"), ordering="available")
     def available_display(self, obj: RewardBalance):

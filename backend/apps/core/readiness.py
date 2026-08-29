@@ -162,7 +162,9 @@ def _cached_report(cache_key: str = CACHE_KEY) -> dict[str, Any] | None:
 
 
 def _client_gate_checkers() -> dict[str, Callable[[], dict[str, Any]]]:
-    return {
+    from config import env as envcfg
+
+    checkers: dict[str, Callable[[], dict[str, Any]]] = {
         "database": _check_database,
         "redis": _check_redis,
         "env": _check_env,
@@ -170,6 +172,10 @@ def _client_gate_checkers() -> dict[str, Callable[[], dict[str, Any]]]:
         "payment_card": _check_payment_card,
         "asset": _check_asset,
     }
+    if not envcfg.is_production():
+        # Dev/tunnel: infra + seeded catalog only — Fragment wallet / payment card are ops setup.
+        return {name: checkers[name] for name in ("database", "redis", "env", "asset")}
+    return checkers
 
 
 def evaluate_client_gate(*, force: bool = False) -> dict[str, Any]:

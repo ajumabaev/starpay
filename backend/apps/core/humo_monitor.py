@@ -25,13 +25,22 @@ WAIT_LOG_INTERVAL = 300
 
 def _oldest_pending_scan_start() -> datetime | None:
     """Earliest pending payment / order create time — scraper starts from here."""
-    from .models import BuyOrder, Payment
+    from django.db.models import Q
+
+    from .models import BuyOrder, CryptoOperation, Payment
 
     pay_start = (
         Payment.objects.filter(
             status=Payment.STATUS_PENDING,
             provider=Payment.PROVIDER_CARD_TG,
-            order__status=BuyOrder.STATUS_PENDING_PAYMENT,
+        )
+        .filter(
+            Q(order__status=BuyOrder.STATUS_PENDING_PAYMENT)
+            | Q(
+                crypto_operation__op_type=CryptoOperation.OP_BALANCE_TOPUP,
+                crypto_operation__status=CryptoOperation.STATUS_PENDING,
+            )
+            | Q(subscription_order__isnull=False, subscription_order__status="pending_payment")
         )
         .order_by("created_at")
         .values_list("created_at", flat=True)

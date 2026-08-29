@@ -2,11 +2,15 @@
 
 import { TelegramLogo } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
+import { StarsMark } from "@/components/icons/stars-mark";
 import { PageContainer } from "@/components/layout/page-section";
+import { NftBuyConfirmSheet } from "@/components/nfts/nft-buy-confirm-sheet";
+import { NftSellSheet } from "@/components/nfts/nft-sell-sheet";
+import { NftUnlistConfirmSheet } from "@/components/nfts/nft-unlist-confirm-sheet";
 import {
   RecipientUsernameField,
   type RecipientUsernameFieldHandle,
@@ -18,11 +22,18 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
-import { noteLocalDomainMutation } from "@/lib/domain-sync";
-import { formatUzsAsDisplay } from "@/lib/fx-display";
-import { useAppCurrency } from "@/lib/hooks/use-app-currency";
+import { publishLocalDomainEvent } from "@/lib/domain-events";
+import { INVENTORY_DOMAIN_EVENTS, REWARD_BALANCE_CHANGED, noteLocalDomainMutation } from "@/lib/domain-sync";
+import {
+  notifyInventoryMutation,
+  patchOwnedInventoryCaches,
+  prependOwnedInventoryCaches,
+  removeNftFromMarketplaceCaches,
+  upsertNftInMarketplaceCaches,
+} from "@/lib/inventory-sync";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
+import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
 import { dictionaries } from "@/lib/i18n";
 import {
@@ -33,9 +44,11 @@ import {
 } from "@/lib/image-edge-color";
 import {
   type NftListing,
+  formatNftStarsPrice,
   nftLottieProxyUrl,
   nftPreviewProxyUrl,
   nftRouteId,
+  nftStarsAmount,
 } from "@/lib/nfts";
 import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders";
 import { invalidateQueryCache } from "@/lib/query-cache";
@@ -57,11 +70,12 @@ function initialHeroColor(slug: string): string | null {
 
 export default function NftDetailPage() {
   const params = useParams<{ id: string }>();
+  const pathname = usePathname();
   const slug = params?.id ? decodeURIComponent(params.id) : "";
-  const { locale, publicConfig, user } = useAuth();
-  const { currencyId } = useAppCurrency();
+  const { locale, publicConfig, user, refreshMe } = useAuth();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
+  const inventoryDetail = pathname.includes("/inventory/");
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const heroRef = useRef<HTMLDivElement>(null);
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
@@ -73,6 +87,10 @@ export default function NftDetailPage() {
     checking: false,
   });
   const [submitting, setSubmitting] = useState(false);
+  const [buyConfirmOpen, setBuyConfirmOpen] = useState(false);
+  const [unlistConfirmOpen, setUnlistConfirmOpen] = useState(false);
+  const [priceOpen, setPriceOpen] = useState(false);
+  const [inventoryAction, setInventoryAction] = useState(false);
   const [forceError, setForceError] = useState(false);
   const [extractedBg, setExtractedBg] = useState<string | null>(() => initialHeroColor(slug));
   const [heroColorReady, setHeroColorReady] = useState(() => Boolean(initialHeroColor(slug)));
@@ -81,14 +99,20 @@ export default function NftDetailPage() {
 
   const fetcher = useCallback(() => {
     if (!slug) return Promise.reject(new Error("missing nft"));
-    return apiFetch<NftListing>(`/nfts/${encodeURIComponent(slug)}`);
-  }, [slug]);
+    const base = inventoryDetail ? "/inventory" : "/nfts";
+    return apiFetch<NftListing>(`${base}/${encodeURIComponent(slug)}`);
+  }, [inventoryDetail, slug]);
 
-  const { data: nft, loading, error } = useCachedQuery<NftListing>(
-    slug ? `nfts:detail:${slug}:${priceUserKey}` : null,
+  const { data: nft, loading, error, mutate, reload } = useCachedQuery<NftListing>(
+    slug ? `${inventoryDetail ? "inventory" : "nfts"}:detail:${slug}:${priceUserKey}` : null,
     fetcher,
     { staleMs: 90_000 },
   );
+
+  useDomainEventReload(INVENTORY_DOMAIN_EVENTS, reload, {
+    scope: "inventory",
+    invalidatePrefix: inventoryDetail ? "inventory:" : "nfts:",
+  });
 
   const routeSlug = nft ? nftRouteId(nft) || slug : slug;
   // Same-origin proxy only — never hit nft.fragment.com (no CORS / blocked in TG WebView).
@@ -179,30 +203,34 @@ export default function NftDetailPage() {
 
   useEffect(() => {
     if (!slug) {
-      router.replace("/nfts");
+      router.replace("/");
       return;
     }
     if (isNotFoundError(error) || (!loading && !nft && error)) {
       // Drop stale list/detail seeds so sold/delisted cards don't keep thrashing.
       invalidateQueryCache("nfts:");
-      showApiErrorToast(error, locale);
-      router.replace("/nfts");
+      invalidateQueryCache("inventory:");
+      // Unavailable NFT → same as app 404 (home).
+      router.replace("/");
     }
-  }, [slug, error, loading, locale, nft, router]);
+  }, [slug, error, loading, nft, router]);
 
   usePageHeaderTitle(nft?.name ?? null, {
     loading: Boolean(slug) && !nft && loading,
   });
 
-  const price =
-    nft?.amount_fiat != null
-      ? formatUzsAsDisplay(nft.amount_fiat, currencyId, publicConfig)
-      : null;
-  const hasPrice = nft?.amount_fiat != null && String(nft.amount_fiat).length > 0;
+  const isOwner = Boolean(nft?.is_owner);
+  const price = formatNftStarsPrice(nft);
+  const hasPrice = nftStarsAmount(nft) != null;
   const discountBadge = formatDiscountBadge(nft?.subscription_discount_percent);
   const canPurchase = Boolean(nft?.purchase_available);
+  const inventoryMarketplace = Boolean(publicConfig?.nft_inventory_enabled || nft?.list_price_stars);
   const canBuy =
-    canPurchase && recipient.valid && !recipient.checking && !!nft && hasPrice && !submitting;
+    canPurchase &&
+    (inventoryMarketplace || (recipient.valid && !recipient.checking)) &&
+    !!nft &&
+    hasPrice &&
+    !submitting;
 
   const attrRows = useMemo(() => {
     if (!nft) return [];
@@ -216,33 +244,68 @@ export default function NftDetailPage() {
     return rows;
   }, [nft, t.nftAttrBackdrop, t.nftAttrCollection, t.nftAttrModel, t.nftAttrSymbol]);
 
-  const onBuy = useCallback(async () => {
-    setForceError(true);
-    recipientRef.current?.validate();
-    if (!recipient.valid || !slug || submitting || !hasPrice || !canPurchase) return;
+  const openBuyConfirm = useCallback(() => {
+    if (!inventoryMarketplace) {
+      setForceError(true);
+      recipientRef.current?.validate();
+    }
+    if (
+      (!inventoryMarketplace && !recipient.valid) ||
+      !slug ||
+      submitting ||
+      !hasPrice ||
+      !canPurchase
+    ) return;
+    setBuyConfirmOpen(true);
+  }, [canPurchase, hasPrice, inventoryMarketplace, recipient.valid, slug, submitting]);
+
+  const confirmBuy = useCallback(async () => {
+    if (!slug || submitting || !hasPrice || !canPurchase) return false;
     setSubmitting(true);
     try {
+      const body: Record<string, string> = {
+        asset: "NFT",
+        fiat_currency: "UZS",
+        idempotency_key: newIdempotencyKey(),
+        nft_slug: slug,
+      };
+      if (!inventoryMarketplace) body.recipient = recipient.normalized;
       const order = await apiFetch<Order>("/orders", {
         method: "POST",
-        body: JSON.stringify({
-          asset: "NFT",
-          fiat_currency: "UZS",
-          recipient: recipient.normalized,
-          idempotency_key: newIdempotencyKey(),
-          nft_slug: slug,
-        }),
+        body: JSON.stringify(body),
       });
-      noteLocalDomainMutation(["orders", "home"]);
-      showToast(t.orderCreated, "success");
-      router.push(`/orders/${order.id}/success`);
+      setBuyConfirmOpen(false);
+      if (inventoryMarketplace) {
+        notifyInventoryMutation({ slug, action: "buy", refreshRewards: true });
+        removeNftFromMarketplaceCaches(slug);
+        if (nft) {
+          prependOwnedInventoryCaches({
+            ...nft,
+            is_owner: true,
+            status: "owned",
+            list_price_stars: undefined,
+          });
+        }
+        publishLocalDomainEvent(REWARD_BALANCE_CHANGED, { reason: "order_nft", slug });
+        void refreshMe().catch(() => undefined);
+        showToast(t.orderToast_completed, "success", 4000, `nft-buy:${order.id}`, false);
+        router.push(`/inventory/${encodeURIComponent(slug)}`);
+      } else {
+        noteLocalDomainMutation(["orders", "home"]);
+        showToast(t.orderCreated, "success");
+        router.push(`/orders/${order.id}/success`);
+      }
+      return true;
     } catch (err) {
       showApiErrorToast(err, locale);
+      return false;
     } finally {
       setSubmitting(false);
     }
   }, [
     canPurchase,
     hasPrice,
+    inventoryMarketplace,
     locale,
     recipient.normalized,
     recipient.valid,
@@ -250,15 +313,132 @@ export default function NftDetailPage() {
     slug,
     submitting,
     t.orderCreated,
+    t.orderToast_completed,
+    nft,
+    refreshMe,
   ]);
 
-  useBottomCta({
-    enabled: Boolean(nft),
-    label: t.buyCta,
-    disabled: !canBuy,
-    loading: submitting,
-    onClick: () => void onBuy(),
-  });
+  const applyInventoryAction = useCallback(
+    async (action: "list" | "price" | "unlist" | "withdraw", priceStars?: number) => {
+      if (!slug || inventoryAction) return false;
+      setInventoryAction(true);
+      try {
+        const withPrice = action === "list" || action === "price";
+        const next = await apiFetch<NftListing>(
+          `/inventory/${encodeURIComponent(slug)}/${action === "price" ? "price" : action}`,
+          {
+            method: action === "price" ? "PATCH" : "POST",
+            body: withPrice
+              ? JSON.stringify({ price_stars: Number(priceStars) })
+              : undefined,
+          },
+        );
+        notifyInventoryMutation({ slug, action });
+        setPriceOpen(false);
+        setUnlistConfirmOpen(false);
+        if (action === "withdraw") {
+          router.replace("/inventory/owned");
+        } else {
+          mutate((prev) => {
+            const base = prev && typeof prev === "object" ? prev : ({} as NftListing);
+            return { ...base, ...next };
+          });
+          patchOwnedInventoryCaches(slug, next);
+          if (action === "list") {
+            upsertNftInMarketplaceCaches(next);
+            showToast(t.inventoryListedToast, "success", 3200, `nft-list:${slug}`, false);
+          } else if (action === "price") {
+            upsertNftInMarketplaceCaches(next);
+            showToast(t.inventoryPriceUpdatedToast, "success", 3200, `nft-price:${slug}`, false);
+          } else if (action === "unlist") {
+            removeNftFromMarketplaceCaches(slug);
+            showToast(t.inventoryUnlistToast, "success", 3200, `nft-unlist:${slug}`, false);
+          }
+        }
+        return true;
+      } catch (err) {
+        showApiErrorToast(err, locale);
+        return false;
+      } finally {
+        setInventoryAction(false);
+      }
+    },
+    [
+      inventoryAction,
+      locale,
+      mutate,
+      router,
+      slug,
+      t.inventoryListedToast,
+      t.inventoryPriceUpdatedToast,
+      t.inventoryUnlistToast,
+    ],
+  );
+
+  const openPrice = useCallback(() => {
+    setPriceOpen(true);
+  }, []);
+
+  const onSellSubmit = useCallback(
+    (priceStars: number) => {
+      return applyInventoryAction(nft?.status === "listed" ? "price" : "list", priceStars);
+    },
+    [applyInventoryAction, nft?.status],
+  );
+
+  const ownerInventoryCta = isOwner && inventoryDetail && nft?.status !== "listed";
+  const ownerListed = isOwner && nft?.status === "listed";
+
+  const onOwnerSellClick = useCallback(() => {
+    openPrice();
+  }, [openPrice]);
+
+  const onOwnerWithdrawClick = useCallback(() => {
+    if (!slug) return;
+    router.push(`/inventory/${encodeURIComponent(slug)}/withdraw`);
+  }, [router, slug]);
+
+  const openUnlistConfirm = useCallback(() => {
+    setUnlistConfirmOpen(true);
+  }, []);
+
+  const confirmUnlist = useCallback(() => {
+    return applyInventoryAction("unlist");
+  }, [applyInventoryAction]);
+
+  useBottomCta(
+    ownerListed
+      ? {
+          enabled: Boolean(nft),
+          label: t.inventoryUnlist,
+          disabled: inventoryAction || unlistConfirmOpen,
+          loading: inventoryAction,
+          onClick: openUnlistConfirm,
+        }
+      : ownerInventoryCta
+        ? {
+            enabled: Boolean(nft),
+            label: t.inventoryList,
+            disabled: inventoryAction,
+            loading: inventoryAction,
+            onClick: onOwnerSellClick,
+            secondary: {
+              label: t.inventoryWithdraw,
+              ariaLabel: t.inventoryWithdraw,
+              disabled: inventoryAction,
+              loading: inventoryAction,
+              onClick: onOwnerWithdrawClick,
+            },
+            secondaryFirst: true,
+          }
+        : {
+            enabled: Boolean(nft),
+            label: isOwner ? t.inventoryList : t.buyCta,
+            disabled: isOwner ? inventoryAction : !canBuy,
+            loading: isOwner ? inventoryAction : submitting,
+            onClick: isOwner ? onOwnerSellClick : openBuyConfirm,
+          },
+  );
 
   if (loading && !nft) {
     return (
@@ -277,9 +457,10 @@ export default function NftDetailPage() {
 
   if (!nft) return null;
 
-  const telegramUrl = (nft.telegram_url || "").trim();
+  const telegramUrl = (nft.telegram_url || "").trim() || (slug ? `https://t.me/nft/${slug}` : "");
 
   return (
+    <>
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
       <div
         ref={heroRef}
@@ -353,11 +534,12 @@ export default function NftDetailPage() {
                 "text-[18px] font-semibold tabular-nums leading-none",
               )}
             >
+              <StarsMark className="mr-1 inline-block h-5 w-5 align-[-2px]" />
               {price}
             </span>
-          ) : (
+          ) : !nft && loading ? (
             <Skeleton className="h-8 w-28 rounded-full bg-black/45" />
-          )}
+          ) : null}
         </div>
 
         {discountBadge ? (
@@ -373,12 +555,14 @@ export default function NftDetailPage() {
       </div>
 
       <div className="flex flex-col gap-3 px-[var(--space-page-x)] pb-[var(--space-page-y)]">
-        <RecipientUsernameField
-          ref={recipientRef}
-          asset="NFT"
-          forceError={forceError}
-          onStateChange={setRecipient}
-        />
+        {!isOwner && !inventoryMarketplace ? (
+          <RecipientUsernameField
+            ref={recipientRef}
+            asset="NFT"
+            forceError={forceError}
+            onStateChange={setRecipient}
+          />
+        ) : null}
 
         {attrRows.length > 0 ? (
           <div className="overflow-hidden rounded-[16px] bg-surface">
@@ -399,10 +583,54 @@ export default function NftDetailPage() {
           </div>
         ) : null}
 
-        <Button type="button" className="sr-only" disabled={!canBuy} onClick={() => void onBuy()}>
-          {t.buyCta}
-        </Button>
+        {isOwner && !inventoryDetail && nft.status !== "listed" ? (
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              className="col-span-2"
+              disabled={inventoryAction}
+              onClick={onOwnerWithdrawClick}
+            >
+              {t.inventoryWithdraw}
+            </Button>
+          </div>
+        ) : !isOwner ? (
+          <Button type="button" className="sr-only" disabled={!canBuy} onClick={openBuyConfirm}>
+            {t.buyCta}
+          </Button>
+        ) : null}
       </div>
     </PageContainer>
+    <NftSellSheet
+      open={priceOpen}
+      onClose={() => setPriceOpen(false)}
+      onSubmit={onSellSubmit}
+      nft={{ name: nft.name, title: nft.title, previewUrl }}
+      initialPriceStars={
+        nft.list_price_stars != null ? Number(nft.list_price_stars) || null : null
+      }
+      submitting={inventoryAction}
+    />
+    <NftBuyConfirmSheet
+      open={buyConfirmOpen}
+      onClose={() => setBuyConfirmOpen(false)}
+      onConfirm={confirmBuy}
+      nft={{ name: nft.name, title: nft.title, previewUrl }}
+      priceLabel={price || ""}
+      confirming={submitting}
+    />
+    <NftUnlistConfirmSheet
+      open={unlistConfirmOpen}
+      onClose={() => {
+        if (inventoryAction) return;
+        setUnlistConfirmOpen(false);
+      }}
+      onConfirm={confirmUnlist}
+      nft={{ name: nft.name, title: nft.title, previewUrl }}
+      priceLabel={price || ""}
+      confirming={inventoryAction}
+    />
+    </>
   );
 }

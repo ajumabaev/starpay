@@ -17,13 +17,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
-import { formatUzsAsDisplay } from "@/lib/fx-display";
-import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
+import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
+import { INVENTORY_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import {
   type NftListing,
   type NftsPage,
+  formatNftStarsPrice,
   NFT_FACETS_CACHE_KEY,
   mapNftFacetsPayload,
   nftLottieProxyUrl,
@@ -32,6 +34,7 @@ import {
   type NftFacetsPayload,
 } from "@/lib/nfts";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { StarsMark } from "@/components/icons/stars-mark";
 import { extractImageEdgeColor } from "@/lib/image-edge-color";
 import { warmImageUrl, warmImageUrls, warmLottieUrl } from "@/lib/warm-media";
 import { seedNftDetailCache } from "@/lib/warm-app-data";
@@ -214,7 +217,7 @@ export default function NftsPage() {
     [queryFilters],
   );
 
-  const { items, loading, loadingMore, hasMore, error, sentinelRef } =
+  const { items, loading, loadingMore, hasMore, error, sentinelRef, reload } =
     useInfinitePagedQuery<NftListing>({
       key: listKey,
       pageSize: NFTS_PAGE_SIZE,
@@ -226,6 +229,11 @@ export default function NftsPage() {
       fetchPage,
       getItemId: (n) => n.slug || n.address || n.id || "",
     });
+
+  useDomainEventReload(INVENTORY_DOMAIN_EVENTS, reload, {
+    scope: "inventory",
+    invalidatePrefix: "nfts:",
+  });
 
   // Remount after detail: restore once rows exist (anchor + pixel).
   useLayoutEffect(() => {
@@ -280,6 +288,8 @@ export default function NftsPage() {
   // Keep prior grid while debouncing search; skeleton only when the active query has no rows yet.
   const showEmpty = !showSkeleton && items.length === 0;
   const emptyText = filtersActive(queryFilters) ? t.nftsNoResults : t.nftsEmpty;
+  const listReady = scrollReady && !showSkeleton;
+  usePageOnboardingReady("/nfts", listReady, { emptyList: listReady && items.length === 0 });
 
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
@@ -311,8 +321,8 @@ export default function NftsPage() {
       ) : (
         <div className="relative">
           <div className="grid grid-cols-2 gap-3">
-            {items.map((nft) => (
-              <NftCard key={nftRouteId(nft)} nft={nft} userId={user?.id} />
+            {items.map((nft, index) => (
+              <NftCard key={nftRouteId(nft)} nft={nft} userId={user?.id} onboard={index === 0} />
             ))}
             {loadingMore || (showSkeleton && items.length > 0) ? (
               <>
@@ -328,13 +338,16 @@ export default function NftsPage() {
   );
 }
 
-function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
-  const { publicConfig } = useAuth();
-  const { currencyId } = useAppCurrency();
-  const price =
-    nft.amount_fiat != null
-      ? formatUzsAsDisplay(nft.amount_fiat, currencyId, publicConfig)
-      : null;
+function NftCard({
+  nft,
+  userId,
+  onboard = false,
+}: {
+  nft: NftListing;
+  userId?: number | null;
+  onboard?: boolean;
+}) {
+  const price = formatNftStarsPrice(nft);
   const id = nftRouteId(nft);
   const anchorId = id ? nftCatalogAnchorId(id) : "";
   const proxy = nftPreviewProxyUrl(id);
@@ -354,6 +367,7 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
       id={anchorId || undefined}
       href={href}
       prefetch
+      data-onboard={onboard ? "list-first-item" : undefined}
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       onClick={() => {
@@ -376,7 +390,10 @@ function NftCard({ nft, userId }: { nft: NftListing; userId?: number | null }) {
       <div className="flex flex-col gap-0.5 p-2.5">
         <span className="truncate text-sm font-medium text-foreground">{nft.name}</span>
         {price ? (
-          <span className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">{price}</span>
+          <span className="mt-0.5 flex items-center gap-1 text-sm font-semibold tabular-nums text-foreground">
+            <StarsMark className="h-4 w-4 shrink-0" />
+            {price}
+          </span>
         ) : (
           <Skeleton className="mt-0.5 h-4 w-16" />
         )}

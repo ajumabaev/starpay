@@ -4,9 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import {
   isQueryCacheFresh,
+  subscribePagedQueryCache,
+  peekPagedQueryLast,
   peekQueryCache,
   fetchQueryCache,
+  writePagedQueryLast,
   writeQueryCache,
+  type PagedCacheShape,
 } from "@/lib/query-cache";
 
 export type PagedResult<T> = {
@@ -14,23 +18,14 @@ export type PagedResult<T> = {
   total: number;
 };
 
-type CacheShape<T> = {
-  items: T[];
-  total: number;
-  page?: number;
-};
-
-const lastByKey = new Map<string, CacheShape<unknown>>();
+type CacheShape<T> = PagedCacheShape<T>;
 
 function readCache<T>(key: string): CacheShape<T> | undefined {
-  return (
-    peekQueryCache<CacheShape<T>>(key) ??
-    (lastByKey.get(key) as CacheShape<T> | undefined)
-  );
+  return peekQueryCache<CacheShape<T>>(key) ?? peekPagedQueryLast<CacheShape<T>>(key);
 }
 
 function writeCache<T>(key: string, data: CacheShape<T>): void {
-  lastByKey.set(key, data as CacheShape<unknown>);
+  writePagedQueryLast(key, data);
   writeQueryCache(key, data);
 }
 
@@ -213,6 +208,23 @@ export function useInfinitePagedQuery<T>({
     }
     void reload().catch(() => undefined);
   }, [key, enabled, reload]);
+
+  // Instant list updates after local cache patches (buy/sell/unlist/withdraw).
+  useEffect(() => {
+    if (!key || !enabled) return;
+    return subscribePagedQueryCache((prefix) => {
+      const keyNow = keyRef.current;
+      if (!keyNow || !keyNow.startsWith(prefix)) return;
+      const hit = readCache<T>(keyNow);
+      if (!hit) return;
+      setItems(hit.items);
+      setTotal(hit.total);
+      setPage(hit.page ?? 1);
+      pageRef.current = hit.page ?? 1;
+      totalRef.current = hit.total;
+      itemsLenRef.current = hit.items.length;
+    });
+  }, [key, enabled]);
 
   // Keep the observer attached across loadMore cycles. Disconnecting while the
   // sentinel stays intersecting means many browsers never fire again until the

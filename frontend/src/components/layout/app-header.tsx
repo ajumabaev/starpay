@@ -18,7 +18,9 @@ import { stripLocale } from "@/lib/i18n/locale";
 import { useRewardsBalance } from "@/lib/hooks/use-rewards-balance";
 import { useHeaderTitleState } from "@/lib/hooks/use-page-header-title";
 import { resolveAppHeaderTitle } from "@/lib/route-titles";
+import { warmRouteData } from "@/lib/warm-app-data";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isBodyScrollLocked } from "@/lib/body-scroll-lock";
 
 const HEADER_SCROLL_RANGE_PX = 150;
 
@@ -57,6 +59,8 @@ export function AppHeader() {
     if (!header) return;
 
     const sync = () => {
+      // Soft lock keeps scrollY; hard-fixed lock used to zero it — skip either way.
+      if (isBodyScrollLocked()) return;
       const y = window.scrollY || document.documentElement.scrollTop || 0;
       const progress = Math.min(Math.max(y / HEADER_SCROLL_RANGE_PX, 0), 1);
       header.style.setProperty("--header-scroll-progress", String(progress));
@@ -77,7 +81,6 @@ export function AppHeader() {
 
   return (
     <header
-      key={pathname}
       ref={headerRef}
       className={cn(
         "starpay-fixed-frame starpay-header-scroll-bg fixed top-0 z-40 flex w-full shrink-0 flex-col",
@@ -91,6 +94,7 @@ export function AppHeader() {
         <LocalizedLink
           href="/profile"
           prefetch
+          data-onboard="header-profile"
           className={cn(
             "flex h-[var(--header-control-size)] w-[var(--header-control-size)] shrink-0",
             "items-center justify-center overflow-hidden rounded-full",
@@ -116,14 +120,17 @@ export function AppHeader() {
         )}
 
         <LocalizedLink
-          href="/rewards/withdraw"
+          href="/balance"
           prefetch
+          data-onboard="header-balance"
+          onPointerEnter={() => warmRouteData("/balance", { locale, userId: user?.id })}
+          onFocus={() => warmRouteData("/balance", { locale, userId: user?.id })}
           className={cn(
             "flex h-[var(--header-control-size)] min-w-[4.5rem] max-w-[9.5rem] shrink-0",
             "items-center justify-center overflow-hidden rounded-full bg-balance",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
-          aria-label={t.withdrawTitle}
+          aria-label={t.balanceTitle}
         >
           <span className="flex min-w-0 items-center gap-1.5 px-3 text-[13px] font-semibold leading-none text-foreground">
             <span className="truncate tabular-nums">{formatCrypto(available)}</span>

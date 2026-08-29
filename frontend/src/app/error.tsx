@@ -13,11 +13,11 @@ export default function ErrorPage({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const { locale, ready } = useClientLocale();
+  const { locale } = useClientLocale();
 
   useEffect(() => {
     console.error(error);
   }, [error]);
 
-  return <StatusPage kind="fatal" locale={ready ? locale : "en"} onRetry={reset} />;
+  return <StatusPage kind="fatal" locale={locale} onRetry={reset} />;
 }

@@ -14,6 +14,7 @@ import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { useSubscriptionsMe } from "@/lib/hooks/use-subscriptions-me";
 import { dictionaries } from "@/lib/i18n";
 import type { AppCurrencyId } from "@/lib/i18n/locale";
@@ -59,6 +60,8 @@ export function SubscriptionsPlansPage() {
 
   const plans = plansData?.items ?? [];
   const loading = (meLoading && !me) || (plansLoading && !plansData);
+
+  usePageOnboardingReady("/subscriptions", !loading, { emptyList: plans.length === 0 });
 
   useEffect(() => {
     if (plansError) showApiErrorToast(plansError, locale);
@@ -138,7 +141,7 @@ export function SubscriptionsPlansPage() {
       {loading ? (
         <PlanListSkeleton />
       ) : (
-        <div className="flex flex-col gap-2" role="radiogroup" aria-label={t.subscriptionTitle}>
+        <div className="flex flex-col gap-2" role="radiogroup" aria-label={t.subscriptionTitle} data-onboard="subscriptions-plans">
           {plans.map((plan) => (
             <PlanOption
               key={plan.code}

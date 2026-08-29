@@ -21,6 +21,7 @@ STALE_FULFILL_BATCH = 25
 _SYNC_SKIP_CODES = frozenset(
     {
         "GIFT_ACCOUNT_NOT_READY",
+        "NFT_CUSTODY_NOT_READY",
         "FRAGMENT_NOT_CONFIGURED",
         "FRAGMENT_AUTH_REQUIRED",
         "FRAGMENT_AUTH_IN_PROGRESS",
@@ -195,10 +196,18 @@ def expire_subscriptions_task() -> dict:
 
 @shared_task
 def expire_pending_buy_orders_task() -> dict:
-    """Cancel stale pending_payment buy orders (default TTL 30 min from App Config)."""
+    """Cancel stale pending_payment buy orders and balance top-ups."""
+    from .balance_topup import expire_pending_balance_topups
     from .services import expire_pending_buy_orders
 
-    return expire_pending_buy_orders()
+    buy = expire_pending_buy_orders()
+    topup = expire_pending_balance_topups()
+    return {
+        "cancelled": int(buy.get("cancelled") or 0) + int(topup.get("cancelled") or 0),
+        "buy_cancelled": buy.get("cancelled") or 0,
+        "topup_cancelled": topup.get("cancelled") or 0,
+        "ttl_minutes": buy.get("ttl_minutes") or topup.get("ttl_minutes"),
+    }
 
 
 @shared_task(acks_late=True)
@@ -207,6 +216,36 @@ def sync_telegram_gifts_task() -> dict:
     from .gift_sync import sync_telegram_gifts
 
     return _run_sync_task("sync_telegram_gifts", sync_telegram_gifts)
+
+
+@shared_task(acks_late=True, soft_time_limit=100, time_limit=120)
+def reconcile_nft_custody_task() -> dict:
+    """Every ~90s: scan custody account gifts; ingest new; mark missing."""
+    from .nft_inventory import reconcile_nft_custody
+
+    return _run_sync_task("reconcile_nft_custody", reconcile_nft_custody)
+
+
+@shared_task(acks_late=True)
+def ingest_custody_gift_task(
+    slug: str,
+    from_telegram_id: int | None = None,
+    custody_msg_id: int | None = None,
+    raw: dict | None = None,
+) -> dict:
+    """Realtime path: enqueue after Telethon sees a new unique gift on custody."""
+    from .nft_inventory import ingest_custody_gift
+    from .services import nft_inventory_enabled
+
+    if not nft_inventory_enabled():
+        return {"ok": True, "skipped": True, "reason": "disabled"}
+    row = ingest_custody_gift(
+        slug=slug,
+        from_telegram_id=from_telegram_id,
+        custody_msg_id=custody_msg_id,
+        raw=raw or {},
+    )
+    return {"ok": True, "slug": slug, "created": bool(row)}
 
 
 @shared_task(acks_late=True)

@@ -25,6 +25,7 @@ import {
 import { type TelegramGift } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
+import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 import { giftsListCacheKey } from "@/lib/quote-cache";
 import { seedGiftDetailCache } from "@/lib/warm-app-data";
@@ -85,6 +86,9 @@ export default function GiftsPage() {
     if (error) showApiErrorToast(error, locale);
   }, [error, locale]);
 
+  const listReady = scrollReady && !loading;
+  usePageOnboardingReady("/gifts", listReady, { emptyList: listReady && items.length === 0 });
+
   useEffect(() => {
     if (!items.length) return;
     warmImageUrls(
@@ -115,8 +119,14 @@ export default function GiftsPage() {
       ) : (
         <div className="relative">
           <div className="grid grid-cols-2 gap-3">
-            {items.map((gift) => (
-              <GiftCard key={gift.gift_id} gift={gift} locale={locale} userId={user?.id} />
+            {items.map((gift, index) => (
+              <GiftCard
+                key={gift.gift_id}
+                gift={gift}
+                locale={locale}
+                userId={user?.id}
+                onboard={index === 0}
+              />
             ))}
             {loadingMore ? (
               <>
@@ -136,10 +146,12 @@ function GiftCard({
   gift,
   locale,
   userId,
+  onboard = false,
 }: {
   gift: TelegramGift;
   locale: string;
   userId?: number | null;
+  onboard?: boolean;
 }) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
@@ -165,6 +177,7 @@ function GiftCard({
       id={anchorId}
       href={`/gifts/${encodeURIComponent(gift.gift_id)}`}
       prefetch
+      data-onboard={onboard ? "list-first-item" : undefined}
       onPointerEnter={warmDetail}
       onFocus={warmDetail}
       onClick={() => {

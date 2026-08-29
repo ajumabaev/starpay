@@ -25,7 +25,7 @@ export function ProfileUserCard({ className }: { className?: string }) {
   const { name, username } = resolveDisplayName(user);
 
   return (
-    <div className={cn("flex flex-col items-center gap-3 p-5", className)}>
+    <div className={cn("flex flex-col items-center gap-3 p-5", className)} data-onboard="profile-card">
       <div className="h-[76px] w-[76px] shrink-0 overflow-hidden rounded-full">
         <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full" />
       </div>

@@ -15,7 +15,9 @@ import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
+import { adoptMeOnboardingProgress } from "@/lib/onboarding/adopt-progress";
 import { isKnownCurrency } from "@/lib/i18n/locale";
+import { writeStoredLocale } from "@/lib/locale-preference";
 import { usePathname } from "next/navigation";
 import {
   clearSessionExpired,
@@ -33,6 +35,15 @@ export type Me = {
   preferred_currency: string;
   referral_code?: string;
   reward_stars?: string;
+  privacy_transparent?: boolean;
+  privacy_show_channel?: boolean;
+  privacy_show_leaderboard?: boolean;
+  privacy_show_purchases_stars?: boolean;
+  privacy_show_purchases_premium?: boolean;
+  privacy_show_purchases_gifts?: boolean;
+  privacy_show_purchases_nft?: boolean;
+  onboarding_pages_visited?: string[];
+  onboarding_elements_seen?: string[];
 };
 
 export type PublicConfig = {
@@ -46,6 +57,16 @@ export type PublicConfig = {
   bot_username?: string;
   referral_enabled?: boolean;
   reward_withdraw_enabled?: boolean;
+  nft_inventory_enabled?: boolean;
+  /** Min/max Stars when listing an NFT (defaults 1 … 1_000_000). */
+  nft_list_min_stars?: number;
+  nft_list_max_stars?: number;
+  /** Stars fee for withdrawing a custody NFT to Telegram. */
+  nft_withdraw_fee_stars?: number;
+  /** Platform fee on inventory NFT sales (% of list price). */
+  nft_sale_fee_percent?: string | number;
+  /** Minimum platform fee (Stars) on inventory NFT sales. */
+  nft_sale_fee_min_stars?: number;
   /** FX for display-only conversion (quote/pay stay UZS). */
   usd_uzs_rate?: string;
   usd_rub_rate?: string;
@@ -87,6 +108,7 @@ type AuthContextValue = {
   photoUrl: string | null;
   publicConfig: PublicConfig | null;
   refreshMe: () => Promise<void>;
+  updateMe: (me: Me) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -129,25 +151,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const enterReadyWithUser = useCallback(
     (me: Me) => {
-      setUser(me);
-      if (!isKnownLanguage(me.locale)) {
+      const adopted = adoptMeOnboardingProgress(me);
+      setUser(adopted);
+      if (isDesignMode()) {
         awaitingLocaleRef.current = null;
         setBoot("ready");
         return;
       }
+      if (!isKnownLanguage(adopted.locale)) {
+        awaitingLocaleRef.current = null;
+        setBoot("ready");
+        return;
+      }
+      writeStoredLocale(adopted.locale);
       const pathLocale = getLocaleFromPathname(
         typeof window !== "undefined" ? window.location.pathname : pathname,
       );
-      if (pathLocale === me.locale) {
+      if (pathLocale === adopted.locale) {
         // Persist DB locale for proxy cookie; stay on splash only if state still wrong.
-        setLocale(me.locale);
+        setLocale(adopted.locale);
         awaitingLocaleRef.current = null;
         setBoot("ready");
         return;
       }
       // Apply DB locale while splash is still up; ready only after path catches up.
-      awaitingLocaleRef.current = me.locale;
-      setLocale(me.locale);
+      awaitingLocaleRef.current = adopted.locale;
+      setLocale(adopted.locale);
     },
     [pathname, setLocale],
   );
@@ -175,6 +204,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshMe = useCallback(async () => {
     const me = await apiFetch<Me>("/me", { skipAuthRefresh: false });
+    setUser(adoptMeOnboardingProgress(me));
+  }, []);
+
+  const updateMe = useCallback((me: Me) => {
     setUser(me);
   }, []);
 
@@ -406,8 +439,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, locale, setLocale, photoUrl, publicConfig, refreshMe }),
-    [user, locale, setLocale, photoUrl, publicConfig, refreshMe],
+    () => ({ user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe }),
+    [user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe],
   );
 
   const runtimeSessionExpired = useSyncExternalStore(
@@ -417,7 +450,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   if (boot === "splash") {
-    return <SplashScreen locale={locale} />;
+    return <SplashScreen />;
   }
   if (boot === "maintenance") {
     return <StatusPage kind="maintenance" locale={locale} onRetry={retryMaintenance} />;

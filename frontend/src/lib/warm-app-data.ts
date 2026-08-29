@@ -1,4 +1,6 @@
 import { apiFetch } from "@/lib/api";
+import type { RewardLedgerEntry } from "@/lib/balance";
+import { fetchRewardLedger } from "@/lib/balance";
 import type { TelegramGift } from "@/lib/gifts";
 import type { NftFacetsPayload, NftListing, NftsPage } from "@/lib/nfts";
 import { NFT_FACETS_CACHE_KEY, mapNftFacetsPayload } from "@/lib/nfts";
@@ -21,6 +23,10 @@ type LeaderboardsPayload = {
   weekly: unknown[];
   monthly: unknown[];
 };
+
+const INVENTORY_OWNED_LIST_KEY = "inventory:list:mix::::";
+const INVENTORY_FACETS_KEY = "inventory:facets:v1";
+const BALANCE_LEDGER_ALL_KEY = "balance:ledger:all";
 
 export type WarmAppDataOpts = {
   locale?: string;
@@ -152,6 +158,18 @@ export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
     fetchQueryCache("home:leaderboards", () =>
       apiFetch<LeaderboardsPayload>("/leaderboards"),
     ).catch(() => undefined),
+    fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
+      const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
+      return { items: res.items as RewardLedgerEntry[], total: res.total, page: 1 };
+    }).catch(() => undefined),
+    fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
+      const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
+      return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
+    }).catch(() => undefined),
+    fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
+      const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
+      return mapNftFacetsPayload(payload);
+    }).catch(() => undefined),
   ]);
 }
 
@@ -213,6 +231,39 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
     return;
   }
+  if (path.includes("/balance")) {
+    run(() => fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")));
+    run(() =>
+      fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
+        const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
+        return { items: res.items, total: res.total, page: 1 };
+      }),
+    );
+    return;
+  }
+  if (path.includes("/inventory") && !/\/inventory\/[^/]+/.test(path)) {
+    run(() =>
+      fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
+        const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
+        return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
+      }),
+    );
+    run(() =>
+      fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
+        const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
+        return mapNftFacetsPayload(payload);
+      }),
+    );
+    run(() =>
+      fetchQueryCache("inventory:history", async () => {
+        const data = await apiFetch<{ items: unknown[]; total: number }>(
+          "/inventory/history?page=1&page_size=20",
+        );
+        return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
+      }),
+    );
+    return;
+  }
   if (path.includes("/subscriptions")) {
     run(() => fetchQueryCache("subscriptions:me", () => apiFetch("/subscriptions/me")));
     run(() =>
@@ -247,5 +298,19 @@ export function seedNftDetailCache(
   writeQueryCache(key, nft);
   void fetchQueryCache(key, () =>
     apiFetch<NftListing>(`/nfts/${encodeURIComponent(id)}`),
+  ).catch(() => undefined);
+}
+
+export function seedInventoryDetailCache(
+  nft: NftListing,
+  opts: { userId?: number | null },
+): void {
+  const id = (nft.slug || nft.id || nft.address || "").trim();
+  if (!id) return;
+  const priceUserKey = opts.userId != null ? String(opts.userId) : "anon";
+  const key = `inventory:detail:${id}:${priceUserKey}`;
+  writeQueryCache(key, nft);
+  void fetchQueryCache(key, () =>
+    apiFetch<NftListing>(`/inventory/${encodeURIComponent(id)}`),
   ).catch(() => undefined);
 }

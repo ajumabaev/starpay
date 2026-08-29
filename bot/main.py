@@ -83,7 +83,7 @@ async def touch_user(
             "telegram_id": telegram_id,
             "first_name": first_name,
             "last_name": last_name,
-            "telegram_username": telegram_username or None,
+            "telegram_username": telegram_username or "",
             "language_code": language_code,
             "referral_code": referral_code or None,
         },
