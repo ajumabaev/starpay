@@ -44,8 +44,17 @@ function DepositStepCard({
   );
 }
 
-function GiftGuideImages({ images }: { images: string[] }) {
+function GiftGuideImages({ images, loading }: { images: string[]; loading?: boolean }) {
   const frames = normalizeDepositGiftGuideImages(images);
+  if (loading && frames.length === 0) {
+    return (
+      <div className="flex gap-2 overflow-x-hidden pb-0.5">
+        {Array.from({ length: 3 }).map((_, index) => (
+          <Skeleton key={index} className="aspect-square h-28 w-28 shrink-0 rounded-[10px]" />
+        ))}
+      </div>
+    );
+  }
   return (
     <HorizontalScrollFade className="gap-2 pb-0.5" fadePx={24}>
       {frames.map((src, index) => (
@@ -72,7 +81,7 @@ function DepositStepSkeleton({ withGallery = false }: { withGallery?: boolean })
       </div>
       {withGallery ? (
         <div className="mt-3 flex gap-2 overflow-x-hidden">
-          {Array.from({ length: 4 }).map((_, index) => (
+          {Array.from({ length: 3 }).map((_, index) => (
             <Skeleton key={index} className="aspect-square h-28 w-28 shrink-0 rounded-[10px]" />
           ))}
         </div>
@@ -146,7 +155,7 @@ export function InventoryDepositSheet({
             <DepositStepCard
               icon={<Gift className="h-[22px] w-[22px]" weight="duotone" />}
               title={t.inventoryDepositStep2Title}
-              footer={<GiftGuideImages images={guideImages} />}
+              footer={<GiftGuideImages images={guideImages} loading={loading} />}
             >
               {t.inventoryDepositStep2Help}
             </DepositStepCard>

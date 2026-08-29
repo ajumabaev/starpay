@@ -94,7 +94,7 @@ FIELD_LABELS = {
     "nft_withdraw_fee_stars": "NFT withdraw transfer fee (Stars)",
     "nft_sale_fee_percent": "NFT sale platform fee (%)",
     "nft_sale_fee_min_stars": "NFT sale platform fee min (Stars)",
-    "nft_deposit_gift_guide_images": "NFT deposit gift guide images (4 URLs)",
+    "deposit_gift_guide_media": "Deposit guide carousel images",
     "nft_custody_use_gift_ops_account": "Reuse gift-ops account for NFT custody",
     "list_price_stars": "List price (Stars)",
     "privacy_transparent": "Transparent profile (public surfaces)",

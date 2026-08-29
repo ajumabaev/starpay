@@ -374,14 +374,6 @@ class AppConfigSingleton(models.Model):
             "dedicated Account with nft_custody=True."
         ),
     )
-    nft_deposit_gift_guide_images = models.JSONField(
-        default=list,
-        blank=True,
-        help_text=(
-            "Up to 4 image URLs for the gift-deposit guide carousel in the Mini App "
-            "(1:1, scroll-x). Empty slots fall back to built-in placeholders."
-        ),
-    )
     nft_list_min_stars = models.PositiveIntegerField(
         default=1,
         help_text="Minimum Stars price when listing an NFT for sale.",
@@ -573,6 +565,33 @@ class AppConfigSingleton(models.Model):
 
     def __str__(self) -> str:
         return "StarPay"
+
+
+class DepositGiftGuideFrame(models.Model):
+    """Ordered carousel frame for the NFT deposit guide (AppConfig singleton)."""
+
+    app_config = models.ForeignKey(
+        AppConfigSingleton,
+        on_delete=models.CASCADE,
+        related_name="deposit_gift_guide_frames",
+    )
+    media = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.PROTECT,
+        related_name="deposit_gift_guide_frames",
+    )
+    sort_order = models.PositiveIntegerField(default=0, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "pk"]
+        verbose_name = "Deposit gift guide frame"
+        verbose_name_plural = "Deposit gift guide frames"
+
+    def __str__(self) -> str:
+        label = self.media.title if self.media_id else ""
+        return label or f"Frame {self.sort_order + 1}"
 
 
 class Account(models.Model):

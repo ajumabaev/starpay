@@ -366,5 +366,160 @@ class PremiumMonthsVolumeField(forms.Field):
                     _("Premium discounts only support 3, 6, or 12 months."),
                     code="invalid",
                 )
-            if percent < 0 or percent > 50:
-                raise forms.ValidationError(_("Discount percent must be between 0 and 50."), code="invalid")
+        return rows
+
+
+class DepositGiftGuideMediaWidget(forms.Widget):
+    """Ordered deposit-guide images with preview, upload, title, and remove."""
+
+    needs_multipart_form = True
+
+    class Media:
+        js = ("core/js/admin_deposit_gift_guide.js",)
+        css = {"all": ("core/css/admin_deposit_gift_guide.css",)}
+
+    def value_from_datadict(self, data, files, name):
+        indices: set[str] = set()
+        prefix = f"{name}_"
+        for key in data:
+            if key.startswith(prefix) and key.endswith("_frame_id"):
+                indices.add(key[len(prefix) : -len("_frame_id")])
+        for key in files:
+            if key.startswith(prefix) and "_file_" in key:
+                idx = key.rsplit("_", 1)[-1]
+                if idx.isdigit():
+                    indices.add(idx)
+
+        rows: list[dict[str, object]] = []
+        for idx in sorted(indices, key=lambda value: int(value)):
+            removed = data.get(f"{name}_removed_{idx}") == "1"
+            rows.append(
+                {
+                    "frame_id": (data.get(f"{name}_frame_id_{idx}") or "").strip(),
+                    "media_id": (data.get(f"{name}_media_id_{idx}") or "").strip(),
+                    "title": (data.get(f"{name}_title_{idx}") or "").strip(),
+                    "file": files.get(f"{name}_file_{idx}"),
+                    "removed": removed,
+                }
+            )
+        return rows
+
+    def format_value(self, value):
+        if not value:
+            return []
+        if isinstance(value, list):
+            return value
+        return []
+
+    def render(self, name, value, attrs=None, renderer=None):
+        rows = self.format_value(value)
+        final_attrs = self.build_attrs(attrs or {})
+        widget_id = final_attrs.get("id") or f"id_{name}"
+        list_id = f"{widget_id}_list"
+        next_index = len(rows)
+
+        cards = format_html_join(
+            "",
+            (
+                '<div class="deposit-guide-row" data-index="{idx}">'
+                '<input type="hidden" name="{name}_frame_id_{idx}" value="{frame_id}">'
+                '<input type="hidden" name="{name}_media_id_{idx}" value="{media_id}">'
+                '<input type="hidden" name="{name}_removed_{idx}" value="0" class="deposit-guide-removed-flag">'
+                '<div class="deposit-guide-preview">'
+                "{preview}"
+                "</div>"
+                '<div class="deposit-guide-fields">'
+                '<label class="deposit-guide-label">{title_label}'
+                '<input type="text" name="{name}_title_{idx}" value="{title}" class="{input_class}" '
+                'maxlength="128" autocomplete="off" placeholder="{title_placeholder}">'
+                "</label>"
+                '<label class="deposit-guide-label">{file_label}'
+                '<input type="file" name="{name}_file_{idx}" accept="image/*" class="deposit-guide-file">'
+                "</label>"
+                '<div class="deposit-guide-actions">'
+                '<button type="button" class="deposit-guide-move-up {btn_class}" aria-label="{move_up}">↑</button>'
+                '<button type="button" class="deposit-guide-move-down {btn_class}" aria-label="{move_down}">↓</button>'
+                '<button type="button" class="deposit-guide-remove {btn_danger_class}">{remove_label}</button>'
+                "</div>"
+                "</div>"
+                "</div>"
+            ),
+            (
+                (
+                    idx,
+                    name,
+                    row.get("frame_id") or "",
+                    row.get("media_id") or "",
+                    format_html(
+                        '<img src="{}" alt="" class="deposit-guide-thumb">',
+                        row.get("url") or "",
+                    )
+                    if row.get("url")
+                    else format_html(
+                        '<span class="deposit-guide-thumb-empty">{}</span>',
+                        _("No image"),
+                    ),
+                    _("Title"),
+                    row.get("title") or "",
+                    _INPUT_CLASS,
+                    _("Optional label"),
+                    _("Upload / replace"),
+                    _BTN_CLASS,
+                    _("Move up"),
+                    _("Move down"),
+                    _BTN_DANGER_CLASS,
+                    _("Remove"),
+                )
+                for idx, row in enumerate(rows)
+            ),
+        )
+
+        return format_html(
+            '<div class="deposit-guide-widget" id="{}" data-name="{}" data-next-index="{}">'
+            '<div class="deposit-guide-list" id="{}">{}</div>'
+            '<button type="button" class="deposit-guide-add {}">{}</button>'
+            '<p class="deposit-guide-hint help">{}</p>'
+            "</div>",
+            widget_id,
+            name,
+            next_index,
+            list_id,
+            _BTN_CLASS,
+            _("Add image"),
+            _(
+                "Carousel images for step 2 of the deposit guide in the Mini App. "
+                "Square 1:1 works best. Order is left-to-right in the app."
+            ),
+        )
+
+
+class DepositGiftGuideMediaField(forms.Field):
+    """Virtual AppConfig field — persists DepositGiftGuideFrame + MediaAsset rows."""
+
+    widget = DepositGiftGuideMediaWidget
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("widget", DepositGiftGuideMediaWidget())
+        super().__init__(*args, **kwargs)
+
+    def to_python(self, value):
+        if value in self.empty_values:
+            return []
+        if not isinstance(value, list):
+            return []
+        return value
+
+    def validate(self, value):
+        super().validate(value)
+        if not value:
+            return
+        active = [row for row in value if not row.get("removed")]
+        for row in active:
+            has_file = bool(row.get("file"))
+            has_media = bool((row.get("media_id") or "").strip())
+            if not has_file and not has_media:
+                raise forms.ValidationError(
+                    _("Each guide image needs an upload or an existing media file."),
+                    code="invalid",
+                )

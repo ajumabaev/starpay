@@ -25,7 +25,13 @@ from unfold.widgets import (
 from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
-from .admin_widgets import NftCollectionIdsField, PremiumMonthsVolumeField, StarsVolumeMaxWidget
+from .admin_widgets import (
+    DepositGiftGuideMediaField,
+    NftCollectionIdsField,
+    PremiumMonthsVolumeField,
+    StarsVolumeMaxWidget,
+)
+from .deposit_gift_guide import deposit_gift_guide_frame_rows, sync_deposit_gift_guide_frames
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .decimal_fmt import format_stars_amount
 from .masking import mask_card_number, mask_ton_address
@@ -40,6 +46,7 @@ from .models import (
     CollectibleGiftListing,
     CollectibleMediaRevision,
     CryptoOperation,
+    DepositGiftGuideFrame,
     GiftMediaRevision,
     MediaAsset,
     NftAsset,
@@ -83,6 +90,7 @@ apply_admin_model_labels(
         CollectibleGiftListing,
         CollectibleMediaRevision,
         CryptoOperation,
+        DepositGiftGuideFrame,
         GiftMediaRevision,
         MediaAsset,
         NftAsset,
@@ -193,6 +201,14 @@ class AppConfigForm(forms.ModelForm):
         required=False,
         hint=_(
             "Discount %% for 3 / 6 / 12 month Premium. Empty or 0 = no volume discount for that duration."
+        ),
+    )
+    deposit_gift_guide_media = DepositGiftGuideMediaField(
+        label=_("Deposit guide images"),
+        required=False,
+        help_text=_(
+            "Step 2 carousel in the Mini App deposit guide. Upload square images; "
+            "use Add image for each frame. Stored as MediaAsset records."
         ),
     )
     # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
@@ -367,8 +383,10 @@ class AppConfigForm(forms.ModelForm):
         if "stars_volume_discounts" in self.fields:
             self.fields["stars_volume_discounts"].widget = forms.HiddenInput()
             self.fields["stars_volume_discounts"].required = False
-
-    def _clean_margin_percent(self, field: str):
+        if self.instance and self.instance.pk and not self.is_bound:
+            self.fields["deposit_gift_guide_media"].initial = deposit_gift_guide_frame_rows(
+                self.instance
+            )
         value = int(self.cleaned_data.get(field) or 0)
         if value < 0 or value > 100:
             raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
@@ -707,7 +725,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "nft_withdraw_fee_stars",
                     "nft_sale_fee_percent",
                     "nft_sale_fee_min_stars",
-                    "nft_deposit_gift_guide_images",
+                    "deposit_gift_guide_media",
                 ),
                 "description": _(
                     "User custody marketplace: deposit → inventory → list on /nfts. "
@@ -846,6 +864,12 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         if obj.pk:
             previous = AppConfigSingleton.objects.filter(pk=obj.pk).first()
         super().save_model(request, obj, form, change)
+        if "deposit_gift_guide_media" in form.cleaned_data:
+            sync_deposit_gift_guide_frames(
+                obj,
+                form.cleaned_data["deposit_gift_guide_media"],
+                uploaded_by=request.user if request.user.is_authenticated else None,
+            )
         try:
             if not (obj.bot_token or "").strip():
                 if obj.bot_enabled:

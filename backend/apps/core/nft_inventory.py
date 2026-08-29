@@ -145,21 +145,16 @@ DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES: tuple[str, ...] = (
 
 
 def deposit_gift_guide_images() -> list[str]:
-    """Four 1:1 guide frames for the gift-deposit ActionSheet (scroll-x)."""
+    """1:1 guide frames for the gift-deposit ActionSheet (scroll-x)."""
+    from .deposit_gift_guide import deposit_gift_guide_frame_rows
     from .services import get_or_create_app_config
 
     cfg = get_or_create_app_config()
-    raw = getattr(cfg, "nft_deposit_gift_guide_images", None) or []
-    if not isinstance(raw, list):
-        raw = []
-    urls = [str(item).strip() for item in raw if str(item or "").strip()]
-    if len(urls) >= 4:
-        return urls[:4]
-    out = list(urls)
-    defaults = list(DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES)
-    while len(out) < 4:
-        out.append(defaults[len(out)])
-    return out
+    rows = deposit_gift_guide_frame_rows(cfg)
+    urls = [str(row["url"]).strip() for row in rows if str(row.get("url") or "").strip()]
+    if urls:
+        return urls
+    return list(DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES)
 
 
 def _publish_inventory(user_id: int | None, *, slug: str = "", status: str = "") -> None:

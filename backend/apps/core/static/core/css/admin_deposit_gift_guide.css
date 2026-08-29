@@ -1,0 +1,95 @@
+/* Deposit gift guide media rows (AppConfig admin). */
+.deposit-guide-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.deposit-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.deposit-guide-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.75rem;
+  border: 1px solid rgb(var(--color-base-200) / 1);
+  border-radius: 0.75rem;
+  background: rgb(var(--color-base-50) / 0.5);
+}
+
+.dark .deposit-guide-row {
+  border-color: rgb(var(--color-base-700) / 1);
+  background: rgb(var(--color-base-900) / 0.35);
+}
+
+.deposit-guide-preview {
+  aspect-ratio: 1 / 1;
+  width: 7rem;
+  overflow: hidden;
+  border-radius: 0.625rem;
+  background: rgb(var(--color-base-100) / 1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dark .deposit-guide-preview {
+  background: rgb(var(--color-base-800) / 1);
+}
+
+.deposit-guide-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.deposit-guide-thumb-empty {
+  padding: 0.5rem;
+  text-align: center;
+  font-size: 0.75rem;
+  color: rgb(var(--color-base-500) / 1);
+}
+
+.deposit-guide-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.deposit-guide-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.deposit-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.deposit-guide-hint {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .deposit-guide-row {
+    grid-template-columns: 1fr;
+  }
+
+  .deposit-guide-preview {
+    width: 100%;
+    max-width: 8rem;
+  }
+}

@@ -186,13 +186,13 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
 
   const openDeposit = useCallback(() => {
     setDepositOpen(true);
-    if (deposit?.username && (deposit.gift_guide_images?.length || 0) >= 4) return;
+    if (deposit?.username) return;
     setDepositLoading(true);
     void apiFetch<DepositInfo>("/inventory/deposit-info")
       .then(setDeposit)
       .catch((err) => showApiErrorToast(err, locale))
       .finally(() => setDepositLoading(false));
-  }, [deposit?.gift_guide_images?.length, deposit?.username, locale]);
+  }, [deposit?.username, locale]);
 
   useBottomCta({
     enabled: tab === "owned",

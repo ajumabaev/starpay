@@ -14,11 +14,6 @@ export function normalizeDepositGiftGuideImages(
   images: string[] | null | undefined,
 ): string[] {
   const urls = (images || []).map((item) => item.trim()).filter(Boolean);
-  if (urls.length >= 4) return urls.slice(0, 4);
-  const out = [...urls];
-  const defaults = DEFAULT_INVENTORY_DEPOSIT_GIFT_GUIDE_IMAGES;
-  while (out.length < 4) {
-    out.push(defaults[out.length]);
-  }
-  return out;
+  if (urls.length > 0) return urls;
+  return [...DEFAULT_INVENTORY_DEPOSIT_GIFT_GUIDE_IMAGES];
 }

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase, TransactionTestCase
 
-from apps.core.models import Asset, BuyOrder, NftAsset, RewardBalance, RewardLedgerEntry, UserNft
+from apps.core.models import Asset, BuyOrder, DepositGiftGuideFrame, MediaAsset, NftAsset, RewardBalance, RewardLedgerEntry, UserNft
 from apps.core.exceptions import ClientError
 from apps.core.nft_inventory import (
     claim_pending_nfts_for_user,
@@ -379,45 +379,42 @@ class NftInventoryConcurrencyTests(TransactionTestCase):
 
 
 class NftDepositGiftGuideImagesTests(TestCase):
+    def _frame(self, cfg, *, url: str, sort_order: int) -> None:
+        media = MediaAsset.objects.create(
+            title=f"Guide {sort_order + 1}",
+            external_url=url,
+            is_validated=True,
+        )
+        DepositGiftGuideFrame.objects.create(
+            app_config=cfg,
+            media=media,
+            sort_order=sort_order,
+        )
+
     def test_defaults_when_config_empty(self):
         cfg = get_or_create_app_config()
-        cfg.nft_deposit_gift_guide_images = []
-        cfg.save()
+        DepositGiftGuideFrame.objects.filter(app_config=cfg).delete()
         self.assertEqual(deposit_gift_guide_images(), list(DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES))
 
-    def test_custom_urls_trimmed_and_capped_at_four(self):
+    def test_custom_urls_keep_order_without_cap(self):
         cfg = get_or_create_app_config()
-        cfg.nft_deposit_gift_guide_images = [
-            " https://cdn.example/a.png ",
+        DepositGiftGuideFrame.objects.filter(app_config=cfg).delete()
+        urls = [
+            "https://cdn.example/a.png",
             "https://cdn.example/b.png",
             "https://cdn.example/c.png",
             "https://cdn.example/d.png",
             "https://cdn.example/e.png",
         ]
-        cfg.save()
-        self.assertEqual(
-            deposit_gift_guide_images(),
-            [
-                "https://cdn.example/a.png",
-                "https://cdn.example/b.png",
-                "https://cdn.example/c.png",
-                "https://cdn.example/d.png",
-            ],
-        )
+        for index, url in enumerate(urls):
+            self._frame(cfg, url=url, sort_order=index)
+        self.assertEqual(deposit_gift_guide_images(), urls)
 
-    def test_partial_config_falls_back_for_missing_slots(self):
+    def test_partial_config_returns_only_configured_frames(self):
         cfg = get_or_create_app_config()
-        cfg.nft_deposit_gift_guide_images = ["https://cdn.example/only-one.png"]
-        cfg.save()
-        self.assertEqual(
-            deposit_gift_guide_images(),
-            [
-                "https://cdn.example/only-one.png",
-                DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES[1],
-                DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES[2],
-                DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES[3],
-            ],
-        )
+        DepositGiftGuideFrame.objects.filter(app_config=cfg).delete()
+        self._frame(cfg, url="https://cdn.example/only-one.png", sort_order=0)
+        self.assertEqual(deposit_gift_guide_images(), ["https://cdn.example/only-one.png"])
 
 
 class NftMarketplaceDetailVisibilityTests(TestCase):
