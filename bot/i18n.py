@@ -22,7 +22,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "btn_faq_back": "← FAQ",
         "help": (
             "<b>How StarPay works</b>\n\n"
-            "1️⃣ The app will open\n"
+            "1️⃣ Open the app\n"
             "2️⃣ Pick a section — Stars, Premium, or Gifts\n"
             "3️⃣ Enter recipient, amount and pay"
         ),
@@ -63,7 +63,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "btn_faq_back": "← Назад",
         "help": (
             "<b>Как работает StarPay</b>\n\n"
-            "1️⃣ Откроется приложение\n"
+            "1️⃣ Откройте приложение\n"
             "2️⃣ Выберите раздел — Stars, Premium, или Подарки\n"
             "3️⃣ Укажите получателя, сумму и оплатите"
         ),
@@ -106,7 +106,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "btn_faq_back": "← Orqaga",
         "help": (
             "<b>StarPay qanday ishlaydi</b>\n\n"
-            "1️⃣ Ilova ochiladi\n"
+            "1️⃣ Ilovani oching\n"
             "2️⃣ Bo'limni tanlang — Stars, Premium yoki Sovg'alar\n"
             "3️⃣ Qabul qiluvchi, summa va to'lov"
         ),
