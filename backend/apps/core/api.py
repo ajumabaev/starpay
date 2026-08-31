@@ -383,6 +383,7 @@ def internal_bot_config(request):
             "bot_token": cfg.bot_token,
             "bot_username": cfg.bot_username,
             "webapp_url": settings.WEBAPP_ENTRY_URL,
+            "support_url": (cfg.support_url or "").strip(),
             "config_version": cfg.config_version,
             "runnable": cfg.is_runnable(),
         }

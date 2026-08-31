@@ -9,7 +9,6 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
-    BotCommand,
     CallbackQuery,
     ErrorEvent,
     InlineKeyboardButton,
@@ -19,7 +18,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from i18n import SUPPORTED, normalize_locale, t, welcome_text
+from i18n import FAQ_ITEM_IDS, SUPPORTED, faq_answer_text, normalize_locale, t, welcome_text
 
 logger = logging.getLogger("starpay.bot")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -33,24 +32,17 @@ CONFIG_POLL_SECONDS = 5
 TELEGRAM_RETRY_SECONDS = 5
 TELEGRAM_MAX_ATTEMPTS = 36
 
-# Mini App paths (locale prefix added at runtime).
 WEBAPP_PAGES = {
     "home": "",
     "stars": "/stars",
-    "premium": "/premium",
     "gifts": "/gifts",
-    "nfts": "/nfts",
-    "orders": "/orders/all",
-    "rewards": "/tasks/special",
-    "balance": "/balance",
-    "referral": "/referral",
-    "profile": "/profile",
 }
 
 RUNTIME = {
     "config_version": 0,
     "bot_token": "",
     "webapp_url": PUBLIC_ORIGIN_FALLBACK,
+    "support_url": "",
 }
 
 dp = Dispatcher()
@@ -60,8 +52,11 @@ def webapp_url() -> str:
     return (RUNTIME.get("webapp_url") or PUBLIC_ORIGIN_FALLBACK).rstrip("/")
 
 
+def support_url() -> str:
+    return (RUNTIME.get("support_url") or "").strip()
+
+
 def webapp_origin() -> str:
-    """Strip trailing /{locale} from backend entry URL."""
     base = webapp_url()
     for loc in SUPPORTED:
         suffix = f"/{loc}"
@@ -83,41 +78,52 @@ def webapp_button(locale: str, page_key: str, label_key: str) -> InlineKeyboardB
     )
 
 
-def main_menu_keyboard(locale: str) -> InlineKeyboardMarkup:
+def start_keyboard(locale: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 webapp_button(locale, "stars", "btn_stars"),
-                webapp_button(locale, "premium", "btn_premium"),
-            ],
-            [
                 webapp_button(locale, "gifts", "btn_gifts"),
-                webapp_button(locale, "nfts", "btn_nfts"),
-            ],
-            [
-                webapp_button(locale, "orders", "btn_orders"),
-                webapp_button(locale, "rewards", "btn_rewards"),
-            ],
-            [
-                webapp_button(locale, "balance", "btn_balance"),
-                webapp_button(locale, "referral", "btn_referral"),
             ],
             [webapp_button(locale, "home", "btn_open_app")],
-            [
-                InlineKeyboardButton(text=t(locale, "btn_faq"), callback_data="faq"),
-                webapp_button(locale, "profile", "btn_support"),
-            ],
+        ]
+    )
+
+
+def help_keyboard(locale: str) -> InlineKeyboardMarkup | None:
+    url = support_url()
+    if not url:
+        return None
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=t(locale, "btn_support"), url=url)]]
+    )
+
+
+def faq_list_keyboard(locale: str) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=t(locale, f"faq_btn_{item_id}"), callback_data=f"faq:{item_id}")]
+        for item_id in FAQ_ITEM_IDS
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def faq_answer_keyboard(locale: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(locale, "btn_faq_back"), callback_data="faq:list")]
         ]
     )
 
 
 def apply_config_runtime(cfg: dict) -> None:
     url = (cfg.get("webapp_url") or "").strip().rstrip("/")
-    if url and url != RUNTIME.get("webapp_url"):
-        logger.info("WebApp URL updated from backend: %s -> %s", RUNTIME.get("webapp_url"), url)
+    if url:
         RUNTIME["webapp_url"] = url
-    elif url:
-        RUNTIME["webapp_url"] = url
+    support = (cfg.get("support_url") or "").strip()
+    if support != RUNTIME.get("support_url"):
+        if support:
+            logger.info("Support URL updated from backend")
+        RUNTIME["support_url"] = support
 
 
 def _internal_headers() -> dict[str, str]:
@@ -176,10 +182,10 @@ def referral_from_message(message: Message) -> str:
     return message.text.split(" ", 1)[1].strip()
 
 
-async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[str, str]:
+async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[str, str, str]:
     user = message.from_user
     if user is None:
-        return "", "en"
+        return "", "", "en"
 
     first_name = user.first_name or ""
     last_name = user.last_name or ""
@@ -197,6 +203,7 @@ async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[
                 referral_code=referral_code,
             )
             first_name = profile.get("telegram_first_name") or profile.get("first_name") or first_name
+            last_name = profile.get("telegram_last_name") or profile.get("last_name") or last_name
             locale = normalize_locale(profile.get("locale") or user.language_code)
         except httpx.HTTPStatusError as exc:
             logger.warning("bot-user-touch HTTP %s", exc.response.status_code)
@@ -205,47 +212,35 @@ async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[
         except Exception as exc:  # noqa: BLE001
             logger.warning("bot-user-touch failed: %s", exc)
 
-    return first_name, locale
+    return first_name, last_name, locale
 
 
-async def send_menu(message: Message, *, locale: str, first_name: str, greeting: bool = True) -> None:
+async def send_start(
+    message: Message,
+    *,
+    locale: str,
+    first_name: str,
+    last_name: str,
+) -> None:
     if not webapp_url():
         await message.answer(t(locale, "not_configured"))
         return
 
-    text = welcome_text(locale=locale, first_name=first_name) if greeting else t(locale, "menu_hint")
-    keyboard = main_menu_keyboard(locale)
+    text = welcome_text(locale=locale, first_name=first_name, last_name=last_name)
     try:
-        await message.answer(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+        await message.answer(text, reply_markup=start_keyboard(locale))
     except TelegramNetworkError as exc:
-        logger.warning("Failed to send menu (network): %s", exc)
+        logger.warning("Failed to send /start (network): %s", exc)
     except TelegramAPIError as exc:
-        logger.error("Failed to send menu (api): %s", exc)
+        logger.error("Failed to send /start (api): %s", exc)
 
 
-async def setup_bot_commands(bot: Bot) -> None:
-    for loc in SUPPORTED:
-        commands = [
-            BotCommand(command="start", description=t(loc, "cmd_start")),
-            BotCommand(command="menu", description=t(loc, "cmd_menu")),
-            BotCommand(command="help", description=t(loc, "cmd_help")),
-            BotCommand(command="faq", description=t(loc, "cmd_faq")),
-        ]
-        try:
-            await bot.set_my_commands(commands, language_code=loc)
-        except TelegramAPIError as exc:
-            logger.warning("set_my_commands failed for %s: %s", loc, exc)
-    try:
-        await bot.set_my_commands(
-            [
-                BotCommand(command="start", description=t("en", "cmd_start")),
-                BotCommand(command="menu", description=t("en", "cmd_menu")),
-                BotCommand(command="help", description=t("en", "cmd_help")),
-                BotCommand(command="faq", description=t("en", "cmd_faq")),
-            ],
-        )
-    except TelegramAPIError as exc:
-        logger.warning("set_my_commands default failed: %s", exc)
+async def send_faq_list(message: Message, locale: str) -> None:
+    await message.answer(
+        t(locale, "faq_intro"),
+        reply_markup=faq_list_keyboard(locale),
+        parse_mode=ParseMode.HTML,
+    )
 
 
 @dp.errors()
@@ -298,16 +293,8 @@ async def on_error(event: ErrorEvent) -> bool:
 async def cmd_start(message: Message) -> None:
     if message.from_user is None:
         return
-    first_name, locale = await sync_user_profile(message, referral_from_message(message))
-    await send_menu(message, locale=locale, first_name=first_name, greeting=True)
-
-
-@dp.message(Command("menu"))
-async def cmd_menu(message: Message) -> None:
-    if message.from_user is None:
-        return
-    first_name, locale = await sync_user_profile(message)
-    await send_menu(message, locale=locale, first_name=first_name, greeting=False)
+    first_name, last_name, locale = await sync_user_profile(message, referral_from_message(message))
+    await send_start(message, locale=locale, first_name=first_name, last_name=last_name)
 
 
 @dp.message(Command("help"))
@@ -315,8 +302,13 @@ async def cmd_help(message: Message) -> None:
     if message.from_user is None:
         return
     locale = user_locale(message.from_user)
+    keyboard = help_keyboard(locale)
     try:
-        await message.answer(t(locale, "help"), parse_mode=ParseMode.HTML)
+        await message.answer(
+            t(locale, "help"),
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
     except TelegramAPIError as exc:
         logger.error("Failed to answer /help: %s", exc)
 
@@ -327,21 +319,43 @@ async def cmd_faq(message: Message) -> None:
         return
     locale = user_locale(message.from_user)
     try:
-        await message.answer(t(locale, "faq"), parse_mode=ParseMode.HTML)
+        await send_faq_list(message, locale)
     except TelegramAPIError as exc:
         logger.error("Failed to answer /faq: %s", exc)
 
 
-@dp.callback_query(F.data == "faq")
-async def on_faq_callback(callback: CallbackQuery) -> None:
-    user = callback.from_user
-    locale = user_locale(user)
+@dp.callback_query(F.data == "faq:list")
+async def on_faq_list_callback(callback: CallbackQuery) -> None:
+    locale = user_locale(callback.from_user)
     try:
         await callback.answer()
         if callback.message is not None:
-            await callback.message.answer(t(locale, "faq"), parse_mode=ParseMode.HTML)
+            await send_faq_list(callback.message, locale)
     except TelegramAPIError as exc:
-        logger.error("Failed to answer FAQ callback: %s", exc)
+        logger.error("Failed to show FAQ list: %s", exc)
+
+
+@dp.callback_query(F.data.startswith("faq:"))
+async def on_faq_item_callback(callback: CallbackQuery) -> None:
+    if callback.data == "faq:list":
+        return
+
+    item_id = callback.data.removeprefix("faq:")
+    if item_id not in FAQ_ITEM_IDS:
+        await callback.answer()
+        return
+
+    locale = user_locale(callback.from_user)
+    try:
+        await callback.answer()
+        if callback.message is not None:
+            await callback.message.answer(
+                faq_answer_text(locale, item_id),
+                reply_markup=faq_answer_keyboard(locale),
+                parse_mode=ParseMode.HTML,
+            )
+    except TelegramAPIError as exc:
+        logger.error("Failed to answer FAQ item: %s", exc)
 
 
 @dp.message(F.web_app_data)
@@ -447,7 +461,6 @@ async def bootstrap() -> None:
     watcher: asyncio.Task | None = None
     try:
         me = await wait_for_telegram(bot)
-        await setup_bot_commands(bot)
         username = me.username or ""
         async with httpx.AsyncClient(timeout=10.0) as client:
             try:

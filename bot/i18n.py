@@ -6,165 +6,137 @@ from typing import Any
 
 SUPPORTED = ("en", "ru", "uz")
 
+FAQ_ITEM_IDS = ("buy", "delivery", "pay", "order", "referral")
+
 MESSAGES: dict[str, dict[str, str]] = {
     "en": {
         "welcome_named": (
-            "⭐ <b>StarPay</b>\n\n"
             "Hey, {name}! 👋\n\n"
-            "Buy Telegram <b>Stars</b>, <b>Premium</b> and <b>Gifts</b> — quick and secure.\n\n"
-            "Pick a section below 👇"
+            "Buy Stars, Premium and NFT — fast and for less"
         ),
-        "welcome_anon": (
-            "⭐ <b>StarPay</b>\n\n"
-            "Buy Telegram <b>Stars</b>, <b>Premium</b> and <b>Gifts</b> — quick and secure.\n\n"
-            "Pick a section below 👇"
-        ),
+        "welcome_anon": "Buy Stars, Premium and NFT — fast and for less",
         "btn_stars": "⭐ Buy Stars",
-        "btn_premium": "💎 Premium",
         "btn_gifts": "🎁 Gifts",
-        "btn_nfts": "🖼 NFT Market",
-        "btn_orders": "📦 My orders",
-        "btn_rewards": "🎯 Rewards",
-        "btn_balance": "💰 Balance",
-        "btn_referral": "🤝 Referrals",
         "btn_open_app": "📱 Open StarPay",
-        "btn_faq": "❓ FAQ",
         "btn_support": "🆘 Support",
+        "btn_faq_back": "← FAQ",
         "help": (
-            "ℹ️ <b>How StarPay works</b>\n\n"
-            "1️⃣ Tap a section — Stars, Premium, Gifts or NFT.\n"
-            "2️⃣ The Mini App opens on the right page.\n"
-            "3️⃣ Enter recipient, amount and pay.\n\n"
-            "📦 <b>Orders</b> — track status anytime.\n"
-            "🎯 <b>Rewards</b> — earn Stars from tasks & referrals.\n"
-            "💰 <b>Balance</b> — bonus Stars from rewards.\n\n"
-            "Need the menu again? Send /menu"
+            "<b>How StarPay works</b>\n\n"
+            "1️⃣ The app will open\n"
+            "2️⃣ Pick a section — Stars, Premium, or Gifts\n"
+            "3️⃣ Enter recipient, amount and pay"
         ),
-        "faq": (
-            "❓ <b>FAQ</b>\n\n"
-            "<b>What can I buy?</b>\n"
-            "Stars for Telegram, Premium subscription, Telegram Gifts and NFT gifts.\n\n"
-            "<b>Where does delivery go?</b>\n"
-            "Stars and Premium — to the @username you enter. Gifts — straight to Telegram.\n\n"
-            "<b>How do I pay?</b>\n"
-            "Card (UZS) in the Mini App. Amount and recipient are confirmed before payment.\n\n"
-            "<b>Order stuck?</b>\n"
-            "Open <b>My orders</b> — status updates automatically. Still waiting? Tap Support.\n\n"
-            "<b>Referrals</b>\n"
-            "Invite friends — earn a share of their purchases in Stars."
+        "faq_intro": "<b>FAQ</b>\n\nPick a question 👇",
+        "faq_btn_buy": "What can I buy?",
+        "faq_q_buy": "What can I buy?",
+        "faq_a_buy": "Stars for Telegram, Premium, Gifts and NFT gifts.",
+        "faq_btn_delivery": "Where does it go?",
+        "faq_q_delivery": "Where does delivery go?",
+        "faq_a_delivery": (
+            "Stars and Premium — to the @username you enter. "
+            "Gifts and NFT — straight to Telegram."
         ),
-        "cmd_start": "Welcome & menu",
-        "cmd_menu": "Show menu",
-        "cmd_help": "How it works",
-        "cmd_faq": "Common questions",
+        "faq_btn_pay": "How do I pay?",
+        "faq_q_pay": "How do I pay?",
+        "faq_a_pay": "By card (UZS) in the app. Amount and recipient are confirmed before payment.",
+        "faq_btn_order": "Order stuck?",
+        "faq_q_order": "Order stuck?",
+        "faq_a_order": (
+            "Open <b>Orders</b> in the app — status updates automatically. "
+            "Still waiting? Contact support."
+        ),
+        "faq_btn_referral": "Referrals",
+        "faq_q_referral": "How do referrals work?",
+        "faq_a_referral": "Invite friends — earn a share of their purchases in Stars.",
         "not_configured": "⚠️ Mini App URL is not configured. Please try again later.",
-        "menu_hint": "👇 Choose a section:",
     },
     "ru": {
         "welcome_named": (
-            "⭐ <b>StarPay</b>\n\n"
             "Привет, {name}! 👋\n\n"
-            "Покупайте <b>Stars</b>, <b>Premium</b> и <b>подарки</b> — быстро и безопасно.\n\n"
-            "Выберите раздел 👇"
+            "Покупайте Stars, Premium и NFT, быстро и дешевле"
         ),
-        "welcome_anon": (
-            "⭐ <b>StarPay</b>\n\n"
-            "Покупайте <b>Stars</b>, <b>Premium</b> и <b>подарки</b> — быстро и безопасно.\n\n"
-            "Выберите раздел 👇"
-        ),
+        "welcome_anon": "Покупайте Stars, Premium и NFT, быстро и дешевле",
         "btn_stars": "⭐ Купить Stars",
-        "btn_premium": "💎 Premium",
         "btn_gifts": "🎁 Подарки",
-        "btn_nfts": "🖼 NFT маркет",
-        "btn_orders": "📦 Мои заказы",
-        "btn_rewards": "🎯 Награды",
-        "btn_balance": "💰 Баланс",
-        "btn_referral": "🤝 Рефералы",
         "btn_open_app": "📱 Открыть StarPay",
-        "btn_faq": "❓ FAQ",
         "btn_support": "🆘 Поддержка",
+        "btn_faq_back": "← Назад",
         "help": (
-            "ℹ️ <b>Как работает StarPay</b>\n\n"
-            "1️⃣ Нажмите раздел — Stars, Premium, подарки или NFT.\n"
-            "2️⃣ Откроется Mini App на нужной странице.\n"
-            "3️⃣ Укажите получателя, сумму и оплатите.\n\n"
-            "📦 <b>Заказы</b> — статус в любой момент.\n"
-            "🎯 <b>Награды</b> — Stars за задания и рефералов.\n"
-            "💰 <b>Баланс</b> — бонусные Stars с наград.\n\n"
-            "Нужно меню снова? Отправьте /menu"
+            "<b>Как работает StarPay</b>\n\n"
+            "1️⃣ Откроется приложение\n"
+            "2️⃣ Выберите раздел — Stars, Premium, или Подарки\n"
+            "3️⃣ Укажите получателя, сумму и оплатите"
         ),
-        "faq": (
-            "❓ <b>Частые вопросы</b>\n\n"
-            "<b>Что можно купить?</b>\n"
-            "Stars для Telegram, Premium, подарки и NFT-подарки.\n\n"
-            "<b>Куда приходит покупка?</b>\n"
-            "Stars и Premium — на указанный @username. Подарки — в Telegram.\n\n"
-            "<b>Как оплатить?</b>\n"
-            "Картой (UZS) в Mini App. Сумма и получатель — перед оплатой.\n\n"
-            "<b>Заказ завис?</b>\n"
-            "Откройте <b>Мои заказы</b> — статус обновляется сам. Ждёте долго? Нажмите Поддержка.\n\n"
-            "<b>Рефералы</b>\n"
-            "Приглашайте друзей — получайте процент с их покупок в Stars."
+        "faq_intro": "<b>Частые вопросы</b>\n\nВыберите раздел 👇",
+        "faq_btn_buy": "Что можно купить?",
+        "faq_q_buy": "Что можно купить?",
+        "faq_a_buy": "Stars для Telegram, Premium, подарки и NFT-подарки.",
+        "faq_btn_delivery": "Куда приходит покупка?",
+        "faq_q_delivery": "Куда приходит покупка?",
+        "faq_a_delivery": (
+            "Stars и Premium — на указанный @username. "
+            "Подарки и NFT — в Telegram."
         ),
-        "cmd_start": "Приветствие и меню",
-        "cmd_menu": "Показать меню",
-        "cmd_help": "Как это работает",
-        "cmd_faq": "Частые вопросы",
+        "faq_btn_pay": "Как оплатить?",
+        "faq_q_pay": "Как оплатить?",
+        "faq_a_pay": (
+            "Картой (UZS) в приложении. Сумма и получатель подтверждаются перед оплатой."
+        ),
+        "faq_btn_order": "Заказ завис?",
+        "faq_q_order": "Заказ завис?",
+        "faq_a_order": (
+            "Откройте <b>Заказы</b> в приложении — статус обновляется сам. "
+            "Ждёте долго? Напишите в поддержку."
+        ),
+        "faq_btn_referral": "Рефералы",
+        "faq_q_referral": "Как работают рефералы?",
+        "faq_a_referral": "Приглашайте друзей — получайте процент с их покупок в Stars.",
         "not_configured": "⚠️ URL Mini App не настроен. Попробуйте позже.",
-        "menu_hint": "👇 Выберите раздел:",
     },
     "uz": {
         "welcome_named": (
-            "⭐ <b>StarPay</b>\n\n"
             "Salom, {name}! 👋\n\n"
-            "<b>Stars</b>, <b>Premium</b> va <b>sovg'alar</b> — tez va xavfsiz xarid.\n\n"
-            "Bo'limni tanlang 👇"
+            "Stars, Premium va NFT — tezroq va arzonroq"
         ),
-        "welcome_anon": (
-            "⭐ <b>StarPay</b>\n\n"
-            "<b>Stars</b>, <b>Premium</b> va <b>sovg'alar</b> — tez va xavfsiz xarid.\n\n"
-            "Bo'limni tanlang 👇"
-        ),
+        "welcome_anon": "Stars, Premium va NFT — tezroq va arzonroq",
         "btn_stars": "⭐ Stars sotib olish",
-        "btn_premium": "💎 Premium",
         "btn_gifts": "🎁 Sovg'alar",
-        "btn_nfts": "🖼 NFT bozor",
-        "btn_orders": "📦 Buyurtmalarim",
-        "btn_rewards": "🎯 Mukofotlar",
-        "btn_balance": "💰 Balans",
-        "btn_referral": "🤝 Referallar",
         "btn_open_app": "📱 StarPay ni ochish",
-        "btn_faq": "❓ FAQ",
         "btn_support": "🆘 Yordam",
+        "btn_faq_back": "← Orqaga",
         "help": (
-            "ℹ️ <b>StarPay qanday ishlaydi</b>\n\n"
-            "1️⃣ Bo'limni bosing — Stars, Premium, sovg'alar yoki NFT.\n"
-            "2️⃣ Mini App kerakli sahifada ochiladi.\n"
-            "3️⃣ Qabul qiluvchi, summa va to'lov.\n\n"
-            "📦 <b>Buyurtmalar</b> — holat har doim ko'rinadi.\n"
-            "🎯 <b>Mukofotlar</b> — topshiriq va referallardan Stars.\n"
-            "💰 <b>Balans</b> — mukofotlardan bonus Stars.\n\n"
-            "Menyu kerakmi? /menu yuboring"
+            "<b>StarPay qanday ishlaydi</b>\n\n"
+            "1️⃣ Ilova ochiladi\n"
+            "2️⃣ Bo'limni tanlang — Stars, Premium yoki Sovg'alar\n"
+            "3️⃣ Qabul qiluvchi, summa va to'lov"
         ),
-        "faq": (
-            "❓ <b>Tez-tez so'raladigan savollar</b>\n\n"
-            "<b>Nima sotib olish mumkin?</b>\n"
-            "Telegram Stars, Premium, sovg'alar va NFT-sovg'alar.\n\n"
-            "<b>Qayerga yetkaziladi?</b>\n"
-            "Stars va Premium — kiritilgan @username ga. Sovg'alar — Telegramga.\n\n"
-            "<b>Qanday to'lash?</b>\n"
-            "Karta (UZS) orqali Mini App da. Summa va qabul qiluvchi — to'lovdan oldin.\n\n"
-            "<b>Buyurtma qotib qoldimi?</b>\n"
-            "<b>Buyurtmalarim</b> ni oching — holat yangilanadi. Uzoq kutayapsizmi? Yordamni bosing.\n\n"
-            "<b>Referallar</b>\n"
+        "faq_intro": "<b>Tez-tez so'raladigan savollar</b>\n\nBo'limni tanlang 👇",
+        "faq_btn_buy": "Nima sotib olish mumkin?",
+        "faq_q_buy": "Nima sotib olish mumkin?",
+        "faq_a_buy": "Telegram Stars, Premium, sovg'alar va NFT-sovg'alar.",
+        "faq_btn_delivery": "Qayerga yetkaziladi?",
+        "faq_q_delivery": "Qayerga yetkaziladi?",
+        "faq_a_delivery": (
+            "Stars va Premium — kiritilgan @username ga. "
+            "Sovg'alar va NFT — Telegramga."
+        ),
+        "faq_btn_pay": "Qanday to'lash?",
+        "faq_q_pay": "Qanday to'lash?",
+        "faq_a_pay": (
+            "Karta (UZS) orqali ilovada. Summa va qabul qiluvchi to'lovdan oldin tasdiqlanadi."
+        ),
+        "faq_btn_order": "Buyurtma qotib qoldimi?",
+        "faq_q_order": "Buyurtma qotib qoldimi?",
+        "faq_a_order": (
+            "Ilovada <b>Buyurtmalar</b> ni oching — holat yangilanadi. "
+            "Uzoq kutayapsizmi? Yordamga yozing."
+        ),
+        "faq_btn_referral": "Referallar",
+        "faq_q_referral": "Referallar qanday ishlaydi?",
+        "faq_a_referral": (
             "Do'stlarni taklif qiling — ularning xaridlaridan ulush oling."
         ),
-        "cmd_start": "Salomlashish va menyu",
-        "cmd_menu": "Menyuni ko'rsatish",
-        "cmd_help": "Qanday ishlaydi",
-        "cmd_faq": "Savollar",
         "not_configured": "⚠️ Mini App manzili sozlanmagan. Keyinroq urinib ko'ring.",
-        "menu_hint": "👇 Bo'limni tanlang:",
     },
 }
 
@@ -185,8 +157,17 @@ def t(locale: str, key: str, **kwargs: Any) -> str:
     return template.format(**kwargs) if kwargs else template
 
 
-def welcome_text(*, locale: str, first_name: str | None) -> str:
-    name = (first_name or "").strip()
+def display_name(first_name: str | None, last_name: str | None) -> str:
+    parts = [p.strip() for p in [(first_name or ""), (last_name or "")] if p.strip()]
+    return " ".join(parts)
+
+
+def welcome_text(*, locale: str, first_name: str | None, last_name: str | None) -> str:
+    name = display_name(first_name, last_name)
     if name:
         return t(locale, "welcome_named", name=name)
     return t(locale, "welcome_anon")
+
+
+def faq_answer_text(locale: str, item_id: str) -> str:
+    return f"<b>{t(locale, f'faq_q_{item_id}')}</b>\n\n{t(locale, f'faq_a_{item_id}')}"
