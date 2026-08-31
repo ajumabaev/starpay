@@ -366,7 +366,6 @@ class PremiumMonthsVolumeField(forms.Field):
                     _("Premium discounts only support 3, 6, or 12 months."),
                     code="invalid",
                 )
-        return rows
 
 
 class DepositGiftGuideMediaWidget(forms.Widget):
