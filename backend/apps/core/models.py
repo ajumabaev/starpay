@@ -99,6 +99,25 @@ class MediaAsset(models.Model):
                 return ""
         return self.external_url or ""
 
+    def _release_file_after_read(self) -> None:
+        """Rewind or close after reading file bytes.
+
+        TemporaryUploadedFile deletes its backing /tmp path on close(), which breaks
+        a subsequent FileField save if metadata was computed first.
+        """
+        if not self.file:
+            return
+        if getattr(self.file, "_committed", True):
+            try:
+                self.file.close()
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            try:
+                self.file.seek(0)
+            except (AttributeError, OSError, ValueError):
+                pass
+
     def compute_metadata(self) -> None:
         if not self.file:
             self.sha256 = ""
@@ -116,7 +135,7 @@ class MediaAsset(models.Model):
             for chunk in self.file.chunks():
                 digest.update(chunk)
         finally:
-            self.file.close()
+            self._release_file_after_read()
         self.sha256 = digest.hexdigest()
         self.size_bytes = self.file.size or 0
         guessed, _ = mimetypes.guess_type(self.file.name)
@@ -131,7 +150,7 @@ class MediaAsset(models.Model):
                     with Image.open(self.file) as img:
                         self.width, self.height = img.size
                 finally:
-                    self.file.close()
+                    self._release_file_after_read()
             except Exception:
                 self.is_validated = False
                 return

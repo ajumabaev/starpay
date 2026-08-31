@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.core.deposit_gift_guide import deposit_gift_guide_frame_rows, sync_deposit_gift_guide_frames
 from apps.core.models import DepositGiftGuideFrame, MediaAsset
@@ -26,6 +26,20 @@ class DepositGiftGuideSyncTests(TestCase):
         self.assertEqual(frames.count(), 1)
         self.assertEqual(frames.first().media.title, "Step 1")
         self.assertTrue(frames.first().media.file)
+
+    @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=1)
+    def test_upload_via_temp_file(self):
+        """Large uploads use TemporaryUploadedFile; metadata must not delete /tmp before save."""
+        upload = SimpleUploadedFile("step.png", b"fake-png-bytes-for-temp-upload", content_type="image/png")
+        sync_deposit_gift_guide_frames(
+            self.cfg,
+            [{"title": "Temp step", "file": upload, "removed": False}],
+            uploaded_by=self.user,
+        )
+        frame = DepositGiftGuideFrame.objects.filter(app_config=self.cfg).first()
+        self.assertIsNotNone(frame)
+        self.assertTrue(frame.media.file.name)
+        self.assertGreater(frame.media.size_bytes, 0)
 
     def test_remove_clears_frames(self):
         media = MediaAsset.objects.create(title="Old", external_url="https://cdn.example/x.png")
