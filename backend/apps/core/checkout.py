@@ -240,16 +240,22 @@ def _recover_remote_paid_inpay(
     subscription_order: SubscriptionOrder | None = None,
     crypto_operation: CryptoOperation | None = None,
 ) -> Payment | None:
-    """Outside DB locks: settle any pending inPAY invoice already paid at provider."""
-    qs = (
-        _pending_payments_qs(
-            order=order, subscription_order=subscription_order, crypto_operation=crypto_operation
-        )
-        .filter(provider__in=_INPAY_PROVIDERS)
-        .exclude(checkout_url="")
-        .order_by("-created_at")
+    """Outside DB locks: settle any pending inPAY invoice already paid at provider.
+
+    Must not use select_for_update — HTTP probes run outside a transaction.
+    """
+    qs = Payment.objects.filter(status=Payment.STATUS_PENDING, provider__in=_INPAY_PROVIDERS).exclude(
+        checkout_url=""
     )
-    for payment in qs[:5]:
+    if order is not None:
+        qs = qs.filter(order=order)
+    elif subscription_order is not None:
+        qs = qs.filter(subscription_order=subscription_order)
+    elif crypto_operation is not None:
+        qs = qs.filter(crypto_operation=crypto_operation)
+    else:
+        return None
+    for payment in qs.order_by("-created_at")[:5]:
         settled = _try_settle_remote_paid_inpay(payment)
         if settled is not None:
             return settled
