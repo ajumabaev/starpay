@@ -238,7 +238,12 @@ def _write_price_caches(
     cache.set(last_good_key, payload, timeout=last_good_ttl)
 
 
-def _serve_stale_price_or_raise(last_good_key: str, exc: BaseException) -> dict[str, Decimal]:
+def _serve_stale_price_or_raise(
+    last_good_key: str,
+    exc: BaseException,
+    *,
+    qty: int | None = None,
+) -> dict[str, Decimal]:
     from django.core.cache import cache
 
     stale = _decode_price_cache(cache.get(last_good_key))
@@ -249,6 +254,17 @@ def _serve_stale_price_or_raise(last_good_key: str, exc: BaseException) -> dict[
             str(exc)[:160],
         )
         return stale
+    # Cold qty during outage: scale from STARS_MIN last-good instead of 502.
+    if qty is not None and qty != STARS_MIN:
+        scaled = peek_stars_price_quote(qty)
+        if scaled is not None:
+            logger.warning(
+                "fragment_quote_stale_scaled qty=%s from_min=%s err=%s",
+                qty,
+                STARS_MIN,
+                str(exc)[:160],
+            )
+            return scaled
     if isinstance(exc, ClientError):
         raise exc
     raise _map_fragment_error(exc) from exc
@@ -372,9 +388,14 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
     try:
         return await _run_once()
     except Exception as exc:  # noqa: BLE001
-        if not proxy_wanted or not is_proxy_transport_failure(exc):
+        if not proxy_wanted:
             raise
-        # One bad DI exit is common — rotate sticky session before arming bypass.
+        transport = is_proxy_transport_failure(exc)
+        waf = _is_fragment_waf_block(exc)
+        if not transport and not waf:
+            raise
+        # One bad DI exit / WAF on sticky IP is common — rotate sticky before giving up.
+        # Do NOT arm direct bypass on WAF alone: datacenter IP often worsens Cloudflare blocks.
         logger.warning(
             "fragment_proxy_sticky_retry err=%s",
             str(exc)[:160],
@@ -390,6 +411,49 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
                 str(exc2)[:160],
             )
             return await _run_once()
+
+
+def peek_stars_price_quote(quantity: int) -> dict[str, Decimal] | None:
+    """Live or last-good Stars price from Redis only — never hits Fragment."""
+    qty = int(quantity)
+    if qty < STARS_MIN or qty > STARS_MAX:
+        return None
+    from django.core.cache import cache
+
+    for key in (
+        STARS_PRICE_CACHE_KEY.format(qty=qty),
+        STARS_PRICE_LAST_GOOD_KEY.format(qty=qty),
+    ):
+        hit = _decode_price_cache(cache.get(key))
+        if hit is not None:
+            return hit
+    base = _decode_price_cache(cache.get(STARS_PRICE_LAST_GOOD_KEY.format(qty=STARS_MIN)))
+    if base is None or STARS_MIN <= 0:
+        return None
+    scale = Decimal(qty) / Decimal(STARS_MIN)
+    return {
+        "usd": (base["usd"] * scale).quantize(Decimal("0.000001")),
+        "ton": (base["ton"] * scale).quantize(Decimal("0.000001")),
+    }
+
+
+def peek_stars_usd_price(quantity: int) -> Decimal | None:
+    quote = peek_stars_price_quote(quantity)
+    return quote["usd"] if quote else None
+
+
+def peek_premium_usd_price(months: int) -> Decimal | None:
+    months_n = int(months)
+    from django.core.cache import cache
+
+    for key in (
+        PREMIUM_PRICE_CACHE_KEY.format(months=months_n),
+        PREMIUM_PRICE_LAST_GOOD_KEY.format(months=months_n),
+    ):
+        hit = _decode_price_cache(cache.get(key))
+        if hit is not None:
+            return hit["usd"]
+    return None
 
 
 def _notify_fragment_auth_required(*, reason: str = "") -> None:
@@ -1155,9 +1219,9 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
     try:
         quote = _run_with_client(_fn, require_cookies=True)
     except ClientError as exc:
-        return _serve_stale_price_or_raise(last_good_key, exc)
+        return _serve_stale_price_or_raise(last_good_key, exc, qty=qty)
     except Exception as exc:  # noqa: BLE001
-        return _serve_stale_price_or_raise(last_good_key, exc)
+        return _serve_stale_price_or_raise(last_good_key, exc, qty=qty)
 
     out = {"usd": Decimal(quote["usd"]), "ton": Decimal(quote["ton"])}
     _write_price_caches(

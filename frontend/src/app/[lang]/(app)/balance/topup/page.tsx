@@ -89,8 +89,8 @@ export default function BalanceTopupPage() {
   const [digits, setDigits] = useState("");
   /** Settled amount — help / errors / quote wait until typing pauses (buy-stars pattern). */
   const [committedDigits, setCommittedDigits] = useState("");
-  const [quoteFiat, setQuoteFiat] = useState<string | null>(
-    () => initialHydration.quote?.amount_fiat ?? null,
+  const [liveQuote, setLiveQuote] = useState<BalanceTopupQuote | null>(
+    () => initialHydration.quote,
   );
   const [quoteByQty, setQuoteByQty] = useState<Partial<Record<number, BalanceTopupQuote>>>(() => {
     const q = initialHydration.quote;
@@ -172,7 +172,19 @@ export default function BalanceTopupPage() {
   }, [digits, pendingLocked]);
 
   const applyTopupQuote = useCallback((quote: BalanceTopupQuote) => {
-    setQuoteFiat(quote.amount_fiat);
+    setLiveQuote(quote);
+    const qty = Number(quote.quantity);
+    if (Number.isFinite(qty) && qty > 0) {
+      setQuoteByQty((prev) => ({ ...prev, [qty]: quote }));
+    }
+    const fiat = Number(quote.amount_fiat);
+    if (Number.isFinite(qty) && qty > 0 && Number.isFinite(fiat) && fiat > 0) {
+      setAnchorUzsPerStar((prev) => (prev == null ? fiat / qty : prev));
+    }
+  }, []);
+
+  /** Seed sticky per-star rate only — never overwrite live fiat for another quantity. */
+  const seedAnchorFromQuote = useCallback((quote: BalanceTopupQuote) => {
     const qty = Number(quote.quantity);
     if (Number.isFinite(qty) && qty > 0) {
       setQuoteByQty((prev) => ({ ...prev, [qty]: quote }));
@@ -187,15 +199,19 @@ export default function BalanceTopupPage() {
   useEffect(() => {
     if (pendingLocked) return;
     const cacheKey = balanceTopupQuoteCacheKey(ANCHOR_SEED_QTY, configVersion);
-    if (isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) return;
+    const cached = peekQueryCache<BalanceTopupQuote>(cacheKey);
+    if (cached) {
+      seedAnchorFromQuote(cached);
+      if (isQueryCacheFresh(cacheKey, QUOTE_STALE_MS)) return;
+    }
     void fetchBalanceTopupQuoteCached(ANCHOR_SEED_QTY, configVersion)
-      .then(applyTopupQuote)
+      .then(seedAnchorFromQuote)
       .catch(() => undefined);
-  }, [applyTopupQuote, configVersion, pendingLocked]);
+  }, [configVersion, pendingLocked, seedAnchorFromQuote]);
 
+  // Quote when settled quantity is valid (cached per quantity). Same pattern as buy-stars.
   useEffect(() => {
     if (pendingLocked) return;
-    if (typingPending) return;
     if (!quantityOk) {
       setQuoteLoading(false);
       return;
@@ -215,28 +231,36 @@ export default function BalanceTopupPage() {
 
     const seq = ++quoteSeq.current;
     if (!cached) setQuoteLoading(true);
-    void fetchBalanceTopupQuoteCached(quantity, configVersion)
-      .then((quote) => {
-        if (seq !== quoteSeq.current) return;
-        applyTopupQuote(quote);
-      })
-      .catch((err) => {
-        if (seq !== quoteSeq.current) return;
-        setQuoteFiat(null);
-        showApiErrorToast(err, locale);
-      })
-      .finally(() => {
-        if (seq === quoteSeq.current) setQuoteLoading(false);
-      });
+    const timer = window.setTimeout(() => {
+      void fetchBalanceTopupQuoteCached(quantity, configVersion)
+        .then((quote) => {
+          if (seq !== quoteSeq.current) return;
+          applyTopupQuote(quote);
+        })
+        .catch((err) => {
+          if (seq !== quoteSeq.current) return;
+          // Keep matching quote / anchor estimate — toast only (buy-stars pattern).
+          showApiErrorToast(err, locale);
+        })
+        .finally(() => {
+          if (seq === quoteSeq.current) setQuoteLoading(false);
+        });
+    }, 0);
+    return () => window.clearTimeout(timer);
     // quoteByQty intentionally omitted — seed only, not re-run on map writes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyTopupQuote, configVersion, locale, pendingLocked, quantity, quantityOk, typingPending]);
+  }, [applyTopupQuote, configVersion, locale, pendingLocked, quantity, quantityOk]);
+
+  const matchingQuote =
+    (quantityOk ? quoteByQty[quantity] : null) ??
+    (liveQuote && Number(liveQuote.quantity) === quantity ? liveQuote : null);
 
   const estimatedFiat = useMemo(() => {
-    if (quoteFiat) return quoteFiat;
-    if (!quantityOk || anchorUzsPerStar == null) return null;
+    if (!quantityOk) return null;
+    if (matchingQuote?.amount_fiat) return matchingQuote.amount_fiat;
+    if (anchorUzsPerStar == null) return null;
     return String(Math.round(anchorUzsPerStar * quantity));
-  }, [anchorUzsPerStar, quantity, quantityOk, quoteFiat]);
+  }, [anchorUzsPerStar, matchingQuote, quantity, quantityOk]);
 
   const onDigit = useCallback(
     (digit: string) => {
@@ -257,14 +281,7 @@ export default function BalanceTopupPage() {
   }, [pendingLocked]);
 
   const onCreateTopup = useCallback(async () => {
-    if (
-      pendingLocked ||
-      typingPending ||
-      !quantityOk ||
-      submitting ||
-      quoteLoading ||
-      !estimatedFiat
-    ) {
+    if (pendingLocked || typingPending || !quantityOk || submitting || !estimatedFiat) {
       return;
     }
     setSubmitting(true);
@@ -283,7 +300,6 @@ export default function BalanceTopupPage() {
     pendingLocked,
     quantity,
     quantityOk,
-    quoteLoading,
     router,
     submitting,
     typingPending,
@@ -339,7 +355,8 @@ export default function BalanceTopupPage() {
   const payLabelLoading = quoteLoading && !estimatedFiat;
   const canContinue = pendingLocked
     ? !cancelling
-    : !typingPending && quantityOk && !!estimatedFiat && !payLabelLoading && !submitting;
+    : // Sticky anchor estimate is enough — don't disable CTA while a background quote refreshes.
+      !typingPending && quantityOk && !!estimatedFiat && !submitting;
   const showQuoteCard = pendingLocked || (!typingPending && quantityOk);
 
   usePageOnboardingReady("/balance/topup", (bounds != null || pendingLocked) && !pendingLocked);

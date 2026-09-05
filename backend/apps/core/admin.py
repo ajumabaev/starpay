@@ -2734,7 +2734,8 @@ class WalletForm(forms.ModelForm):
         )
         self.fields["binance_usdt_topup_amount"].help_text = _(
             "USDT that must arrive on this TON wallet. Binance withdraw fee is added on "
-            "top and paid from Spot. Must be greater than the threshold (min 10 USDT)."
+            "top and paid from Spot. Must be greater than the threshold. "
+            "Minimum withdraw size is taken from Binance USDT/TON (not a fixed app limit)."
         )
         choices = address_choices(mnemonic_for_choices) if mnemonic_for_choices else []
         self.fields["address"].choices = choices

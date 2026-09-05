@@ -808,6 +808,45 @@ def stars_usdt_cost_linear(quantity: int) -> Decimal:
     )
 
 
+def stars_usdt_cost_for_quote(
+    config: AppConfigSingleton | None,
+    product: str,
+    quantity: int,
+) -> Decimal:
+    """Fragment USDT cost for quote — skip live Fragment when fixed USD retail is on.
+
+    Prefer Redis live/last-good (no network). Fall back to fixed USD × qty as a
+    cost proxy so checkout pricing stays up during Fragment outages. Fulfill still
+    re-fetches live Fragment cost before paying.
+    """
+    cfg = config or get_or_create_app_config()
+    qty = max(int(quantity), 0)
+    fixed = _fixed_usd_per_star(cfg, product)
+    if fixed is not None and fixed > 0:
+        peeked = fragment_client.peek_stars_usd_price(qty) if qty > 0 else None
+        if peeked is not None and peeked > 0:
+            return peeked.quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+        return (fixed * Decimal(qty)).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+    if qty <= 0:
+        return Decimal("0")
+    if qty == fragment_client.STARS_MIN:
+        return fragment_client.get_stars_usd_price(qty)
+    return stars_usdt_cost_linear(qty)
+
+
+def premium_usdt_cost_for_quote(config: AppConfigSingleton | None, months: int) -> Decimal:
+    """Premium Fragment USD cost for quote — fixed mode avoids live Fragment."""
+    cfg = config or get_or_create_app_config()
+    months_n = int(months)
+    fixed = _fixed_premium_usd(cfg, months_n)
+    if fixed is not None and fixed > 0:
+        peeked = fragment_client.peek_premium_usd_price(months_n)
+        if peeked is not None and peeked > 0:
+            return peeked.quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+        return fixed.quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+    return fragment_client.get_premium_usd_price(months_n)
+
+
 def fiat_amounts_for_gift_stars(
     star_count: int,
     *,
@@ -827,7 +866,7 @@ def fiat_amounts_for_gift_stars(
             USDT_DECIMALS, rounding=ROUND_HALF_UP
         )
     else:
-        usdt_cost = stars_usdt_cost_linear(int(star_count))
+        usdt_cost = stars_usdt_cost_for_quote(cfg, PRODUCT_GIFTS, int(star_count))
     usdt_charged_full = charge_usdt_for_product(
         cfg,
         PRODUCT_GIFTS,
@@ -942,7 +981,7 @@ def build_quote(
                 logger.exception("nft_quote_persist_failed slug=%s", slug)
 
             qty = live_price
-            usdt_cost = stars_usdt_cost_linear(qty)
+            usdt_cost = stars_usdt_cost_for_quote(config, PRODUCT_NFT, qty)
             media = fragment_nft_media(slug)
             nft_snapshot = {
                 "slug": listing.get("slug") or slug,
@@ -981,7 +1020,7 @@ def build_quote(
         if not gift_row or not gift_row.titles_complete():
             raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
         qty = int(gift_row.star_count)
-        usdt_cost = stars_usdt_cost_linear(qty)
+        usdt_cost = stars_usdt_cost_for_quote(config, PRODUCT_GIFTS, qty)
         from .gift_media_proxy import gift_public_media_urls
 
         media = gift_public_media_urls(gift_row)
@@ -1015,7 +1054,7 @@ def build_quote(
             qty = fragment_client.validate_premium_months(int(amount_crypto))
         else:
             raise ClientError("INVALID_AMOUNT", "Provide quantity (Premium months: 3, 6, or 12)", 400)
-        usdt_cost = fragment_client.get_premium_usd_price(qty)
+        usdt_cost = premium_usdt_cost_for_quote(config, qty)
     else:
         lo, hi = stars_bounds(asset)
         if quantity is not None:
@@ -1030,7 +1069,7 @@ def build_quote(
             if fixed_per is not None and fiat == "UZS":
                 per_star = fixed_per
             else:
-                sample_usd = fragment_client.get_stars_usd_price(lo)
+                sample_usd = stars_usdt_cost_for_quote(config, PRODUCT_STARS, lo)
                 sample_charged_full = charge_usdt_for_product(
                     config,
                     PRODUCT_STARS,
@@ -1055,7 +1094,7 @@ def build_quote(
             qty = max(lo, min(hi, qty))
         else:
             raise ClientError("INVALID_AMOUNT", "Provide quantity (Stars)", 400)
-        usdt_cost = fragment_client.get_stars_usd_price(qty)
+        usdt_cost = stars_usdt_cost_for_quote(config, PRODUCT_STARS, qty)
 
     usdt_gas = Decimal("0")
     usdt_charged_full = charge_usdt_for_product(
@@ -1889,6 +1928,24 @@ def confirm_card_payment_match(
 
     if not matched:
         logger.info("payment_unmatched amount=%s last4=%s event=%s", amount, last4, event.id)
+        try:
+            from .ops_alerts import enqueue_ops_loss_alert
+
+            enqueue_ops_loss_alert(
+                kind=f"payment_unmatched:{amount}:{last4}",
+                text=(
+                    "💸 Unmatched card payment (client may have paid with no open order)\n"
+                    f"Amount: {amount} UZS\n"
+                    f"Card ****{last4}\n"
+                    f"Event: {event.id}\n"
+                    "Typical causes: order TTL expired, user created a new order, "
+                    "switched payment method, or wrong amount/last4. Check recent "
+                    "cancelled/expired pending payments and refund manually if needed."
+                ),
+                ttl_sec=10 * 60,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("payment_unmatched_ops_alert_failed")
         return None
 
     if matched.subscription_order_id:
@@ -2404,6 +2461,24 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                         order.id,
                         exc.code,
                     )
+                    try:
+                        from .ops_alerts import enqueue_ops_loss_alert
+
+                        enqueue_ops_loss_alert(
+                            kind=f"fulfill_partial:{order.id}",
+                            text=(
+                                "⚠️ Partial fulfill — product may already be sent\n"
+                                f"Order №{order.number or order.id}\n"
+                                f"Status: {order.status}\n"
+                                f"Code: {exc.code}\n"
+                                f"Reason: {(exc.client_message or '')[:240]}\n"
+                                "Payout tx_hash exists but order is not COMPLETED. "
+                                "Finish in admin (Process / Mark complete) — beat will not retry."
+                            ),
+                            ttl_sec=60 * 60,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("fulfill_partial_ops_alert_failed")
                     return {"ok": False, "error": exc.code, "partial": True}
                 _mark_order_failed(order, code=exc.code, reason=exc.client_message)
         logger.warning("fulfill_failed order=%s code=%s", order_id_str, exc.code)
@@ -2414,6 +2489,21 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
             if order and order.status != BuyOrder.STATUS_COMPLETED:
                 if _payout_already_sent(order):
                     logger.exception("fulfill_partial_crash order=%s", order.id)
+                    try:
+                        from .ops_alerts import enqueue_ops_loss_alert
+
+                        enqueue_ops_loss_alert(
+                            kind=f"fulfill_partial:{order.id}",
+                            text=(
+                                "⚠️ Partial fulfill crash — product may already be sent\n"
+                                f"Order №{order.number or order.id}\n"
+                                f"Status: {order.status}\n"
+                                "Crash after payout hash. Finish in admin — beat will not retry."
+                            ),
+                            ttl_sec=60 * 60,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("fulfill_partial_crash_ops_alert_failed")
                     return {"ok": False, "error": "internal", "partial": True}
                 _mark_order_failed(order, code="FULFILLMENT_FAILED", reason="Fulfillment failed")
         logger.exception("fulfill_crashed order=%s", order_id_str)

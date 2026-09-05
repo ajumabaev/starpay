@@ -344,12 +344,46 @@ def confirm_provider_payment(
     if payment.status == Payment.STATUS_SUCCEEDED:
         return payment
     if payment.status != Payment.STATUS_PENDING:
+        try:
+            from .ops_alerts import enqueue_ops_loss_alert
+
+            enqueue_ops_loss_alert(
+                kind=f"provider_settle_not_payable:{payment.id}",
+                text=(
+                    "💳 Provider webhook hit non-pending payment\n"
+                    f"Payment: {payment.id}\n"
+                    f"Provider: {payment.provider}\n"
+                    f"Status: {payment.status}\n"
+                    f"Ref: {(provider_ref or '')[:80]}\n"
+                    "Client may have been charged while StarPay cancelled/switched the payment. "
+                    "Reconcile manually."
+                ),
+                ttl_sec=30 * 60,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("provider_settle_ops_alert_failed")
         raise ClientError("PAYMENT_NOT_PAYABLE", "Payment cannot be confirmed", 400)
 
     if allowed_providers and payment.provider not in allowed_providers:
         raise ClientError("PAYMENT_PROVIDER_MISMATCH", "Payment provider mismatch", 400)
 
     if expected_currency and payment.fiat_currency.upper() != expected_currency.upper():
+        try:
+            from .ops_alerts import enqueue_ops_loss_alert
+
+            enqueue_ops_loss_alert(
+                kind=f"provider_currency_mismatch:{payment.id}",
+                text=(
+                    "💳 Provider currency mismatch after charge\n"
+                    f"Payment: {payment.id}\n"
+                    f"Expected: {payment.fiat_currency}\n"
+                    f"Got: {expected_currency}\n"
+                    "Reconcile manually — client may already have paid."
+                ),
+                ttl_sec=30 * 60,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("provider_currency_ops_alert_failed")
         raise ClientError("PAYMENT_CURRENCY_MISMATCH", "Payment currency mismatch", 400)
 
     if expected_amount is not None and not amounts_match(
@@ -364,6 +398,23 @@ def confirm_provider_payment(
             expected_amount,
             payment.fiat_currency,
         )
+        try:
+            from .ops_alerts import enqueue_ops_loss_alert
+
+            enqueue_ops_loss_alert(
+                kind=f"provider_amount_mismatch:{payment.id}",
+                text=(
+                    "💳 Provider amount mismatch after charge\n"
+                    f"Payment: {payment.id}\n"
+                    f"Provider: {payment.provider}\n"
+                    f"Expected: {payment.amount_to_pay} {payment.fiat_currency}\n"
+                    f"Got: {expected_amount}\n"
+                    "Order stays unpaid while provider may have charged. Reconcile manually."
+                ),
+                ttl_sec=30 * 60,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("provider_amount_ops_alert_failed")
         raise ClientError("PAYMENT_AMOUNT_MISMATCH", "Paid amount does not match", 400)
 
     ref = (provider_ref or payment.provider_ref or str(payment.id))[:128]
@@ -371,12 +422,44 @@ def confirm_provider_payment(
     if payment.order_id and payment.order:
         order = BuyOrder.objects.select_for_update().filter(id=payment.order_id).first()
         if not order or order.status != BuyOrder.STATUS_PENDING_PAYMENT:
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind=f"provider_order_not_payable:{payment.id}",
+                    text=(
+                        "💳 Provider paid but order is not pending_payment\n"
+                        f"Payment: {payment.id}\n"
+                        f"Order: {payment.order_id}\n"
+                        f"Order status: {getattr(order, 'status', None)}\n"
+                        "Client may have been charged. Reconcile / fulfill manually."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("provider_order_ops_alert_failed")
             raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be paid", 400)
         _mark_order_paid(order=order, payment=payment, provider_ref=ref, metadata=metadata)
         fulfill_buy_order.delay(str(order.id))
     elif payment.subscription_order_id and payment.subscription_order:
         order = SubscriptionOrder.objects.select_for_update().filter(id=payment.subscription_order_id).first()
         if not order or order.status != SubscriptionOrder.STATUS_PENDING_PAYMENT:
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind=f"provider_sub_not_payable:{payment.id}",
+                    text=(
+                        "💳 Provider paid but subscription order is not pending\n"
+                        f"Payment: {payment.id}\n"
+                        f"Subscription order: {payment.subscription_order_id}\n"
+                        f"Status: {getattr(order, 'status', None)}\n"
+                        "Reconcile manually."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("provider_sub_ops_alert_failed")
             raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be paid", 400)
         _mark_subscription_paid(order=order, payment=payment, provider_ref=ref, metadata=metadata)
     else:

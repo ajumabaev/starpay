@@ -219,3 +219,63 @@ class OutboundProxyTests(SimpleTestCase):
         self.assertFalse(
             is_proxy_transport_failure(RuntimeError("cookies may be invalid or expired"))
         )
+
+    @override_settings(
+        CACHES={
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": "proxy-bypass-share-test",
+            }
+        }
+    )
+    def test_bypass_shared_via_cache(self):
+        from apps.core.outbound_proxy import (
+            _PROXY_BYPASS_UNTIL,
+            clear_proxy_bypass,
+            force_proxy_bypass,
+            is_proxy_bypassed,
+        )
+
+        clear_proxy_bypass("fragment")
+        force_proxy_bypass("fragment", ttl_sec=60)
+        # Simulate another worker: local TTL cleared, cache still armed.
+        _PROXY_BYPASS_UNTIL["fragment"] = 0.0
+        self.assertTrue(is_proxy_bypassed("fragment"))
+        clear_proxy_bypass("fragment")
+        self.assertFalse(is_proxy_bypassed("fragment"))
+
+    @override_settings(
+        CACHES={
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": "fragment-stale-scale-test",
+            }
+        }
+    )
+    def test_stars_quote_scales_from_min_last_good(self):
+        from decimal import Decimal
+        from unittest.mock import patch
+
+        from django.core.cache import cache
+
+        from apps.core.exceptions import ClientError
+        from apps.core.fragment_client import (
+            STARS_MIN,
+            STARS_PRICE_LAST_GOOD_KEY,
+            get_stars_price_quote,
+        )
+
+        cache.clear()
+        cache.set(
+            STARS_PRICE_LAST_GOOD_KEY.format(qty=STARS_MIN),
+            {"usd": "1.000000", "ton": "0.400000"},
+            timeout=3600,
+        )
+        with patch(
+            "apps.core.fragment_client._run_with_client",
+            side_effect=ClientError("FRAGMENT_BLOCKED", "blocked", 502),
+        ):
+            quote = get_stars_price_quote(100)
+        # 100 / 50 * 1.0 = 2.0
+        self.assertEqual(quote["usd"], Decimal("2.000000"))
+        self.assertEqual(quote["ton"], Decimal("0.800000"))

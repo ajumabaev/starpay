@@ -1360,7 +1360,10 @@ class Wallet(models.Model):
         max_digits=18,
         decimal_places=6,
         default=Decimal("50"),
-        help_text="USDT that must arrive on the Fragment TON wallet per top-up. Withdraw fee is added on Binance.",
+        help_text=(
+            "USDT that must arrive on the Fragment TON wallet per top-up. "
+            "Withdraw fee is added on Binance. Floor is Binance USDT/TON withdrawMin."
+        ),
     )
     binance_topup_status = models.CharField(max_length=240, blank=True, default="")
     binance_last_withdraw_id = models.CharField(max_length=64, blank=True, default="")

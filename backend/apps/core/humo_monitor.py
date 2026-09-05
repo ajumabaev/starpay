@@ -233,6 +233,22 @@ def run_humo_monitor(*, wait: bool = False) -> None:
                 log("humo_monitor_waiting: %s", problem)
                 last_problem = problem
                 last_log_at = now
+                if "monitor disabled" not in problem:
+                    try:
+                        from .ops_alerts import enqueue_ops_loss_alert
+
+                        enqueue_ops_loss_alert(
+                            kind="humo_monitor_waiting",
+                            text=(
+                                "🏦 HUMO card monitor is not running\n"
+                                f"Reason: {problem}\n"
+                                "Clients paying by card will wait until TTL — risk of unmatched "
+                                "transfers. Fix monitor account / auth / enable in admin."
+                            ),
+                            ttl_sec=30 * 60,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("humo_monitor_waiting_ops_alert_failed")
             time.sleep(15 if "monitor disabled" in problem else 30)
             continue
 
@@ -254,11 +270,38 @@ def run_humo_monitor(*, wait: bool = False) -> None:
             if not wait:
                 return
             logger.warning("humo_monitor_disconnected — restarting in 10s")
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind="humo_monitor_disconnected",
+                    text=(
+                        "🏦 HUMO card monitor disconnected — restarting\n"
+                        "Card payments may pause briefly. If this repeats, check Telethon session."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("humo_monitor_disconnect_ops_alert_failed")
             time.sleep(10)
         except TimeoutError:
             if not wait:
                 raise
             logger.warning("humo_monitor_session_busy — another process holds the session; retry in 20s")
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind="humo_monitor_session_busy",
+                    text=(
+                        "🏦 HUMO monitor session busy\n"
+                        "Another process holds the Telethon session (gift/custody/auth). "
+                        "Card matching is paused until the lock is free."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("humo_monitor_busy_ops_alert_failed")
             time.sleep(20)
         except (KeyboardInterrupt, SystemExit):
             raise
@@ -266,4 +309,17 @@ def run_humo_monitor(*, wait: bool = False) -> None:
             if not wait:
                 raise
             logger.exception("humo_monitor_crashed — restarting in 15s")
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind="humo_monitor_crashed",
+                    text=(
+                        "🏦 HUMO card monitor crashed — restarting\n"
+                        "Check monitor logs. Clients paying by card may hit unmatched transfers."
+                    ),
+                    ttl_sec=15 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("humo_monitor_crash_ops_alert_failed")
             time.sleep(15)

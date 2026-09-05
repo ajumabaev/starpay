@@ -122,6 +122,39 @@ def retry_stale_fulfillments() -> dict:
     ids = [str(oid) for oid in qs]
     for oid in ids:
         fulfill_buy_order.delay(oid)
+
+    # Orders with payout hash but not COMPLETED are skipped above — alert ops once.
+    try:
+        from .ops_alerts import enqueue_ops_loss_alert
+
+        stuck = (
+            BuyOrder.objects.filter(
+                status__in=[
+                    BuyOrder.STATUS_PAID,
+                    BuyOrder.STATUS_FULFILLING,
+                    BuyOrder.STATUS_SWAPPING,
+                    BuyOrder.STATUS_SENDING,
+                ],
+                updated_at__lte=cutoff,
+                id__in=sent_ids,
+            )
+            .order_by("updated_at")
+            .values_list("id", "number", "status")[:10]
+        )
+        for oid, number, status in stuck:
+            enqueue_ops_loss_alert(
+                kind=f"fulfill_partial_stuck:{oid}",
+                text=(
+                    "⚠️ Stuck partial fulfill (beat will not retry)\n"
+                    f"Order №{number or oid}\n"
+                    f"Status: {status}\n"
+                    "Payout tx_hash already exists. Finish in admin (Process / Mark complete)."
+                ),
+                ttl_sec=60 * 60,
+            )
+    except Exception:  # noqa: BLE001
+        logger.exception("stale_partial_ops_alert_failed")
+
     return {"queued": len(ids)}
 
 

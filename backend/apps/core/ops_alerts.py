@@ -233,3 +233,140 @@ def enqueue_order_failed_alert(order) -> None:
         )
 
     enqueue_ops_alert("\n".join(lines))
+
+
+# Client-facing failures that lose checkouts / trust — alert ops (throttled).
+# Intentionally excludes auth probes, validation, 404 scanners, and rate limits.
+_CLIENT_OPS_ALERT_CODES: frozenset[str] = frozenset(
+    {
+        "FRAGMENT_BLOCKED",
+        "FRAGMENT_ERROR",
+        "FRAGMENT_CONFIG",
+        "FRAGMENT_AUTH_REQUIRED",
+        "FRAGMENT_AUTH_FAILED",
+        "FRAGMENT_AUTH_TIMEOUT",
+        "FRAGMENT_AUTH_IN_PROGRESS",
+        "FRAGMENT_FULFILL_FAILED",
+        "QUOTE_UNAVAILABLE",
+        "INTERNAL_ERROR",
+        "REQUEST_FAILED",
+        "PAYMENT_UNAVAILABLE",
+        "PAYMENT_CARD_UNAVAILABLE",
+        "PAYMENT_CAPACITY",
+        "PAYMENT_NOT_PAYABLE",
+        "PAYMENT_AMOUNT_MISMATCH",
+        "PAYMENT_CURRENCY_MISMATCH",
+        "PAYMENT_PROVIDER_MISMATCH",
+        "ORDER_NOT_PAYABLE",
+        "MAINTENANCE_MODE",
+        "LIVE_EXECUTION_REQUIRED",
+        "TREASURY_NOT_FUNDED",
+        "INSUFFICIENT_TREASURY",
+        "TREASURY_NOT_CONFIGURED",
+        "SWAP_EXECUTOR_UNAVAILABLE",
+        "GIFT_ACCOUNT_NOT_READY",
+        "GIFT_ACCOUNT_UNAUTHORIZED",
+        "GIFT_SEND_FAILED",
+        "GIFT_STARS_TOPUP_TIMEOUT",
+        "NFT_CUSTODY_NOT_READY",
+        "NFT_CUSTODY_NOT_CONFIGURED",
+        "NFT_SEND_FAILED",
+        "NFT_FLOOD_WAIT",
+        "REWARD_WITHDRAW_FAILED",
+        "REWARD_WITHDRAW_DISABLED",
+        "BINANCE_UNDERFUNDED",
+        "BINANCE_NOT_CONFIGURED",
+        "BINANCE_API",
+        "BINANCE_HTTP",
+        "BINANCE_CONVERT",
+        "COST_EXCEEDED",
+        "FULFILLMENT_FAILED",
+        "CONFIRM_TIMEOUT",
+    }
+)
+
+_CLIENT_OPS_ALERT_TTL_SEC = 15 * 60
+
+
+def maybe_enqueue_client_ops_alert(
+    *,
+    code: str,
+    message: str = "",
+    path: str = "",
+    status_code: int = 0,
+) -> bool:
+    """Notify ops when a user hits a high-impact API error. Deduped per code (15m).
+
+    Returns True if an alert was enqueued. Safe to call from request handlers.
+    """
+    key = (code or "").strip().upper()
+    if not key:
+        return False
+    status = int(status_code or 0)
+    # Unknown 5xx also matter; 4xx noise (auth/validation) does not.
+    if key not in _CLIENT_OPS_ALERT_CODES and status < 500:
+        return False
+    try:
+        from django.core.cache import cache
+
+        if not cache.add(f"ops:client_alert:{key}", "1", timeout=_CLIENT_OPS_ALERT_TTL_SEC):
+            return False
+    except Exception:  # noqa: BLE001
+        logger.exception("ops_client_alert_throttle_failed code=%s", key)
+        return False
+
+    lines = [
+        f"⚠️ Client error: {key}",
+    ]
+    if path:
+        lines.append(f"Path: {path}")
+    if status:
+        lines.append(f"HTTP: {status}")
+    detail = (message or "").strip()
+    if detail:
+        lines.append(f"Detail: {detail[:400]}")
+    lines.append(
+        "Users may see a toast / fail checkout. Check Fragment proxy, treasury, "
+        "maintenance, or payment providers."
+    )
+    try:
+        enqueue_ops_alert("\n".join(lines))
+    except Exception:  # noqa: BLE001
+        logger.exception("ops_client_alert_enqueue_failed code=%s", key)
+        return False
+    return True
+
+
+_OPS_LOSS_ALERT_TTL_SEC = 15 * 60
+
+
+def enqueue_ops_loss_alert(
+    *,
+    kind: str,
+    text: str,
+    ttl_sec: int = _OPS_LOSS_ALERT_TTL_SEC,
+) -> bool:
+    """Throttled ops ping for money/conversion loss that may never raise ClientError.
+
+    ``kind`` is the dedupe key (e.g. ``payment_unmatched:9950:1234`` or ``fulfill_partial:<uuid>``).
+    Safe from workers / monitors — never raises to callers.
+    """
+    key = (kind or "").strip().lower()[:180]
+    message = (text or "").strip()
+    if not key or not message:
+        return False
+    ttl = max(60, int(ttl_sec))
+    try:
+        from django.core.cache import cache
+
+        if not cache.add(f"ops:loss_alert:{key}", "1", timeout=ttl):
+            return False
+    except Exception:  # noqa: BLE001
+        logger.exception("ops_loss_alert_throttle_failed kind=%s", key)
+        return False
+    try:
+        enqueue_ops_alert(message[:4000])
+    except Exception:  # noqa: BLE001
+        logger.exception("ops_loss_alert_enqueue_failed kind=%s", key)
+        return False
+    return True

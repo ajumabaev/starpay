@@ -34,9 +34,12 @@ _ORIG_FRAG_HTTP: dict[str, Any] = {}
 
 # Temporary direct-only mode after repeated proxy transport failures.
 # Keep short: curl_cffi still runs without DI so CF is less likely to 403.
+# Shared via Django cache so all gunicorn/Celery workers arm bypass together
+# (process-local alone lets other workers keep hammering DataImpulse).
 _PROXY_BYPASS_LOCK = threading.Lock()
 _PROXY_BYPASS_UNTIL: dict[str, float] = {"fragment": 0.0, "telethon": 0.0}
 PROXY_BYPASS_TTL_SEC = 120
+_PROXY_BYPASS_CACHE_PREFIX = "outbound_proxy:bypass:"
 
 
 def force_proxy_bypass(kind: str, *, ttl_sec: int = PROXY_BYPASS_TTL_SEC) -> None:
@@ -46,22 +49,51 @@ def force_proxy_bypass(kind: str, *, ttl_sec: int = PROXY_BYPASS_TTL_SEC) -> Non
     key = (kind or "").strip().lower()
     if key not in _PROXY_BYPASS_UNTIL:
         return
-    until = time.monotonic() + max(30, int(ttl_sec))
+    ttl = max(30, int(ttl_sec))
+    until = time.monotonic() + ttl
     with _PROXY_BYPASS_LOCK:
         _PROXY_BYPASS_UNTIL[key] = max(_PROXY_BYPASS_UNTIL[key], until)
-    logger.warning("proxy_bypass_armed kind=%s ttl_sec=%s", key, ttl_sec)
+    try:
+        from django.core.cache import cache
+
+        cache.set(f"{_PROXY_BYPASS_CACHE_PREFIX}{key}", "1", timeout=ttl)
+    except Exception:  # noqa: BLE001
+        pass
+    logger.warning("proxy_bypass_armed kind=%s ttl_sec=%s", key, ttl)
+    if key == "fragment":
+        try:
+            from django.core.cache import cache
+            from .ops_alerts import enqueue_ops_alert
+
+            if cache.add("ops:proxy_bypass_alert:fragment", "1", timeout=ttl):
+                enqueue_ops_alert(
+                    "⚠️ Fragment proxy bypass armed\n"
+                    f"DataImpulse transport failed twice — direct mode for ~{ttl}s.\n"
+                    "Quotes may use stale prices; watch for Cloudflare blocks on origin IP."
+                )
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def clear_proxy_bypass(kind: str | None = None) -> None:
     """Clear bypass for one kind or all (tests / admin)."""
     with _PROXY_BYPASS_LOCK:
         if kind is None:
-            for key in _PROXY_BYPASS_UNTIL:
+            keys = list(_PROXY_BYPASS_UNTIL.keys())
+            for key in keys:
                 _PROXY_BYPASS_UNTIL[key] = 0.0
-            return
-        key = (kind or "").strip().lower()
-        if key in _PROXY_BYPASS_UNTIL:
-            _PROXY_BYPASS_UNTIL[key] = 0.0
+        else:
+            key = (kind or "").strip().lower()
+            keys = [key] if key in _PROXY_BYPASS_UNTIL else []
+            if key in _PROXY_BYPASS_UNTIL:
+                _PROXY_BYPASS_UNTIL[key] = 0.0
+    try:
+        from django.core.cache import cache
+
+        for key in keys:
+            cache.delete(f"{_PROXY_BYPASS_CACHE_PREFIX}{key}")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def is_proxy_bypassed(kind: str) -> bool:
@@ -70,7 +102,22 @@ def is_proxy_bypassed(kind: str) -> bool:
     key = (kind or "").strip().lower()
     with _PROXY_BYPASS_LOCK:
         until = float(_PROXY_BYPASS_UNTIL.get(key) or 0.0)
-    return until > time.monotonic()
+    if until > time.monotonic():
+        return True
+    try:
+        from django.core.cache import cache
+
+        if cache.get(f"{_PROXY_BYPASS_CACHE_PREFIX}{key}"):
+            # Sync a short local window so we don't hit cache on every request.
+            with _PROXY_BYPASS_LOCK:
+                _PROXY_BYPASS_UNTIL[key] = max(
+                    float(_PROXY_BYPASS_UNTIL.get(key) or 0.0),
+                    time.monotonic() + 30,
+                )
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
 
 
 def is_proxy_transport_failure(exc: BaseException) -> bool:

@@ -36,7 +36,6 @@ URGENT_COALESCE_SEC = 5
 HEALTHY_SKIP_SEC = 60
 AWAITING_CREDIT_MINUTES = 20
 PENDING_STALE_MINUTES = 45
-MIN_TOPUP_USDT = Decimal("10")
 STATUS_MAX = 240
 ALERT_COOLDOWN_SEC = 15 * 60
 
@@ -76,17 +75,17 @@ def _dec(value: Any) -> Decimal:
 
 
 def validate_topup_amounts(*, threshold: Decimal, amount: Decimal) -> None:
-    """Admin + runtime: one net credit must lift the wallet above the trigger."""
+    """Admin + runtime: one net credit must lift the wallet above the trigger.
+
+    Binance USDT/TON ``withdrawMin`` is enforced later when building the gross
+    withdraw (see ``gross_withdraw_for_net``) — not as a fixed app floor here.
+    """
     need = _dec(threshold)
     qty = _dec(amount)
     if need <= 0:
         raise ClientError("BINANCE_CONFIG", "Minimum USDT threshold must be greater than 0", 400)
-    if qty < MIN_TOPUP_USDT:
-        raise ClientError(
-            "BINANCE_CONFIG",
-            f"Top-up amount must be at least {MIN_TOPUP_USDT} USDT (Binance TON minimum is typically 5–10)",
-            400,
-        )
+    if qty <= 0:
+        raise ClientError("BINANCE_CONFIG", "Top-up amount must be greater than 0", 400)
     if qty <= need:
         raise ClientError(
             "BINANCE_CONFIG",

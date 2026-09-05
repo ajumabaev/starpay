@@ -56,7 +56,21 @@ class BinanceTopupTests(TestCase):
         with self.assertRaises(ClientError) as ctx:
             validate_topup_amounts(threshold=Decimal("50"), amount=Decimal("50"))
         self.assertEqual(ctx.exception.code, "BINANCE_CONFIG")
+        # No hardcoded 10 USDT floor — Binance withdrawMin is applied at withdraw time.
+        validate_topup_amounts(threshold=Decimal("3"), amount=Decimal("5"))
         validate_topup_amounts(threshold=Decimal("20"), amount=Decimal("50"))
+
+    def test_gross_bumps_to_binance_withdraw_min(self):
+        # Net 5 + fee 0.3 → need 5.3, but Binance min 10 → gross becomes 10.
+        self.assertEqual(
+            gross_withdraw_for_net(
+                net=Decimal("5"),
+                fee=Decimal("0.3"),
+                integer_multiple=Decimal("0.000001"),
+                withdraw_min=Decimal("10"),
+            ),
+            Decimal("10"),
+        )
 
     def test_align_and_gross_includes_fee(self):
         self.assertEqual(quantize_usdt(Decimal("50.1234567")), Decimal("50.123456"))

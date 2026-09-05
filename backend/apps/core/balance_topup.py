@@ -71,16 +71,25 @@ def quote_balance_topup(*, quantity: int) -> dict[str, Any]:
     qty = validate_stars_quantity(int(quantity), asset)
 
     fixed_uzs = charge_uzs_for_product(config, PRODUCT_STARS, quantity=qty)
-    usdt_cost = fragment_client.get_stars_usd_price(qty)
-    usdt_charged = charge_usdt_for_product(
-        config,
-        PRODUCT_STARS,
-        usdt_cost=usdt_cost,
-        quantity=qty,
-    )
+    # Fixed UZS retail: never call live Fragment for top-up quote (ban/502 risk).
     if fixed_uzs is not None:
+        peeked = fragment_client.peek_stars_usd_price(qty)
+        usdt_cost = peeked if peeked is not None and peeked > 0 else Decimal("0")
+        usdt_charged = charge_usdt_for_product(
+            config,
+            PRODUCT_STARS,
+            usdt_cost=usdt_cost,
+            quantity=qty,
+        )
         amount_fiat = fixed_uzs
     else:
+        usdt_cost = fragment_client.get_stars_usd_price(qty)
+        usdt_charged = charge_usdt_for_product(
+            config,
+            PRODUCT_STARS,
+            usdt_cost=usdt_cost,
+            quantity=qty,
+        )
         amount_fiat = usdt_to_fiat(usdt_charged, fiat, config)
 
     amount_fiat = Decimal(amount_fiat).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)

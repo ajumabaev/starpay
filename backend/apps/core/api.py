@@ -1,5 +1,6 @@
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
+import logging
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -66,6 +67,7 @@ from .telegram_profile import (
 User = get_user_model()
 api = NinjaAPI(title="StarPay API", csrf=False)
 router = Router()
+logger = logging.getLogger(__name__)
 
 
 class TGAuthIn(Schema):
@@ -2195,6 +2197,17 @@ api.add_router("", router)
 
 @api.exception_handler(ClientError)
 def client_error_handler(request, exc: ClientError):
+    try:
+        from .ops_alerts import maybe_enqueue_client_ops_alert
+
+        maybe_enqueue_client_ops_alert(
+            code=exc.code,
+            message=exc.client_message,
+            path=getattr(request, "path", "") or "",
+            status_code=exc.status_code,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("client_ops_alert_hook_failed")
     return api.create_response(
         request,
         {"code": exc.code, "client_message": exc.client_message, "meta_safe": {}},

@@ -48,19 +48,19 @@ function GiftGuideImages({ images, loading }: { images: string[]; loading?: bool
   const frames = normalizeDepositGiftGuideImages(images);
   if (loading && frames.length === 0) {
     return (
-      <div className="flex gap-2 overflow-x-hidden pb-0.5">
+      <div className="flex gap-2.5 overflow-x-hidden pb-0.5">
         {Array.from({ length: 3 }).map((_, index) => (
-          <Skeleton key={index} className="aspect-square h-28 w-28 shrink-0 rounded-[10px]" />
+          <Skeleton key={index} className="aspect-square h-40 w-40 shrink-0 rounded-[12px]" />
         ))}
       </div>
     );
   }
   return (
-    <HorizontalScrollFade className="gap-2 pb-0.5" fadePx={24}>
+    <HorizontalScrollFade className="gap-2.5 pb-0.5" fadePx={28}>
       {frames.map((src, index) => (
         <div
           key={`${src}-${index}`}
-          className="aspect-square h-28 w-28 shrink-0 overflow-hidden rounded-[10px] bg-surface"
+          className="aspect-square h-40 w-40 shrink-0 overflow-hidden rounded-[12px] bg-surface"
         >
           <img src={src} alt="" className="block h-full w-full object-cover" loading="lazy" />
         </div>
@@ -80,9 +80,9 @@ function DepositStepSkeleton({ withGallery = false }: { withGallery?: boolean })
         </div>
       </div>
       {withGallery ? (
-        <div className="mt-3 flex gap-2 overflow-x-hidden">
+        <div className="mt-3 flex gap-2.5 overflow-x-hidden">
           {Array.from({ length: 3 }).map((_, index) => (
-            <Skeleton key={index} className="aspect-square h-28 w-28 shrink-0 rounded-[10px]" />
+            <Skeleton key={index} className="aspect-square h-40 w-40 shrink-0 rounded-[12px]" />
           ))}
         </div>
       ) : null}
