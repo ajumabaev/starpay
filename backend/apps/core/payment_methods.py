@@ -69,13 +69,22 @@ def resolve_inpay_merchant_id() -> str:
 
 
 def resolve_inpay_merchant_token() -> str:
+    """Admin ciphertext wins. Never fall back to .env when a DB secret is stored.
+
+    Otherwise a FERNET_KEY rotate decrypts to '' and silently uses a stale
+    INPAY_MERCHANT_TOKEN from the environment → inPAY INVALID_CREDENTIALS.
+    """
     cfg = _app_config()
-    return _first_nonempty(cfg.inpay_merchant_token, getattr(settings, "INPAY_MERCHANT_TOKEN", ""))
+    if (cfg.inpay_merchant_token_encrypted or "").strip():
+        return (cfg.inpay_merchant_token or "").strip()
+    return _first_nonempty(getattr(settings, "INPAY_MERCHANT_TOKEN", ""))
 
 
 def resolve_inpay_webhook_secret() -> str:
     cfg = _app_config()
-    return _first_nonempty(cfg.inpay_webhook_secret, getattr(settings, "INPAY_WEBHOOK_SECRET", ""))
+    if (cfg.inpay_webhook_secret_encrypted or "").strip():
+        return (cfg.inpay_webhook_secret or "").strip()
+    return _first_nonempty(getattr(settings, "INPAY_WEBHOOK_SECRET", ""))
 
 
 def resolve_whop_company_id() -> str:

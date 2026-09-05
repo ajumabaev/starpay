@@ -65,12 +65,12 @@ def _base() -> str:
     return getattr(settings, "INPAY_BASE_URL", "https://inpay.uz/api/v1").rstrip("/")
 
 
-def _merchant_id() -> int:
-    raw = resolve_inpay_merchant_id()
-    try:
-        return int(raw)
-    except (TypeError, ValueError) as exc:
-        raise ClientError("PAYMENT_UNAVAILABLE", "inPAY merchant not configured", 503) from exc
+def _merchant_id() -> str:
+    """inPAY treats merchant_id as a string — leading zeros matter (e.g. 00876 ≠ 876)."""
+    raw = (resolve_inpay_merchant_id() or "").strip()
+    if not raw:
+        raise ClientError("PAYMENT_UNAVAILABLE", "inPAY merchant not configured", 503)
+    return raw
 
 
 def _merchant_token() -> str:
@@ -80,15 +80,12 @@ def _merchant_token() -> str:
     return token
 
 
-def _bearer_cache_key(mid: int) -> str:
+def _bearer_cache_key(mid: str) -> str:
     return f"inpay:bearer:{mid}"
 
 
 def invalidate_bearer_cache() -> None:
-    try:
-        mid = int(resolve_inpay_merchant_id() or "0")
-    except (TypeError, ValueError):
-        return
+    mid = (resolve_inpay_merchant_id() or "").strip()
     if mid:
         cache.delete(_bearer_cache_key(mid))
 

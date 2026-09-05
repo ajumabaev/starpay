@@ -589,10 +589,13 @@ class AppConfigForm(forms.ModelForm):
             previous = AppConfigSingleton.objects.filter(pk=obj.pk).first()
         if token:
             obj.set_bot_token(token)
+        inpay_secret_changed = False
         for field_name, setter_name, _prop in self._SECRET_SETTERS:
             value = (self.cleaned_data.get(field_name) or "").strip()
             if value:
                 getattr(obj, setter_name)(value)
+                if field_name.startswith("inpay_"):
+                    inpay_secret_changed = True
         token_changed = previous is None or (
             previous is not None and previous.bot_token_encrypted != obj.bot_token_encrypted
         )
@@ -607,6 +610,8 @@ class AppConfigForm(forms.ModelForm):
             "pay_whop_fee_percent",
             "pay_prime_fee_percent",
             "inpay_merchant_id",
+            "inpay_merchant_token_encrypted",
+            "inpay_webhook_secret_encrypted",
         )
         payment_changed = previous is None or any(
             getattr(previous, name, None) != getattr(obj, name, None) for name in payment_fields
@@ -631,10 +636,16 @@ class AppConfigForm(forms.ModelForm):
 
         if commit:
             obj.save()
-            if payment_changed:
+            if payment_changed or inpay_secret_changed:
                 from .payment_methods import invalidate_payment_methods_cache
+                from .providers.inpay import invalidate_bearer_cache
 
                 invalidate_payment_methods_cache()
+                if inpay_secret_changed or (
+                    previous is not None
+                    and previous.inpay_merchant_id != obj.inpay_merchant_id
+                ):
+                    invalidate_bearer_cache()
         return obj
 
 
