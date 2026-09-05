@@ -105,6 +105,15 @@ def retry_stale_fulfillments() -> dict:
         .exclude(tx_hash="")
         .values_list("order_id", flat=True)
     )
+    # Empty SUBMITTED payout claim = prior attempt may already have called Fragment.
+    # Never auto-retry those — fulfill_prepare will refuse; ops must reconcile.
+    claim_no_hash_ids = set(
+        OnChainTransfer.objects.filter(
+            kind=OnChainTransfer.KIND_PAYOUT,
+            status=OnChainTransfer.STATUS_SUBMITTED,
+            tx_hash="",
+        ).values_list("order_id", flat=True)
+    )
     qs = (
         BuyOrder.objects.filter(
             status__in=[
@@ -116,6 +125,7 @@ def retry_stale_fulfillments() -> dict:
             updated_at__lte=cutoff,
         )
         .exclude(id__in=sent_ids)
+        .exclude(id__in=claim_no_hash_ids)
         .order_by("updated_at")
         .values_list("id", flat=True)[:STALE_FULFILL_BATCH]
     )
@@ -149,6 +159,35 @@ def retry_stale_fulfillments() -> dict:
                     f"Order №{number or oid}\n"
                     f"Status: {status}\n"
                     "Payout tx_hash already exists. Finish in admin (Process / Mark complete)."
+                ),
+                ttl_sec=60 * 60,
+            )
+        for oid in list(claim_no_hash_ids)[:10]:
+            row = (
+                BuyOrder.objects.filter(
+                    id=oid,
+                    status__in=[
+                        BuyOrder.STATUS_PAID,
+                        BuyOrder.STATUS_FULFILLING,
+                        BuyOrder.STATUS_SWAPPING,
+                        BuyOrder.STATUS_SENDING,
+                    ],
+                    updated_at__lte=cutoff,
+                )
+                .values_list("number", "status")
+                .first()
+            )
+            if not row:
+                continue
+            number, status = row
+            enqueue_ops_loss_alert(
+                kind=f"fulfill_claim_no_hash_stuck:{oid}",
+                text=(
+                    "⚠️ Stuck fulfill claim without tx_hash (beat will not retry)\n"
+                    f"Order №{number or oid}\n"
+                    f"Status: {status}\n"
+                    "Product may already be sent. Verify Fragment/Telegram then "
+                    "Mark complete — do not force Process purchase blindly."
                 ),
                 ttl_sec=60 * 60,
             )

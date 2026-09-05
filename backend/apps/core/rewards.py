@@ -938,6 +938,12 @@ def _admin_cancel_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
             "Failed operations were already refunded",
             400,
         )
+    if op.op_type != CryptoOperation.OP_REWARD_WITHDRAW:
+        raise ClientError(
+            "CRYPTO_OP_NOT_CANCELLABLE",
+            "Use Cancel top-up for balance top-ups — withdraw refund does not apply",
+            400,
+        )
     if (op.external_id or "").strip():
         raise ClientError(
             "CRYPTO_OP_IN_FLIGHT",
@@ -1008,6 +1014,12 @@ def _admin_mark_crypto_operation_complete_locked(operation_id: str) -> dict[str,
         raise ClientError(
             "CRYPTO_OP_NOT_COMPLETABLE",
             "Operation cannot be marked complete in its current state",
+            400,
+        )
+    if op.op_type != CryptoOperation.OP_REWARD_WITHDRAW:
+        raise ClientError(
+            "CRYPTO_OP_NOT_COMPLETABLE",
+            "Balance top-ups complete via payment webhook — do not force-complete here",
             400,
         )
 

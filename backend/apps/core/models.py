@@ -496,6 +496,38 @@ class AppConfigSingleton(models.Model):
     pay_whop_enabled = models.BooleanField(default=False)
     pay_prime_enabled = models.BooleanField(default=False)
 
+    # Method checkout fees (% on top of book amount_fiat). Card default 0; Click/Payme default 5.
+    pay_p2p_fee_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Extra %% charged on P2P card checkout (on top of order amount). Default 0.",
+    )
+    pay_click_fee_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("5"),
+        help_text="Extra %% charged on Click (inPAY) checkout. Default 5.",
+    )
+    pay_payme_fee_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("5"),
+        help_text="Extra %% charged on Payme (inPAY) checkout. Default 5.",
+    )
+    pay_whop_fee_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Extra %% charged on Whop card checkout. Default 0.",
+    )
+    pay_prime_fee_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Extra %% charged on PrimePayments checkout. Default 0.",
+    )
+
     inpay_merchant_id = models.CharField(max_length=64, blank=True, default="")
     inpay_merchant_token_encrypted = models.TextField(blank=True, default="")
     inpay_webhook_secret_encrypted = models.TextField(blank=True, default="")

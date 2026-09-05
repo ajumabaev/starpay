@@ -253,27 +253,48 @@ def _mark_subscription_paid(
     from .models import TreasuryLedgerEntry
     from .services import apply_treasury_entry
 
+    if order.status != SubscriptionOrder.STATUS_PENDING_PAYMENT:
+        if payment.status == Payment.STATUS_SUCCEEDED:
+            # Idempotent re-entry after already paid.
+            existing = (
+                UserSubscription.objects.filter(user_id=order.user_id, plan_id=order.plan_id)
+                .order_by("-ends_at")
+                .first()
+            )
+            if existing:
+                return existing
+        raise ClientError("ORDER_NOT_PAYABLE", "Subscription order is no longer awaiting payment", 400)
+    if payment.status not in {Payment.STATUS_PENDING, Payment.STATUS_SUCCEEDED}:
+        raise ClientError("PAYMENT_NOT_PAYABLE", "Payment cannot be confirmed", 400)
+
     now = timezone.now()
-    payment.status = Payment.STATUS_SUCCEEDED
-    payment.provider_ref = provider_ref[:128]
-    payment.succeeded_at = now
-    payment.archived_payment_id = payment.payment_id
-    payment.payment_id = None
-    payment.metadata = {**(payment.metadata or {}), **(metadata or {})}
-    payment.save(
-        update_fields=[
-            "status",
-            "provider_ref",
-            "succeeded_at",
-            "archived_payment_id",
-            "payment_id",
-            "metadata",
-            "updated_at",
-        ]
-    )
+    if payment.status == Payment.STATUS_PENDING:
+        payment.status = Payment.STATUS_SUCCEEDED
+        payment.provider_ref = provider_ref[:128]
+        payment.succeeded_at = now
+        payment.archived_payment_id = payment.payment_id
+        payment.payment_id = None
+        payment.metadata = {**(payment.metadata or {}), **(metadata or {})}
+        payment.save(
+            update_fields=[
+                "status",
+                "provider_ref",
+                "succeeded_at",
+                "archived_payment_id",
+                "payment_id",
+                "metadata",
+                "updated_at",
+            ]
+        )
     order.status = SubscriptionOrder.STATUS_PAID
     order.paid_at = now
     order.save(update_fields=["status", "paid_at", "updated_at"])
+
+    from .checkout import cancel_pending_payments_for_target
+
+    cancel_pending_payments_for_target(
+        subscription_order=order, exclude_id=payment.id, skip_in_flight_guard=True
+    )
 
     apply_treasury_entry(
         entry_type=TreasuryLedgerEntry.CREDIT,
@@ -398,6 +419,8 @@ def expire_pending_subscription_orders(*, ttl_hours: int = PENDING_SUBSCRIPTION_
 
 def _cancel_pending_subscription_orders(user: User) -> int:
     """Cancel open subscription payments so amount_to_pay slots are freed."""
+    from .checkout import cancel_pending_payments_for_target
+
     pending = list(
         SubscriptionOrder.objects.select_for_update(of=("self",)).filter(
             user=user, status=SubscriptionOrder.STATUS_PENDING_PAYMENT
@@ -405,12 +428,7 @@ def _cancel_pending_subscription_orders(user: User) -> int:
     )
     cancelled = 0
     for row in pending:
-        pay = row.payments.select_for_update(of=("self",)).order_by("-created_at").first()
-        if pay and pay.status == Payment.STATUS_PENDING:
-            pay.status = Payment.STATUS_CANCELLED
-            pay.archived_payment_id = pay.payment_id
-            pay.payment_id = None
-            pay.save(update_fields=["status", "archived_payment_id", "payment_id", "updated_at"])
+        cancel_pending_payments_for_target(subscription_order=row, skip_in_flight_guard=True)
         row.status = SubscriptionOrder.STATUS_CANCELLED
         row.save(update_fields=["status", "updated_at"])
         cancelled += 1

@@ -113,15 +113,64 @@ def _cancel_pending_topup_locked(op: CryptoOperation) -> None:
         return
     if op.status != CryptoOperation.STATUS_PENDING:
         return
-    payment = op.payments.select_for_update(of=("self",)).order_by("-created_at").first()
-    if payment and payment.status == Payment.STATUS_PENDING:
-        payment.status = Payment.STATUS_CANCELLED
-        payment.archived_payment_id = payment.payment_id
-        payment.payment_id = None
-        payment.save(update_fields=["status", "archived_payment_id", "payment_id", "updated_at"])
+    from .checkout import cancel_pending_payments_for_target
+
+    cancel_pending_payments_for_target(crypto_operation=op, skip_in_flight_guard=True)
+    live_inpay = (
+        Payment.objects.filter(
+            crypto_operation=op,
+            provider__in=[Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME],
+            status=Payment.STATUS_CANCELLED,
+        )
+        .exclude(checkout_url="")
+        .exists()
+    )
     op.status = CryptoOperation.STATUS_CANCELLED
     op.save(update_fields=["status", "updated_at"])
     _publish_op_status(op)
+    if live_inpay:
+        op_id = str(op.id)
+        op_number = op.number
+
+        def _alert() -> None:
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind=f"topup_cancel_live_inpay:{op_id}",
+                    text=(
+                        "⚠️ Balance top-up cancelled while Click/Payme URL may still be payable\n"
+                        f"Top-up: {op_id} (№{op_number})\n"
+                        "Late provider pay will NOT auto-credit. Reconcile manually (no auto-refund)."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("topup_cancel_live_inpay_alert_failed op=%s", op_id)
+
+        transaction.on_commit(_alert)
+
+
+def admin_cancel_balance_topup(*, operation_id: str) -> dict:
+    """Admin: cancel pending balance top-up (no STARS refund — top-ups never held a withdraw)."""
+    with transaction.atomic():
+        op = (
+            CryptoOperation.objects.select_for_update(of=("self",))
+            .filter(id=operation_id, op_type=CryptoOperation.OP_BALANCE_TOPUP)
+            .first()
+        )
+        if not op:
+            raise ClientError("CRYPTO_OP_NOT_FOUND", "Top-up not found", 404)
+        if op.status == CryptoOperation.STATUS_CANCELLED:
+            return {"ok": True, "status": op.status, "already_done": True}
+        if op.status != CryptoOperation.STATUS_PENDING:
+            raise ClientError(
+                "CRYPTO_OP_NOT_CANCELLABLE",
+                "Only pending balance top-ups can be cancelled",
+                400,
+            )
+        _cancel_pending_topup_locked(op)
+        return {"ok": True, "status": op.status, "refunded": False}
 
 
 def cancel_user_pending_topups(*, user: User) -> int:
@@ -387,7 +436,15 @@ def complete_balance_topup_from_payment(
         raise ClientError("PAYMENT_NOT_FOUND", "Payment not found", 404)
 
     if op.status == CryptoOperation.STATUS_COMPLETED:
-        return op
+        # Idempotent only for the payment that already succeeded — never credit twice
+        # via a sibling pending invoice.
+        if payment.status == Payment.STATUS_SUCCEEDED:
+            return op
+        raise ClientError(
+            "ORDER_NOT_PAYABLE",
+            "Balance top-up already completed",
+            400,
+        )
 
     now = timezone.now()
     if payment.status == Payment.STATUS_PENDING:
@@ -442,6 +499,13 @@ def complete_balance_topup_from_payment(
     op.status = CryptoOperation.STATUS_COMPLETED
     op.completed_at = now
     op.save(update_fields=["status", "completed_at", "updated_at"])
+
+    from .checkout import cancel_pending_payments_for_target
+
+    cancel_pending_payments_for_target(
+        crypto_operation=op, exclude_id=payment.id, skip_in_flight_guard=True
+    )
+
     _publish_op_status(op)
     publish_user_event(
         op.user_id,

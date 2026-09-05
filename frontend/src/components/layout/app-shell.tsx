@@ -30,6 +30,7 @@ function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
   // Pay / success keep room for the copy/pay CTA while the order awaits payment.
   if (/^\/orders\/[^/]+\/(pay|success)\/?$/.test(pathname)) return true;
   if (/^\/subscriptions\/orders\/[^/]+\/pay\/?$/.test(pathname)) return true;
+  if (/^\/balance\/topup\/[^/]+\/pay\/?$/.test(pathname)) return true;
   if (pathname === "/subscriptions") return true;
   return false;
 }

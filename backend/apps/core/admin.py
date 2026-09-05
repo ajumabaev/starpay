@@ -273,6 +273,11 @@ class AppConfigForm(forms.ModelForm):
             "pay_payme_enabled",
             "pay_whop_enabled",
             "pay_prime_enabled",
+            "pay_p2p_fee_percent",
+            "pay_click_fee_percent",
+            "pay_payme_fee_percent",
+            "pay_whop_fee_percent",
+            "pay_prime_fee_percent",
             "inpay_merchant_id",
             "whop_company_id",
             "prime_project_id",
@@ -394,6 +399,18 @@ class AppConfigForm(forms.ModelForm):
             raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
         return value
 
+    def _clean_checkout_fee_percent(self, field: str):
+        from decimal import Decimal, InvalidOperation
+
+        raw = self.cleaned_data.get(field)
+        try:
+            value = Decimal(str(raw if raw is not None else 0))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValidationError(_("Fee must be a number between 0 and 100.")) from exc
+        if value < 0 or value > 100:
+            raise ValidationError(_("Fee must be between 0 and 100 (5 = 5%)."))
+        return value.quantize(Decimal("0.01"))
+
     def clean_buy_margin_percent(self):
         return self._clean_margin_percent("buy_margin_percent")
 
@@ -405,6 +422,21 @@ class AppConfigForm(forms.ModelForm):
 
     def clean_buy_margin_percent_nft(self):
         return self._clean_margin_percent("buy_margin_percent_nft")
+
+    def clean_pay_p2p_fee_percent(self):
+        return self._clean_checkout_fee_percent("pay_p2p_fee_percent")
+
+    def clean_pay_click_fee_percent(self):
+        return self._clean_checkout_fee_percent("pay_click_fee_percent")
+
+    def clean_pay_payme_fee_percent(self):
+        return self._clean_checkout_fee_percent("pay_payme_fee_percent")
+
+    def clean_pay_whop_fee_percent(self):
+        return self._clean_checkout_fee_percent("pay_whop_fee_percent")
+
+    def clean_pay_prime_fee_percent(self):
+        return self._clean_checkout_fee_percent("pay_prime_fee_percent")
 
     def clean(self):
         cleaned = super().clean()
@@ -564,7 +596,22 @@ class AppConfigForm(forms.ModelForm):
         token_changed = previous is None or (
             previous is not None and previous.bot_token_encrypted != obj.bot_token_encrypted
         )
-        if token_changed:
+        payment_fields = (
+            "pay_click_enabled",
+            "pay_payme_enabled",
+            "pay_whop_enabled",
+            "pay_prime_enabled",
+            "pay_p2p_fee_percent",
+            "pay_click_fee_percent",
+            "pay_payme_fee_percent",
+            "pay_whop_fee_percent",
+            "pay_prime_fee_percent",
+            "inpay_merchant_id",
+        )
+        payment_changed = previous is None or any(
+            getattr(previous, name, None) != getattr(obj, name, None) for name in payment_fields
+        )
+        if token_changed or payment_changed:
             obj.bump_version()
 
         new_alert = normalize_ops_alert_username(obj.ops_alert_telegram_username)
@@ -584,6 +631,10 @@ class AppConfigForm(forms.ModelForm):
 
         if commit:
             obj.save()
+            if payment_changed:
+                from .payment_methods import invalidate_payment_methods_cache
+
+                invalidate_payment_methods_cache()
         return obj
 
 
@@ -743,6 +794,11 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "pay_payme_enabled",
                     "pay_whop_enabled",
                     "pay_prime_enabled",
+                    "pay_p2p_fee_percent",
+                    "pay_click_fee_percent",
+                    "pay_payme_fee_percent",
+                    "pay_whop_fee_percent",
+                    "pay_prime_fee_percent",
                     "inpay_merchant_id",
                     "inpay_merchant_token",
                     "inpay_webhook_secret",
@@ -756,7 +812,9 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "description": _(
                     "P2P (UZ card) stays available whenever a Payment Card is configured. "
                     "Click / Payme / Whop / Prime need the toggle ON and credentials "
-                    "(admin fields or environment variables)."
+                    "(admin fields or environment variables). "
+                    "Fees are added on top of the order/top-up amount at checkout "
+                    "(defaults: card 0%, Click/Payme 5%)."
                 ),
             },
         ),
@@ -3321,7 +3379,7 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_filter = ("op_type", "status", "asset_symbol", "provider")
     search_fields = ("id", "number", "external_id", "user__telegram_id", "destination_address", "failure_code")
     date_hierarchy = "created_at"
-    actions_detail = ["cancel_operation", "mark_complete"]
+    actions_detail = ["cancel_operation", "cancel_topup", "mark_complete"]
 
     @admin.display(description=_("Amount"), ordering="amount")
     def amount_display(self, obj: CryptoOperation):
@@ -3335,7 +3393,14 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         if obj.status in {CryptoOperation.STATUS_CANCELLED, CryptoOperation.STATUS_FAILED}:
             return []
-        return super().get_actions_detail(request, object_id)
+        if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
+            # Never show withdraw "Cancel (refund)" / force-complete on top-ups.
+            if obj.status == CryptoOperation.STATUS_PENDING:
+                return ["cancel_topup"]
+            return []
+        if obj.op_type == CryptoOperation.OP_REWARD_WITHDRAW:
+            return ["cancel_operation", "mark_complete"]
+        return []
 
     def _crypto_op_redirect(self, object_id):
         opts = self.model._meta
@@ -3361,9 +3426,30 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             messages.error(request, _("Cancel failed: %(error)s") % {"error": exc})
         return self._crypto_op_redirect(object_id)
 
+    @action(description=_("Cancel top-up"))
+    def cancel_topup(self, request, object_id):
+        """Cancel pending balance top-up (no STARS mint). Payments cancelled locally."""
+        from .balance_topup import admin_cancel_balance_topup
+
+        try:
+            result = admin_cancel_balance_topup(operation_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Top-up already cancelled."))
+            else:
+                messages.success(
+                    request,
+                    _("Top-up cancelled. If Click/Payme was open, reconcile any late charge manually."),
+                )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_cancel_balance_topup failed op=%s", object_id)
+            messages.error(request, _("Cancel top-up failed: %(error)s") % {"error": exc})
+        return self._crypto_op_redirect(object_id)
+
     @action(description=_("Mark as complete"))
     def mark_complete(self, request, object_id):
-        """Force completed — admin already sent STARS manually (no refund)."""
+        """Force completed — admin already sent STARS manually (withdraw only, no refund)."""
         from .rewards import admin_mark_crypto_operation_complete
 
         try:

@@ -111,12 +111,12 @@ const MOCK_CONFIG = {
   usd_rub_rate: "90",
   stars_volume_discounts: [],
   premium_volume_discounts: [],
+  // Design/dev: show the payment-method sheet (Click + Payme available).
+  // Production availability still comes from the real /config payload.
   payment_methods: [
-    { id: "p2p_uz", available: true },
-    { id: "click", available: false },
-    { id: "payme", available: false },
-    { id: "whop_card", available: false },
-    { id: "prime_rub", available: false },
+    { id: "p2p_uz", available: true, fee_percent: "0" },
+    { id: "click", available: true, fee_percent: "5" },
+    { id: "payme", available: true, fee_percent: "5" },
   ],
 };
 
@@ -529,12 +529,40 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     if (methodId === "p2p_uz") {
       return { pay_url: "", mode: "p2p", payment_id: "mock-p2p" } as T;
     }
+    if (methodId === "click" || methodId === "payme") {
+      return {
+        pay_url: `https://example.com/mock-${methodId}`,
+        mode: "redirect",
+        payment_id: `mock-${methodId}`,
+      } as T;
+    }
     throw new MockApiError("PAYMENT_UNAVAILABLE", "External payments unavailable in design mode", 400);
   }
   if (pathname.match(/^\/subscriptions\/orders\/[^/]+\/checkout$/) && method === "POST") {
     const methodId = String(body.method || "");
     if (methodId === "p2p_uz") {
       return { pay_url: "", mode: "p2p", payment_id: "mock-p2p" } as T;
+    }
+    if (methodId === "click" || methodId === "payme") {
+      return {
+        pay_url: `https://example.com/mock-${methodId}`,
+        mode: "redirect",
+        payment_id: `mock-${methodId}`,
+      } as T;
+    }
+    throw new MockApiError("PAYMENT_UNAVAILABLE", "External payments unavailable in design mode", 400);
+  }
+  if (pathname.match(/^\/balance\/topup\/[^/]+\/checkout$/) && method === "POST") {
+    const methodId = String(body.method || "");
+    if (methodId === "p2p_uz") {
+      return { pay_url: "", mode: "p2p", payment_id: "mock-p2p" } as T;
+    }
+    if (methodId === "click" || methodId === "payme") {
+      return {
+        pay_url: `https://example.com/mock-${methodId}`,
+        mode: "redirect",
+        payment_id: `mock-${methodId}`,
+      } as T;
     }
     throw new MockApiError("PAYMENT_UNAVAILABLE", "External payments unavailable in design mode", 400);
   }

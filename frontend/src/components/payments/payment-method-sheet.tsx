@@ -1,6 +1,5 @@
 "use client";
 
-import { Check } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -11,7 +10,6 @@ import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
-import { formatFiat } from "@/lib/format";
 import { dictionaries } from "@/lib/i18n";
 import {
   closePaymentMethodSheet,
@@ -28,8 +26,6 @@ const METHOD_LABEL_KEYS = {
   p2p_uz: "paymentMethodP2pUz",
   click: "paymentMethodClick",
   payme: "paymentMethodPayme",
-  whop_card: "paymentMethodWhopCard",
-  prime_rub: "paymentMethodPrimeRub",
 } as const satisfies Record<PaymentMethodId, string>;
 
 type CheckoutResponse = { pay_url?: string; mode?: string; payment_id?: string };
@@ -49,6 +45,12 @@ function openExternalPayUrl(url: string) {
   window.location.assign(cleaned);
 }
 
+function checkoutPath(kind: "order" | "subscription" | "topup", id: string): string {
+  if (kind === "order") return `/orders/${id}/checkout`;
+  if (kind === "subscription") return `/subscriptions/orders/${id}/checkout`;
+  return `/balance/topup/${id}/checkout`;
+}
+
 export function PaymentMethodSheet() {
   const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
@@ -61,49 +63,44 @@ export function PaymentMethodSheet() {
   const open = Boolean(target);
   const methods = useMemo(() => resolvePaymentMethods(publicConfig), [publicConfig]);
 
-  const [selected, setSelected] = useState<PaymentMethodId>("p2p_uz");
+  const [selectedId, setSelectedId] = useState<PaymentMethodId | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    const firstAvailable = methods.find((m) => m.available)?.id ?? "p2p_uz";
-    setSelected(firstAvailable);
+    const defaultCard = methods.find((m) => m.id === "p2p_uz" && m.available);
+    setSelectedId(defaultCard ? "p2p_uz" : null);
     setSubmitting(false);
-  }, [open, methods, target?.id]);
+  }, [open, target?.id, methods]);
 
   const onClose = useCallback(() => {
     if (submitting) return;
     closePaymentMethodSheet();
   }, [submitting]);
 
-  const amountLabel = useMemo(() => {
-    if (!target) return "";
-    const amount = formatFiat(target.amount, target.currency);
-    return t.paymentMethodOrderHint
-      .replace("{amount}", amount)
-      .replace("{currency}", target.currency);
-  }, [target, t.paymentMethodOrderHint]);
-
-  const selectedMeta = methods.find((m) => m.id === selected);
-  const canPay = Boolean(selectedMeta?.available) && !submitting;
-
-  const onConfirm = useCallback(async () => {
-    if (!target || !canPay) return;
+  const onContinue = useCallback(async () => {
+    if (!target || !selectedId || submitting) return;
+    const meta = methods.find((m) => m.id === selectedId);
+    if (!meta?.available) return;
 
     setSubmitting(true);
     try {
-      const path =
-        target.kind === "order"
-          ? `/orders/${target.id}/checkout`
-          : `/subscriptions/orders/${target.id}/checkout`;
-      const res = await apiFetch<CheckoutResponse>(path, {
+      const res = await apiFetch<CheckoutResponse>(checkoutPath(target.kind, target.id), {
         method: "POST",
-        body: JSON.stringify({ method: selected }),
+        body: JSON.stringify({ method: selectedId }),
       });
 
-      if (selected === "p2p_uz" || res?.mode === "p2p") {
+      if (selectedId === "p2p_uz" || res?.mode === "p2p") {
         closePaymentMethodSheet();
         router.push(target.payPath);
+        return;
+      }
+
+      if (res?.mode === "already_paid") {
+        closePaymentMethodSheet();
+        showToast(t.paymentAlreadyConfirmed, "success");
+        const statusPath = target.payPath.replace(/\/pay\/?$/, "") || "/";
+        router.push(statusPath);
         return;
       }
 
@@ -118,67 +115,99 @@ export function PaymentMethodSheet() {
     } finally {
       setSubmitting(false);
     }
-  }, [target, canPay, selected, router, locale, t.paymentMethodUnavailable]);
+  }, [
+    target,
+    selectedId,
+    submitting,
+    methods,
+    router,
+    locale,
+    t.paymentMethodUnavailable,
+    t.paymentAlreadyConfirmed,
+  ]);
+
+  const canContinue = Boolean(selectedId) && !submitting;
 
   return (
     <ActionSheet open={open} onClose={onClose} title={t.paymentMethodTitle}>
-      <div className="flex flex-col gap-4 pb-1 pt-1">
-        {amountLabel ? (
-          <p className="px-1 text-center text-[13px] leading-relaxed text-muted-foreground">
-            {amountLabel}
-          </p>
-        ) : null}
-
-        <div className="flex flex-col gap-2" role="radiogroup" aria-label={t.paymentMethodTitle}>
+      <div className="flex flex-col gap-2 pb-1 pt-1">
+        <div
+          className="flex flex-col gap-2"
+          role="radiogroup"
+          aria-label={t.paymentMethodTitle}
+        >
           {methods.map((method) => {
-            const active = selected === method.id;
             const available = method.available;
+            const degraded = Boolean(method.degraded);
+            const selected = selectedId === method.id;
             const labelKey = METHOD_LABEL_KEYS[method.id];
             const label = t[labelKey] ?? method.id;
+            const fee = method.feePercent;
+            const feeHint = available
+              ? fee > 0
+                ? t.paymentMethodFeeHint.replace("{percent}", String(fee))
+                : t.paymentMethodNoFee
+              : null;
+            // Toggle off → disabled. Degraded → faded but selectable to recover.
+            const canTap = available && !submitting;
 
             return (
               <button
                 key={method.id}
                 type="button"
                 role="radio"
-                aria-checked={active}
-                disabled={!available}
+                aria-checked={selected}
+                disabled={!canTap}
+                aria-disabled={!available}
                 onClick={() => {
-                  if (available) setSelected(method.id);
+                  if (canTap) setSelectedId(method.id);
                 }}
                 className={cn(
-                  "flex h-12 w-full items-center gap-3 rounded-full px-4 text-left transition",
+                  "flex min-h-12 w-full items-center gap-3 rounded-full px-4 py-2.5 text-left transition",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  available
-                    ? active
-                      ? "!border !border-solid !border-primary bg-primary/15"
-                      : "!border !border-solid !border-surface bg-surface hover:bg-surface-hover"
-                    : "!border !border-solid !border-surface bg-surface opacity-45",
-                  !available && "pointer-events-none",
+                  // Same chrome as ProfileCurrencyList sheet rows.
+                  selected && available
+                    ? "!border !border-solid !border-primary bg-primary/15"
+                    : "!border !border-solid !border-surface bg-surface hover:bg-surface-hover",
+                  (!available || (degraded && available)) && "opacity-45",
+                  !canTap && "pointer-events-none",
                 )}
               >
-                <PaymentMethodIcon id={method.id} />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
-                  {label}
+                <span
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
+                    selected ? "border-primary" : "border-muted-foreground/40",
+                  )}
+                  aria-hidden
+                >
+                  {selected ? <span className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
                 </span>
-                {active && available ? (
-                  <Check size={18} weight="bold" className="shrink-0 text-primary" aria-hidden />
-                ) : (
-                  <span className="h-[18px] w-[18px] shrink-0" aria-hidden />
-                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold text-foreground">
+                    {label}
+                  </span>
+                  {feeHint ? (
+                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                      {feeHint}
+                    </span>
+                  ) : null}
+                </span>
+                <PaymentMethodIcon id={method.id} />
               </button>
             );
           })}
         </div>
 
         <Button
-          type="button"
-          className="mt-1 w-full"
-          disabled={!canPay}
+          className="mt-2 w-full"
+          variant={canContinue ? "primary" : "ghost"}
+          disabled={!canContinue}
           loading={submitting}
-          onClick={() => void onConfirm()}
+          onClick={() => {
+            void onContinue();
+          }}
         >
-          {t.payCta}
+          {t.paymentMethodContinue}
         </Button>
       </div>
     </ActionSheet>

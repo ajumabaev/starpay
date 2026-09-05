@@ -89,6 +89,25 @@ class WithdrawHoldTests(TestCase):
         op.refresh_from_db()
         self.assertEqual(op.status, CryptoOperation.STATUS_CANCELLED)
 
+    @patch("apps.core.rewards.effective_reward_withdraw_min", return_value=Decimal("50"))
+    @patch("apps.core.rewards.effective_reward_withdraw_max", return_value=Decimal("10000"))
+    def test_admin_mark_complete_rejects_balance_topup(self, _max, _min):
+        op = CryptoOperation.objects.create(
+            user=self.user,
+            number=88099,
+            op_type=CryptoOperation.OP_BALANCE_TOPUP,
+            status=CryptoOperation.STATUS_PENDING,
+            asset_symbol=REWARD_ASSET,
+            amount=Decimal("50"),
+            idempotency_key="topup-force-complete",
+            metadata={"amount_fiat": "10000"},
+        )
+        with self.assertRaises(ClientError) as ctx:
+            admin_mark_crypto_operation_complete(operation_id=str(op.id))
+        self.assertEqual(ctx.exception.code, "CRYPTO_OP_NOT_COMPLETABLE")
+        op.refresh_from_db()
+        self.assertEqual(op.status, CryptoOperation.STATUS_PENDING)
+
     @patch("apps.core.fragment_client.purchase_stars")
     @patch("apps.core.fragment_client.is_configured", return_value=True)
     @patch("apps.core.services.execution_enabled", return_value=True)

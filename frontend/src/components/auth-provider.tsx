@@ -70,7 +70,12 @@ export type PublicConfig = {
   /** FX for display-only conversion (quote/pay stay UZS). */
   usd_uzs_rate?: string;
   usd_rub_rate?: string;
-  payment_methods?: { id: string; available: boolean }[];
+  payment_methods?: {
+    id: string;
+    available: boolean;
+    degraded?: boolean;
+    fee_percent?: string | number;
+  }[];
   stars_volume_discounts?: { min_qty: number; percent: string | number }[];
   premium_volume_discounts?: { min_qty: number; percent: string | number }[];
 };

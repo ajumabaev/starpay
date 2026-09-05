@@ -126,3 +126,40 @@ class BalanceTopupTests(TestCase):
         payment.refresh_from_db()
         self.assertEqual(payment.status, Payment.STATUS_CANCELLED)
         self.assertIsNone(get_user_pending_balance_topup(user=self.user))
+
+    @patch("apps.core.fragment_client.get_stars_usd_price", return_value=Decimal("1.00"))
+    def test_admin_cancel_topup_no_stars_mint(self, _mock_price):
+        from apps.core.balance_topup import admin_cancel_balance_topup
+        from apps.core.exceptions import ClientError
+        from apps.core.rewards import admin_cancel_crypto_operation
+
+        op = create_balance_topup(user=self.user, quantity=50, idempotency_key="bt-admin-cancel")
+        Payment.objects.create(
+            crypto_operation=op,
+            provider=Payment.PROVIDER_INPAY_CLICK,
+            status=Payment.STATUS_PENDING,
+            fiat_currency="UZS",
+            amount_fiat=Decimal("10000"),
+            amount_to_pay=Decimal("10500"),
+            checkout_url="https://inpay.uz/pay/topup-click",
+            provider_ref="topup-click-ref",
+            idempotency_key="bt-admin-click",
+        )
+        with self.assertRaises(ClientError) as ctx:
+            admin_cancel_crypto_operation(operation_id=str(op.id))
+        self.assertEqual(ctx.exception.code, "CRYPTO_OP_NOT_CANCELLABLE")
+
+        bal_before = RewardBalance.objects.filter(user=self.user).first()
+        before = bal_before.available if bal_before else Decimal("0")
+        admin_cancel_balance_topup(operation_id=str(op.id))
+        op.refresh_from_db()
+        self.assertEqual(op.status, CryptoOperation.STATUS_CANCELLED)
+        self.assertEqual(
+            op.payments.filter(status=Payment.STATUS_CANCELLED).count(),
+            2,
+        )
+        click = op.payments.get(provider=Payment.PROVIDER_INPAY_CLICK)
+        self.assertTrue((click.metadata or {}).get("locally_superseded"))
+        bal_after = RewardBalance.objects.filter(user=self.user).first()
+        after = bal_after.available if bal_after else Decimal("0")
+        self.assertEqual(before, after)

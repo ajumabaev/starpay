@@ -33,6 +33,8 @@ import { dictionaries } from "@/lib/i18n";
 import type { Asset } from "@/lib/orders";
 import { formatInteger } from "@/lib/numbers";
 import { newIdempotencyKey } from "@/lib/orders";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import { isQueryCacheFresh, peekQueryCache } from "@/lib/query-cache";
 import {
   balanceTopupQuoteCacheKey,
@@ -78,6 +80,7 @@ export default function BalanceTopupPage() {
   const configVersion = publicConfig?.config_version;
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
+  const paymentMethods = resolvePaymentMethods(publicConfig);
   const { data: rewards, reload: reloadRewards } = useRewardsBalance();
   const pendingTopup = isBalanceTopupAwaitingPayment(rewards?.pending_topup)
     ? rewards?.pending_topup ?? null
@@ -288,7 +291,17 @@ export default function BalanceTopupPage() {
     try {
       const op = await createBalanceTopup(quantity, newIdempotencyKey());
       noteLocalDomainMutation(["rewards"]);
-      router.push(`/balance/topup/${op.id}/pay`);
+      await startPayFlow(
+        {
+          kind: "topup",
+          id: op.id,
+          amount: String(op.amount_fiat || estimatedFiat || "0"),
+          currency: op.fiat_currency || "UZS",
+          payPath: `/balance/topup/${op.id}/pay`,
+        },
+        paymentMethods,
+        (path) => router.push(path),
+      );
     } catch (err) {
       showApiErrorToast(err, locale);
     } finally {
@@ -297,6 +310,7 @@ export default function BalanceTopupPage() {
   }, [
     estimatedFiat,
     locale,
+    paymentMethods,
     pendingLocked,
     quantity,
     quantityOk,
@@ -307,8 +321,18 @@ export default function BalanceTopupPage() {
 
   const onResumePending = useCallback(() => {
     if (!pendingTopup) return;
-    router.push(`/balance/topup/${pendingTopup.id}/pay`);
-  }, [pendingTopup, router]);
+    void startPayFlow(
+      {
+        kind: "topup",
+        id: pendingTopup.id,
+        amount: String(pendingTopup.amount_fiat || "0"),
+        currency: pendingTopup.fiat_currency || "UZS",
+        payPath: `/balance/topup/${pendingTopup.id}/pay`,
+      },
+      paymentMethods,
+      (path) => router.push(path),
+    );
+  }, [paymentMethods, pendingTopup, router]);
 
   const onCancelPending = useCallback(async () => {
     if (!pendingTopup) return;

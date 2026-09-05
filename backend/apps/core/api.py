@@ -1789,6 +1789,17 @@ def balance_topup_cancel(request, operation_id: str):
     return serialize_balance_topup(op)
 
 
+@router.post("/balance/topup/{operation_id}/checkout")
+def balance_topup_checkout(request, operation_id: str, payload: CheckoutIn):
+    """Start Click/Payme/… checkout for a pending balance top-up (P2P restores card pay)."""
+    from .checkout import start_checkout
+
+    user = _require_user(request, mutation=True)
+    return start_checkout(
+        user=user, method=payload.method, crypto_operation_id=operation_id
+    )
+
+
 @router.post("/rewards/withdraw")
 def rewards_withdraw(request, payload: RewardWithdrawIn):
     user = _require_user(request, mutation=True)
@@ -1947,49 +1958,226 @@ def webhook_inpay(request):
 
     from .checkout import confirm_provider_payment
     from .models import Payment
+    from .ops_alerts import enqueue_ops_loss_alert
+    from .payment_methods import resolve_inpay_webhook_secret
     from .providers import inpay
+
+    def _truthy_paid_flag(value) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value == 1
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "paid", "success", "succeeded"}
+        return False
+
+    def _event_is_success(event_name: str) -> bool:
+        # Exact tokens only — never substring ("unsuccessful" contains "success").
+        if not event_name:
+            return False
+        if event_name in {"payment.success", "payment.succeeded", "success", "paid", "succeeded"}:
+            return True
+        return event_name.endswith(".success") or event_name.endswith(".succeeded")
 
     raw = request.body.decode("utf-8") if request.body else ""
     sig = request.headers.get("X-InPAY-Signature", "")
+    if not resolve_inpay_webhook_secret():
+        enqueue_ops_loss_alert(
+            kind="inpay:webhook_secret_missing",
+            text=(
+                "🚨 inPAY webhook secret is not configured\n"
+                "Callbacks are rejected — Click/Payme paid invoices will not settle.\n"
+                "Set inPAY webhook secret in admin Settings or INPAY_WEBHOOK_SECRET."
+            ),
+            ttl_sec=60 * 60,
+        )
+        raise ClientError("FORBIDDEN", "Webhook secret not configured", 503)
     if not inpay.verify_webhook_signature(raw, sig):
+        enqueue_ops_loss_alert(
+            kind="inpay:webhook_bad_signature",
+            text=(
+                "🚨 inPAY webhook rejected: invalid signature\n"
+                "Check INPAY_WEBHOOK_SECRET matches the merchant dashboard.\n"
+                f"Body bytes: {len(raw.encode('utf-8')) if raw else 0}"
+            ),
+            ttl_sec=15 * 60,
+        )
         raise ClientError("FORBIDDEN", "Invalid signature", 401)
     try:
         data = json.loads(raw) if raw else {}
     except json.JSONDecodeError as exc:
         raise ClientError("INVALID_REQUEST", "Invalid JSON", 400) from exc
 
+    if not isinstance(data, dict):
+        raise ClientError("INVALID_REQUEST", "Invalid JSON", 400)
+
     payload = data.get("data") if isinstance(data.get("data"), dict) else data
-    status = str(payload.get("status") or data.get("status") or "").lower()
-    if status not in {"success", "paid", "succeeded"} and not payload.get("is_paid"):
+    status = str(payload.get("status") or data.get("status") or "").lower().strip()
+    event = str(
+        payload.get("event") or data.get("event") or request.headers.get("X-InPAY-Event") or ""
+    ).lower().strip()
+    is_paid = _truthy_paid_flag(payload.get("is_paid")) or _truthy_paid_flag(data.get("is_paid"))
+    status_ok = status in {"success", "paid", "succeeded"}
+    if not status_ok and not is_paid and not _event_is_success(event):
         return {"ok": True}
 
-    our_id = str(payload.get("order_id") or payload.get("merchant_order_id") or "")
-    provider_ref = str(payload.get("id") or payload.get("transaction_id") or our_id)
+    our_id = str(
+        payload.get("order_id")
+        or payload.get("merchant_order_id")
+        or data.get("order_id")
+        or ""
+    )
+    provider_ref = str(
+        payload.get("id")
+        or payload.get("transaction_id")
+        or data.get("id")
+        or our_id
+    )
     paid_amount = payload.get("amount")
     if paid_amount is None:
-        paid_amount = payload.get("sum") or payload.get("paid_amount")
+        paid_amount = payload.get("sum") or payload.get("paid_amount") or data.get("amount")
+
+    inpay_providers = [Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME]
 
     payment = None
+    # Prefer pending rows so a cancelled sibling never blocks settle of the live invoice.
     if our_id:
         try:
-            payment = Payment.objects.filter(id=our_id).first()
+            payment = Payment.objects.filter(id=our_id, status=Payment.STATUS_PENDING).first()
         except (ValueError, TypeError):
             payment = None
     if not payment and provider_ref:
         payment = (
             Payment.objects.filter(
-                provider__in=[Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME],
+                provider__in=inpay_providers,
                 provider_ref=provider_ref,
                 status=Payment.STATUS_PENDING,
             )
             .order_by("-created_at")
             .first()
         )
+    if not payment and our_id:
+        # inPAY may echo its own order_id while we stored it as provider_ref.
+        payment = (
+            Payment.objects.filter(
+                provider__in=inpay_providers,
+                provider_ref=our_id,
+                status=Payment.STATUS_PENDING,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    # Late pay after method switch: local row cancelled/expired but URL still paid.
+    if not payment and provider_ref:
+        payment = (
+            Payment.objects.filter(
+                provider__in=inpay_providers,
+                provider_ref=provider_ref,
+                status__in=[Payment.STATUS_CANCELLED, Payment.STATUS_EXPIRED],
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if not payment and our_id:
+        payment = (
+            Payment.objects.filter(
+                provider__in=inpay_providers,
+                provider_ref=our_id,
+                status__in=[Payment.STATUS_CANCELLED, Payment.STATUS_EXPIRED],
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if not payment and our_id:
+        # Fallback: succeeded (idempotent) or other statuses for confirm recover/reject.
+        try:
+            payment = Payment.objects.filter(id=our_id).first()
+        except (ValueError, TypeError):
+            payment = None
     if not payment:
-        return {"ok": True}
+        # Idempotent: already settled for this ref.
+        already = None
+        if provider_ref:
+            already = (
+                Payment.objects.filter(
+                    provider__in=inpay_providers,
+                    provider_ref=provider_ref,
+                    status=Payment.STATUS_SUCCEEDED,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+        if not already and our_id:
+            already = (
+                Payment.objects.filter(
+                    provider__in=inpay_providers,
+                    provider_ref=our_id,
+                    status=Payment.STATUS_SUCCEEDED,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+        if already:
+            return {"ok": True}
+
+        enqueue_ops_loss_alert(
+            kind=f"inpay:webhook_unmatched:{provider_ref or our_id or paid_amount}",
+            text=(
+                "💸 inPAY paid webhook with no matching pending payment\n"
+                f"Order/id: {(our_id or '—')[:80]}\n"
+                f"Provider ref: {(provider_ref or '—')[:80]}\n"
+                f"Amount: {paid_amount if paid_amount is not None else '—'}\n"
+                f"Method: {str(payload.get('payment_method') or data.get('payment_method') or '—')[:40]}\n"
+                "Client may have been charged after cancel/expire/method switch. "
+                "If order still pending, confirm_provider recovers; else reconcile manually "
+                "(no auto-refund)."
+            ),
+            ttl_sec=10 * 60,
+        )
+        # 404 so provider may retry briefly if our create raced the callback.
+        raise ClientError("PAYMENT_NOT_FOUND", "Payment not found", 404)
 
     if paid_amount is None:
+        enqueue_ops_loss_alert(
+            kind=f"inpay:webhook_missing_amount:{payment.id}",
+            text=(
+                "💳 inPAY webhook missing paid amount\n"
+                f"Payment: {payment.id}\n"
+                f"Provider ref: {(provider_ref or '')[:80]}\n"
+                "Settlement blocked — check payload shape / inPAY docs."
+            ),
+            ttl_sec=15 * 60,
+        )
         raise ClientError("INVALID_REQUEST", "Missing paid amount", 400)
+
+    # Method must match what we created (click vs payme) when provider reports it.
+    reported_method = str(payload.get("payment_method") or data.get("payment_method") or "").lower()
+    if reported_method == "click" and payment.provider != Payment.PROVIDER_INPAY_CLICK:
+        enqueue_ops_loss_alert(
+            kind=f"inpay:webhook_provider_mismatch:{payment.id}",
+            text=(
+                "💳 inPAY webhook provider mismatch after charge\n"
+                f"Payment: {payment.id}\n"
+                f"Local provider: {payment.provider}\n"
+                f"Reported method: {reported_method}\n"
+                "Settlement blocked — reconcile manually."
+            ),
+            ttl_sec=30 * 60,
+        )
+        raise ClientError("PAYMENT_PROVIDER_MISMATCH", "Payment provider mismatch", 400)
+    if reported_method == "payme" and payment.provider != Payment.PROVIDER_INPAY_PAYME:
+        enqueue_ops_loss_alert(
+            kind=f"inpay:webhook_provider_mismatch:{payment.id}",
+            text=(
+                "💳 inPAY webhook provider mismatch after charge\n"
+                f"Payment: {payment.id}\n"
+                f"Local provider: {payment.provider}\n"
+                f"Reported method: {reported_method}\n"
+                "Settlement blocked — reconcile manually."
+            ),
+            ttl_sec=30 * 60,
+        )
+        raise ClientError("PAYMENT_PROVIDER_MISMATCH", "Payment provider mismatch", 400)
 
     confirm_provider_payment(
         payment=payment,

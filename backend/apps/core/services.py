@@ -1230,12 +1230,19 @@ def _cancel_pending_order_locked(order: BuyOrder) -> None:
     """Cancel a pending_payment order (row must already be select_for_update'd)."""
     if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
         return
-    payment = order.payments.select_for_update(of=("self",)).order_by("-created_at").first()
-    if payment and payment.status == Payment.STATUS_PENDING:
-        payment.status = Payment.STATUS_CANCELLED
-        payment.archived_payment_id = payment.payment_id
-        payment.payment_id = None
-        payment.save(update_fields=["status", "archived_payment_id", "payment_id", "updated_at"])
+    from .checkout import cancel_pending_payments_for_target
+
+    # Cancel every pending method (P2P + Click/Payme), stamp inPAY for late-webhook ops.
+    cancel_pending_payments_for_target(order=order, skip_in_flight_guard=True)
+    live_inpay = (
+        Payment.objects.filter(
+            order=order,
+            provider__in=[Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME],
+            status=Payment.STATUS_CANCELLED,
+        )
+        .exclude(checkout_url="")
+        .exists()
+    )
     order.status = BuyOrder.STATUS_CANCELLED
     order.save(update_fields=["status", "updated_at"])
     from .nft_inventory import release_nft_reservation
@@ -1258,6 +1265,28 @@ def _cancel_pending_order_locked(order: BuyOrder) -> None:
     if reason:
         data["reason"] = reason
     publish_user_event(order.user_id, ORDER_STATUS_CHANGED, data=data)
+    if live_inpay:
+        order_id = str(order.id)
+        order_number = order.number
+
+        def _alert() -> None:
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind=f"admin_or_system_cancel_live_inpay:{order_id}",
+                    text=(
+                        "⚠️ Order cancelled while Click/Payme URL may still be payable\n"
+                        f"Order: {order_id} (№{order_number})\n"
+                        "Local payments cancelled — late provider pay will NOT auto-credit "
+                        "(order no longer pending). Reconcile manually if charged (no auto-refund)."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("cancel_live_inpay_alert_failed order=%s", order_id)
+
+        transaction.on_commit(_alert)
 
 
 def cancel_user_pending_orders(*, user: User) -> int:
@@ -1737,27 +1766,51 @@ def _mark_order_paid(
     provider_ref: str,
     metadata: dict | None = None,
 ) -> None:
+    """Succeed payment + mark order paid. Refuses if order already left pending_payment.
+
+    Caller should hold locks on order + payment. Prevents HUMO/provider races from
+    succeeding a second payment after another method already paid the order.
+    """
+    if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
+        if payment.status == Payment.STATUS_SUCCEEDED:
+            return
+        raise ClientError(
+            "ORDER_NOT_PAYABLE",
+            "Order is no longer awaiting payment",
+            400,
+        )
+    if payment.status not in {Payment.STATUS_PENDING, Payment.STATUS_SUCCEEDED}:
+        raise ClientError("PAYMENT_NOT_PAYABLE", "Payment cannot be confirmed", 400)
+
     now = timezone.now()
-    payment.status = Payment.STATUS_SUCCEEDED
-    payment.provider_ref = provider_ref[:128]
-    payment.succeeded_at = now
-    payment.archived_payment_id = payment.payment_id
-    payment.payment_id = None
-    payment.metadata = {**(payment.metadata or {}), **(metadata or {})}
-    payment.save(
-        update_fields=[
-            "status",
-            "provider_ref",
-            "succeeded_at",
-            "archived_payment_id",
-            "payment_id",
-            "metadata",
-            "updated_at",
-        ]
-    )
+    if payment.status == Payment.STATUS_PENDING:
+        payment.status = Payment.STATUS_SUCCEEDED
+        payment.provider_ref = provider_ref[:128]
+        payment.succeeded_at = now
+        payment.archived_payment_id = payment.payment_id
+        payment.payment_id = None
+        payment.metadata = {**(payment.metadata or {}), **(metadata or {})}
+        payment.save(
+            update_fields=[
+                "status",
+                "provider_ref",
+                "succeeded_at",
+                "archived_payment_id",
+                "payment_id",
+                "metadata",
+                "updated_at",
+            ]
+        )
     order.status = BuyOrder.STATUS_PAID
     order.paid_at = now
     order.save(update_fields=["status", "paid_at", "updated_at"])
+
+    # Drop sibling pending invoices so a second method cannot settle the same order.
+    from .checkout import cancel_pending_payments_for_target
+
+    cancel_pending_payments_for_target(
+        order=order, exclude_id=payment.id, skip_in_flight_guard=True
+    )
 
     # Fiat intake on platform ledger (idempotent) — linked to order + payment.
     apply_treasury_entry(
@@ -1949,8 +2002,22 @@ def confirm_card_payment_match(
         return None
 
     if matched.subscription_order_id:
+        sub = (
+            SubscriptionOrder.objects.select_for_update()
+            .filter(id=matched.subscription_order_id)
+            .first()
+        )
+        if not sub or sub.status != SubscriptionOrder.STATUS_PENDING_PAYMENT:
+            logger.info(
+                "humo_skip_sub_not_pending payment=%s sub=%s status=%s",
+                matched.id,
+                matched.subscription_order_id,
+                getattr(sub, "status", None),
+            )
+            return None
+        matched.subscription_order = sub
         _mark_subscription_paid(
-            order=matched.subscription_order,
+            order=sub,
             payment=matched,
             provider_ref=f"humo:{telegram_message_id or event.id}",
             metadata={"payment_event_id": str(event.id), "card_last4": last4},
@@ -1958,19 +2025,72 @@ def confirm_card_payment_match(
     elif matched.crypto_operation_id:
         from .balance_topup import complete_balance_topup_from_payment
 
+        op = (
+            CryptoOperation.objects.select_for_update(of=("self",))
+            .filter(id=matched.crypto_operation_id)
+            .first()
+        )
+        if not op or op.status != CryptoOperation.STATUS_PENDING:
+            if (
+                op
+                and op.status == CryptoOperation.STATUS_COMPLETED
+                and matched.status == Payment.STATUS_SUCCEEDED
+            ):
+                return matched
+            logger.info(
+                "humo_skip_topup_not_pending payment=%s op=%s status=%s",
+                matched.id,
+                matched.crypto_operation_id,
+                getattr(op, "status", None),
+            )
+            return None
+        matched.crypto_operation = op
         complete_balance_topup_from_payment(
-            op=matched.crypto_operation,
+            op=op,
             payment=matched,
             provider_ref=f"humo:{telegram_message_id or event.id}",
             metadata={"payment_event_id": str(event.id), "card_last4": last4},
         )
     else:
-        _mark_order_paid(
-            order=matched.order,
-            payment=matched,
-            provider_ref=f"humo:{telegram_message_id or event.id}",
-            metadata={"payment_event_id": str(event.id), "card_last4": last4},
-        )
+        order = BuyOrder.objects.select_for_update().filter(id=matched.order_id).first()
+        if not order or order.status != BuyOrder.STATUS_PENDING_PAYMENT:
+            logger.info(
+                "humo_skip_order_not_pending payment=%s order=%s status=%s",
+                matched.id,
+                matched.order_id,
+                getattr(order, "status", None),
+            )
+            try:
+                from .ops_alerts import enqueue_ops_loss_alert
+
+                enqueue_ops_loss_alert(
+                    kind=f"humo_race_order_already_paid:{matched.id}",
+                    text=(
+                        "⚠️ HUMO match skipped — order already paid by another method\n"
+                        f"Payment: {matched.id}\n"
+                        f"Order: {matched.order_id}\n"
+                        f"Order status: {getattr(order, 'status', None)}\n"
+                        f"Amount: {amount} UZS ****{last4}\n"
+                        "Card transfer may still have landed — reconcile manually (no auto-refund)."
+                    ),
+                    ttl_sec=30 * 60,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("humo_race_alert_failed")
+            return None
+        matched.order = order
+        try:
+            _mark_order_paid(
+                order=order,
+                payment=matched,
+                provider_ref=f"humo:{telegram_message_id or event.id}",
+                metadata={"payment_event_id": str(event.id), "card_last4": last4},
+            )
+        except ClientError as exc:
+            if exc.code in {"ORDER_NOT_PAYABLE", "PAYMENT_NOT_PAYABLE"}:
+                logger.info("humo_mark_paid_rejected payment=%s code=%s", matched.id, exc.code)
+                return None
+            raise
     return matched
 
 
@@ -2053,6 +2173,13 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
     order.failure_code = (code or "FULFILLMENT_FAILED")[:64]
     order.failure_reason = (reason or "Fulfillment failed")[:255]
     order.save(update_fields=["status", "failed_at", "failure_reason", "failure_code", "updated_at"])
+    # Allow a later Process retry to call Fragment again — empty SUBMITTED claims mean
+    # "may have sent" only when we leave them SUBMITTED after a crash mid-call.
+    OnChainTransfer.objects.filter(
+        order=order,
+        tx_hash="",
+        status=OnChainTransfer.STATUS_SUBMITTED,
+    ).update(status=OnChainTransfer.STATUS_FAILED, updated_at=timezone.now())
     try:
         release_nft_reservation(order=order, restore=True)
     except Exception:
@@ -2152,6 +2279,60 @@ def _complete_order_from_transfers(
     }
 
 
+def _pick_pending_payment_for_admin(order: BuyOrder) -> Payment:
+    """Prefer a live pending payment; never force-succeed a cancelled Click/Payme row."""
+    payment = (
+        order.payments.select_for_update(of=("self",))
+        .filter(status=Payment.STATUS_PENDING)
+        .order_by("-created_at")
+        .first()
+    )
+    if not payment:
+        raise ClientError(
+            "PAYMENT_NOT_FOUND",
+            "No pending payment to mark paid — open checkout or wait for webhook",
+            404,
+        )
+    return payment
+
+
+def _alert_if_live_inpay_after_admin_force(order: BuyOrder, *, kind: str) -> None:
+    """Ops note when admin force-pay left cancelled Click/Payme URLs that may still charge."""
+    live = (
+        Payment.objects.filter(
+            order=order,
+            provider__in=[Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME],
+            status=Payment.STATUS_CANCELLED,
+        )
+        .exclude(checkout_url="")
+        .exists()
+    )
+    if not live:
+        return
+    order_id = str(order.id)
+    order_number = order.number
+
+    def _alert() -> None:
+        try:
+            from .ops_alerts import enqueue_ops_loss_alert
+
+            enqueue_ops_loss_alert(
+                kind=f"{kind}:{order_id}",
+                text=(
+                    "⚠️ Admin force-paid order while Click/Payme URL may still be open\n"
+                    f"Order: {order_id} (№{order_number})\n"
+                    "Sibling invoices cancelled locally. Late provider charge will not "
+                    "auto-credit (order already paid). Reconcile manually if charged "
+                    "(no auto-refund)."
+                ),
+                ttl_sec=30 * 60,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("admin_force_live_inpay_alert_failed order=%s", order_id)
+
+    transaction.on_commit(_alert)
+
+
 @transaction.atomic
 def admin_process_order(*, order_id: str) -> dict[str, Any]:
     """Admin: mark pending order paid (no card scrape) and enqueue fulfill."""
@@ -2176,15 +2357,18 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         )
 
     if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
-        payment = order.payments.select_for_update(of=("self",)).order_by("-created_at").first()
-        if not payment:
-            raise ClientError("PAYMENT_NOT_FOUND", "Payment not found", 404)
+        payment = _pick_pending_payment_for_admin(order)
         _mark_order_paid(
             order=order,
             payment=payment,
             provider_ref=f"admin:process:{order.id.hex[:12]}",
             metadata={"admin_process": True},
         )
+        # Drop sibling Click/Payme/P2P pendings so late URLs don't double-settle attempts.
+        from .checkout import cancel_pending_payments_for_target
+
+        cancel_pending_payments_for_target(order=order, skip_in_flight_guard=True)
+        _alert_if_live_inpay_after_admin_force(order, kind="admin_process_live_inpay")
     elif order.status == BuyOrder.STATUS_FAILED:
         # Allow admin retry only when chain payout was never claimed.
         order.status = BuyOrder.STATUS_PAID
@@ -2324,15 +2508,17 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
         )
 
     if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
-        payment = order.payments.select_for_update(of=("self",)).order_by("-created_at").first()
-        if not payment:
-            raise ClientError("PAYMENT_NOT_FOUND", "Payment not found", 404)
+        payment = _pick_pending_payment_for_admin(order)
         _mark_order_paid(
             order=order,
             payment=payment,
             provider_ref=f"admin:mark_complete:{order.id.hex[:12]}",
             metadata={"admin_manual_complete": True},
         )
+        from .checkout import cancel_pending_payments_for_target
+
+        cancel_pending_payments_for_target(order=order, skip_in_flight_guard=True)
+        _alert_if_live_inpay_after_admin_force(order, kind="admin_complete_live_inpay")
     elif order.status not in {
         *BuyOrder.ACTIVE_FULFILL_STATUSES,
         BuyOrder.STATUS_FAILED,
@@ -2480,6 +2666,33 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                     except Exception:  # noqa: BLE001
                         logger.exception("fulfill_partial_ops_alert_failed")
                     return {"ok": False, "error": exc.code, "partial": True}
+                # Empty SUBMITTED payout claim means Fragment/Telethon may already
+                # have been called — never FAIL the claim (would allow re-purchase).
+                if OnChainTransfer.objects.filter(
+                    order=order,
+                    kind=OnChainTransfer.KIND_PAYOUT,
+                    status=OnChainTransfer.STATUS_SUBMITTED,
+                    tx_hash="",
+                ).exists():
+                    try:
+                        from .ops_alerts import enqueue_ops_loss_alert
+
+                        enqueue_ops_loss_alert(
+                            kind=f"fulfill_claim_ambiguous:{order.id}",
+                            text=(
+                                "⚠️ Fulfill error after payout claim — do not auto-retry\n"
+                                f"Order №{order.number or order.id}\n"
+                                f"Status: {order.status}\n"
+                                f"Code: {exc.code}\n"
+                                f"Reason: {(exc.client_message or '')[:240]}\n"
+                                "Product may already be sent. Verify then Mark complete; "
+                                "do not Process purchase blindly."
+                            ),
+                            ttl_sec=60 * 60,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("fulfill_claim_ambiguous_alert_failed")
+                    return {"ok": False, "error": exc.code, "partial": True}
                 _mark_order_failed(order, code=exc.code, reason=exc.client_message)
         logger.warning("fulfill_failed order=%s code=%s", order_id_str, exc.code)
         return {"ok": False, "error": exc.code}
@@ -2504,6 +2717,28 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                         )
                     except Exception:  # noqa: BLE001
                         logger.exception("fulfill_partial_crash_ops_alert_failed")
+                    return {"ok": False, "error": "internal", "partial": True}
+                if OnChainTransfer.objects.filter(
+                    order=order,
+                    kind=OnChainTransfer.KIND_PAYOUT,
+                    status=OnChainTransfer.STATUS_SUBMITTED,
+                    tx_hash="",
+                ).exists():
+                    try:
+                        from .ops_alerts import enqueue_ops_loss_alert
+
+                        enqueue_ops_loss_alert(
+                            kind=f"fulfill_claim_ambiguous:{order.id}",
+                            text=(
+                                "⚠️ Fulfill crash after payout claim — do not auto-retry\n"
+                                f"Order №{order.number or order.id}\n"
+                                f"Status: {order.status}\n"
+                                "Product may already be sent. Verify then Mark complete."
+                            ),
+                            ttl_sec=60 * 60,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("fulfill_claim_crash_alert_failed")
                     return {"ok": False, "error": "internal", "partial": True}
                 _mark_order_failed(order, code="FULFILLMENT_FAILED", reason="Fulfillment failed")
         logger.exception("fulfill_crashed order=%s", order_id_str)
@@ -2777,7 +3012,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     },
                 },
             )
-            payout_claim, _ = OnChainTransfer.objects.get_or_create(
+            payout_claim, payout_created = OnChainTransfer.objects.get_or_create(
                 idempotency_key=f"payout:{order.id}",
                 defaults={
                     "order": order,
@@ -2812,6 +3047,42 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     payout_tx=payout_claim.tx_hash,
                 )
                 return {"ok": True, "done": True, "result": result}
+
+            # Existing SUBMITTED claim with empty hash: prior worker may already
+            # have called Fragment/Telethon and crashed before saving tx_hash.
+            # Do NOT purchase again — ops must reconcile / Mark complete.
+            if (
+                not payout_created
+                and payout_claim.status == OnChainTransfer.STATUS_SUBMITTED
+                and not (payout_claim.tx_hash or "").strip()
+            ):
+                try:
+                    from .ops_alerts import enqueue_ops_loss_alert
+
+                    enqueue_ops_loss_alert(
+                        kind=f"fulfill_claim_no_hash:{order.id}",
+                        text=(
+                            "⚠️ Fulfill blocked — payout claim exists without tx_hash\n"
+                            f"Order №{order.number or order.id}\n"
+                            "Stars/Premium may already have been sent. "
+                            "Do not retry purchase automatically — use admin Mark complete "
+                            "after verifying Fragment/Telegram, or reconcile manually."
+                        ),
+                        ttl_sec=60 * 60,
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("fulfill_claim_alert_failed order=%s", order.id)
+                return {"ok": False, "error": "fulfill_claim_no_hash", "partial": True}
+
+            # FAILED empty claim from a recorded error — allow a fresh attempt.
+            if payout_claim.status == OnChainTransfer.STATUS_FAILED and not (
+                payout_claim.tx_hash or ""
+            ).strip():
+                payout_claim.status = OnChainTransfer.STATUS_SUBMITTED
+                meta = dict(payout_claim.metadata or {})
+                meta["retried_after_fail"] = True
+                payout_claim.metadata = meta
+                payout_claim.save(update_fields=["status", "metadata", "updated_at"])
 
             return {
                 "ok": True,

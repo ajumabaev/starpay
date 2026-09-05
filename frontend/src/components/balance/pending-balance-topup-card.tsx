@@ -17,6 +17,8 @@ import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatCrypto, formatFiat } from "@/lib/format";
 import { usePaymentExpiryReload } from "@/lib/hooks/use-payment-expiry-reload";
 import { dictionaries } from "@/lib/i18n";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import { showToast } from "@/lib/toast-store";
 
 export function PendingBalanceTopupCard({
@@ -29,9 +31,10 @@ export function PendingBalanceTopupCard({
   /** Inline action row only (balance page banner). */
   compact?: boolean;
 }) {
-  const { locale } = useAuth();
+  const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
+  const paymentMethods = resolvePaymentMethods(publicConfig);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -44,8 +47,18 @@ export function PendingBalanceTopupCard({
 
   const onContinue = useCallback(() => {
     if (!canPay) return;
-    router.push(`/balance/topup/${topup.id}/pay`);
-  }, [canPay, router, topup.id]);
+    void startPayFlow(
+      {
+        kind: "topup",
+        id: topup.id,
+        amount: String(topup.amount_fiat || amountToPay || "0"),
+        currency,
+        payPath: `/balance/topup/${topup.id}/pay`,
+      },
+      paymentMethods,
+      (path) => router.push(path),
+    );
+  }, [amountToPay, canPay, currency, paymentMethods, router, topup.amount_fiat, topup.id]);
 
   const onCancel = useCallback(async () => {
     setCancelling(true);

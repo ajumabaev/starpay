@@ -10,6 +10,12 @@ import {
 
 type CheckoutResponse = { pay_url?: string; mode?: string; payment_id?: string };
 
+function checkoutPath(target: PaymentSheetTarget): string {
+  if (target.kind === "order") return `/orders/${target.id}/checkout`;
+  if (target.kind === "subscription") return `/subscriptions/orders/${target.id}/checkout`;
+  return `/balance/topup/${target.id}/checkout`;
+}
+
 /**
  * Open the payment-method sheet, or go straight to P2P pay when that is the only option.
  */
@@ -23,11 +29,7 @@ export async function startPayFlow(
     return "sheet";
   }
 
-  const path =
-    target.kind === "order"
-      ? `/orders/${target.id}/checkout`
-      : `/subscriptions/orders/${target.id}/checkout`;
-  await apiFetch<CheckoutResponse>(path, {
+  await apiFetch<CheckoutResponse>(checkoutPath(target), {
     method: "POST",
     body: JSON.stringify({ method: "p2p_uz" }),
   });
