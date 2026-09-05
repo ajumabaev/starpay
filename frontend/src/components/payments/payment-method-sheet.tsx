@@ -200,7 +200,6 @@ export function PaymentMethodSheet() {
 
         <Button
           className="mt-2 w-full"
-          variant={canContinue ? "primary" : "ghost"}
           disabled={!canContinue}
           loading={submitting}
           onClick={() => {

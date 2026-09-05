@@ -1,57 +1,70 @@
+import type { ReactNode } from "react";
+
 import type { PaymentMethodId } from "@/lib/payment-methods";
 import { cn } from "@/lib/cn";
 
-/** Circular Uzbekistan flag (HatScripts circle-flags) — designed for round icons. */
-export function UzFlagIcon({ className }: { className?: string }) {
+/** Trailing brand mark: circle (flag) or wide wordmark (Click / Payme). */
+function IconSlot({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
   return (
     <span
-      className={cn(
-        "flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full",
-        className,
-      )}
+      className={cn("flex h-9 shrink-0 items-center justify-end", className)}
       aria-hidden
     >
+      {children}
+    </span>
+  );
+}
+
+/** Circular Uzbekistan flag — fills a 36×36 disk. */
+export function UzFlagIcon({ className }: { className?: string }) {
+  return (
+    <IconSlot className={cn("w-9 overflow-hidden rounded-full", className)}>
       <img
         src="/images/payments/uz.svg"
         alt=""
-        className="h-full w-full object-contain"
+        className="h-9 w-9 object-cover"
         draggable={false}
       />
-    </span>
+    </IconSlot>
   );
 }
 
-/** Official Click mark (from nikovella assets) — bare logo, no box. */
+/**
+ * Full Click wordmark (mark + CLICK text), same height band as Card/Payme.
+ * Wider slot so the logo isn't crushed into a circle.
+ */
 export function ClickIcon({ className }: { className?: string }) {
   return (
-    <span
-      className={cn("flex h-9 w-9 shrink-0 items-center justify-center", className)}
-      aria-hidden
-    >
+    <IconSlot className={cn("w-[4.75rem]", className)}>
       <img
         src="/images/payments/click.svg"
         alt=""
-        className="h-5 w-auto max-w-[2.25rem] object-contain"
+        className="h-7 w-auto max-h-9 object-contain object-right"
         draggable={false}
       />
-    </span>
+    </IconSlot>
   );
 }
 
-/** Official Payme mark (from nikovella assets) — bare logo, no box. */
+/**
+ * Payme wordmark — same height / right-align as Click for visual balance.
+ */
 export function PaymeIcon({ className }: { className?: string }) {
   return (
-    <span
-      className={cn("flex h-9 w-9 shrink-0 items-center justify-center", className)}
-      aria-hidden
-    >
+    <IconSlot className={cn("w-[4.75rem]", className)}>
       <img
         src="/images/payments/payme.svg"
         alt=""
-        className="h-4 w-auto max-w-[2.25rem] object-contain"
+        className="h-7 w-auto max-h-9 object-contain object-right"
         draggable={false}
       />
-    </span>
+    </IconSlot>
   );
 }
 
