@@ -283,6 +283,14 @@ def expire_pending_buy_orders_task() -> dict:
 
 
 @shared_task(acks_late=True)
+def reconcile_pending_inpay_task() -> dict:
+    """Settle Click/Payme invoices already paid at inPAY (merchant API confirm)."""
+    from .checkout import reconcile_pending_inpay_payments
+
+    return _run_sync_task("reconcile_pending_inpay", reconcile_pending_inpay_payments)
+
+
+@shared_task(acks_late=True)
 def sync_telegram_gifts_task() -> dict:
     """Hourly: sync unlimited Telegram gifts via Telethon (never hard-delete)."""
     from .gift_sync import sync_telegram_gifts

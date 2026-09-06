@@ -556,13 +556,84 @@ def probe_health(*, force: bool = False) -> dict[str, Any]:
     return default_probe(ok=True, click=True, payme=True, reason="optimistic")
 
 
-def verify_webhook_signature(raw_body: str, signature: str) -> bool:
-    secret = resolve_inpay_webhook_secret()
-    if not secret:
-        # If no secret configured, reject (safer than accepting all).
-        return False
+def verify_hmac_body_signature(raw_body: str, signature: str, *, secret: str) -> bool:
+    """SDK-style: HMAC-SHA256(raw body) in X-InPAY-Signature."""
     candidate = (signature or "").strip()
+    if not candidate or not secret:
+        return False
     if candidate.lower().startswith("sha256="):
         candidate = candidate[7:].strip()
     digest = hmac.new(secret.encode("utf-8"), raw_body.encode("utf-8"), hashlib.sha256).hexdigest()
     return hmac.compare_digest(digest, candidate)
+
+
+def verify_cabinet_salt_signature(payload: dict[str, Any], *, secret: str) -> bool:
+    """Cabinet docs: sha256(order_id + amount + status + SALT) in JSON ``signature``."""
+    if not secret or not isinstance(payload, dict):
+        return False
+    received = str(payload.get("signature") or "").strip()
+    if not received:
+        return False
+    if received.lower().startswith("sha256="):
+        received = received[7:].strip()
+    order_id = str(payload.get("order_id") or payload.get("merchant_order_id") or "")
+    status = str(payload.get("status") or "")
+    amount = payload.get("amount")
+    if amount is None:
+        amount = payload.get("sum") or payload.get("paid_amount")
+    amount_forms: list[str] = []
+    if amount is None:
+        amount_forms.append("")
+    else:
+        amount_forms.append(str(amount))
+        try:
+            from decimal import Decimal
+
+            dec = Decimal(str(amount))
+            if dec == dec.to_integral_value():
+                amount_forms.append(str(int(dec)))
+            normalized = format(dec, "f")
+            if normalized not in amount_forms:
+                amount_forms.append(normalized)
+        except Exception:  # noqa: BLE001
+            pass
+    for amount_s in dict.fromkeys(amount_forms):
+        digest = hashlib.sha256(f"{order_id}{amount_s}{status}{secret}".encode("utf-8")).hexdigest()
+        if hmac.compare_digest(digest, received):
+            return True
+    return False
+
+
+def verify_webhook_signature(
+    raw_body: str,
+    signature: str,
+    *,
+    payload: dict[str, Any] | None = None,
+) -> bool:
+    """True when configured secret matches HMAC header and/or cabinet body SALT signature."""
+    secret = resolve_inpay_webhook_secret()
+    if not secret:
+        return False
+    if verify_hmac_body_signature(raw_body, signature, secret=secret):
+        return True
+    if payload and verify_cabinet_salt_signature(payload, secret=secret):
+        return True
+    # Body may nest fields under ``data``.
+    if payload and isinstance(payload.get("data"), dict):
+        return verify_cabinet_salt_signature(payload["data"], secret=secret)
+    return False
+
+
+def remote_paid_payload(*order_ids: str) -> dict[str, Any] | None:
+    """Return transaction payload only when inPAY API reports paid (merchant auth)."""
+    for candidate in order_ids:
+        cleaned = (candidate or "").strip()
+        if not cleaned:
+            continue
+        payload = get_transaction(cleaned)
+        if not payload:
+            continue
+        status = str(payload.get("status") or "").strip().lower()
+        if status in {"success", "paid", "succeeded"} or payload.get("is_paid"):
+            return payload
+    return None

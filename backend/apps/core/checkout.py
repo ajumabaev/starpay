@@ -48,49 +48,71 @@ def _release_checkout_lock(target_id: str) -> None:
         pass
 
 
-def _try_settle_remote_paid_inpay(payment: Payment) -> Payment | None:
-    """If inPAY already shows success for a pending row, settle it. Else None."""
-    if payment.provider not in _INPAY_PROVIDERS or payment.status != Payment.STATUS_PENDING:
+def settle_inpay_if_remote_paid(
+    payment: Payment,
+    *,
+    metadata: dict | None = None,
+) -> Payment | None:
+    """Settle only when inPAY GET /transactions reports paid (merchant id+token auth).
+
+    Webhook body/signature alone never authorizes money movement — this is the
+    authoritative check. Works for pending and late cancelled/expired rows.
+    """
+    if payment.provider not in _INPAY_PROVIDERS:
         return None
+    if payment.status == Payment.STATUS_SUCCEEDED:
+        return payment
     from .providers import inpay
 
-    status = None
-    payload: dict = {}
-    for candidate in (payment.provider_ref or "", str(payment.id)):
-        if not candidate:
-            continue
-        payload = inpay.get_transaction(candidate) or {}
-        if not payload:
-            continue
-        raw_status = str(payload.get("status") or "").strip().lower()
-        if raw_status in {"success", "paid", "succeeded"} or payload.get("is_paid"):
-            status = "success"
-            break
-        if raw_status in {"failed", "cancelled", "canceled", "expired", "error"}:
-            status = "failed"
-            break
-    if status != "success":
+    payload = inpay.remote_paid_payload(payment.provider_ref or "", str(payment.id))
+    if not payload:
         return None
 
     amount = payload.get("amount")
     if amount is None:
         amount = payload.get("sum") or payload.get("paid_amount") or payment.amount_to_pay
+    meta = {"inpay_remote": payload}
+    if metadata:
+        meta.update(metadata)
     try:
         return confirm_provider_payment(
             payment=payment,
             provider_ref=str(payload.get("id") or payment.provider_ref or payment.id)[:128],
-            metadata={"inpay_recover": payload},
+            metadata=meta,
             expected_amount=amount,
             expected_currency="UZS",
             allowed_providers=set(_INPAY_PROVIDERS),
         )
     except ClientError:
         logger.info(
-            "inpay_recover_settle_failed payment=%s",
+            "inpay_remote_settle_failed payment=%s",
             payment.id,
             exc_info=True,
         )
         return None
+
+
+def _try_settle_remote_paid_inpay(payment: Payment) -> Payment | None:
+    """If inPAY already shows success for a pending row, settle it. Else None."""
+    if payment.status != Payment.STATUS_PENDING:
+        return None
+    return settle_inpay_if_remote_paid(payment, metadata={"inpay_recover": True})
+
+
+def reconcile_pending_inpay_payments(*, limit: int = 40) -> dict:
+    """Beat/ops: settle pending Click/Payme rows already paid at inPAY."""
+    qs = (
+        Payment.objects.filter(status=Payment.STATUS_PENDING, provider__in=_INPAY_PROVIDERS)
+        .exclude(checkout_url="")
+        .order_by("-created_at")[: max(1, min(int(limit or 40), 100))]
+    )
+    checked = 0
+    settled = 0
+    for payment in qs:
+        checked += 1
+        if settle_inpay_if_remote_paid(payment, metadata={"inpay_reconcile": True}) is not None:
+            settled += 1
+    return {"checked": checked, "settled": settled}
 
 
 def _method_available(method_id: str) -> bool:

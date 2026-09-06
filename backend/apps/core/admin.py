@@ -152,8 +152,12 @@ class AppConfigForm(forms.ModelForm):
         widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
     )
     inpay_webhook_secret = forms.CharField(
-        label=_("inPAY webhook secret"),
+        label=_("inPAY webhook secret / SALT"),
         required=False,
+        help_text=_(
+            "Optional kassa SALT from inPAY cabinet. Settlement always re-checks "
+            "paid status via merchant API (id+token). Leave empty if SALT is not shown."
+        ),
         widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
     )
     whop_api_key = forms.CharField(

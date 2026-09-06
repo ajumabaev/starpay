@@ -192,6 +192,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.poll_binance_pending_topup_task",
         "schedule": 600.0,
     },
+    "reconcile-pending-inpay-every-60-sec": {
+        "task": "apps.core.tasks.reconcile_pending_inpay_task",
+        "schedule": 60.0,
+    },
 }
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

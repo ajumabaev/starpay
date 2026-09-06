@@ -1953,13 +1953,13 @@ def subscriptions_checkout(request, order_id: str, payload: CheckoutIn):
 
 @router.post("/webhooks/inpay/")
 def webhook_inpay(request):
-    """inPAY payment.success callback — signature + amount verified."""
+    """inPAY callback — optional SALT/HMAC, settle only after merchant API confirms paid."""
     import json
 
-    from .checkout import confirm_provider_payment
+    from .checkout import settle_inpay_if_remote_paid
     from .models import Payment
     from .ops_alerts import enqueue_ops_loss_alert
-    from .payment_methods import resolve_inpay_webhook_secret
+    from .payment_methods import inpay_configured, resolve_inpay_webhook_secret
     from .providers import inpay
 
     def _truthy_paid_flag(value) -> bool:
@@ -1980,29 +1980,6 @@ def webhook_inpay(request):
         return event_name.endswith(".success") or event_name.endswith(".succeeded")
 
     raw = request.body.decode("utf-8") if request.body else ""
-    sig = request.headers.get("X-InPAY-Signature", "")
-    if not resolve_inpay_webhook_secret():
-        enqueue_ops_loss_alert(
-            kind="inpay:webhook_secret_missing",
-            text=(
-                "🚨 inPAY webhook secret is not configured\n"
-                "Callbacks are rejected — Click/Payme paid invoices will not settle.\n"
-                "Set inPAY webhook secret in admin Settings or INPAY_WEBHOOK_SECRET."
-            ),
-            ttl_sec=60 * 60,
-        )
-        raise ClientError("FORBIDDEN", "Webhook secret not configured", 503)
-    if not inpay.verify_webhook_signature(raw, sig):
-        enqueue_ops_loss_alert(
-            kind="inpay:webhook_bad_signature",
-            text=(
-                "🚨 inPAY webhook rejected: invalid signature\n"
-                "Check INPAY_WEBHOOK_SECRET matches the merchant dashboard.\n"
-                f"Body bytes: {len(raw.encode('utf-8')) if raw else 0}"
-            ),
-            ttl_sec=15 * 60,
-        )
-        raise ClientError("FORBIDDEN", "Invalid signature", 401)
     try:
         data = json.loads(raw) if raw else {}
     except json.JSONDecodeError as exc:
@@ -2020,6 +1997,42 @@ def webhook_inpay(request):
     status_ok = status in {"success", "paid", "succeeded"}
     if not status_ok and not is_paid and not _event_is_success(event):
         return {"ok": True}
+
+    if not inpay_configured():
+        enqueue_ops_loss_alert(
+            kind="inpay:webhook_merchant_missing",
+            text=(
+                "🚨 inPAY webhook received but merchant id/token not configured\n"
+                "Cannot confirm payment via GET /transactions — callbacks ignored."
+            ),
+            ttl_sec=60 * 60,
+        )
+        raise ClientError("FORBIDDEN", "inPAY merchant not configured", 503)
+
+    secret = resolve_inpay_webhook_secret()
+    header_sig = request.headers.get("X-InPAY-Signature", "")
+    if secret:
+        if not inpay.verify_webhook_signature(raw, header_sig, payload=data):
+            enqueue_ops_loss_alert(
+                kind="inpay:webhook_bad_signature",
+                text=(
+                    "🚨 inPAY webhook rejected: invalid signature\n"
+                    "Check INPAY_WEBHOOK_SECRET / kassa SALT matches the merchant dashboard.\n"
+                    f"Body bytes: {len(raw.encode('utf-8')) if raw else 0}"
+                ),
+                ttl_sec=15 * 60,
+            )
+            raise ClientError("FORBIDDEN", "Invalid signature", 401)
+    else:
+        # SALT optional: settle still requires authenticated GET /transactions.
+        enqueue_ops_loss_alert(
+            kind="inpay:webhook_secret_missing",
+            text=(
+                "ℹ️ inPAY webhook SALT/secret not set — verifying paid status via merchant API only.\n"
+                "Optional: set kassa SALT in admin (inPAY webhook secret) for an extra signature check."
+            ),
+            ttl_sec=6 * 60 * 60,
+        )
 
     our_id = str(
         payload.get("order_id")
@@ -2137,19 +2150,6 @@ def webhook_inpay(request):
         # 404 so provider may retry briefly if our create raced the callback.
         raise ClientError("PAYMENT_NOT_FOUND", "Payment not found", 404)
 
-    if paid_amount is None:
-        enqueue_ops_loss_alert(
-            kind=f"inpay:webhook_missing_amount:{payment.id}",
-            text=(
-                "💳 inPAY webhook missing paid amount\n"
-                f"Payment: {payment.id}\n"
-                f"Provider ref: {(provider_ref or '')[:80]}\n"
-                "Settlement blocked — check payload shape / inPAY docs."
-            ),
-            ttl_sec=15 * 60,
-        )
-        raise ClientError("INVALID_REQUEST", "Missing paid amount", 400)
-
     # Method must match what we created (click vs payme) when provider reports it.
     reported_method = str(payload.get("payment_method") or data.get("payment_method") or "").lower()
     if reported_method == "click" and payment.provider != Payment.PROVIDER_INPAY_CLICK:
@@ -2179,14 +2179,14 @@ def webhook_inpay(request):
         )
         raise ClientError("PAYMENT_PROVIDER_MISMATCH", "Payment provider mismatch", 400)
 
-    confirm_provider_payment(
-        payment=payment,
-        provider_ref=provider_ref or str(payment.id),
-        metadata={"inpay": payload},
-        expected_amount=paid_amount,
-        expected_currency="UZS",
-        allowed_providers={Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME},
+    # Authoritative settle: merchant-authenticated GET /transactions (not webhook body).
+    settled = settle_inpay_if_remote_paid(
+        payment,
+        metadata={"inpay_webhook": payload},
     )
+    if settled is None:
+        # Race or API blip — ask inPAY to retry (non-200).
+        raise ClientError("PAYMENT_PENDING", "Awaiting provider confirmation", 503)
     return {"ok": True}
 
 
