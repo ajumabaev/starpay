@@ -1980,25 +1980,9 @@ def confirm_card_payment_match(
         )
 
     if not matched:
+        # No pending order/top-up/sub for this amount+last4 — log only.
+        # Do not ops-alert or message users (HUMO sees every bank SMS / transfer).
         logger.info("payment_unmatched amount=%s last4=%s event=%s", amount, last4, event.id)
-        try:
-            from .ops_alerts import enqueue_ops_loss_alert
-
-            enqueue_ops_loss_alert(
-                kind=f"payment_unmatched:{amount}:{last4}",
-                text=(
-                    "💸 Unmatched card payment (client may have paid with no open order)\n"
-                    f"Amount: {amount} UZS\n"
-                    f"Card ****{last4}\n"
-                    f"Event: {event.id}\n"
-                    "Typical causes: order TTL expired, user created a new order, "
-                    "switched payment method, or wrong amount/last4. Check recent "
-                    "cancelled/expired pending payments and refund manually if needed."
-                ),
-                ttl_sec=10 * 60,
-            )
-        except Exception:  # noqa: BLE001
-            logger.exception("payment_unmatched_ops_alert_failed")
         return None
 
     if matched.subscription_order_id:
