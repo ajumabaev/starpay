@@ -74,10 +74,11 @@ export default function OrderSuccessPage() {
   }, [order, orderId, router]);
 
   const awaiting = isOrderAwaitingPayment(order);
-  const amountToPay = order?.payment?.amount_to_pay || order?.amount_fiat;
+  // Order book total only — fee / unique digits are on the pay page.
+  const totalAmount = order?.amount_fiat;
   const totalDisplay =
-    amountToPay != null && String(amountToPay).length > 0
-      ? formatUzsAsDisplay(amountToPay, currencyId, publicConfig)
+    totalAmount != null && String(totalAmount).length > 0
+      ? formatUzsAsDisplay(totalAmount, currencyId, publicConfig)
       : "—";
   const recipientFull = String(order?.recipient || order?.destination_address || "").replace(
     /^@/,

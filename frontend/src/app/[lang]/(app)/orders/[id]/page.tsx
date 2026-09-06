@@ -45,8 +45,9 @@ export default function OrderDetailRedirectPage() {
     if (isOrderAwaitingPayment(order)) {
       if (!startedRef.current) {
         startedRef.current = true;
-        const amount = order.payment?.amount_to_pay || order.amount_fiat || "";
-        const currency = order.payment?.fiat_currency || order.fiat_currency || "UZS";
+        // Sheet shows book amount; charge with fee/unique digits is on /pay after checkout.
+        const amount = order.amount_fiat || "";
+        const currency = order.fiat_currency || "UZS";
         void startPayFlow(
           {
             kind: "order",

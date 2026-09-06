@@ -61,7 +61,8 @@ function OrderGiftDetail({
   const title = giftDisplayTitle(order.gift, locale) || t.productGifts;
   const thumb = order.gift?.thumb_url || order.gift?.preview_url || "";
   const giftId = (order.gift?.telegram_gift_id || "").trim();
-  const costAmount = order.payment?.amount_to_pay || order.amount_fiat;
+  // Book order total only — fees / unique P2P digits live on the pay page.
+  const costAmount = order.amount_fiat;
   const costLabel =
     costAmount != null && String(costAmount).length > 0
       ? formatUzsAsDisplay(costAmount, currencyId, publicConfig)
@@ -128,7 +129,8 @@ function OrderNftDetail({
   const cdn = (order.nft?.preview_url || order.nft?.thumb_url || "").trim();
   const proxy = slug ? nftPreviewProxyUrl(slug) : "";
   const thumb = proxy || cdn;
-  const costAmount = order.payment?.amount_to_pay || order.amount_fiat;
+  // Book order total only — fees / unique P2P digits live on the pay page.
+  const costAmount = order.amount_fiat;
   const costLabel =
     costAmount != null && String(costAmount).length > 0
       ? formatUzsAsDisplay(costAmount, currencyId, publicConfig)
@@ -235,7 +237,9 @@ export function OrderListItem({
   const canPay = order.can_pay;
   const canCancel = order.can_cancel ?? order.can_pay;
   const payCurrency = order.payment?.fiat_currency || order.fiat_currency;
-  const totalAmount = order.payment?.amount_to_pay || order.amount_fiat;
+  // List "Итого" is always the order book amount. Charge (fee / unique digits)
+  // is shown only on the payment screen after a method is chosen.
+  const totalAmount = order.amount_fiat;
   const totalDisplay =
     totalAmount != null && String(totalAmount).length > 0
       ? formatUzsAsDisplay(totalAmount, currencyId, publicConfig)

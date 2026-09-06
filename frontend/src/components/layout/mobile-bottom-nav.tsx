@@ -326,10 +326,8 @@ export function MobileBottomNav() {
   }
 
   if (successOrderId && awaiting) {
-    const amount =
-      navOrder?.payment?.amount_to_pay || navOrder?.amount_fiat || "";
-    const currency =
-      navOrder?.payment?.fiat_currency || navOrder?.fiat_currency || "UZS";
+    const amount = navOrder?.amount_fiat || "";
+    const currency = navOrder?.fiat_currency || "UZS";
     return (
       <NavCtaFrame label={t.payCta}>
         <button

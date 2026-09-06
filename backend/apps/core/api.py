@@ -2052,13 +2052,20 @@ def webhook_inpay(request):
 
     inpay_providers = [Payment.PROVIDER_INPAY_CLICK, Payment.PROVIDER_INPAY_PAYME]
 
+    def _uuid_or_none(raw: str):
+        import uuid as _uuid
+
+        try:
+            return _uuid.UUID(str(raw))
+        except (ValueError, TypeError, AttributeError):
+            return None
+
     payment = None
     # Prefer pending rows so a cancelled sibling never blocks settle of the live invoice.
-    if our_id:
-        try:
-            payment = Payment.objects.filter(id=our_id, status=Payment.STATUS_PENDING).first()
-        except (ValueError, TypeError):
-            payment = None
+    # inPAY webhook order_id is often their 16-hex invoice id (not our Payment UUID).
+    our_uuid = _uuid_or_none(our_id)
+    if our_uuid:
+        payment = Payment.objects.filter(id=our_uuid, status=Payment.STATUS_PENDING).first()
     if not payment and provider_ref:
         payment = (
             Payment.objects.filter(
@@ -2101,12 +2108,9 @@ def webhook_inpay(request):
             .order_by("-created_at")
             .first()
         )
-    if not payment and our_id:
+    if not payment and our_uuid:
         # Fallback: succeeded (idempotent) or other statuses for confirm recover/reject.
-        try:
-            payment = Payment.objects.filter(id=our_id).first()
-        except (ValueError, TypeError):
-            payment = None
+        payment = Payment.objects.filter(id=our_uuid).first()
     if not payment:
         # Idempotent: already settled for this ref.
         already = None

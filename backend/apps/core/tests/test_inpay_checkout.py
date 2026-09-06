@@ -318,6 +318,45 @@ class InpayWebhookOpsAlertTests(TestCase):
         alert.assert_called()
         self.assertEqual(alert.call_args.kwargs["kind"], "inpay:webhook_bad_signature")
 
+    @patch("apps.core.tasks.fulfill_buy_order.delay")
+    @patch("apps.core.ops_alerts.enqueue_ops_loss_alert")
+    @patch("apps.core.providers.inpay.get_transaction")
+    def test_inpay_hex_order_id_matches_provider_ref(self, get_tx, alert, fulfill):
+        """Cabinet webhooks send inPAY's 16-hex order_id — must not UUID-crash."""
+        payment = Payment.objects.create(
+            order=self.order,
+            provider=Payment.PROVIDER_INPAY_CLICK,
+            status=Payment.STATUS_PENDING,
+            fiat_currency="UZS",
+            amount_fiat=Decimal("15000"),
+            amount_to_pay=Decimal("15750"),
+            checkout_url="https://inpay.uz/pay/hex",
+            provider_ref="5af055422db486c3",
+            idempotency_key="hook-hex-ref",
+        )
+        get_tx.return_value = {
+            "id": "5af055422db486c3",
+            "status": "success",
+            "amount": 15750,
+            "is_paid": True,
+        }
+        body = (
+            '{"status":"success","order_id":"5af055422db486c3",'
+            '"amount":15750,"payment_method":"click"}'
+        )
+        resp = self.client.post(
+            "/api/webhooks/inpay/",
+            data=body,
+            content_type="application/json",
+            **self._signed(body),
+        )
+        self.assertEqual(resp.status_code, 200)
+        payment.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual(payment.status, Payment.STATUS_SUCCEEDED)
+        self.assertEqual(self.order.status, BuyOrder.STATUS_PAID)
+        fulfill.assert_called_once()
+
     @patch("apps.core.checkout.confirm_provider_payment")
     @patch("apps.core.ops_alerts.enqueue_ops_loss_alert")
     def test_succeeded_idempotent_no_unmatched_alert(self, alert, confirm):
