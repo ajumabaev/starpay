@@ -153,10 +153,18 @@ def _container_network_names(name: str) -> set[str]:
     return {str(n) for n in networks if n}
 
 
-def _request(method: str, path: str, body: dict | None = None) -> tuple[int, dict | list | str]:
+def _request(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    *,
+    timeout: float = 10.0,
+) -> tuple[int, dict | list | str]:
     if not docker_control_enabled():
         raise BotDockerError(_("Bot docker control is disabled"))
-    conn = _UnixHTTPConnection(docker_socket_path())
+    # Keep status/dashboard probes short so a hung docker.sock cannot pin gunicorn threads
+    # (admin + Mini App API share the same workers).
+    conn = _UnixHTTPConnection(docker_socket_path(), timeout=max(0.2, float(timeout)))
     payload = None
     headers = {"Content-Type": "application/json"}
     if body is not None:
@@ -235,7 +243,7 @@ def _compose_project_label() -> str:
 def status() -> BotContainerStatus:
     name = bot_container_name()
     try:
-        code, data = _request("GET", f"/containers/{name}/json")
+        code, data = _request("GET", f"/containers/{name}/json", timeout=1.5)
     except Exception as exc:  # noqa: BLE001
         return BotContainerStatus(False, False, False, name, detail=str(exc))
     if code == 404:

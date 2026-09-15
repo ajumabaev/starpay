@@ -194,23 +194,35 @@ def build_config_apps() -> list[dict[str, Any]]:
 
 
 def _metric_cards() -> list[dict[str, Any]]:
+    """Dashboard cards — short Redis cache so admin home does not hammer DB/docker on every click."""
+    from django.core.cache import cache
+
+    cache_key = "admin:dashboard:metric_cards:v1"
+    cached = cache.get(cache_key)
+    if isinstance(cached, list) and cached:
+        return cached
+
     now = timezone.now()
     day_ago = now - timedelta(days=1)
-    cfg = AppConfigSingleton.objects.filter(singleton_key="default").first()
+    cfg = AppConfigSingleton.objects.filter(singleton_key="default").only(
+        "bot_token", "maintenance_mode"
+    ).first()
     bot_st = bot_container_status()
 
     orders_24h = BuyOrder.objects.filter(created_at__gte=day_ago).count()
-    completed_24h = BuyOrder.objects.filter(status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago).count()
+    completed_24h = BuyOrder.objects.filter(
+        status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago
+    ).count()
     volume = (
-        BuyOrder.objects.filter(status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago).aggregate(
-            v=Sum("amount_usdt_charged")
-        )["v"]
+        BuyOrder.objects.filter(
+            status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago
+        ).aggregate(v=Sum("amount_usdt_charged"))["v"]
         or 0
     )
     users = User.objects.filter(telegram_id__isnull=False).count()
     pending = BuyOrder.objects.filter(status=BuyOrder.STATUS_PENDING_PAYMENT).count()
 
-    return [
+    cards = [
         {"label": str(_("Users")), "value": _fmt(users), "hint": str(_("Telegram accounts"))},
         {"label": str(_("Orders 24h")), "value": _fmt(orders_24h), "hint": str(_("Created"))},
         {"label": str(_("Completed 24h")), "value": _fmt(completed_24h), "hint": str(_("Fulfilled"))},
@@ -219,7 +231,13 @@ def _metric_cards() -> list[dict[str, Any]]:
         {"label": str(_("Pending payment")), "value": _fmt(pending), "hint": str(_("Awaiting transfer"))},
         {
             "label": str(_("Bot container")),
-            "value": str(_("Running") if bot_st.running else _("Not created") if not bot_st.exists else _("Stopped")),
+            "value": str(
+                _("Running")
+                if bot_st.running
+                else _("Not created")
+                if not bot_st.exists
+                else _("Stopped")
+            ),
             "hint": str(_("Token set")) if (cfg and cfg.bot_token) else str(_("No token")),
         },
         {
@@ -228,6 +246,8 @@ def _metric_cards() -> list[dict[str, Any]]:
             "hint": str(_("Platform status")),
         },
     ]
+    cache.set(cache_key, cards, timeout=30)
+    return cards
 
 
 def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:

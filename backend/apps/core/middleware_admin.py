@@ -48,9 +48,10 @@ class StaffLocaleMiddleware(MiddlewareMixin):
             else:
                 header = request.META.get("HTTP_ACCEPT_LANGUAGE", "")
                 language = resolve_accept_language(header)
-                if getattr(user, "is_staff", False) and not preferred:
+                if getattr(user, "is_staff", False) and not preferred and getattr(user, "pk", None):
+                    # Avoid full model save/signals on admin clicks — one cheap UPDATE.
+                    type(user).objects.filter(pk=user.pk, locale="").update(locale=language)
                     user.locale = language
-                    user.save(update_fields=["locale"])
 
         translation.activate(language)
         request.LANGUAGE_CODE = language
