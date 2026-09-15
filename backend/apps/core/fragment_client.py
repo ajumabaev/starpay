@@ -36,7 +36,7 @@ STARS_PRICE_CACHE_TTL = 300
 STARS_PRICE_LAST_GOOD_TTL = 24 * 60 * 60
 PREMIUM_PRICE_CACHE_TTL = 300
 PREMIUM_PRICE_LAST_GOOD_TTL = 24 * 60 * 60
-WALLET_BALANCE_CACHE_TTL = 45
+WALLET_BALANCE_CACHE_TTL = 90
 TONAPI_USDT_CACHE_TTL = 120
 STARS_PRICE_CACHE_KEY = "fragment:stars_price_v1:{qty}"
 STARS_PRICE_LAST_GOOD_KEY = "fragment:stars_price_last_good_v1:{qty}"
@@ -53,9 +53,19 @@ AUTH_ALERT_KEY = "fragment:auth_required_alert"
 AUTH_ALERT_TTL = 15 * 60
 # Fragment API hash (homepage) — shared across Stars/Premium; skip full page GET.
 FRAGMENT_HASH_CACHE_KEY = "fragment:api_hash_v1"
-FRAGMENT_HASH_CACHE_TTL = 90
+FRAGMENT_HASH_CACHE_TTL = 600
+FRAGMENT_HASH_LOCK_KEY = "fragment:api_hash_lock"
+FRAGMENT_HASH_LOCK_TTL = 20
+# Recipient resolve — FE already debounces; share across quote/create for a short window.
+RECIPIENT_CACHE_TTL = 90
+RECIPIENT_CACHE_KEY = "fragment:stars_recipient_v1:{handle}"
 # Fail-fast for username validate only (fulfill keeps library default ~20s).
 VALIDATE_HTTP_TIMEOUT_SEC = 8.0
+
+
+def _note_fragment_http(method: str) -> None:
+    """Lightweight hot-path counter for ops (price/hash/recipient/balance/purchase)."""
+    logger.info("fragment_http_call method=%s", method)
 
 
 def _run(coro):
@@ -164,24 +174,41 @@ async def _fetch_fragment_hash_live(cookies, headers, page_url, timeout):
 
 
 async def _fragment_hash_cached(cookies, headers, page_url, timeout) -> str:
-    """Return Fragment API hash, reusing Redis for ~90s to avoid homepage GETs."""
+    """Return Fragment API hash, reusing Redis + single-flight to avoid homepage GET storms."""
     from django.core.cache import cache
 
     cached = cache.get(FRAGMENT_HASH_CACHE_KEY)
     if isinstance(cached, str) and cached.strip():
         return cached.strip()
 
+    got_lock = cache.add(FRAGMENT_HASH_LOCK_KEY, "1", timeout=FRAGMENT_HASH_LOCK_TTL)
+    if not got_lock:
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            cached = cache.get(FRAGMENT_HASH_CACHE_KEY)
+            if isinstance(cached, str) and cached.strip():
+                return cached.strip()
+        # Lock holder stalled — fall through and fetch ourselves.
+
+    fragment_hash: Any = None
     try:
+        _note_fragment_http("hash")
         fragment_hash = await _fetch_fragment_hash_live(cookies, headers, page_url, timeout)
     except Exception:
         invalidate_fragment_hash_cache()
         raise
+    finally:
+        if got_lock:
+            try:
+                cache.delete(FRAGMENT_HASH_LOCK_KEY)
+            except Exception:  # noqa: BLE001
+                pass
 
     if isinstance(fragment_hash, str) and fragment_hash.strip():
         cache.set(FRAGMENT_HASH_CACHE_KEY, fragment_hash.strip(), timeout=FRAGMENT_HASH_CACHE_TTL)
         return fragment_hash.strip()
     invalidate_fragment_hash_cache()
-    return fragment_hash
+    return fragment_hash or ""
 
 
 def _map_fragment_error(exc: BaseException) -> ClientError:
@@ -918,6 +945,7 @@ def get_wallet_balances() -> dict[str, Decimal]:
         }
 
     try:
+        _note_fragment_http("balance")
         result = _run_with_client(_fn, require_cookies=False)
     except ClientError:
         raise
@@ -961,11 +989,11 @@ def probe_fragment_session() -> dict[str, Any]:
     async def _fn(client):
         import httpx
         from FragmentAPI.types.constants import STARS_PAGE
-        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, post_FragmentAPI
+        from FragmentAPI.utils.http import build_headers, post_FragmentAPI
 
         cookies = client._require_cookies()
         headers = build_headers(STARS_PAGE)
-        fragment_hash = await fetch_fragment_hash(
+        fragment_hash = await _fragment_hash_cached(
             cookies,
             headers,
             STARS_PAGE,
@@ -977,6 +1005,7 @@ def probe_fragment_session() -> dict[str, Any]:
                 "Fragment session expired — re-authenticate in admin",
                 503,
             )
+        _note_fragment_http("probe_recipient")
         async with httpx.AsyncClient(
             cookies=cookies,
             timeout=getattr(client, "timeout", 20.0),
@@ -1122,19 +1151,32 @@ def get_stars_price_quote(quantity: int) -> dict[str, Decimal]:
     if cached is not None:
         return cached
 
+    # During proxy bypass / warm-app storms, prefer last-good over a cold live miss.
+    try:
+        from .outbound_proxy import is_proxy_bypassed
+
+        if is_proxy_bypassed("fragment"):
+            peeked = peek_stars_price_quote(qty)
+            if peeked is not None:
+                logger.info("fragment_quote_bypass_peek qty=%s", qty)
+                return peeked
+    except Exception:  # noqa: BLE001
+        pass
+
     async def _fn(client):
         import httpx
         from FragmentAPI.types.constants import STARS_PAGE
-        from FragmentAPI.utils.http import build_headers, fetch_fragment_hash, fetch_page_ajax, post_FragmentAPI
+        from FragmentAPI.utils.http import build_headers, fetch_page_ajax, post_FragmentAPI
 
         cookies = client._require_cookies()
         headers = build_headers(STARS_PAGE)
-        fragment_hash = await fetch_fragment_hash(
+        fragment_hash = await _fragment_hash_cached(
             cookies,
             headers,
             STARS_PAGE,
             client.timeout,
         )
+        _note_fragment_http("price_stars")
         async with httpx.AsyncClient(cookies=cookies, timeout=client.timeout) as session:
             result = await post_FragmentAPI(
                 session,
@@ -1335,7 +1377,14 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
     valid usernames — we retry and try both ``@user`` / ``user`` query forms.
     Does not start OAuth (fail-fast AUTH) so blur-validate stays snappy.
     """
+    from django.core.cache import cache
+
     handle = normalize_username(username)
+    cache_key = RECIPIENT_CACHE_KEY.format(handle=handle.lower())
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("recipient"):
+        return cached
+
     # Premium-service always queries with @; bare handle also works when healthy.
     queries = (f"@{handle}", handle)
     http_timeout = VALIDATE_HTTP_TIMEOUT_SEC
@@ -1364,6 +1413,7 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
                     continue
                 raise
 
+            _note_fragment_http("recipient")
             async with httpx.AsyncClient(cookies=cookies, timeout=http_timeout) as session:
                 for query in queries:
                     try:
@@ -1440,6 +1490,10 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
 
     if not found:
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    try:
+        cache.set(cache_key, found, timeout=RECIPIENT_CACHE_TTL)
+    except Exception:  # noqa: BLE001
+        pass
     return found
 
 

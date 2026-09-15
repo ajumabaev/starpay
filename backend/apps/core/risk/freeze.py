@@ -1,0 +1,708 @@
+"""Frozen status helpers for BuyOrder and CryptoOperation."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from django.db import transaction
+from django.utils import timezone
+
+from ..domain_events import CRYPTO_OPERATION_STATUS_CHANGED, ORDER_STATUS_CHANGED
+from ..event_bus import publish_user_event
+from ..exceptions import ClientError
+from ..models import BuyOrder, CryptoOperation, Payment
+
+logger = logging.getLogger(__name__)
+
+FREEZE_SOURCE_RISK = "risk_engine"
+FREEZE_SOURCE_SYSTEM = "system"
+FREEZE_SOURCE_ADMIN = "admin"
+
+ORDER_TERMINAL = frozenset(
+    {
+        BuyOrder.STATUS_COMPLETED,
+        BuyOrder.STATUS_CANCELLED,
+        BuyOrder.STATUS_EXPIRED,
+    }
+)
+ORDER_FREEZABLE = frozenset(
+    {
+        BuyOrder.STATUS_PAID,
+        BuyOrder.STATUS_FULFILLING,
+        BuyOrder.STATUS_SWAPPING,
+        BuyOrder.STATUS_SENDING,
+        BuyOrder.STATUS_FAILED,
+        # pending_payment only via admin? Plan: freeze non-terminal active fulfill.
+        # Also allow from paid path right after settle.
+    }
+)
+
+OP_TERMINAL = frozenset(
+    {
+        CryptoOperation.STATUS_COMPLETED,
+        CryptoOperation.STATUS_CANCELLED,
+    }
+)
+OP_FREEZABLE = frozenset(
+    {
+        CryptoOperation.STATUS_PENDING,
+        CryptoOperation.STATUS_SUBMITTING,
+        CryptoOperation.STATUS_FAILED,
+    }
+)
+
+
+def client_order_status(order: BuyOrder | str) -> str:
+    """Status exposed to Mini App — never leak frozen."""
+    status = order if isinstance(order, str) else order.status
+    if status == BuyOrder.STATUS_FROZEN:
+        return BuyOrder.STATUS_FULFILLING
+    return status
+
+
+def client_op_status(op: CryptoOperation | str) -> str:
+    status = op if isinstance(op, str) else op.status
+    if status == CryptoOperation.STATUS_FROZEN:
+        return CryptoOperation.STATUS_PENDING
+    return status
+
+
+def can_freeze_order(order: BuyOrder) -> bool:
+    if order.status in ORDER_TERMINAL:
+        return False
+    if order.status == BuyOrder.STATUS_FROZEN:
+        return False
+    if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
+        return False
+    if order.status == BuyOrder.STATUS_QUOTE:
+        return False
+    return True
+
+
+def can_freeze_op(op: CryptoOperation) -> bool:
+    if op.status in OP_TERMINAL:
+        return False
+    if op.status == CryptoOperation.STATUS_FROZEN:
+        return False
+    return op.status in OP_FREEZABLE or op.status == CryptoOperation.STATUS_FAILED
+
+
+def activate_account_risk_hold(
+    user,
+    *,
+    code: str,
+    reason: str,
+    order=None,
+    op=None,
+    alert: bool = True,
+    alert_context: str = "",
+) -> bool:
+    """Soft account hold after a risk/admin freeze. User can browse; money ops force-held.
+
+    Returns True when hold newly activated. Order/op freeze callers already alert;
+    standalone activations (subscription / NFT / admin) notify ops once.
+    """
+    from .engine import get_or_create_risk_profile
+
+    if user is None:
+        return False
+    profile = get_or_create_risk_profile(user)
+    if profile.risk_hold_active:
+        # Keep original trigger; refresh reason lightly.
+        profile.risk_hold_reason = (reason or profile.risk_hold_reason or "")[:255]
+        profile.risk_hold_code = (code or profile.risk_hold_code or "")[:64]
+        profile.save(update_fields=["risk_hold_reason", "risk_hold_code", "updated_at"])
+        return False
+    profile.risk_hold_active = True
+    profile.risk_hold_at = timezone.now()
+    profile.risk_hold_code = (code or "RISK_HOLD")[:64]
+    profile.risk_hold_reason = (reason or "Account under review")[:255]
+    profile.rehab_required = True
+    update = [
+        "risk_hold_active",
+        "risk_hold_at",
+        "risk_hold_code",
+        "risk_hold_reason",
+        "rehab_required",
+        "updated_at",
+    ]
+    if order is not None:
+        profile.risk_hold_trigger_order = order
+        update.append("risk_hold_trigger_order")
+    if op is not None:
+        profile.risk_hold_trigger_op = op
+        update.append("risk_hold_trigger_op")
+    profile.last_review_at = timezone.now()
+    update.append("last_review_at")
+    profile.save(update_fields=update)
+
+    try:
+        from .personal import note_emergency_limit_penalty
+
+        note_emergency_limit_penalty(profile)
+    except Exception:  # noqa: BLE001
+        logger.exception("emergency_limit_penalty_failed user=%s", getattr(user, "id", None))
+
+    # Order/op frozen alerts already cover the same moment — skip duplicate.
+    if alert and order is None and op is None:
+        try:
+            from ..ops_alerts import enqueue_risk_review_alert
+
+            extra = []
+            ctx = (alert_context or "").strip()
+            if ctx:
+                extra.append(ctx)
+            extra.append("Money actions now force-held until admin clear-hold.")
+            enqueue_risk_review_alert(
+                user=user,
+                event="account_hold",
+                code=profile.risk_hold_code,
+                reason=profile.risk_hold_reason,
+                headline="🛡️ Account risk hold armed",
+                extra_lines=extra,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("account_risk_hold_alert_failed user=%s", getattr(user, "id", None))
+    return True
+
+
+def clear_account_risk_hold(user, *, reason: str = "") -> dict[str, Any]:
+    from .constants import REHAB_SCORE_FLOOR, REHAB_SETTLES_REQUIRED
+    from .engine import get_or_create_risk_profile
+    from .scoring import level_from_score
+
+    profile = get_or_create_risk_profile(user)
+    if not profile.risk_hold_active:
+        return {"ok": True, "cleared": False, "already_clear": True}
+    profile.risk_hold_active = False
+    profile.risk_hold_at = None
+    profile.risk_hold_code = ""
+    profile.risk_hold_reason = (reason or "Cleared by admin")[:255]
+    profile.risk_hold_trigger_order = None
+    profile.risk_hold_trigger_op = None
+    # Elevated scrutiny until N more successful settles (persisted on profile).
+    profile.rehab_required = True
+    target = int(profile.successful_money_settles or 0) + int(REHAB_SETTLES_REQUIRED)
+    profile.rehab_until_settles = target
+    # Score floor so limits do not jump back to LOW immediately after clear.
+    if int(profile.risk_score or 0) < int(REHAB_SCORE_FLOOR):
+        profile.risk_score = int(REHAB_SCORE_FLOOR)
+        if not profile.manual_override_level:
+            profile.risk_level = level_from_score(profile.risk_score)
+    profile.last_review_at = timezone.now()
+    profile.save(
+        update_fields=[
+            "risk_hold_active",
+            "risk_hold_at",
+            "risk_hold_code",
+            "risk_hold_reason",
+            "risk_hold_trigger_order",
+            "risk_hold_trigger_op",
+            "rehab_required",
+            "rehab_until_settles",
+            "risk_score",
+            "risk_level",
+            "last_review_at",
+            "updated_at",
+        ]
+    )
+    cleared_subjects = _clear_inherited_hold_flags(user)
+    try:
+        from .features import invalidate_user_risk_features
+
+        invalidate_user_risk_features(user.id)
+    except Exception:  # noqa: BLE001
+        logger.exception("clear_hold_feature_invalidate_failed")
+    return {
+        "ok": True,
+        "cleared": True,
+        "rehab_required": True,
+        "rehab_until_settles": target,
+        "cleared_inherited_subjects": cleared_subjects,
+        "score_floor": int(REHAB_SCORE_FLOOR),
+    }
+
+
+def _clear_inherited_hold_flags(user) -> int:
+    """Remove risk_hold_inherited from open orders/ops so settle does not re-freeze."""
+    from ..models import BuyOrder, CryptoOperation, SubscriptionOrder
+
+    n = 0
+    for model, open_statuses in (
+        (
+            BuyOrder,
+            {
+                BuyOrder.STATUS_PENDING_PAYMENT,
+                BuyOrder.STATUS_PAID,
+                BuyOrder.STATUS_FULFILLING,
+                BuyOrder.STATUS_SWAPPING,
+                BuyOrder.STATUS_SENDING,
+                BuyOrder.STATUS_FROZEN,
+            },
+        ),
+        (
+            CryptoOperation,
+            {
+                CryptoOperation.STATUS_PENDING,
+                CryptoOperation.STATUS_SUBMITTING,
+                CryptoOperation.STATUS_FROZEN,
+            },
+        ),
+    ):
+        qs = model.objects.filter(user_id=user.id, status__in=open_statuses)
+        for row in qs.iterator(chunk_size=100):
+            meta = row.metadata if isinstance(row.metadata, dict) else {}
+            if not meta.get("risk_hold_inherited"):
+                continue
+            meta = dict(meta)
+            meta.pop("risk_hold_inherited", None)
+            row.metadata = meta
+            row.save(update_fields=["metadata", "updated_at"] if hasattr(row, "updated_at") else ["metadata"])
+            n += 1
+    for row in SubscriptionOrder.objects.filter(
+        user_id=user.id,
+        status__in={
+            SubscriptionOrder.STATUS_PENDING_PAYMENT,
+            SubscriptionOrder.STATUS_PAID,
+        },
+    ).iterator(chunk_size=50):
+        meta = row.metadata if isinstance(row.metadata, dict) else {}
+        if not (meta.get("risk_hold_inherited") or meta.get("activation_held")):
+            continue
+        meta = dict(meta)
+        meta.pop("risk_hold_inherited", None)
+        # Keep activation_held so admin can still use Activate held; only clear inherited.
+        row.metadata = meta
+        row.save(update_fields=["metadata", "updated_at"])
+        n += 1
+    return n
+
+
+def user_has_risk_hold(user) -> bool:
+    if user is None:
+        return False
+    try:
+        profile = getattr(user, "risk_profile", None)
+        if profile is None:
+            from ..models import UserRiskProfile
+
+            profile = UserRiskProfile.objects.filter(user_id=user.id).first()
+        return bool(profile and profile.risk_hold_active)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def mark_order_frozen(
+    order: BuyOrder,
+    *,
+    code: str,
+    reason: str,
+    source: str = FREEZE_SOURCE_SYSTEM,
+    publish: bool = True,
+    alert: bool = True,
+    arm_account_hold: bool | None = None,
+) -> BuyOrder:
+    """Move order to frozen. No-op / refuse for terminal statuses.
+
+    ``arm_account_hold``: when False, freeze this order only (other money ops stay open).
+    When None, legacy rule: RISK/ADMIN sources arm account hold.
+    """
+    should_arm = (
+        bool(arm_account_hold)
+        if arm_account_hold is not None
+        else source in {FREEZE_SOURCE_RISK, FREEZE_SOURCE_ADMIN}
+    )
+    if order.status in ORDER_TERMINAL:
+        logger.info(
+            "freeze_skipped_terminal order=%s status=%s code=%s",
+            order.id,
+            order.status,
+            code,
+        )
+        return order
+    if order.status == BuyOrder.STATUS_FROZEN:
+        # Refresh reason if already frozen (keep first frozen_at).
+        order.freeze_code = (code or order.freeze_code or "")[:64]
+        order.freeze_reason = (reason or order.freeze_reason or "")[:255]
+        order.freeze_source = (source or order.freeze_source or "")[:32]
+        order.failure_code = order.freeze_code
+        order.failure_reason = order.freeze_reason
+        order.save(
+            update_fields=[
+                "freeze_code",
+                "freeze_reason",
+                "freeze_source",
+                "failure_code",
+                "failure_reason",
+                "updated_at",
+            ]
+        )
+        if should_arm:
+            activate_account_risk_hold(
+                order.user, code=order.freeze_code, reason=order.freeze_reason, order=order
+            )
+        return order
+
+    order.status = BuyOrder.STATUS_FROZEN
+    order.frozen_at = timezone.now()
+    order.freeze_code = (code or "RISK_HOLD")[:64]
+    order.freeze_reason = (reason or "Held for review")[:255]
+    order.freeze_source = (source or FREEZE_SOURCE_SYSTEM)[:32]
+    # Keep failure_* for admin list compatibility / search; client serialize strips them.
+    order.failure_code = order.freeze_code
+    order.failure_reason = order.freeze_reason
+    order.failed_at = None
+    order.save(
+        update_fields=[
+            "status",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "failed_at",
+            "updated_at",
+        ]
+    )
+    if should_arm:
+        try:
+            activate_account_risk_hold(
+                order.user, code=order.freeze_code, reason=order.freeze_reason, order=order
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("activate_risk_hold_failed order=%s", order.id)
+    else:
+        try:
+            from .personal import note_hard_limit_penalty
+            from .engine import get_or_create_risk_profile
+
+            note_hard_limit_penalty(get_or_create_risk_profile(order.user))
+        except Exception:  # noqa: BLE001
+            logger.exception("hard_limit_penalty_failed order=%s", order.id)
+    if publish:
+        data = {
+            "order_id": str(order.id),
+            "status": client_order_status(order),
+        }
+        if should_arm or source == FREEZE_SOURCE_RISK:
+            data["risk_review"] = True
+        publish_user_event(order.user_id, ORDER_STATUS_CHANGED, data=data)
+    if alert:
+        try:
+            from ..ops_alerts import enqueue_order_frozen_alert
+
+            enqueue_order_frozen_alert(order)
+        except Exception:  # noqa: BLE001
+            logger.exception("order_frozen_alert_failed order=%s", order.id)
+    return order
+
+
+def mark_op_frozen(
+    op: CryptoOperation,
+    *,
+    code: str,
+    reason: str,
+    source: str = FREEZE_SOURCE_SYSTEM,
+    publish: bool = True,
+    alert: bool = True,
+    arm_account_hold: bool | None = None,
+) -> CryptoOperation:
+    should_arm = (
+        bool(arm_account_hold)
+        if arm_account_hold is not None
+        else source in {FREEZE_SOURCE_RISK, FREEZE_SOURCE_ADMIN}
+    )
+    if op.status in OP_TERMINAL:
+        logger.info(
+            "freeze_skipped_terminal op=%s status=%s code=%s",
+            op.id,
+            op.status,
+            code,
+        )
+        return op
+    if op.status == CryptoOperation.STATUS_FROZEN:
+        op.freeze_code = (code or op.freeze_code or "")[:64]
+        op.freeze_reason = (reason or op.freeze_reason or "")[:255]
+        op.freeze_source = (source or op.freeze_source or "")[:32]
+        op.failure_code = op.freeze_code
+        op.failure_reason = op.freeze_reason
+        op.save(
+            update_fields=[
+                "freeze_code",
+                "freeze_reason",
+                "freeze_source",
+                "failure_code",
+                "failure_reason",
+                "updated_at",
+            ]
+        )
+        if should_arm:
+            activate_account_risk_hold(
+                op.user, code=op.freeze_code, reason=op.freeze_reason, op=op
+            )
+        return op
+
+    op.status = CryptoOperation.STATUS_FROZEN
+    op.frozen_at = timezone.now()
+    op.freeze_code = (code or "RISK_HOLD")[:64]
+    op.freeze_reason = (reason or "Held for review")[:255]
+    op.freeze_source = (source or FREEZE_SOURCE_SYSTEM)[:32]
+    op.failure_code = op.freeze_code
+    op.failure_reason = op.freeze_reason
+    op.save(
+        update_fields=[
+            "status",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "updated_at",
+        ]
+    )
+    if should_arm:
+        try:
+            activate_account_risk_hold(
+                op.user, code=op.freeze_code, reason=op.freeze_reason, op=op
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("activate_risk_hold_failed op=%s", op.id)
+    else:
+        try:
+            from .personal import note_hard_limit_penalty
+            from .engine import get_or_create_risk_profile
+
+            note_hard_limit_penalty(get_or_create_risk_profile(op.user))
+        except Exception:  # noqa: BLE001
+            logger.exception("hard_limit_penalty_failed op=%s", op.id)
+    if publish:
+        data = {
+            "operation_id": str(op.id),
+            "number": op.number,
+            "status": client_op_status(op),
+            "op_type": op.op_type,
+            "amount": str(op.amount),
+        }
+        if should_arm or source == FREEZE_SOURCE_RISK:
+            data["risk_review"] = True
+        publish_user_event(op.user_id, CRYPTO_OPERATION_STATUS_CHANGED, data=data)
+    if alert:
+        try:
+            from ..ops_alerts import enqueue_ops_alert
+
+            hold_line = (
+                "Account risk hold armed. User still sees Processing."
+                if should_arm
+                else "Transaction freeze only — other money ops still allowed."
+            )
+            enqueue_ops_alert(
+                "\n".join(
+                    [
+                        "🧊 Operation frozen — manual review",
+                        f"Op №{op.number or op.id}",
+                        f"Type: {op.op_type}",
+                        f"Code: {op.freeze_code or '—'}",
+                        f"Reason: {op.freeze_reason or '—'}",
+                        f"Source: {op.freeze_source or '—'}",
+                        f"User: #{op.user_id}",
+                        f"Amount: {op.amount} {op.asset_symbol}",
+                        hold_line,
+                    ]
+                )
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("op_frozen_alert_failed op=%s", op.id)
+    return op
+
+
+@transaction.atomic
+def admin_freeze_order(*, order_id: str, reason: str = "") -> dict[str, Any]:
+    order = (
+        BuyOrder.objects.select_for_update()
+        .select_related("user", "asset")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    if not can_freeze_order(order):
+        raise ClientError(
+            "ORDER_NOT_FREEZABLE",
+            "Order cannot be frozen in its current state",
+            400,
+        )
+    mark_order_frozen(
+        order,
+        code="ADMIN_FREEZE",
+        reason=(reason or "Manually frozen by admin").strip() or "Manually frozen by admin",
+        source=FREEZE_SOURCE_ADMIN,
+    )
+    return {"ok": True, "status": order.status}
+
+
+@transaction.atomic
+def admin_freeze_op(*, operation_id: str, reason: str = "") -> dict[str, Any]:
+    op = (
+        CryptoOperation.objects.select_for_update()
+        .select_related("user")
+        .filter(id=operation_id)
+        .first()
+    )
+    if not op:
+        raise ClientError("OPERATION_NOT_FOUND", "Operation not found", 404)
+    if not can_freeze_op(op):
+        raise ClientError(
+            "OPERATION_NOT_FREEZABLE",
+            "Operation cannot be frozen in its current state",
+            400,
+        )
+    mark_op_frozen(
+        op,
+        code="ADMIN_FREEZE",
+        reason=(reason or "Manually frozen by admin").strip() or "Manually frozen by admin",
+        source=FREEZE_SOURCE_ADMIN,
+    )
+    return {"ok": True, "status": op.status}
+
+
+@transaction.atomic
+def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
+    """Clear freeze → paid and enqueue fulfill (admin-approved)."""
+    order = (
+        BuyOrder.objects.select_for_update()
+        .select_related("user", "asset")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    if order.status != BuyOrder.STATUS_FROZEN:
+        raise ClientError("ORDER_NOT_FROZEN", "Order is not frozen", 400)
+
+    order.status = BuyOrder.STATUS_PAID
+    order.frozen_at = None
+    order.freeze_code = ""
+    order.freeze_reason = ""
+    order.freeze_source = ""
+    order.failure_code = ""
+    order.failure_reason = ""
+    order.failed_at = None
+    meta = dict(order.metadata or {})
+    meta["risk_admin_approved"] = True
+    meta["risk_admin_approved_at"] = timezone.now().isoformat()
+    order.metadata = meta
+    order.save(
+        update_fields=[
+            "status",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "failed_at",
+            "metadata",
+            "updated_at",
+        ]
+    )
+    publish_user_event(
+        order.user_id,
+        ORDER_STATUS_CHANGED,
+        data={"order_id": str(order.id), "status": order.status},
+    )
+    from ..tasks import fulfill_buy_order
+
+    fulfill_buy_order.delay(str(order.id))
+    return {"ok": True, "status": order.status, "queued": True}
+
+
+@transaction.atomic
+def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
+    op = (
+        CryptoOperation.objects.select_for_update()
+        .select_related("user")
+        .filter(id=operation_id)
+        .first()
+    )
+    if not op:
+        raise ClientError("OPERATION_NOT_FOUND", "Operation not found", 404)
+    if op.status != CryptoOperation.STATUS_FROZEN:
+        raise ClientError("OPERATION_NOT_FROZEN", "Operation is not frozen", 400)
+
+    if op.op_type == CryptoOperation.OP_BALANCE_TOPUP:
+        # Resume credit path via complete helper (payment already succeeded).
+        payment = op.payments.filter(status=Payment.STATUS_SUCCEEDED).order_by("-created_at").first()
+        if not payment:
+            payment = (
+                Payment.objects.filter(
+                    crypto_operation_id=op.id, status=Payment.STATUS_SUCCEEDED
+                )
+                .order_by("-created_at")
+                .first()
+            )
+        op.status = CryptoOperation.STATUS_PENDING
+        op.frozen_at = None
+        op.freeze_code = ""
+        op.freeze_reason = ""
+        op.freeze_source = ""
+        op.failure_code = ""
+        op.failure_reason = ""
+        meta = dict(op.metadata or {})
+        meta["risk_admin_approved"] = True
+        op.metadata = meta
+        op.save(
+            update_fields=[
+                "status",
+                "frozen_at",
+                "freeze_code",
+                "freeze_reason",
+                "freeze_source",
+                "failure_code",
+                "failure_reason",
+                "metadata",
+                "updated_at",
+            ]
+        )
+        if payment:
+            from ..balance_topup import complete_balance_topup_from_payment
+
+            complete_balance_topup_from_payment(
+                op=op,
+                payment=payment,
+                provider_ref=payment.provider_ref or f"admin:unfreeze:{op.id}",
+                metadata={"admin_unfreeze": True},
+            )
+            return {"ok": True, "status": CryptoOperation.STATUS_COMPLETED, "queued": False}
+        return {"ok": True, "status": op.status, "queued": False}
+
+    # Withdraw: back to pending and enqueue execute.
+    op.status = CryptoOperation.STATUS_PENDING
+    op.frozen_at = None
+    op.freeze_code = ""
+    op.freeze_reason = ""
+    op.freeze_source = ""
+    op.failure_code = ""
+    op.failure_reason = ""
+    meta = dict(op.metadata or {})
+    meta["risk_admin_approved"] = True
+    op.metadata = meta
+    op.save(
+        update_fields=[
+            "status",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "metadata",
+            "updated_at",
+        ]
+    )
+    from ..tasks import execute_crypto_operation_task
+
+    execute_crypto_operation_task.delay(str(op.id))
+    return {"ok": True, "status": op.status, "queued": True}

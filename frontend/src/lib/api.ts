@@ -183,6 +183,15 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
   }
   if (typeof window !== "undefined") {
     headers.set("Accept-Language", getCurrentLocale());
+    try {
+      const { telegramPlatformHeaders } = await import("@/lib/device-id");
+      const trail = telegramPlatformHeaders();
+      for (const [k, v] of Object.entries(trail)) {
+        if (v && !headers.has(k)) headers.set(k, v);
+      }
+    } catch {
+      // ignore device trail failures
+    }
   }
 
   // Telegram initData for login and /me profile sync.

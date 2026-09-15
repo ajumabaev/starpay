@@ -46,15 +46,25 @@ def set_timezone_view(request):
     if not is_valid_iana_timezone(tz_name):
         return HttpResponseBadRequest("invalid timezone")
 
-    request.session[SESSION_TIMEZONE_KEY] = tz_name
+    session_changed = (request.session.get(SESSION_TIMEZONE_KEY) or "").strip() != tz_name
+    if session_changed:
+        request.session[SESSION_TIMEZONE_KEY] = tz_name
 
+    updated = False
     user = request.user
     if getattr(user, "is_authenticated", False) and getattr(user, "is_staff", False):
         if (getattr(user, "timezone", None) or "").strip() != tz_name:
             user.timezone = tz_name
             user.save(update_fields=["timezone"])
+            updated = True
 
-    return JsonResponse({"ok": True, "timezone": tz_name})
-
+    return JsonResponse(
+        {
+            "ok": True,
+            "timezone": tz_name,
+            "updated": updated,
+            "session_changed": session_changed,
+        }
+    )
 
 admin_site = StarPayAdminSite(name="admin")

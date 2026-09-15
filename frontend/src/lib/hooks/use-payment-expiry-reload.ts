@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 /**
  * Refetch when a card payment window closes — timer is never shown in UI.
@@ -11,6 +11,9 @@ export function usePaymentExpiryReload(
   reload: () => void,
   enabled = true,
 ) {
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
   useEffect(() => {
     if (!enabled || !expiresAt) return;
     const expiresMs = new Date(expiresAt).getTime();
@@ -19,10 +22,10 @@ export function usePaymentExpiryReload(
     const schedule = () => {
       const delay = expiresMs - Date.now();
       if (delay <= 0) {
-        void reload();
+        void reloadRef.current();
         return undefined;
       }
-      return window.setTimeout(() => void reload(), delay + 300);
+      return window.setTimeout(() => void reloadRef.current(), delay + 300);
     };
 
     let timer = schedule();
@@ -36,5 +39,5 @@ export function usePaymentExpiryReload(
       if (timer != null) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [enabled, expiresAt, reload]);
+  }, [enabled, expiresAt]);
 }

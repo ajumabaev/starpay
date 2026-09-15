@@ -69,8 +69,18 @@ def match_payment_to_order(
         return False
 
     if payment.order_id:
-        from .tasks import fulfill_buy_order
+        from .risk.gates import after_buy_order_paid, extract_payment_fingerprint
 
-        fulfill_buy_order.delay(str(payment.order_id))
+        order = payment.order
+        if order is None:
+            from .models import BuyOrder
+
+            order = BuyOrder.objects.filter(id=payment.order_id).select_related("user", "asset").first()
+        if order is not None:
+            after_buy_order_paid(
+                order,
+                payment=payment,
+                fingerprint=extract_payment_fingerprint(payment),
+            )
     # Subscription + balance top-up are finalized inside confirm_card_payment_match.
     return True

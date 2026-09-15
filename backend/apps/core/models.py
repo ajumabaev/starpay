@@ -198,10 +198,16 @@ class User(AbstractUser):
     locale = models.CharField(max_length=5, default="en")
     timezone = models.CharField(max_length=64, default="UTC")
     preferred_currency = models.CharField(max_length=3, default="USD")
-    is_blocked = models.BooleanField(default=False)
+    is_blocked = models.BooleanField(
+        default=False,
+        help_text="Mini App ban: blocks API mutations and money settlement/fulfillment.",
+    )
     reward_balance_frozen = models.BooleanField(
         default=False,
-        help_text="When True, Stars debits (buy, withdraw, NFT fees) are blocked.",
+        help_text=(
+            "When True, Stars debits (buy, withdraw, NFT fees) and balance top-ups "
+            "are blocked; pending top-up credits are held."
+        ),
     )
     nft_inventory_frozen = models.BooleanField(
         default=False,
@@ -555,6 +561,31 @@ class AppConfigSingleton(models.Model):
     order_notify_chat_id = models.BigIntegerField(null=True, blank=True, default=None)
     order_notify_resolved_for = models.CharField(max_length=128, blank=True, default="")
     order_notify_status = models.CharField(max_length=200, blank=True, default="")
+
+    # Antifraud / AML risk engine (hidden limits; UX Asset bounds stay separate).
+    risk_engine_enabled = models.BooleanField(
+        default=True,
+        help_text="When True, post-payment fulfillment goes through the risk engine.",
+    )
+    risk_hold_amount_uzs = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("400000"),
+        help_text="Amounts at/above this UZS may be held for new/low-history accounts.",
+    )
+    risk_new_account_hours = models.PositiveIntegerField(
+        default=24,
+        help_text="Account younger than this many hours counts as new for risk scoring.",
+    )
+    risk_limits = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "Optional per-level overrides: "
+            '{ "LOW": { "max_order_uzs": "...", "max_withdraw_stars": "...", '
+            '"max_topup_uzs": "...", "daily_volume_uzs": "...", "auto_fulfill": true }, ... }'
+        ),
+    )
 
     config_version = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1593,6 +1624,7 @@ class BuyOrder(models.Model):
     STATUS_SENDING = "sending"
     STATUS_COMPLETED = "completed"
     STATUS_FAILED = "failed"
+    STATUS_FROZEN = "frozen"
     STATUS_CANCELLED = "cancelled"
     STATUS_EXPIRED = "expired"
     STATUS_CHOICES = [
@@ -1604,6 +1636,7 @@ class BuyOrder(models.Model):
         (STATUS_SENDING, _("Sending")),
         (STATUS_COMPLETED, _("Completed")),
         (STATUS_FAILED, _("Failed")),
+        (STATUS_FROZEN, _("Frozen")),
         (STATUS_CANCELLED, _("Cancelled")),
         (STATUS_EXPIRED, _("Expired")),
     ]
@@ -1671,6 +1704,16 @@ class BuyOrder(models.Model):
     failure_reason = models.CharField(max_length=255, blank=True, default="")
     # Machine code for client i18n (e.g. INSUFFICIENT_TREASURY).
     failure_code = models.CharField(max_length=64, blank=True, default="")
+
+    frozen_at = models.DateTimeField(null=True, blank=True)
+    freeze_reason = models.CharField(max_length=255, blank=True, default="")
+    freeze_code = models.CharField(max_length=64, blank=True, default="")
+    freeze_source = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="risk_engine | system | admin",
+    )
 
     swap_tx_hash = models.CharField(max_length=128, blank=True, default="")
     payout_tx_hash = models.CharField(max_length=128, blank=True, default="")
@@ -2025,12 +2068,14 @@ class CryptoOperation(models.Model):
     STATUS_SUBMITTING = "submitting"
     STATUS_COMPLETED = "completed"
     STATUS_FAILED = "failed"
+    STATUS_FROZEN = "frozen"
     STATUS_CANCELLED = "cancelled"
     STATUS_CHOICES = [
         (STATUS_PENDING, _("Pending")),
         (STATUS_SUBMITTING, _("Submitting")),
         (STATUS_COMPLETED, _("Completed")),
         (STATUS_FAILED, _("Failed")),
+        (STATUS_FROZEN, _("Frozen")),
         (STATUS_CANCELLED, _("Cancelled")),
     ]
 
@@ -2056,6 +2101,15 @@ class CryptoOperation(models.Model):
     external_id = models.CharField(max_length=128, blank=True, default="")
     failure_code = models.CharField(max_length=64, blank=True, default="")
     failure_reason = models.CharField(max_length=255, blank=True, default="")
+    frozen_at = models.DateTimeField(null=True, blank=True)
+    freeze_reason = models.CharField(max_length=255, blank=True, default="")
+    freeze_code = models.CharField(max_length=64, blank=True, default="")
+    freeze_source = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="risk_engine | system | admin",
+    )
     idempotency_key = models.CharField(max_length=128, unique=True)
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -2070,6 +2124,260 @@ class CryptoOperation(models.Model):
 
     def __str__(self) -> str:
         return f"Op №{self.number} · {self.op_type} · {self.amount} {self.asset_symbol} ({self.status})"
+
+
+class UserRiskProfile(models.Model):
+    """Per-user antifraud profile (score + level + component scores)."""
+
+    LEVEL_LOW = "LOW"
+    LEVEL_MEDIUM = "MEDIUM"
+    LEVEL_HIGH = "HIGH"
+    LEVEL_BLOCKED = "BLOCKED"
+    LEVEL_CHOICES = [
+        (LEVEL_LOW, _("Low")),
+        (LEVEL_MEDIUM, _("Medium")),
+        (LEVEL_HIGH, _("High")),
+        (LEVEL_BLOCKED, _("Blocked")),
+    ]
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="risk_profile")
+    risk_score = models.PositiveSmallIntegerField(default=0)
+    risk_level = models.CharField(max_length=16, choices=LEVEL_CHOICES, default=LEVEL_LOW, db_index=True)
+    velocity_score = models.PositiveSmallIntegerField(default=0)
+    payment_score = models.PositiveSmallIntegerField(default=0)
+    account_score = models.PositiveSmallIntegerField(default=0)
+    device_score = models.PositiveSmallIntegerField(default=0)
+    behavior_score = models.PositiveSmallIntegerField(default=0)
+    amount_score = models.PositiveSmallIntegerField(default=0)
+    manual_override_level = models.CharField(
+        max_length=16,
+        choices=LEVEL_CHOICES,
+        blank=True,
+        default="",
+        help_text="When set, overrides computed risk_level.",
+    )
+    override_reason = models.CharField(max_length=255, blank=True, default="")
+    first_seen_at = models.DateTimeField(null=True, blank=True)
+    last_payment_at = models.DateTimeField(null=True, blank=True)
+    last_review_at = models.DateTimeField(null=True, blank=True)
+
+    # Soft account hold after a RISK freeze (not system/treasury errors).
+    risk_hold_active = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="When True, subsequent money ops are force-held (user can still browse).",
+    )
+    risk_hold_at = models.DateTimeField(null=True, blank=True)
+    risk_hold_code = models.CharField(max_length=64, blank=True, default="")
+    risk_hold_reason = models.CharField(max_length=255, blank=True, default="")
+    risk_hold_trigger_order = models.ForeignKey(
+        "BuyOrder",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    risk_hold_trigger_op = models.ForeignKey(
+        "CryptoOperation",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    # Trust progression: only successful money outcomes increment this (not idle time).
+    successful_money_settles = models.PositiveIntegerField(
+        default=0,
+        help_text="Count of successful buy/topup/withdraw/subscription/NFT settles.",
+    )
+    # After a RISK hold is cleared by admin, keep elevated scrutiny until settles recover.
+    rehab_required = models.BooleanField(
+        default=False,
+        help_text="Elevated scrutiny after risk hold; cleared after successful settles.",
+    )
+    rehab_until_settles = models.PositiveIntegerField(
+        default=0,
+        help_text="Clear rehab_required once successful_money_settles reaches this value.",
+    )
+    # Personal ceiling adjusters (basis points, 10000 = 1.0). Neutral = no change.
+    limit_bonus_bp = models.PositiveIntegerField(
+        default=10000,
+        help_text="Personal limit growth factor in basis points (10000=1.0). Grows on clean settles.",
+    )
+    limit_penalty_bp = models.PositiveIntegerField(
+        default=10000,
+        help_text="Personal limit shrink factor in basis points (10000=1.0). Shrinks on hard/emergency.",
+    )
+    last_limit_adjust_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Local date of last personal limit bonus/penalty adjust.",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        verbose_name = "User risk profile"
+        verbose_name_plural = "User risk profiles"
+
+    def __str__(self) -> str:
+        return f"Risk {self.user_id}: {self.risk_score}/{self.risk_level}"
+
+
+class RiskAssessment(models.Model):
+    """Snapshot of a risk decision for a payment / order / crypto operation."""
+
+    KIND_ORDER = "order"
+    KIND_TOPUP = "topup"
+    KIND_WITHDRAW = "withdraw"
+    KIND_SUBSCRIPTION = "subscription"
+    KIND_CHOICES = [
+        (KIND_ORDER, _("Order")),
+        (KIND_TOPUP, _("Top-up")),
+        (KIND_WITHDRAW, _("Withdraw")),
+        (KIND_SUBSCRIPTION, _("Subscription")),
+    ]
+
+    DECISION_ALLOW = "allow"
+    DECISION_DELAY = "delay"
+    DECISION_HOLD = "hold"
+    DECISION_REJECT = "reject"
+    DECISION_CHOICES = [
+        (DECISION_ALLOW, _("Allow")),
+        (DECISION_DELAY, _("Delay")),
+        (DECISION_HOLD, _("Hold")),
+        (DECISION_REJECT, _("Reject")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="risk_assessments")
+    order = models.ForeignKey(
+        BuyOrder, null=True, blank=True, on_delete=models.SET_NULL, related_name="risk_assessments"
+    )
+    payment = models.ForeignKey(
+        "Payment", null=True, blank=True, on_delete=models.SET_NULL, related_name="risk_assessments"
+    )
+    crypto_operation = models.ForeignKey(
+        CryptoOperation,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="risk_assessments",
+    )
+    kind = models.CharField(max_length=32, choices=KIND_CHOICES, db_index=True)
+    decision = models.CharField(max_length=16, choices=DECISION_CHOICES, db_index=True)
+    risk_score = models.PositiveSmallIntegerField(default=0)
+    risk_level = models.CharField(max_length=16, blank=True, default="")
+    user_risk_score = models.PositiveSmallIntegerField(default=0)
+    user_risk_level = models.CharField(max_length=16, blank=True, default="")
+    factors = models.JSONField(default=list, blank=True)
+    fingerprint = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Safe payment fingerprint (provider ref, IP, card_id) — never PAN/CVV.",
+    )
+    reason_codes = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Immutable machine reason codes at decision time (e.g. LIMIT_HARD, NEW_DEVICE).",
+    )
+    context_snapshot = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Immutable layered context: device/network/payment/account/velocity/tx/relationship.",
+    )
+    engine_version = models.CharField(max_length=32, blank=True, default="")
+    policy_version = models.CharField(max_length=64, blank=True, default="")
+    limit_stage = models.CharField(max_length=16, blank=True, default="")
+    arm_account_hold = models.BooleanField(default=False)
+    amount_uzs = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    amount_stars = models.DecimalField(max_digits=28, decimal_places=18, null=True, blank=True)
+    reason = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="risk_assess_user_created_idx"),
+            models.Index(fields=["decision", "created_at"], name="risk_assess_decision_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"RiskAssess {self.decision} score={self.risk_score} ({self.kind})"
+
+
+class ActionSnapshot(models.Model):
+    """Persisted client/action fingerprint for antifraud audit trail."""
+
+    KIND_LOGIN = "login"
+    KIND_CREATE_ORDER = "create_order"
+    KIND_CHECKOUT = "checkout"
+    KIND_CREATE_TOPUP = "create_topup"
+    KIND_CREATE_WITHDRAW = "create_withdraw"
+    KIND_CREATE_SUBSCRIPTION = "create_subscription"
+    KIND_NFT_WITHDRAW = "nft_withdraw"
+    KIND_SETTLE_PAYMENT = "settle_payment"
+    KIND_FULFILL_START = "fulfill_start"
+    KIND_WITHDRAW_EXECUTE = "withdraw_execute"
+    KIND_CHOICES = [
+        (KIND_LOGIN, _("Login")),
+        (KIND_CREATE_ORDER, _("Create order")),
+        (KIND_CHECKOUT, _("Checkout")),
+        (KIND_CREATE_TOPUP, _("Create top-up")),
+        (KIND_CREATE_WITHDRAW, _("Create withdraw")),
+        (KIND_CREATE_SUBSCRIPTION, _("Create subscription")),
+        (KIND_NFT_WITHDRAW, _("NFT withdraw")),
+        (KIND_SETTLE_PAYMENT, _("Settle payment")),
+        (KIND_FULFILL_START, _("Fulfill start")),
+        (KIND_WITHDRAW_EXECUTE, _("Withdraw execute")),
+    ]
+
+    SOURCE_API = "api"
+    SOURCE_WEBHOOK = "webhook"
+    SOURCE_WORKER = "worker"
+    SOURCE_HUMO = "humo"
+    SOURCE_CHOICES = [
+        (SOURCE_API, _("API")),
+        (SOURCE_WEBHOOK, _("Webhook")),
+        (SOURCE_WORKER, _("Worker")),
+        (SOURCE_HUMO, _("HUMO")),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="action_snapshots")
+    kind = models.CharField(max_length=32, choices=KIND_CHOICES, db_index=True)
+    subject_type = models.CharField(max_length=32, blank=True, default="", db_index=True)
+    subject_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    client_ip = models.CharField(max_length=64, blank=True, default="")
+    user_agent = models.CharField(max_length=512, blank=True, default="")
+    accept_language = models.CharField(max_length=128, blank=True, default="")
+    device_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    session_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    tg_platform = models.CharField(max_length=32, blank=True, default="")
+    tg_version = models.CharField(max_length=32, blank=True, default="")
+    telegram_id = models.BigIntegerField(null=True, blank=True)
+    auth_date = models.CharField(max_length=32, blank=True, default="")
+    payment_provider = models.CharField(max_length=32, blank=True, default="")
+    provider_ref = models.CharField(max_length=128, blank=True, default="")
+    card_id = models.CharField(max_length=64, blank=True, default="")
+    raw = models.JSONField(default=dict, blank=True)
+    source = models.CharField(max_length=16, choices=SOURCE_CHOICES, default=SOURCE_API, db_index=True)
+    captured_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-captured_at"]
+        indexes = [
+            models.Index(fields=["user", "captured_at"], name="action_snap_user_captured_idx"),
+            models.Index(fields=["kind", "captured_at"], name="action_snap_kind_captured_idx"),
+            models.Index(fields=["subject_type", "subject_id"], name="action_snap_subject_idx"),
+        ]
+        verbose_name = "Action snapshot"
+        verbose_name_plural = "Action snapshots"
+
+    def __str__(self) -> str:
+        return f"Snap {self.kind} user={self.user_id} @ {self.captured_at}"
 
 
 class ReferralReward(models.Model):

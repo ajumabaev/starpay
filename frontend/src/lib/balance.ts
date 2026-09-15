@@ -59,6 +59,8 @@ export type BalanceTopupOperation = {
       last4: string;
     } | null;
   } | null;
+  risk_review?: boolean;
+  meta_safe?: { risk_review?: boolean };
 };
 
 export function fetchRewardLedger(opts: {

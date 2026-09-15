@@ -4,6 +4,7 @@ import logging
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError
 from django.db.models import Sum
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from ninja import NinjaAPI, Router, Schema
@@ -211,6 +212,12 @@ def _require_user(request, *, mutation: bool = False):
     return user
 
 
+def _client_fingerprint(request, *, user=None, kind: str = "", extra: dict | None = None) -> dict:
+    from .risk.fingerprint import capture_from_request
+
+    return capture_from_request(request, user=user, kind=kind, extra=extra)
+
+
 def _user_payload(user) -> dict:
     """Only fields the Mini App reads (auth, locale, timezone, currency, username)."""
     from .rewards import get_or_create_reward_balance
@@ -342,6 +349,17 @@ def auth_telegram(request, payload: TGAuthIn):
 
     user.last_login = dj_timezone.now()
     user.save(update_fields=["last_login"])
+    from .risk.engine import get_or_create_risk_profile
+    from .risk.fingerprint import KIND_LOGIN, persist_action_snapshot
+
+    fp = _client_fingerprint(request, user=user, kind=KIND_LOGIN)
+    persist_action_snapshot(user=user, kind=KIND_LOGIN, snapshot=fp)
+    try:
+        profile = get_or_create_risk_profile(user)
+        profile.last_review_at = dj_timezone.now()
+        profile.save(update_fields=["last_review_at", "updated_at"])
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("login_risk_profile_touch_failed")
     access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
     refresh = create_refresh_token(user_id=user.id)
     response = JsonResponse({"client_message": "Authentication successful", "user": _user_payload(user)})
@@ -359,8 +377,10 @@ def auth_refresh(request):
     except ValueError as exc:
         raise ClientError("AUTH_REQUIRED", "Authentication required", 401) from exc
     user = User.objects.filter(id=payload.get("user_id")).first()
-    if not user or user.is_blocked:
+    if not user:
         raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    if user.is_blocked:
+        raise ClientError("USER_BLOCKED", "User is blocked", 403)
     access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
     refresh = create_refresh_token(user_id=user.id)
     response = JsonResponse({"client_message": "Session refreshed", "user": _user_payload(user)})
@@ -457,6 +477,7 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
             "telegram_first_name": user.telegram_first_name,
             "telegram_last_name": user.telegram_last_name,
             "telegram_username": user.telegram_username,
+            "is_blocked": bool(user.is_blocked),
         }
     )
 
@@ -1122,11 +1143,20 @@ def inventory_update_price(request, slug: str, payload: NftPriceIn):
 def inventory_withdraw_nft(request, slug: str, payload: NftWithdrawIn):
     user = _require_user(request, mutation=True)
     from .nft_inventory import withdraw_user_nft
+    from .risk.fingerprint import KIND_NFT_WITHDRAW
 
-    return _inventory_row_payload(
-        withdraw_user_nft(user, slug, recipient=payload.recipient or ""),
-        user=user,
+    fp = _client_fingerprint(request, user=user, kind=KIND_NFT_WITHDRAW)
+    row = withdraw_user_nft(
+        user, slug, recipient=payload.recipient or "", client_fingerprint=fp
     )
+    out = _inventory_row_payload(row, user=user)
+    from .risk.gates import user_risk_review_payload
+
+    review = user_risk_review_payload(user)
+    if review.get("risk_review"):
+        out["risk_review"] = True
+        out["meta_safe"] = {"risk_review": True}
+    return out
 
 
 @router.get("/nfts")
@@ -1528,6 +1558,9 @@ def orders_create(request, payload: CreateOrderIn):
     if qty is None and payload.amount_crypto:
         parsed = _parse_decimal(payload.amount_crypto, "amount_crypto")
         qty = int(parsed) if parsed is not None else None
+    from .risk.fingerprint import KIND_CREATE_ORDER
+
+    fp = _client_fingerprint(request, user=user, kind=KIND_CREATE_ORDER)
     order = create_buy_order(
         user=user,
         asset_symbol=payload.asset,
@@ -1540,6 +1573,7 @@ def orders_create(request, payload: CreateOrderIn):
         gift_anonymous=bool(payload.gift_anonymous),
         gift_message=(payload.gift_message or "")[:200],
         nft_slug=payload.nft_slug,
+        client_fingerprint=fp,
     )
     return serialize_order(order)
 
@@ -1586,9 +1620,10 @@ def orders_pay_mock(request, order_id: str, payload: MockPayIn):
     """Dev-only. Production uses HUMO Telegram scrape → confirm_card_payment_match."""
     user = _require_user(request, mutation=True)
     order = mock_pay_order(user=user, order_id=order_id, idempotency_key=payload.idempotency_key)
-    from .tasks import fulfill_buy_order
+    from .risk.gates import after_buy_order_paid
 
-    fulfill_buy_order.delay(str(order.id))
+    payment = order.payments.order_by("-created_at").first()
+    after_buy_order_paid(order, payment=payment)
     order.refresh_from_db()
     return serialize_order(order)
 
@@ -1597,9 +1632,13 @@ def orders_pay_mock(request, order_id: str, payload: MockPayIn):
 def orders_checkout(request, order_id: str, payload: CheckoutIn):
     """Start external checkout (Click / Payme / Whop / Prime). P2P uses the card pay page."""
     from .checkout import start_checkout
+    from .risk.fingerprint import KIND_CHECKOUT
 
     user = _require_user(request, mutation=True)
-    return start_checkout(user=user, method=payload.method, order_id=order_id)
+    fp = _client_fingerprint(request, user=user, kind=KIND_CHECKOUT)
+    return start_checkout(
+        user=user, method=payload.method, order_id=order_id, client_fingerprint=fp
+    )
 
 
 @router.post("/orders/{order_id}/cancel")
@@ -1751,11 +1790,14 @@ def balance_topup_quote(request, quantity: int = 50):
 def balance_topup_create(request, payload: BalanceTopupIn):
     user = _require_user(request, mutation=True)
     from .balance_topup import create_balance_topup, serialize_balance_topup
+    from .risk.fingerprint import KIND_CREATE_TOPUP
 
+    fp = _client_fingerprint(request, user=user, kind=KIND_CREATE_TOPUP)
     op = create_balance_topup(
         user=user,
         quantity=int(payload.quantity),
         idempotency_key=payload.idempotency_key or "",
+        client_fingerprint=fp,
     )
     return serialize_balance_topup(op)
 
@@ -1793,10 +1835,15 @@ def balance_topup_cancel(request, operation_id: str):
 def balance_topup_checkout(request, operation_id: str, payload: CheckoutIn):
     """Start Click/Payme/… checkout for a pending balance top-up (P2P restores card pay)."""
     from .checkout import start_checkout
+    from .risk.fingerprint import KIND_CHECKOUT
 
     user = _require_user(request, mutation=True)
+    fp = _client_fingerprint(request, user=user, kind=KIND_CHECKOUT)
     return start_checkout(
-        user=user, method=payload.method, crypto_operation_id=operation_id
+        user=user,
+        method=payload.method,
+        crypto_operation_id=operation_id,
+        client_fingerprint=fp,
     )
 
 
@@ -1804,16 +1851,19 @@ def balance_topup_checkout(request, operation_id: str, payload: CheckoutIn):
 def rewards_withdraw(request, payload: RewardWithdrawIn):
     user = _require_user(request, mutation=True)
     from .rewards import create_reward_withdraw, serialize_crypto_operation
+    from .risk.fingerprint import KIND_CREATE_WITHDRAW
     from .tasks import execute_crypto_operation_task
 
     amount = _parse_decimal(payload.amount, "amount")
     if amount is None:
         raise ClientError("INVALID_AMOUNT", "Invalid amount", 400)
+    fp = _client_fingerprint(request, user=user, kind=KIND_CREATE_WITHDRAW)
     op = create_reward_withdraw(
         user=user,
         amount=amount,
         destination_address=payload.destination_address,
         idempotency_key=payload.idempotency_key or "",
+        client_fingerprint=fp,
     )
     execute_crypto_operation_task.delay(str(op.id))
     return serialize_crypto_operation(op)
@@ -1901,12 +1951,15 @@ def subscriptions_me(request):
 @router.post("/subscriptions/orders")
 def subscriptions_create(request, payload: SubscriptionOrderIn):
     user = _require_user(request, mutation=True)
+    from .risk.fingerprint import KIND_CREATE_SUBSCRIPTION
     from .subscriptions import create_subscription_order, serialize_subscription_order
 
+    fp = _client_fingerprint(request, user=user, kind=KIND_CREATE_SUBSCRIPTION)
     order = create_subscription_order(
         user=user,
         plan_code=payload.plan_code,
         idempotency_key=payload.idempotency_key,
+        client_fingerprint=fp,
     )
     return serialize_subscription_order(order)
 
@@ -1946,9 +1999,16 @@ def subscriptions_pay_mock(request, order_id: str, payload: MockPayIn):
 @router.post("/subscriptions/orders/{order_id}/checkout")
 def subscriptions_checkout(request, order_id: str, payload: CheckoutIn):
     from .checkout import start_checkout
+    from .risk.fingerprint import KIND_CHECKOUT
 
     user = _require_user(request, mutation=True)
-    return start_checkout(user=user, method=payload.method, subscription_order_id=order_id)
+    fp = _client_fingerprint(request, user=user, kind=KIND_CHECKOUT)
+    return start_checkout(
+        user=user,
+        method=payload.method,
+        subscription_order_id=order_id,
+        client_fingerprint=fp,
+    )
 
 
 @router.post("/webhooks/inpay/")
@@ -2413,4 +2473,49 @@ def validation_error_handler(request, exc: NinjaValidationError):
         request,
         {"code": "VALIDATION_ERROR", "client_message": "Invalid request", "meta_safe": {"errors": exc.errors}},
         status=422,
+    )
+
+
+@api.exception_handler(IntegrityError)
+def integrity_error_handler(request, exc: IntegrityError):
+    logger.warning("api_integrity_error path=%s err=%s", getattr(request, "path", ""), str(exc)[:200])
+    return api.create_response(
+        request,
+        {
+            "code": "OPERATION_BUSY",
+            "client_message": "Please try again in a moment",
+            "meta_safe": {},
+        },
+        status=503,
+    )
+
+
+@api.exception_handler(Exception)
+def unhandled_exception_handler(request, exc: Exception):
+    # Keep Django/Ninja control-flow exceptions on their normal paths.
+    from django.core.exceptions import PermissionDenied
+    from django.http import Http404
+
+    if isinstance(
+        exc,
+        (ClientError, NinjaValidationError, IntegrityError, Http404, PermissionDenied),
+    ):
+        raise
+    logger.exception("api_unhandled_error path=%s", getattr(request, "path", ""))
+    try:
+        from .ops_alerts import maybe_enqueue_client_ops_alert
+
+        maybe_enqueue_client_ops_alert(
+            code="INTERNAL_ERROR",
+            message="Unhandled server error",
+            path=getattr(request, "path", "") or "",
+            status_code=500,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("internal_ops_alert_hook_failed")
+    # Match config.handlers.handler500 shape — never include traceback in JSON.
+    return api.create_response(
+        request,
+        {"code": "INTERNAL_ERROR", "client_message": "Something went wrong", "meta_safe": {}},
+        status=500,
     )

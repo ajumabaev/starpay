@@ -211,8 +211,8 @@ def enqueue_order_failed_alert(order) -> None:
     except Exception:  # noqa: BLE001
         asset_symbol = ""
     user_bit = f"@{username}" if username else f"user#{order.user_id}"
-    code = (getattr(order, "failure_code", None) or "").strip()
-    reason = (getattr(order, "failure_reason", None) or "").strip()
+    code = (getattr(order, "failure_code", None) or getattr(order, "freeze_code", None) or "").strip()
+    reason = (getattr(order, "failure_reason", None) or getattr(order, "freeze_reason", None) or "").strip()
     headline = _failure_headline(code, reason)
 
     lines = [
@@ -233,6 +233,97 @@ def enqueue_order_failed_alert(order) -> None:
         )
 
     enqueue_ops_alert("\n".join(lines))
+
+
+def enqueue_order_frozen_alert(order) -> None:
+    username = ""
+    try:
+        username = getattr(order.user, "telegram_username", "") or ""
+    except Exception:  # noqa: BLE001
+        username = ""
+    user_bit = f"@{username}" if username else f"user#{order.user_id}"
+    code = (getattr(order, "freeze_code", None) or getattr(order, "failure_code", None) or "").strip()
+    reason = (getattr(order, "freeze_reason", None) or getattr(order, "failure_reason", None) or "").strip()
+    source = (getattr(order, "freeze_source", None) or "").strip()
+    lines = [
+        "🧊 Order frozen — manual review required",
+        f"Order №{order.number or order.id}",
+        f"Code: {code or '—'}",
+        f"Reason: {reason or '—'}",
+        f"Source: {source or '—'}",
+        f"User: {user_bit}",
+        f"Fiat: {order.amount_fiat} {order.fiat_currency}",
+        f"Crypto: {order.amount_crypto}",
+    ]
+    if (source or "").strip() in {"risk_engine", "admin"}:
+        lines.append("Account risk hold may be armed. User still sees Processing.")
+    else:
+        lines.append("Transaction freeze only — other money ops still allowed.")
+    lines.append("Unfreeze + Process in admin when ready.")
+    enqueue_ops_alert("\n".join(lines))
+
+
+_RISK_REVIEW_ALERT_TTL_SEC = 90
+
+
+def enqueue_risk_review_alert(
+    *,
+    user,
+    event: str,
+    code: str = "",
+    reason: str = "",
+    headline: str = "",
+    extra_lines: list[str] | None = None,
+    ttl_sec: int = _RISK_REVIEW_ALERT_TTL_SEC,
+) -> bool:
+    """Throttled ops ping for serious risk decisions (hold / block / subject stuck).
+
+    Dedupes by ``user_id:event`` so account-hold + freeze paths do not spam.
+    Safe from workers — never raises to callers.
+    """
+    if user is None:
+        return False
+    user_id = getattr(user, "id", None)
+    if not user_id:
+        return False
+    event_key = (event or "").strip().lower()[:80]
+    if not event_key:
+        return False
+    key = f"{int(user_id)}:{event_key}"
+    ttl = max(30, int(ttl_sec))
+    try:
+        from django.core.cache import cache
+
+        if not cache.add(f"ops:risk_review:{key}", "1", timeout=ttl):
+            return False
+    except Exception:  # noqa: BLE001
+        logger.exception("risk_review_alert_throttle_failed key=%s", key)
+        # Fall through — better a duplicate than a silent miss.
+
+    username = ""
+    try:
+        username = getattr(user, "telegram_username", "") or ""
+    except Exception:  # noqa: BLE001
+        username = ""
+    user_bit = f"@{username}" if username else f"user#{user_id}"
+    title = (headline or "").strip() or "🛡️ Risk review — manual attention"
+    lines = [
+        title,
+        f"User: {user_bit}",
+        f"Code: {(code or '—').strip() or '—'}",
+        f"Reason: {(reason or '—').strip() or '—'}",
+        f"Event: {(event or '—').strip() or '—'}",
+    ]
+    for line in extra_lines or ():
+        text = str(line or "").strip()
+        if text:
+            lines.append(text)
+    try:
+        enqueue_ops_alert("\n".join(lines)[:4000])
+    except Exception:  # noqa: BLE001
+        logger.exception("risk_review_alert_enqueue_failed user=%s event=%s", user_id, event)
+        return False
+    return True
 
 
 # Client-facing failures that lose checkouts / trust — alert ops (throttled).
@@ -302,6 +393,9 @@ def maybe_enqueue_client_ops_alert(
     """
     key = (code or "").strip().upper()
     if not key:
+        return False
+    # Transient gift-media stampede / busy — noisy for ops, recoverable by clients.
+    if key == "GIFT_MEDIA_UNAVAILABLE":
         return False
     status = int(status_code or 0)
     # Unknown 5xx also matter; 4xx noise (auth/validation) does not.

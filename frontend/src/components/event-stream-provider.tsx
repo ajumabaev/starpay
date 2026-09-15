@@ -7,6 +7,7 @@ import {
   showOrderStatusToast,
   showRewardAutoCreditToast,
   showRewardClaimedToast,
+  showRiskReviewToast,
   showWithdrawStatusToast,
 } from "@/lib/api-errors";
 import { startDomainEventStream, stopDomainEventStream, subscribeDomainEvents } from "@/lib/domain-events";
@@ -110,6 +111,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
           orderId: typeof evt.data?.order_id === "string" ? evt.data.order_id : "",
           failureCode: typeof evt.data?.failure_code === "string" ? evt.data.failure_code : "",
           reason: typeof evt.data?.reason === "string" ? evt.data.reason : "",
+          riskReview: Boolean(evt.data?.risk_review),
         });
       }
 
@@ -119,6 +121,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
           status: String(evt.data?.status || ""),
           operationId: typeof evt.data?.operation_id === "string" ? evt.data.operation_id : "",
           failureCode: typeof evt.data?.failure_code === "string" ? evt.data.failure_code : "",
+          riskReview: Boolean(evt.data?.risk_review),
         });
         if (!isDomainMutationSuppressed("rewards")) {
           window.clearTimeout(rewardTimer);
@@ -133,7 +136,9 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         markQueryCacheStale("orders:quote:");
         markQueryCacheStale("gifts:");
         const status = String(evt.data?.status || "");
-        if (status === "paid") {
+        if (evt.data?.risk_review) {
+          showRiskReviewToast(localeRef.current, "generic", String(evt.data?.subscription_order_id || ""));
+        } else if (status === "paid") {
           const t = dictionaries[localeRef.current];
           showToast(t.subscriptionPaidToast, "success", 4000, "subscription:paid", false);
         }

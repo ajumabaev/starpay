@@ -49,13 +49,15 @@ logger = logging.getLogger(__name__)
 
 
 def _publish_op_status(op: CryptoOperation) -> None:
+    from .risk.freeze import client_op_status
+
     publish_user_event(
         op.user_id,
         CRYPTO_OPERATION_STATUS_CHANGED,
         data={
             "operation_id": str(op.id),
             "op_type": op.op_type,
-            "status": op.status,
+            "status": client_op_status(op),
             "amount": str(op.amount),
         },
     )
@@ -152,7 +154,7 @@ def _cancel_pending_topup_locked(op: CryptoOperation) -> None:
 
 
 def admin_cancel_balance_topup(*, operation_id: str) -> dict:
-    """Admin: cancel pending balance top-up (no STARS refund — top-ups never held a withdraw)."""
+    """Admin: cancel pending/frozen balance top-up (no STARS refund — top-ups never held a withdraw)."""
     with transaction.atomic():
         op = (
             CryptoOperation.objects.select_for_update(of=("self",))
@@ -163,12 +165,24 @@ def admin_cancel_balance_topup(*, operation_id: str) -> dict:
             raise ClientError("CRYPTO_OP_NOT_FOUND", "Top-up not found", 404)
         if op.status == CryptoOperation.STATUS_CANCELLED:
             return {"ok": True, "status": op.status, "already_done": True}
-        if op.status != CryptoOperation.STATUS_PENDING:
+        if op.status not in {
+            CryptoOperation.STATUS_PENDING,
+            CryptoOperation.STATUS_FROZEN,
+        }:
             raise ClientError(
                 "CRYPTO_OP_NOT_CANCELLABLE",
-                "Only pending balance top-ups can be cancelled",
+                "Only pending or frozen balance top-ups can be cancelled",
                 400,
             )
+        if op.status == CryptoOperation.STATUS_FROZEN:
+            op.status = CryptoOperation.STATUS_CANCELLED
+            op.failure_code = "ADMIN_CANCELLED"
+            op.failure_reason = "Frozen top-up cancelled by admin (no Stars credited)"
+            op.save(
+                update_fields=["status", "failure_code", "failure_reason", "updated_at"]
+            )
+            _publish_op_status(op)
+            return {"ok": True, "status": op.status, "refunded": False}
         _cancel_pending_topup_locked(op)
         return {"ok": True, "status": op.status, "refunded": False}
 
@@ -343,6 +357,7 @@ def create_balance_topup(
     user: User,
     quantity: int,
     idempotency_key: str,
+    client_fingerprint: dict | None = None,
 ) -> CryptoOperation:
     key = (idempotency_key or "").strip()
     if not key or len(key) > 128:
@@ -359,25 +374,61 @@ def create_balance_topup(
     amount_fiat = Decimal(quote["amount_fiat"])
     config = get_or_create_app_config()
 
+    from .risk.constants import DECISION_HOLD
+    from .risk.fingerprint import (
+        KIND_CREATE_TOPUP,
+        attach_to_metadata,
+        persist_action_snapshot,
+    )
+    from .risk.gates import enforce_create_topup, mark_risk_hold_inherited
+
+    decision = enforce_create_topup(
+        user=user, amount_fiat=amount_fiat, fingerprint=client_fingerprint
+    )
+
     cancel_user_pending_topups(user=user)
 
-    op = CryptoOperation.objects.create(
-        number=next_crypto_operation_number(),
-        user=user,
-        op_type=CryptoOperation.OP_BALANCE_TOPUP,
-        status=CryptoOperation.STATUS_PENDING,
-        provider="",
-        asset_symbol=REWARD_ASSET,
-        amount=amount_stars,
-        destination_address="",
-        idempotency_key=key,
-        metadata={
-            "fiat_currency": "UZS",
-            "amount_fiat": str(amount_fiat),
-            "amount_usdt_charged": quote["amount_usdt_charged"],
-            "quantity": int(quote["quantity"]),
-        },
+    from .numbering import LOCK_CRYPTO_OPERATION, create_with_unique_number, next_number_for
+    from .models import CryptoOperation as _CryptoOp
+
+    def _allocate() -> int:
+        return next_number_for(_CryptoOp, lock_key=LOCK_CRYPTO_OPERATION)
+
+    def _create(number: int) -> CryptoOperation:
+        return CryptoOperation.objects.create(
+            number=number,
+            user=user,
+            op_type=CryptoOperation.OP_BALANCE_TOPUP,
+            status=CryptoOperation.STATUS_PENDING,
+            provider="",
+            asset_symbol=REWARD_ASSET,
+            amount=amount_stars,
+            destination_address="",
+            idempotency_key=key,
+            metadata={
+                "fiat_currency": "UZS",
+                "amount_fiat": str(amount_fiat),
+                "amount_usdt_charged": quote["amount_usdt_charged"],
+                "quantity": int(quote["quantity"]),
+            },
+        )
+
+    op = create_with_unique_number(
+        lock_key=LOCK_CRYPTO_OPERATION,
+        allocate=_allocate,
+        create=_create,
+        label="balance_topup",
     )
+    if client_fingerprint:
+        attach_to_metadata(op, client_fingerprint)
+        persist_action_snapshot(
+            user=user,
+            kind=KIND_CREATE_TOPUP,
+            snapshot=client_fingerprint,
+            subject=op,
+        )
+    if decision.decision == DECISION_HOLD:
+        mark_risk_hold_inherited(op)
     _create_topup_payment(
         op=op,
         amount_fiat=amount_fiat,
@@ -389,15 +440,18 @@ def create_balance_topup(
 
 
 def serialize_balance_topup(op: CryptoOperation) -> dict[str, Any]:
+    from .risk.freeze import client_op_status
+    from .risk.gates import user_risk_review_payload
+
     op = refresh_pending_topup_for_read(op)
     payment = op.payments.select_related("card").order_by("-created_at").first()
     meta = op.metadata if isinstance(op.metadata, dict) else {}
     awaiting = _topup_awaiting_payment(op, payment)
-    return {
+    out: dict[str, Any] = {
         "id": str(op.id),
         "number": op.number,
         "op_type": op.op_type,
-        "status": op.status,
+        "status": client_op_status(op),
         "asset_symbol": op.asset_symbol,
         "amount": str(op.amount),
         "quantity": int(meta.get("quantity") or op.amount or 0),
@@ -410,6 +464,11 @@ def serialize_balance_topup(op: CryptoOperation) -> dict[str, Any]:
         "payment_expires_at": payment.expires_at.isoformat() if payment and payment.expires_at else None,
         "payment": serialize_payment(payment),
     }
+    review = user_risk_review_payload(op.user)
+    if review.get("risk_review"):
+        out["risk_review"] = True
+        out["meta_safe"] = {"risk_review": True}
+    return out
 
 
 @transaction.atomic
@@ -446,6 +505,31 @@ def complete_balance_topup_from_payment(
             400,
         )
 
+    if op.status == CryptoOperation.STATUS_FROZEN:
+        meta = op.metadata if isinstance(op.metadata, dict) else {}
+        if not meta.get("risk_admin_approved"):
+            # Payment may still be marked succeeded for reconciliation without credit.
+            now = timezone.now()
+            if payment.status == Payment.STATUS_PENDING:
+                payment.status = Payment.STATUS_SUCCEEDED
+                payment.provider_ref = (provider_ref or "")[:128]
+                payment.succeeded_at = now
+                payment.archived_payment_id = payment.payment_id
+                payment.payment_id = None
+                payment.metadata = {**(payment.metadata or {}), **(metadata or {})}
+                payment.save(
+                    update_fields=[
+                        "status",
+                        "provider_ref",
+                        "succeeded_at",
+                        "archived_payment_id",
+                        "payment_id",
+                        "metadata",
+                        "updated_at",
+                    ]
+                )
+            return op
+
     now = timezone.now()
     if payment.status == Payment.STATUS_PENDING:
         payment.status = Payment.STATUS_SUCCEEDED
@@ -465,6 +549,39 @@ def complete_balance_topup_from_payment(
                 "updated_at",
             ]
         )
+
+    from .risk.gates import extract_payment_fingerprint, should_credit_balance_topup
+
+    allow_credit, _decision = should_credit_balance_topup(
+        op=op,
+        payment=payment,
+        fingerprint=extract_payment_fingerprint(payment, metadata),
+    )
+    if not allow_credit:
+        # Payment succeeded above; op frozen without Stars credit.
+        apply_treasury_entry(
+            entry_type=TreasuryLedgerEntry.CREDIT,
+            amount=payment.amount_to_pay,
+            reason="fiat_card_payment",
+            idempotency_key=f"fiat_payment:{payment.id}",
+            asset_symbol=payment.fiat_currency.upper(),
+            order=None,
+            metadata={
+                "crypto_operation_id": str(op.id),
+                "payment_id": str(payment.id),
+                "provider": payment.provider,
+                "user_id": op.user_id,
+                "op_type": CryptoOperation.OP_BALANCE_TOPUP,
+                "held": True,
+            },
+        )
+        from .checkout import cancel_pending_payments_for_target
+
+        cancel_pending_payments_for_target(
+            crypto_operation=op, exclude_id=payment.id, skip_in_flight_guard=True
+        )
+        op.refresh_from_db()
+        return op
 
     apply_treasury_entry(
         entry_type=TreasuryLedgerEntry.CREDIT,
@@ -498,7 +615,36 @@ def complete_balance_topup_from_payment(
 
     op.status = CryptoOperation.STATUS_COMPLETED
     op.completed_at = now
-    op.save(update_fields=["status", "completed_at", "updated_at"])
+    op.frozen_at = None
+    op.freeze_code = ""
+    op.freeze_reason = ""
+    op.freeze_source = ""
+    op.failure_code = ""
+    op.failure_reason = ""
+    op.save(
+        update_fields=[
+            "status",
+            "completed_at",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "updated_at",
+        ]
+    )
+
+    try:
+        from .risk.features import record_successful_money_settle
+
+        record_successful_money_settle(
+            user=op.user,
+            kind="topup",
+            amount_uzs=Decimal(payment.amount_fiat or 0),
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("risk_settle_record_failed topup=%s", op.id)
 
     from .checkout import cancel_pending_payments_for_target
 

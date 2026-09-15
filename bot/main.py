@@ -182,14 +182,15 @@ def referral_from_message(message: Message) -> str:
     return message.text.split(" ", 1)[1].strip()
 
 
-async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[str, str, str]:
+async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[str, str, str, bool]:
     user = message.from_user
     if user is None:
-        return "", "", "en"
+        return "", "", "en", False
 
     first_name = user.first_name or ""
     last_name = user.last_name or ""
     locale = user_locale(user)
+    is_blocked = False
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
@@ -205,6 +206,7 @@ async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[
             first_name = profile.get("telegram_first_name") or profile.get("first_name") or first_name
             last_name = profile.get("telegram_last_name") or profile.get("last_name") or last_name
             locale = normalize_locale(profile.get("locale") or user.language_code)
+            is_blocked = bool(profile.get("is_blocked"))
         except httpx.HTTPStatusError as exc:
             logger.warning("bot-user-touch HTTP %s", exc.response.status_code)
         except httpx.RequestError as exc:
@@ -212,7 +214,7 @@ async def sync_user_profile(message: Message, referral_code: str = "") -> tuple[
         except Exception as exc:  # noqa: BLE001
             logger.warning("bot-user-touch failed: %s", exc)
 
-    return first_name, last_name, locale
+    return first_name, last_name, locale, is_blocked
 
 
 async def send_start(
@@ -221,7 +223,17 @@ async def send_start(
     locale: str,
     first_name: str,
     last_name: str,
+    is_blocked: bool = False,
 ) -> None:
+    if is_blocked:
+        try:
+            await message.answer(t(locale, "access_restricted"), reply_markup=help_keyboard(locale))
+        except TelegramNetworkError as exc:
+            logger.warning("Failed to send blocked /start (network): %s", exc)
+        except TelegramAPIError as exc:
+            logger.error("Failed to send blocked /start (api): %s", exc)
+        return
+
     if not webapp_url():
         await message.answer(t(locale, "not_configured"))
         return
@@ -293,8 +305,16 @@ async def on_error(event: ErrorEvent) -> bool:
 async def cmd_start(message: Message) -> None:
     if message.from_user is None:
         return
-    first_name, last_name, locale = await sync_user_profile(message, referral_from_message(message))
-    await send_start(message, locale=locale, first_name=first_name, last_name=last_name)
+    first_name, last_name, locale, is_blocked = await sync_user_profile(
+        message, referral_from_message(message)
+    )
+    await send_start(
+        message,
+        locale=locale,
+        first_name=first_name,
+        last_name=last_name,
+        is_blocked=is_blocked,
+    )
 
 
 @dp.message(Command("help"))

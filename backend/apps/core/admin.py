@@ -38,6 +38,7 @@ from .masking import mask_card_number, mask_ton_address
 from .ton_addresses import address_choices, derive_addresses
 from .models import (
     Account,
+    ActionSnapshot,
     AnalyticsEvent,
     AppConfigSingleton,
     Asset,
@@ -58,6 +59,7 @@ from .models import (
     ReferralReward,
     RewardBalance,
     RewardLedgerEntry,
+    RiskAssessment,
     StarsPackage,
     SubscriptionOrder,
     SubscriptionPlan,
@@ -67,6 +69,7 @@ from .models import (
     User,
     UserNft,
     UserNftEvent,
+    UserRiskProfile,
     UserSubscription,
     UserTaskProgress,
     Wallet,
@@ -102,6 +105,8 @@ apply_admin_model_labels(
         ReferralReward,
         RewardBalance,
         RewardLedgerEntry,
+        RiskAssessment,
+        ActionSnapshot,
         SubscriptionOrder,
         SubscriptionPlan,
         TaskDefinition,
@@ -110,6 +115,7 @@ apply_admin_model_labels(
         User,
         UserNft,
         UserNftEvent,
+        UserRiskProfile,
         UserSubscription,
         UserTaskProgress,
         Wallet,
@@ -1213,6 +1219,10 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "presence_summary",
         "session_stats_summary",
         "recent_sessions_html",
+        "risk_summary_html",
+        "risk_incentives_html",
+        "risk_assessments_html",
+        "risk_fingerprints_html",
     )
     fieldsets = (
         (
@@ -1258,6 +1268,17 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             },
         ),
         (
+            _("Risk / limits"),
+            {
+                "fields": (
+                    "risk_summary_html",
+                    "risk_incentives_html",
+                    "risk_assessments_html",
+                    "risk_fingerprints_html",
+                ),
+            },
+        ),
+        (
             _("Sessions / presence"),
             {
                 "fields": (
@@ -1269,7 +1290,12 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         ),
         (_("Dates"), {"fields": ("last_login", "date_joined")}),
     )
-    actions_detail = ["adjust_reward", "manage_subscription", "grant_nft_inventory"]
+    actions_detail = [
+        "adjust_reward",
+        "manage_subscription",
+        "grant_nft_inventory",
+        "clear_user_risk_hold",
+    ]
     change_form_template = "admin/core/user/change_form.html"
 
     def has_add_permission(self, request):
@@ -1430,6 +1456,191 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             ),
         )
 
+    @admin.display(description=_("Risk profile / limits"))
+    def risk_summary_html(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from decimal import Decimal
+
+        from .risk.engine import get_or_create_risk_profile
+        from .risk.features import get_live_daily_volume_uzs, get_live_daily_withdraw_stars
+        from .risk.limits import effective_limits, trust_tier_for
+        from .risk.personal import personal_limit_factor
+        from .risk.stages import usage_stage
+
+        profile = get_or_create_risk_profile(obj)
+        caps = effective_limits(
+            level=profile.risk_level or "LOW",
+            profile=profile,
+            score=int(profile.risk_score or 0),
+        )
+        tier = trust_tier_for(profile)
+        used = get_live_daily_volume_uzs(obj.id)
+        daily_cap = Decimal(str(caps.get("daily_volume_uzs") or 0))
+        stage = usage_stage(used=used, amount=0, cap=daily_cap, reserved=True)
+        wd_used = get_live_daily_withdraw_stars(obj.id)
+        profile_url = reverse("admin:core_userriskprofile_change", args=[profile.pk])
+        hold = "YES" if profile.risk_hold_active else "no"
+        bonus_bp = int(getattr(profile, "limit_bonus_bp", 10000) or 10000)
+        penalty_bp = int(getattr(profile, "limit_penalty_bp", 10000) or 10000)
+        bonus_pct = (bonus_bp - 10000) / 100
+        penalty_pct = (10000 - penalty_bp) / 100
+        pf = personal_limit_factor(profile)
+        return format_html(
+            "<div>score: <strong>{}</strong> · level: <strong>{}</strong> · tier: {}</div>"
+            "<div>hold: <strong>{}</strong> · rehab: {} · settles: {}</div>"
+            "<div>daily used: {} / {} UZS · stage: <code>{}</code></div>"
+            "<div>withdraw stars today: {} / {}</div>"
+            "<div>order max {} · topup max {} · withdraw max {}★</div>"
+            "<div>personal factor: <strong>{}</strong></div>"
+            '<div><a href="{}">Open risk profile → clear hold</a></div>',
+            int(profile.risk_score or 0),
+            profile.risk_level or "—",
+            tier,
+            hold,
+            "yes" if profile.rehab_required else "no",
+            int(profile.successful_money_settles or 0),
+            used,
+            daily_cap,
+            stage,
+            wd_used,
+            caps.get("daily_withdraw_stars") or 0,
+            caps.get("max_order_uzs") or 0,
+            caps.get("max_topup_uzs") or 0,
+            caps.get("max_withdraw_stars") or 0,
+            f"{pf} (bonus {bonus_bp}bp / {bonus_pct:+.1f}%, penalty {penalty_bp}bp / −{penalty_pct:.1f}%)",
+            profile_url,
+        )
+
+    @admin.display(description=_("Limit incentives / penalties"))
+    def risk_incentives_html(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from .risk.engine import get_or_create_risk_profile
+        from .risk.personal import personal_limit_factor
+
+        profile = get_or_create_risk_profile(obj)
+        bonus_bp = int(getattr(profile, "limit_bonus_bp", 10000) or 10000)
+        penalty_bp = int(getattr(profile, "limit_penalty_bp", 10000) or 10000)
+        last = getattr(profile, "last_limit_adjust_on", None)
+        pf = personal_limit_factor(profile)
+        claimables = list(
+            ClaimableReward.objects.filter(user_id=obj.pk)
+            .order_by("-created_at")[:8]
+        )
+        claim_html = format_html("<div><em>{}</em></div>", _("No claimable rewards"))
+        if claimables:
+            claim_html = format_html_join(
+                "",
+                "<div>{} · {} · {} {} · {}</div>",
+                (
+                    (
+                        row.status,
+                        row.source_type,
+                        format_stars_amount(row.amount),
+                        row.asset_symbol or "STARS",
+                        (row.title or "")[:40],
+                    )
+                    for row in claimables
+                ),
+            )
+        bonus_pct = (bonus_bp - 10000) / 100
+        penalty_pct = (10000 - penalty_bp) / 100
+        return format_html(
+            "<div><strong>{}</strong>: {} bp ({}%)</div>"
+            "<div><strong>{}</strong>: {} bp (−{}%)</div>"
+            "<div>net personal ceiling factor: <strong>{}</strong></div>"
+            "<div>last adjust: {}</div>"
+            "<div style='margin-top:8px'><strong>{}</strong></div>{}"
+            "<div style='margin-top:8px'><strong>{}</strong></div>"
+            "<div>available / lifetime — see Reward balance above; "
+            "invitee/referrer — Growth section.</div>",
+            _("Поощрение (bonus)"),
+            bonus_bp,
+            f"{bonus_pct:+.1f}",
+            _("Штраф (penalty)"),
+            penalty_bp,
+            f"{penalty_pct:.1f}",
+            pf,
+            last or "—",
+            _("Claimable rewards (recent)"),
+            claim_html,
+            _("Other incentives"),
+        )
+
+    @admin.display(description=_("Recent risk assessments"))
+    def risk_assessments_html(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        rows = list(
+            RiskAssessment.objects.filter(user_id=obj.pk).order_by("-created_at")[:12]
+        )
+        if not rows:
+            return format_html("<div>{}</div>", _("No risk assessments yet."))
+        return format_html_join(
+            "",
+            "<div><code>{}</code> · {} · score {} · stage {} · {} · {} · {}</div>",
+            (
+                (
+                    row.decision,
+                    row.kind,
+                    row.risk_score,
+                    getattr(row, "limit_stage", None) or "—",
+                    ",".join((getattr(row, "reason_codes", None) or [])[:4]) or "—",
+                    (row.reason or "—")[:60],
+                    row.created_at.strftime("%Y-%m-%d %H:%M") if row.created_at else "—",
+                )
+                for row in rows
+            ),
+        )
+
+    @admin.display(description=_("Recent fingerprints / devices"))
+    def risk_fingerprints_html(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        rows = list(
+            ActionSnapshot.objects.filter(user_id=obj.pk).order_by("-captured_at")[:10]
+        )
+        if not rows:
+            return format_html("<div>{}</div>", _("No action snapshots yet."))
+        return format_html_join(
+            "",
+            "<div><code>{}</code> · ip {} · device {} · sess {} · {}</div>",
+            (
+                (
+                    row.kind,
+                    row.client_ip or "—",
+                    (row.device_id[:12] + "…") if row.device_id and len(row.device_id) > 12 else (row.device_id or "—"),
+                    (getattr(row, "session_id", None) or "—")[:10],
+                    row.captured_at.strftime("%Y-%m-%d %H:%M") if row.captured_at else "—",
+                )
+                for row in rows
+            ),
+        )
+
+    @action(description=_("Clear account risk hold"), url_path="clear-user-risk-hold")
+    def clear_user_risk_hold(self, request, object_id):
+        from .risk.freeze import clear_account_risk_hold
+
+        user = User.objects.filter(pk=object_id).first()
+        if not user:
+            messages.error(request, _("User not found"))
+            return HttpResponseRedirect("../")
+        result = clear_account_risk_hold(user, reason="Cleared by admin from user page")
+        if result.get("cleared"):
+            until = result.get("rehab_until_settles") or 0
+            messages.success(
+                request,
+                _(
+                    "Account risk hold cleared (rehab until %(until)s settles). "
+                    "Unfreeze each frozen order/op separately if needed."
+                )
+                % {"until": until},
+            )
+        else:
+            messages.warning(request, _("No active risk hold on this account"))
+        return HttpResponseRedirect("../")
+
     @admin.display(description=_("Online / last seen"))
     def presence_summary(self, obj: User | None = None):
         if obj is None:
@@ -1472,16 +1683,17 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         stats = compute_session_stats(obj.pk)
         first = localize(stats.first_session_at.astimezone()) if stats.first_session_at else "—"
         last = localize(stats.last_session_at.astimezone()) if stats.last_session_at else "—"
+        return_rate = f"{float(stats.return_rate_30d or 0):.0%}"
         return format_html(
             "<div>sessions: <strong>{}</strong> · 7d: {} · 30d: {}</div>"
-            "<div>avg duration: {} · active days (30d): {} · return rate (30d): {:.0%}</div>"
+            "<div>avg duration: {} · active days (30d): {} · return rate (30d): {}</div>"
             "<div>first visit: {} · last visit: {}</div>",
             stats.total_sessions,
             stats.sessions_7d,
             stats.sessions_30d,
             format_duration(stats.avg_duration_seconds),
             stats.active_days_30d,
-            stats.return_rate_30d,
+            return_rate,
             first,
             last,
         )
@@ -1994,7 +2206,13 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user__username",
         "payout_tx_hash",
     )
-    actions_detail = ["order_process", "order_mark_complete", "order_mark_cancelled"]
+    actions_detail = [
+        "order_process",
+        "order_mark_complete",
+        "order_mark_cancelled",
+        "order_freeze",
+        "order_unfreeze_process",
+    ]
     readonly_fields = (
         "number",
         "id",
@@ -2018,6 +2236,10 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "failed_at",
         "failure_reason",
         "failure_code",
+        "frozen_at",
+        "freeze_reason",
+        "freeze_code",
+        "freeze_source",
         "swap_tx_hash",
         "payout_tx_hash",
         "dry_run",
@@ -2067,6 +2289,10 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "failed_at",
                     "failure_code",
                     "failure_reason",
+                    "frozen_at",
+                    "freeze_code",
+                    "freeze_reason",
+                    "freeze_source",
                     "swap_tx_hash",
                     "payout_tx_hash",
                     "idempotency_key",
@@ -2094,19 +2320,27 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         if obj.status == BuyOrder.STATUS_COMPLETED:
             return []
         actions = list(super().get_actions_detail(request, object_id))
-        # Cancel allowed for unpaid pending and terminal failed (ops cleanup).
-        if obj.status in {
-            BuyOrder.STATUS_PENDING_PAYMENT,
-            BuyOrder.STATUS_FAILED,
-        }:
-            return actions
 
         def _action_name(action) -> str:
             return getattr(action, "__name__", "") or getattr(
                 getattr(action, "func", None), "__name__", ""
             )
 
-        return [a for a in actions if _action_name(a) != "order_mark_cancelled"]
+        if obj.status == BuyOrder.STATUS_FROZEN:
+            keep = {"order_unfreeze_process", "order_mark_cancelled", "order_mark_complete"}
+            return [a for a in actions if _action_name(a) in keep]
+
+        # Cancel allowed for unpaid pending and terminal failed / frozen (ops cleanup).
+        if obj.status == BuyOrder.STATUS_PENDING_PAYMENT:
+            keep = {"order_process", "order_mark_cancelled", "order_mark_complete"}
+            return [a for a in actions if _action_name(a) in keep]
+        if obj.status == BuyOrder.STATUS_FAILED:
+            keep = {"order_process", "order_mark_cancelled", "order_mark_complete", "order_freeze"}
+            return [a for a in actions if _action_name(a) in keep]
+
+        # Active fulfill: process / complete / freeze (no cancel).
+        drop = {"order_mark_cancelled", "order_unfreeze_process"}
+        return [a for a in actions if _action_name(a) not in drop]
 
     def _order_change_redirect(self, object_id):
         return HttpResponseRedirect(reverse("admin:core_buyorder_change", args=[object_id]))
@@ -2165,6 +2399,49 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                 request,
                 _("Mark as cancelled failed: %(error)s") % {"error": exc},
             )
+        return self._order_change_redirect(object_id)
+
+    @action(description=_("Freeze"))
+    def order_freeze(self, request, object_id):
+        from .risk.freeze import admin_freeze_order
+
+        try:
+            admin_freeze_order(order_id=str(object_id), reason="Manually frozen by admin")
+            messages.success(request, _("Order frozen. User still sees Processing."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_freeze_order failed order=%s", object_id)
+            messages.error(request, _("Freeze failed: %(error)s") % {"error": exc})
+        return self._order_change_redirect(object_id)
+
+    @action(description=_("Unfreeze + Process"))
+    def order_unfreeze_process(self, request, object_id):
+        from .risk.freeze import admin_unfreeze_order_and_process
+
+        try:
+            result = admin_unfreeze_order_and_process(order_id=str(object_id))
+            if result.get("queued"):
+                messages.success(
+                    request,
+                    _(
+                        "Order unfrozen and queued for fulfillment. "
+                        "Account risk hold is unchanged — clear it separately if needed."
+                    ),
+                )
+            else:
+                messages.success(
+                    request,
+                    _(
+                        "Order unfrozen. Account risk hold is unchanged — "
+                        "clear it separately if needed."
+                    ),
+                )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_unfreeze_order failed order=%s", object_id)
+            messages.error(request, _("Unfreeze failed: %(error)s") % {"error": exc})
         return self._order_change_redirect(object_id)
 
 
@@ -2799,16 +3076,20 @@ class WalletForm(forms.ModelForm):
             "When Fragment USDT is below the threshold, a background job converts "
             "TON/UZS→USDT if needed and withdraws so this address receives the "
             "configured amount. Triggered on paid / completed / failed orders "
-            "(rate-limited), not on a timer. Keys: BINANCE_API_KEY / SECRET in .env."
+            "(rate-limited) and a 3-minute safety check. Does NOT replace Spot "
+            "balance on Binance — fund Spot/Funding with USDT, TON, or UZS first. "
+            "Keys: BINANCE_API_KEY / SECRET in .env."
         )
         self.fields["binance_usdt_min_threshold"].help_text = _(
             "Trigger: Fragment USDT below this. Checked after payment, successful "
-            "fulfill, or fulfill error — coalesced so a burst of orders is one check."
+            "fulfill, fulfill error, and every few minutes when auto top-up is on. "
+            "If a stuck order needs more than this, that higher need is used."
         )
         self.fields["binance_usdt_topup_amount"].help_text = _(
             "USDT that must arrive on this TON wallet. Binance withdraw fee is added on "
             "top and paid from Spot. Must be greater than the threshold. "
-            "Minimum withdraw size is taken from Binance USDT/TON (not a fixed app limit)."
+            "Minimum withdraw size is taken from Binance USDT/TON (not a fixed app limit). "
+            "Auto top-up cannot invent funds — Spot must hold enough USDT (or convertible assets)."
         )
         choices = address_choices(mnemonic_for_choices) if mnemonic_for_choices else []
         self.fields["address"].choices = choices
@@ -3394,7 +3675,7 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_filter = ("op_type", "status", "asset_symbol", "provider")
     search_fields = ("id", "number", "external_id", "user__telegram_id", "destination_address", "failure_code")
     date_hierarchy = "created_at"
-    actions_detail = ["cancel_operation", "cancel_topup", "mark_complete"]
+    actions_detail = ["cancel_operation", "cancel_topup", "mark_complete", "op_freeze", "op_unfreeze_process"]
 
     @admin.display(description=_("Amount"), ordering="amount")
     def amount_display(self, obj: CryptoOperation):
@@ -3408,13 +3689,17 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         if obj.status in {CryptoOperation.STATUS_CANCELLED, CryptoOperation.STATUS_FAILED}:
             return []
+        if obj.status == CryptoOperation.STATUS_FROZEN:
+            if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
+                return ["op_unfreeze_process", "cancel_topup"]
+            return ["op_unfreeze_process", "cancel_operation", "mark_complete"]
         if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
             # Never show withdraw "Cancel (refund)" / force-complete on top-ups.
             if obj.status == CryptoOperation.STATUS_PENDING:
-                return ["cancel_topup"]
-            return []
+                return ["cancel_topup", "op_freeze"]
+            return ["op_freeze"] if obj.status == CryptoOperation.STATUS_SUBMITTING else []
         if obj.op_type == CryptoOperation.OP_REWARD_WITHDRAW:
-            return ["cancel_operation", "mark_complete"]
+            return ["cancel_operation", "mark_complete", "op_freeze"]
         return []
 
     def _crypto_op_redirect(self, object_id):
@@ -3422,6 +3707,49 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         return HttpResponseRedirect(
             reverse(f"admin:{opts.app_label}_{opts.model_name}_change", args=[object_id])
         )
+
+    @action(description=_("Freeze"))
+    def op_freeze(self, request, object_id):
+        from .risk.freeze import admin_freeze_op
+
+        try:
+            admin_freeze_op(operation_id=str(object_id), reason="Manually frozen by admin")
+            messages.success(request, _("Operation frozen. User still sees Pending/Processing."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_freeze_op failed op=%s", object_id)
+            messages.error(request, _("Freeze failed: %(error)s") % {"error": exc})
+        return self._crypto_op_redirect(object_id)
+
+    @action(description=_("Unfreeze + Process"))
+    def op_unfreeze_process(self, request, object_id):
+        from .risk.freeze import admin_unfreeze_op_and_process
+
+        try:
+            result = admin_unfreeze_op_and_process(operation_id=str(object_id))
+            if result.get("queued"):
+                messages.success(
+                    request,
+                    _(
+                        "Operation unfrozen and queued. "
+                        "Account risk hold is unchanged — clear it separately if needed."
+                    ),
+                )
+            else:
+                messages.success(
+                    request,
+                    _(
+                        "Operation unfrozen. Account risk hold is unchanged — "
+                        "clear it separately if needed."
+                    ),
+                )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_unfreeze_op failed op=%s", object_id)
+            messages.error(request, _("Unfreeze failed: %(error)s") % {"error": exc})
+        return self._crypto_op_redirect(object_id)
 
     @action(description=_("Cancel (refund)"))
     def cancel_operation(self, request, object_id):
@@ -3504,6 +3832,158 @@ class ClaimableRewardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         return format_stars_amount(obj.amount)
 
 
+@admin.register(UserRiskProfile, site=admin_site)
+class UserRiskProfileAdmin(UnfoldModelAdmin):
+    list_display = (
+        "user",
+        "risk_score",
+        "risk_level",
+        "risk_hold_active",
+        "rehab_required",
+        "successful_money_settles",
+        "rehab_until_settles",
+        "manual_override_level",
+        "limit_bonus_bp",
+        "limit_penalty_bp",
+        "velocity_score",
+        "amount_score",
+        "account_score",
+        "last_payment_at",
+        "updated_at",
+    )
+    list_filter = ("risk_level", "manual_override_level", "risk_hold_active", "rehab_required")
+    search_fields = ("user__telegram_id", "user__username", "user__telegram_username")
+    actions_detail = ["clear_risk_hold"]
+    readonly_fields = (
+        "user",
+        "risk_score",
+        "velocity_score",
+        "payment_score",
+        "account_score",
+        "device_score",
+        "behavior_score",
+        "amount_score",
+        "successful_money_settles",
+        "rehab_required",
+        "rehab_until_settles",
+        "limit_bonus_bp",
+        "limit_penalty_bp",
+        "last_limit_adjust_on",
+        "first_seen_at",
+        "last_payment_at",
+        "last_review_at",
+        "risk_hold_active",
+        "risk_hold_at",
+        "risk_hold_code",
+        "risk_hold_reason",
+        "risk_hold_trigger_order",
+        "risk_hold_trigger_op",
+        "created_at",
+        "updated_at",
+    )
+    fields = (
+        "user",
+        "risk_score",
+        "risk_level",
+        "manual_override_level",
+        "override_reason",
+        "successful_money_settles",
+        "rehab_required",
+        "rehab_until_settles",
+        "limit_bonus_bp",
+        "limit_penalty_bp",
+        "last_limit_adjust_on",
+        "velocity_score",
+        "payment_score",
+        "account_score",
+        "device_score",
+        "behavior_score",
+        "amount_score",
+        "risk_hold_active",
+        "risk_hold_at",
+        "risk_hold_code",
+        "risk_hold_reason",
+        "risk_hold_trigger_order",
+        "risk_hold_trigger_op",
+        "first_seen_at",
+        "last_payment_at",
+        "last_review_at",
+        "created_at",
+        "updated_at",
+    )
+
+    @action(description=_("Clear account risk hold"), url_path="clear-risk-hold")
+    def clear_risk_hold(self, request, object_id):
+        from .risk.freeze import clear_account_risk_hold
+
+        profile = UserRiskProfile.objects.select_related("user").filter(pk=object_id).first()
+        if not profile:
+            messages.error(request, _("Profile not found"))
+            return HttpResponseRedirect("../")
+        result = clear_account_risk_hold(profile.user, reason="Cleared by admin")
+        if result.get("cleared"):
+            until = result.get("rehab_until_settles") or 0
+            messages.success(
+                request,
+                _(
+                    "Account risk hold cleared (rehab until %(until)s settles, score floor applied). "
+                    "Unfreeze ≠ unlock account — unfreeze each order/op separately."
+                )
+                % {"until": until},
+            )
+        else:
+            messages.warning(request, _("No active risk hold"))
+        return HttpResponseRedirect("../")
+
+
+@admin.register(ActionSnapshot, site=admin_site)
+class ActionSnapshotAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "captured_at",
+        "kind",
+        "user",
+        "client_ip",
+        "device_id",
+        "session_id",
+        "subject_type",
+        "subject_id",
+        "source",
+    )
+    list_filter = ("kind", "source")
+    search_fields = (
+        "user__telegram_id",
+        "device_id",
+        "session_id",
+        "client_ip",
+        "subject_id",
+        "provider_ref",
+    )
+    date_hierarchy = "captured_at"
+    readonly_fields = [f.name for f in ActionSnapshot._meta.fields]
+
+
+@admin.register(RiskAssessment, site=admin_site)
+class RiskAssessmentAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "id",
+        "user",
+        "kind",
+        "decision",
+        "risk_score",
+        "risk_level",
+        "limit_stage",
+        "arm_account_hold",
+        "amount_uzs",
+        "reason",
+        "engine_version",
+        "created_at",
+    )
+    list_filter = ("kind", "decision", "risk_level", "limit_stage", "arm_account_hold")
+    search_fields = ("user__telegram_id", "reason", "id", "engine_version", "policy_version")
+    date_hierarchy = "created_at"
+    readonly_fields = [f.name for f in RiskAssessment._meta.fields]
+
+
 class SubscriptionPlanForm(forms.ModelForm):
     class Meta:
         model = SubscriptionPlan
@@ -3563,6 +4043,24 @@ class SubscriptionOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = ("number", "user", "plan", "status", "amount_fiat", "paid_at", "created_at")
     list_filter = ("status",)
     search_fields = ("id", "number", "user__telegram_id", "idempotency_key")
+    actions_detail = ["activate_held_subscription"]
+
+    @action(description=_("Activate held subscription"))
+    def activate_held_subscription(self, request, object_id):
+        from .subscriptions import admin_activate_held_subscription_order
+
+        try:
+            result = admin_activate_held_subscription_order(order_id=str(object_id))
+            if result.get("already_active"):
+                messages.info(request, _("Subscription already active."))
+            else:
+                messages.success(request, _("Held subscription activated."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_activate_held_subscription failed order=%s", object_id)
+            messages.error(request, _("Activate failed: %(error)s") % {"error": exc})
+        return HttpResponseRedirect("../")
 
 
 @admin.register(UserSubscription, site=admin_site)

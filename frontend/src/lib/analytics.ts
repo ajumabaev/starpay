@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { getAnalyticsSessionId } from "@/lib/analytics-session";
 
 type PendingEvent = {
   event_type: string;
@@ -7,26 +8,15 @@ type PendingEvent = {
   metadata?: Record<string, unknown>;
 };
 
-const SESSION_KEY = "starpay_analytics_session";
 const HEARTBEAT_MS = 60_000;
 const queue: PendingEvent[] = [];
 let flushTimer: number | null = null;
 let heartbeatTimer: number | null = null;
-let sessionId = "";
 let leaveBound = false;
 let lifecycleStarted = false;
 
 function getSessionId(): string {
-  if (sessionId) return sessionId;
-  if (typeof window === "undefined") return "";
-  const existing = window.sessionStorage.getItem(SESSION_KEY);
-  if (existing) {
-    sessionId = existing;
-    return sessionId;
-  }
-  sessionId = crypto.randomUUID().replace(/-/g, "").slice(0, 32);
-  window.sessionStorage.setItem(SESSION_KEY, sessionId);
-  return sessionId;
+  return getAnalyticsSessionId();
 }
 
 function currentPath(): string {

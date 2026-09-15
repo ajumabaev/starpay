@@ -120,7 +120,18 @@ class ApiRateLimitMiddleware:
             return "task_check"
         if p.startswith("/api/auth") or p.startswith("/api/internal"):
             return "auth"
-        money_markers = ("/wallet/", "/buy", "/open", "/complete", "/rewards/withdraw")
+        money_markers = (
+            "/wallet/",
+            "/buy",
+            "/open",
+            "/complete",
+            "/rewards/withdraw",
+            "/orders",
+            "/balance/topup",
+            "/subscriptions",
+            "/checkout",
+            "/pay",
+        )
         if method in {"POST", "PUT", "PATCH", "DELETE"}:
             if any(m in p for m in money_markers):
                 return "money"

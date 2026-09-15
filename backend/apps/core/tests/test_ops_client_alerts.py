@@ -92,3 +92,41 @@ class ClientOpsAlertTests(SimpleTestCase):
             )
         )
         enqueue.assert_called_once()
+
+    @patch("apps.core.ops_alerts.enqueue_ops_alert")
+    def test_risk_review_alert_throttles_by_user_event(self, enqueue):
+        from types import SimpleNamespace
+
+        from apps.core.ops_alerts import enqueue_risk_review_alert
+
+        user = SimpleNamespace(id=42, telegram_username="riskuser")
+        self.assertTrue(
+            enqueue_risk_review_alert(
+                user=user,
+                event="account_hold",
+                code="RISK_HOLD",
+                reason="over limit",
+                headline="🛡️ Account risk hold armed",
+            )
+        )
+        self.assertFalse(
+            enqueue_risk_review_alert(
+                user=user,
+                event="account_hold",
+                code="RISK_HOLD",
+                reason="over limit again",
+            )
+        )
+        self.assertTrue(
+            enqueue_risk_review_alert(
+                user=user,
+                event="subscription_held:abc",
+                code="RISK_HOLD",
+                reason="sub stuck",
+                headline="🛡️ Subscription activation held",
+            )
+        )
+        self.assertEqual(enqueue.call_count, 2)
+        first = enqueue.call_args_list[0].args[0]
+        self.assertIn("Account risk hold armed", first)
+        self.assertIn("@riskuser", first)

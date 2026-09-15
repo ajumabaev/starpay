@@ -727,7 +727,9 @@ def update_list_price(user: User, slug: str, *, price_stars: int) -> UserNft:
 
 
 @transaction.atomic
-def withdraw_user_nft(user: User, slug: str, *, recipient: str = "") -> UserNft:
+def withdraw_user_nft(
+    user: User, slug: str, *, recipient: str = "", client_fingerprint: dict | None = None
+) -> UserNft:
     """Send custody gift to Telegram user.
 
     Network I/O (recipient resolve, custody scan, Telethon transfer) runs
@@ -737,6 +739,70 @@ def withdraw_user_nft(user: User, slug: str, *, recipient: str = "") -> UserNft:
     handle = (recipient or "").strip().lstrip("@").lower()
     if not handle:
         raise ClientError("INVALID_RECIPIENT", "Recipient username is required", 400)
+
+    from .risk.fingerprint import (
+        KIND_NFT_WITHDRAW,
+        attach_to_metadata,
+        persist_action_snapshot,
+    )
+    from .risk.constants import DECISION_DELAY, DECISION_HOLD, DECISION_REJECT, LEVEL_BLOCKED
+    from .risk.freeze import activate_account_risk_hold
+    from .risk.gates import gate_nft_withdraw, mark_risk_hold_inherited
+
+    decision = gate_nft_withdraw(user=user, fingerprint=client_fingerprint)
+    # Hold THIS NFT withdraw when risky; arm account only for emergency/multi-signal.
+    if decision is not None and (
+        decision.decision in {DECISION_HOLD, DECISION_REJECT}
+        or decision.risk_level == LEVEL_BLOCKED
+        or (
+            decision.decision == DECISION_DELAY
+            and set(decision.reason_codes or ()) & {"LIMIT_THROTTLE"}
+        )
+    ):
+        row = _require_owner_row(user, slug)
+        if client_fingerprint:
+            attach_to_metadata(row, client_fingerprint)
+            persist_action_snapshot(
+                user=user,
+                kind=KIND_NFT_WITHDRAW,
+                snapshot=client_fingerprint,
+                subject=row,
+            )
+        mark_risk_hold_inherited(row)
+        arm = bool(getattr(decision, "arm_account_hold", False)) or decision.risk_level == LEVEL_BLOCKED
+        if arm:
+            activate_account_risk_hold(
+                user,
+                code="RISK_HOLD",
+                reason=decision.reason or "NFT withdraw held for review",
+                alert=False,
+            )
+        try:
+            from .ops_alerts import enqueue_risk_review_alert
+
+            enqueue_risk_review_alert(
+                user=user,
+                event=f"nft_held:{slug}",
+                code="RISK_HOLD",
+                reason=decision.reason or "NFT withdraw held for review",
+                headline="🛡️ NFT withdraw held",
+                extra_lines=[
+                    f"NFT: {slug}",
+                    f"Recipient: @{handle.lstrip('@')}" if handle else "Recipient: —",
+                    (
+                        "Account risk hold armed. Gift not sent — clear-hold in admin."
+                        if arm
+                        else "This NFT withdraw only — other money ops still allowed."
+                    ),
+                ],
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("nft_hold_alert_failed slug=%s user=%s", slug, getattr(user, "id", None))
+        raise ClientError(
+            "RISK_REVIEW",
+            "Withdrawal is under additional review",
+            409,
+        )
 
     from .telethon_gifts import resolve_gift_recipient
 
@@ -777,6 +843,14 @@ def withdraw_user_nft(user: User, slug: str, *, recipient: str = "") -> UserNft:
         meta["withdraw_fee_stars"] = fee_stars
         row.metadata = meta
         row.save(update_fields=["status", "list_price_stars", "metadata", "updated_at"])
+        if client_fingerprint:
+            attach_to_metadata(row, client_fingerprint)
+            persist_action_snapshot(
+                user=user,
+                kind=KIND_NFT_WITHDRAW,
+                snapshot=client_fingerprint,
+                subject=row,
+            )
         asset_id = row.asset_id
         ownership_id = row.pk
 

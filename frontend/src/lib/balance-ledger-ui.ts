@@ -56,6 +56,7 @@ export function ledgerAmountClassName(tone: LedgerAmountTone): string {
 
 export function ledgerEntryStatus(entry: RewardLedgerEntry): LedgerOpStatus {
   const status = (entry.status || "completed").toLowerCase();
+  if (status === "frozen") return "pending";
   if (status === "failed") return "failed";
   if (status === "pending" || status === "submitting") return "pending";
   return "completed";

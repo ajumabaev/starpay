@@ -52,7 +52,7 @@ export function useCachedQuery<T>(
 
       try {
         const next = await fetchQueryCache(key, () => fetcherRef.current());
-        setData(next);
+        setData((prev) => (Object.is(prev, next) ? prev : next));
       } catch (err) {
         setError(err);
         throw err;
@@ -72,7 +72,7 @@ export function useCachedQuery<T>(
 
     const hit = peekQueryCache<T>(key);
     if (hit !== undefined) {
-      setData(hit);
+      setData((prev) => (Object.is(prev, hit) ? prev : hit));
       setLoading(false);
       if (isQueryCacheFresh(key, staleMs)) return;
       void reload({ silent: true }).catch(() => {
@@ -112,7 +112,9 @@ export function useCachedQuery<T>(
     loading,
     refreshing,
     error,
-    reload: () => reload({ silent: true }),
+    // Return the memoized callback directly — wrapping here recreates a new
+    // function every render and breaks any useEffect that depends on `reload`.
+    reload,
     mutate,
   };
 }

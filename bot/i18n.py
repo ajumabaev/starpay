@@ -49,6 +49,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "faq_q_referral": "How do referrals work?",
         "faq_a_referral": "Invite friends — earn a share of their purchases in Stars.",
         "not_configured": "⚠️ Mini App URL is not configured. Please try again later.",
+        "access_restricted": "Access to StarPay is restricted. Contact support if you think this is a mistake.",
     },
     "ru": {
         "welcome_named": (
@@ -92,6 +93,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "faq_q_referral": "Как работают рефералы?",
         "faq_a_referral": "Приглашайте друзей — получайте процент с их покупок в Stars.",
         "not_configured": "⚠️ URL Mini App не настроен. Попробуйте позже.",
+        "access_restricted": "Доступ к StarPay ограничен. Если это ошибка — напишите в поддержку.",
     },
     "uz": {
         "welcome_named": (
@@ -137,6 +139,7 @@ MESSAGES: dict[str, dict[str, str]] = {
             "Do'stlarni taklif qiling — ularning xaridlaridan ulush oling."
         ),
         "not_configured": "⚠️ Mini App manzili sozlanmagan. Keyinroq urinib ko'ring.",
+        "access_restricted": "StarPay ga kirish cheklangan. Xato deb o'ylasangiz — yordamga yozing.",
     },
 }
 

@@ -10,6 +10,6 @@ export function useChannelSubscription(enabled = true) {
   const fetcher = useCallback(() => apiFetch<ChannelSubscription>("/me/channel-subscription"), []);
   return useCachedQuery<ChannelSubscription>("me:channel-subscription", fetcher, {
     enabled,
-    staleMs: 60_000,
+    staleMs: 15_000,
   });
 }

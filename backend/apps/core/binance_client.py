@@ -241,13 +241,19 @@ def gross_withdraw_for_net(
 
 
 def sweep_funding_to_spot(assets: tuple[str, ...] = SWEEP_ASSETS) -> list[str]:
+    """Move Funding wallet balances into Spot (Binance requires POST for this endpoint)."""
     notes: list[str] = []
     try:
-        rows = signed_request(method="GET", path="/sapi/v1/asset/get-funding-asset")
+        # Binance docs: POST /sapi/v1/asset/get-funding-asset (USER_DATA) — GET returns -1000.
+        rows = signed_request(method="POST", path="/sapi/v1/asset/get-funding-asset")
     except ClientError as exc:
-        logger.info("binance_funding_list_skipped err=%s", exc.client_message[:120])
+        logger.warning(
+            "binance_funding_list_failed reason=%s — Funding→Spot sweep skipped",
+            exc.client_message[:160],
+        )
         return notes
     if not isinstance(rows, list):
+        logger.warning("binance_funding_list_unexpected type=%s", type(rows).__name__)
         return notes
     wanted = {item.upper() for item in assets}
     for row in rows:

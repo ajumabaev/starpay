@@ -22,11 +22,16 @@ logger = logging.getLogger(__name__)
 
 # Browser + Redis: stickers rarely change; prefer longer TTL to spare Telethon.
 MEDIA_CACHE_TTL = 86400  # 24 hours
+MEDIA_NEGATIVE_CACHE_TTL = 120  # busy / transient miss — stop stampede
 STICKER_MAP_CACHE_KEY = "gift_star_gifts_sticker_map_v1"
 STICKER_MAP_TTL = 300
 STICKER_MAP_LOCK_KEY = "gift_star_gifts_sticker_map_lock_v1"
 STICKER_MAP_LOCK_TTL = 40
 MEDIA_LOCK_TTL = 30
+
+
+def _media_negative_key(kind: str, gift_id: str) -> str:
+    return f"gift_media_neg_v1:{kind}:{gift_id}"
 
 # Process-local Document objects (have thumbs) — Redis only stores InputDocument refs.
 _DOCUMENT_BY_GIFT_ID: dict[str, Any] = {}
@@ -348,6 +353,8 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     cached = cache.get(cache_key)
     if isinstance(cached, dict) and cached.get("content"):
         return cached["content"], str(cached.get("content_type") or "application/octet-stream")
+    if cache.get(_media_negative_key(kind, gid)):
+        raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is busy, retry shortly", 503)
 
     gift = TelegramGift.objects.filter(gift_id=gid).first()
     if not gift:
@@ -366,6 +373,7 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
         # Avoid stampedes: one more try after wait.
         got_lock = cache.add(lock_key, "1", timeout=MEDIA_LOCK_TTL)
         if not got_lock:
+            cache.set(_media_negative_key(kind, gid), "1", timeout=MEDIA_NEGATIVE_CACHE_TTL)
             raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is busy, retry shortly", 503)
 
     try:
@@ -390,8 +398,11 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
             try:
                 content, content_type = _download_bytes(account, gift, kind="thumb")
             except ClientError:
+                cache.set(_media_negative_key(kind, gid), "1", timeout=MEDIA_NEGATIVE_CACHE_TTL)
                 raise exc
         else:
+            if getattr(exc, "code", "") == "GIFT_MEDIA_UNAVAILABLE":
+                cache.set(_media_negative_key(kind, gid), "1", timeout=MEDIA_NEGATIVE_CACHE_TTL)
             raise
     except Exception as exc:  # noqa: BLE001
         logger.exception("gift_media_proxy_failed gift_id=%s kind=%s", gid, kind)

@@ -400,6 +400,7 @@ def _ensure_p2p_checkout(
     order_id: str | None = None,
     subscription_order_id: str | None = None,
     crypto_operation_id: str | None = None,
+    client_fingerprint: dict | None = None,
 ) -> dict[str, str]:
     """Ensure a pending card_tg payment exists (restore after abandoned external checkout)."""
     if not _method_available(METHOD_P2P_UZ):
@@ -461,6 +462,13 @@ def _ensure_p2p_checkout(
     qs = _pending_payments_qs(order=buy, subscription_order=sub, crypto_operation=topup)
     pending = qs.order_by("-created_at").first()
     if _p2p_pending_reusable(pending, book_uzs=book_uzs, fee_pct=fee_pct):
+        if client_fingerprint and pending is not None:
+            _attach_checkout_snapshot(
+                user=user,
+                payment=pending,
+                subject=buy or sub or topup,
+                snapshot=client_fingerprint,
+            )
         return {"pay_url": "", "payment_id": str(pending.id), "mode": "p2p"}
 
     _cancel_pending_card_payments(order=buy, subscription_order=sub, crypto_operation=topup)
@@ -478,7 +486,37 @@ def _ensure_p2p_checkout(
         .order_by("-created_at")
         .first()
     )
+    if restored is not None and client_fingerprint:
+        _attach_checkout_snapshot(
+            user=user,
+            payment=restored,
+            subject=buy or sub or topup,
+            snapshot=client_fingerprint,
+        )
     return {"pay_url": "", "payment_id": str(restored.id) if restored else "", "mode": "p2p"}
+
+
+def _attach_checkout_snapshot(*, user, payment, subject, snapshot: dict | None) -> None:
+    if not snapshot:
+        return
+    from .risk.fingerprint import (
+        KIND_CHECKOUT,
+        attach_to_metadata,
+        persist_action_snapshot,
+    )
+
+    attach_to_metadata(payment, snapshot)
+    if subject is not None:
+        attach_to_metadata(subject, snapshot)
+    persist_action_snapshot(
+        user=user,
+        kind=KIND_CHECKOUT,
+        snapshot=snapshot,
+        subject=subject or payment,
+        payment_provider=getattr(payment, "provider", "") or "",
+        provider_ref=getattr(payment, "provider_ref", "") or "",
+        card_id=getattr(payment, "card_id", None),
+    )
 
 
 def start_checkout(
@@ -488,6 +526,7 @@ def start_checkout(
     order_id: str | None = None,
     subscription_order_id: str | None = None,
     crypto_operation_id: str | None = None,
+    client_fingerprint: dict | None = None,
 ) -> dict[str, str]:
     method = (method or "").strip().lower()
     if method == METHOD_P2P_UZ:
@@ -496,6 +535,7 @@ def start_checkout(
             order_id=order_id,
             subscription_order_id=subscription_order_id,
             crypto_operation_id=crypto_operation_id,
+            client_fingerprint=client_fingerprint,
         )
     if method not in METHOD_TO_PROVIDER:
         raise ClientError("INVALID_PAYMENT_METHOD", "Unsupported payment method", 400)
@@ -679,6 +719,13 @@ def start_checkout(
                 },
             )
             payment_id = payment.id
+            if client_fingerprint:
+                _attach_checkout_snapshot(
+                    user=user,
+                    payment=payment,
+                    subject=buy or sub or topup,
+                    snapshot=client_fingerprint,
+                )
 
         description = f"StarPay #{number}"
         charge_uzs_int = int(
@@ -875,7 +922,6 @@ def confirm_provider_payment(
     """
     from .services import _mark_order_paid
     from .subscriptions import _mark_subscription_paid
-    from .tasks import fulfill_buy_order
     from .webhook_security import amounts_match
 
     payment = (
@@ -1033,7 +1079,13 @@ def confirm_provider_payment(
                 logger.exception("provider_order_ops_alert_failed")
             raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be paid", 400)
         _mark_order_paid(order=order, payment=payment, provider_ref=ref, metadata=metadata)
-        fulfill_buy_order.delay(str(order.id))
+        from .risk.gates import after_buy_order_paid, extract_payment_fingerprint
+
+        after_buy_order_paid(
+            order,
+            payment=payment,
+            fingerprint=extract_payment_fingerprint(payment, metadata),
+        )
     elif payment.subscription_order_id and payment.subscription_order:
         order = SubscriptionOrder.objects.select_for_update().filter(id=payment.subscription_order_id).first()
         if not order or order.status != SubscriptionOrder.STATUS_PENDING_PAYMENT:
@@ -1054,6 +1106,22 @@ def confirm_provider_payment(
             except Exception:  # noqa: BLE001
                 logger.exception("provider_sub_ops_alert_failed")
             raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be paid", 400)
+        if getattr(order.user, "is_blocked", False):
+            try:
+                from .ops_alerts import enqueue_ops_alert
+
+                enqueue_ops_alert(
+                    f"🧊 Subscription pay held — user blocked\n"
+                    f"Payment: {payment.id}\nSub order: {order.id}\nUser: #{order.user_id}"
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("sub_blocked_alert_failed")
+            # Still mark payment succeeded for reconciliation, but skip activation.
+            payment.status = Payment.STATUS_SUCCEEDED
+            payment.provider_ref = ref[:128]
+            payment.succeeded_at = timezone.now()
+            payment.save(update_fields=["status", "provider_ref", "succeeded_at", "updated_at"])
+            return payment
         _mark_subscription_paid(order=order, payment=payment, provider_ref=ref, metadata=metadata)
     elif payment.crypto_operation_id and payment.crypto_operation:
         from .balance_topup import complete_balance_topup_from_payment
@@ -1067,6 +1135,12 @@ def confirm_provider_payment(
             if (
                 op
                 and op.status == CryptoOperation.STATUS_COMPLETED
+                and payment.status == Payment.STATUS_SUCCEEDED
+            ):
+                return payment
+            if (
+                op
+                and op.status == CryptoOperation.STATUS_FROZEN
                 and payment.status == Payment.STATUS_SUCCEEDED
             ):
                 return payment

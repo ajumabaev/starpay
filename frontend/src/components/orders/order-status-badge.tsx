@@ -11,6 +11,7 @@ const TONE: Record<string, string> = {
   fulfilling: "bg-price/20 text-price",
   swapping: "bg-price/20 text-price",
   sending: "bg-price/20 text-price",
+  frozen: "bg-price/20 text-price",
   completed: "bg-ping-good/20 text-ping-good",
   failed: "bg-destructive/20 text-destructive",
   cancelled: "bg-destructive/20 text-destructive",

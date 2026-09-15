@@ -55,6 +55,10 @@ function withSupportHint(message: string, locale: Locale): string {
 export function showApiErrorToast(error: unknown, locale: Locale) {
   const t = dictionaries[locale];
   const code = error instanceof ClientApiError ? error.code : undefined;
+  if (code === "RISK_REVIEW") {
+    showRiskReviewToast(locale, "generic");
+    return;
+  }
   const keyed =
     code && typeof t[`err_${code}` as keyof typeof t] === "string"
       ? (t[`err_${code}` as keyof typeof t] as string)
@@ -114,10 +118,19 @@ export function showOrderStatusToast(
     orderId?: string | null;
     failureCode?: string | null;
     reason?: string | null;
+    riskReview?: boolean;
   },
 ) {
   const status = (opts.status || "").trim().toLowerCase();
   if (!status) return;
+
+  if (opts.riskReview) {
+    showRiskReviewToast(locale, "order", opts.orderId);
+    return;
+  }
+
+  // Frozen / held orders are shown as processing — never toast as failed.
+  if (status === "frozen") return;
 
   if (status === "failed") {
     showOrderFailedToast(locale, { code: opts.failureCode, orderId: opts.orderId });
@@ -162,10 +175,16 @@ export function showWithdrawStatusToast(
     status: string;
     operationId?: string | null;
     failureCode?: string | null;
+    riskReview?: boolean;
   },
 ) {
   const status = (opts.status || "").trim().toLowerCase();
   if (!status) return;
+
+  if (opts.riskReview) {
+    showRiskReviewToast(locale, "withdraw", opts.operationId);
+    return;
+  }
 
   const t = dictionaries[locale];
   const dedupeBase = `withdraw-status:${status}:${opts.operationId || "x"}`;
@@ -175,13 +194,46 @@ export function showWithdrawStatusToast(
     return;
   }
 
-  if (status === "failed") {
+  if (status === "failed" || status === "frozen") {
+    if (status === "frozen") return;
     const keyed =
       opts.failureCode && typeof t[`err_${opts.failureCode}` as keyof typeof t] === "string"
         ? (t[`err_${opts.failureCode}` as keyof typeof t] as string)
         : t.withdrawToast_failed;
     showToast(withSupportHint(keyed || t.withdrawToast_failed, locale), "error", 5500, dedupeBase, false);
   }
+}
+
+export function hasRiskReviewFlag(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const row = payload as {
+    risk_review?: unknown;
+    meta_safe?: { risk_review?: unknown };
+  };
+  return Boolean(row.risk_review || row.meta_safe?.risk_review);
+}
+
+export function showRiskReviewToast(
+  locale: Locale,
+  kind: "order" | "topup" | "withdraw" | "generic" = "generic",
+  subjectId?: string | null,
+) {
+  const t = dictionaries[locale];
+  const message =
+    kind === "order"
+      ? t.riskReviewToast
+      : kind === "topup"
+        ? t.riskReviewToastTopup
+        : kind === "withdraw"
+          ? t.riskReviewToastWithdraw
+          : t.riskReviewToastGeneric;
+  showToast(
+    message,
+    "info",
+    4500,
+    `risk-review:${kind}:${subjectId || "x"}`,
+    false,
+  );
 }
 
 /**

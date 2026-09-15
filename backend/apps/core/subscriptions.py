@@ -78,13 +78,10 @@ def apply_subscription_discount(
 
 
 def next_subscription_order_number() -> int:
-    last = (
-        SubscriptionOrder.objects.select_for_update()
-        .order_by("-number")
-        .values_list("number", flat=True)
-        .first()
-    )
-    return int(last or 0) + 1
+    from .numbering import LOCK_SUBSCRIPTION_ORDER, next_number_for
+    from .models import SubscriptionOrder
+
+    return next_number_for(SubscriptionOrder, lock_key=LOCK_SUBSCRIPTION_ORDER)
 
 
 def serialize_subscription_plan(plan: SubscriptionPlan) -> dict[str, Any]:
@@ -100,9 +97,11 @@ def serialize_subscription_plan(plan: SubscriptionPlan) -> dict[str, Any]:
 
 def serialize_subscription_order(order: SubscriptionOrder) -> dict[str, Any]:
     from .services import serialize_payment
+    from .risk.gates import user_risk_review_payload
 
     payment = order.payments.select_related("card").order_by("-created_at").first()
-    return {
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    out: dict[str, Any] = {
         "id": str(order.id),
         "number": order.number,
         "status": order.status,
@@ -115,6 +114,12 @@ def serialize_subscription_order(order: SubscriptionOrder) -> dict[str, Any]:
         "created_at": order.created_at.isoformat(),
         "payment": serialize_payment(payment),
     }
+    review = user_risk_review_payload(order.user)
+    # activation_held is a product state (sub not activated yet), not a freeze leak.
+    if review.get("risk_review") or meta.get("activation_held"):
+        out["risk_review"] = True
+        out["meta_safe"] = {"risk_review": True}
+    return out
 
 
 @transaction.atomic
@@ -123,6 +128,7 @@ def create_subscription_order(
     user: User,
     plan_code: str,
     idempotency_key: str,
+    client_fingerprint: dict | None = None,
 ) -> SubscriptionOrder:
     from .services import _assign_unique_amount_to_pay, _pick_active_card, get_or_create_app_config
 
@@ -147,6 +153,20 @@ def create_subscription_order(
     if not plan:
         raise ClientError("PLAN_NOT_FOUND", "Subscription plan not found", 404)
 
+    from .risk.constants import DECISION_HOLD
+    from .risk.fingerprint import (
+        KIND_CREATE_SUBSCRIPTION,
+        attach_to_metadata,
+        persist_action_snapshot,
+    )
+    from .risk.gates import enforce_create_subscription, mark_risk_hold_inherited
+
+    decision = enforce_create_subscription(
+        user=user,
+        amount_fiat=Decimal(plan.price_uzs),
+        fingerprint=client_fingerprint,
+    )
+
     # Cancel other pending subscription payments for this user.
     pending = list(
         SubscriptionOrder.objects.select_for_update(of=("self",)).filter(
@@ -164,17 +184,40 @@ def create_subscription_order(
         row.save(update_fields=["status", "updated_at"])
 
     get_or_create_app_config()
-    order = SubscriptionOrder.objects.create(
-        number=next_subscription_order_number(),
-        user=user,
-        plan=plan,
-        status=SubscriptionOrder.STATUS_PENDING_PAYMENT,
-        fiat_currency="UZS",
-        amount_fiat=Decimal(plan.price_uzs).quantize(FIAT_DECIMALS),
-        discount_percent=plan.discount_percent,
-        duration_days=plan.duration_days,
-        idempotency_key=key,
+    from .numbering import LOCK_SUBSCRIPTION_ORDER, create_with_unique_number, next_number_for
+
+    def _allocate() -> int:
+        return next_number_for(SubscriptionOrder, lock_key=LOCK_SUBSCRIPTION_ORDER)
+
+    def _create(number: int) -> SubscriptionOrder:
+        return SubscriptionOrder.objects.create(
+            number=number,
+            user=user,
+            plan=plan,
+            status=SubscriptionOrder.STATUS_PENDING_PAYMENT,
+            fiat_currency="UZS",
+            amount_fiat=Decimal(plan.price_uzs).quantize(FIAT_DECIMALS),
+            discount_percent=plan.discount_percent,
+            duration_days=plan.duration_days,
+            idempotency_key=key,
+        )
+
+    order = create_with_unique_number(
+        lock_key=LOCK_SUBSCRIPTION_ORDER,
+        allocate=_allocate,
+        create=_create,
+        label="subscription_order",
     )
+    if client_fingerprint:
+        attach_to_metadata(order, client_fingerprint)
+        persist_action_snapshot(
+            user=user,
+            kind=KIND_CREATE_SUBSCRIPTION,
+            snapshot=client_fingerprint,
+            subject=order,
+        )
+    if decision.decision == DECISION_HOLD:
+        mark_risk_hold_inherited(order)
     card = _pick_active_card()
     base_uzs = int(Decimal(order.amount_fiat).to_integral_value(rounding="ROUND_CEILING"))
     if base_uzs <= 0:
@@ -249,7 +292,7 @@ def _mark_subscription_paid(
     payment: Payment,
     provider_ref: str,
     metadata: dict | None = None,
-) -> UserSubscription:
+) -> UserSubscription | None:
     from .models import TreasuryLedgerEntry
     from .services import apply_treasury_entry
 
@@ -309,7 +352,141 @@ def _mark_subscription_paid(
             "user_id": order.user_id,
         },
     )
+
+    from .risk.constants import DECISION_DELAY, DECISION_HOLD, DECISION_REJECT
+    from .risk.engine import assess_and_decide
+    from .risk.fingerprint import (
+        KIND_SETTLE_PAYMENT,
+        SOURCE_WEBHOOK,
+        fingerprint_signals,
+        merge_payment_fingerprint,
+        persist_action_snapshot,
+    )
+    from .risk.freeze import activate_account_risk_hold, user_has_risk_hold
+    from .services import get_or_create_app_config
+
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    from .risk.features import note_payment_for_risk
+
+    note_payment_for_risk(user=order.user, amount_uzs=Decimal(order.amount_fiat or 0))
+    fp = fingerprint_signals(order.user, merge_payment_fingerprint(payment, meta))
+    persist_action_snapshot(
+        user=order.user,
+        kind=KIND_SETTLE_PAYMENT,
+        snapshot=fp,
+        subject=order,
+        payment_provider=payment.provider or "",
+        provider_ref=payment.provider_ref or "",
+        card_id=getattr(payment, "card_id", None),
+        source=SOURCE_WEBHOOK,
+    )
+
+    hold = bool(user_has_risk_hold(order.user))
+    arm_account = False
+    cfg = get_or_create_app_config()
+    if not hold and not meta.get("risk_admin_approved") and getattr(cfg, "risk_engine_enabled", True):
+        decision = assess_and_decide(
+            user=order.user,
+            kind="subscription",
+            amount_uzs=Decimal(order.amount_fiat or 0),
+            payment=payment,
+            fingerprint=fp,
+            persist=True,
+        )
+        if decision.decision == DECISION_DELAY:
+            codes = set(decision.reason_codes or ())
+            if codes & {
+                "TRUST_REHAB_DELAY",
+                "NEW_DEVICE_LARGE",
+                "LIMIT_SOFT",
+            } or not codes:
+                meta = {
+                    **meta,
+                    "risk_delay": True,
+                    "risk_delay_reason": (decision.reason or "")[:120],
+                    "limit_stage": getattr(decision, "limit_stage", "") or "",
+                }
+                order.metadata = meta
+                order.save(update_fields=["metadata", "updated_at"])
+            else:
+                # Throttle / unknown delay: hold THIS activation only.
+                hold = True
+                arm_account = bool(getattr(decision, "arm_account_hold", False))
+        elif decision.decision in {DECISION_HOLD, DECISION_REJECT}:
+            hold = True
+            arm_account = bool(getattr(decision, "arm_account_hold", False))
+            if arm_account:
+                activate_account_risk_hold(
+                    order.user,
+                    code="RISK_HOLD",
+                    reason=decision.reason or "Subscription held for review",
+                    alert=False,
+                )
+
+    if hold:
+        order.metadata = {
+            **meta,
+            "activation_held": True,
+            "risk_hold_inherited": bool(arm_account or user_has_risk_hold(order.user)),
+            "limit_stage": (meta or {}).get("limit_stage") or "",
+        }
+        order.failure_code = "RISK_HOLD"
+        order.failure_reason = (
+            "Account under review — subscription activation held"
+            if arm_account or user_has_risk_hold(order.user)
+            else "Subscription activation held for review"
+        )
+        order.save(update_fields=["metadata", "failure_code", "failure_reason", "updated_at"])
+        try:
+            from .ops_alerts import enqueue_risk_review_alert
+
+            plan_code = ""
+            try:
+                plan_code = getattr(getattr(order, "plan", None), "code", "") or ""
+            except Exception:  # noqa: BLE001
+                plan_code = ""
+            enqueue_risk_review_alert(
+                user=order.user,
+                event=f"subscription_held:{order.id}",
+                code=order.failure_code or "RISK_HOLD",
+                reason=order.failure_reason or "Subscription activation held",
+                headline="🛡️ Subscription activation held",
+                extra_lines=[
+                    f"Sub order №{order.number or order.id}",
+                    f"Plan: {plan_code or '—'}",
+                    f"Fiat: {order.amount_fiat} {order.fiat_currency}",
+                    (
+                        "Account risk hold armed/inherited."
+                        if arm_account or user_has_risk_hold(order.user)
+                        else "This subscription only — other money ops still allowed."
+                    ),
+                ],
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("subscription_hold_alert_failed order=%s", order.id)
+        publish_user_event(
+            order.user_id,
+            SUBSCRIPTION_STATUS_CHANGED,
+            data={
+                "subscription_order_id": str(order.id),
+                "status": order.status,
+                "plan_code": order.plan.code,
+                "risk_review": True,
+            },
+        )
+        return None
+
     sub = activate_subscription_from_order(order)
+    try:
+        from .risk.features import record_successful_money_settle
+
+        record_successful_money_settle(
+            user=order.user,
+            kind="subscription",
+            amount_uzs=Decimal(order.amount_fiat or 0),
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("risk_settle_record_failed subscription=%s", order.id)
     publish_user_event(
         order.user_id,
         SUBSCRIPTION_STATUS_CHANGED,
@@ -433,6 +610,60 @@ def _cancel_pending_subscription_orders(user: User) -> int:
         row.save(update_fields=["status", "updated_at"])
         cancelled += 1
     return cancelled
+
+
+@transaction.atomic
+def admin_activate_held_subscription_order(*, order_id: str) -> dict[str, Any]:
+    """Admin: activate a paid subscription that was held by risk (activation_held)."""
+    order = (
+        SubscriptionOrder.objects.select_for_update()
+        .select_related("user", "plan")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    if order.status != SubscriptionOrder.STATUS_PAID:
+        raise ClientError("ORDER_NOT_PAYABLE", "Subscription order is not paid", 400)
+    meta = dict(order.metadata or {})
+    if not meta.get("activation_held") and not meta.get("risk_hold_inherited"):
+        # Already activated path — idempotent.
+        existing = (
+            UserSubscription.objects.filter(user_id=order.user_id, plan_id=order.plan_id)
+            .order_by("-ends_at")
+            .first()
+        )
+        if existing:
+            return {"ok": True, "already_active": True, "subscription_id": str(existing.id)}
+    meta["risk_admin_approved"] = True
+    meta["activation_held"] = False
+    meta.pop("risk_hold_inherited", None)
+    order.metadata = meta
+    order.failure_code = ""
+    order.failure_reason = ""
+    order.save(update_fields=["metadata", "failure_code", "failure_reason", "updated_at"])
+    sub = activate_subscription_from_order(order)
+    try:
+        from .risk.features import record_successful_money_settle
+
+        record_successful_money_settle(
+            user=order.user,
+            kind="subscription",
+            amount_uzs=Decimal(order.amount_fiat or 0),
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("risk_settle_record_failed subscription=%s", order.id)
+    publish_user_event(
+        order.user_id,
+        SUBSCRIPTION_STATUS_CHANGED,
+        data={
+            "subscription_order_id": str(order.id),
+            "status": order.status,
+            "ends_at": sub.ends_at.isoformat(),
+            "plan_code": order.plan.code,
+        },
+    )
+    return {"ok": True, "subscription_id": str(sub.id), "ends_at": sub.ends_at.isoformat()}
 
 
 @transaction.atomic

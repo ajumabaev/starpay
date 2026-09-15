@@ -1301,7 +1301,6 @@ def cancel_user_pending_orders(*, user: User) -> int:
     return len(pending)
 
 
-@transaction.atomic
 def create_buy_order(
     *,
     user: User,
@@ -1317,7 +1316,14 @@ def create_buy_order(
     gift_anonymous: bool = False,
     gift_message: str = "",
     nft_slug: str | None = None,
+    client_fingerprint: dict | None = None,
 ) -> BuyOrder:
+    """Create a buy order.
+
+    Network (Fragment quote / recipient) runs *outside* the DB transaction so we
+    do not hold row locks across HTTP. Number allocation + insert are short and
+    retry on UniqueViolation.
+    """
     key = (idempotency_key or "").strip()
     if not key or len(key) > 128:
         raise ClientError("INVALID_IDEMPOTENCY_KEY", "Idempotency key is required", 400)
@@ -1370,7 +1376,14 @@ def create_buy_order(
     config = get_or_create_app_config()
     quote_expires_at = timezone.now() + timedelta(seconds=resolve_quote_ttl_seconds(config))
 
-    cancel_user_pending_orders(user=user)
+    from .risk.gates import enforce_create_buy_order
+
+    decision = enforce_create_buy_order(
+        user=user,
+        amount_fiat=Decimal(str(quote["amount_fiat"])),
+        fiat_currency=str(quote.get("fiat_currency") or fiat_currency or "UZS"),
+        fingerprint=client_fingerprint,
+    )
 
     before = quote.get("amount_fiat_before_discount")
     usd_rate = get_usd_uzs_rate(config.usd_uzs_rate)
@@ -1423,9 +1436,9 @@ def create_buy_order(
         fragment_snap["nft"] = nft_snap
         meta.update(
             {
-                "nft_slug": nft_snap.get("slug") or nft_slug,
+                "nft_slug": nft_snap.get("slug") or nft_slug or "",
+                "num": nft_snap.get("num") or 0,
                 "stars_price": nft_snap.get("stars_price") or qty,
-                "list_price_stars": nft_snap.get("list_price_stars") or qty,
                 "recipient_telegram_id": recipient_telegram_id,
                 "media_revision_id": nft_snap.get("media_revision_id"),
                 "title": nft_snap.get("title") or "",
@@ -1442,55 +1455,111 @@ def create_buy_order(
                 "pay_with_stars": bool(inventory_nft),
             }
         )
-    order = BuyOrder.objects.create(
-        user=user,
-        asset=asset,
-        number=next_order_number(),
-        status=BuyOrder.STATUS_PENDING_PAYMENT,
-        amount_crypto=Decimal(qty),
-        recipient=handle,
-        destination_address=handle,
-        fiat_currency=quote["fiat_currency"],
-        amount_fiat=Decimal("0") if inventory_nft else Decimal(quote["amount_fiat"]),
-        amount_fiat_before_discount=(
-            None if inventory_nft else (Decimal(before) if before else None)
-        ),
-        amount_usdt_cost=Decimal("0") if inventory_nft else Decimal(quote["amount_usdt_cost"]),
-        amount_usdt_charged=Decimal("0") if inventory_nft else Decimal(quote["amount_usdt_charged"]),
-        margin_percent=0 if inventory_nft else int(quote["margin_percent"]),
-        subscription_discount_percent=Decimal(str(quote.get("subscription_discount_percent") or "0")),
-        subscription_plan_id=quote.get("subscription_plan_id"),
-        stonfi_raw=fragment_snap,
-        quote_expires_at=quote_expires_at,
-        idempotency_key=key,
-        metadata=meta,
-    )
-    if inventory_nft:
-        from .nft_inventory_admin import assert_user_nft_ops_allowed
 
-        assert_user_nft_ops_allowed(user)
-        from .nft_inventory import settle_inventory_nft_stars_purchase
+    from .numbering import LOCK_BUY_ORDER, create_with_unique_number, next_number_for
 
-        # Instant Stars settlement: debit buyer → transfer → credit seller.
-        # No card payment / Celery fulfill for custody marketplace.
-        settle_inventory_nft_stars_purchase(order=order)
-        tx_id = f"nft_stars:{order.id}"
-        order.payout_tx_hash = tx_id
-        order.swap_tx_hash = tx_id
-        order.save(update_fields=["payout_tx_hash", "swap_tx_hash", "updated_at"])
-        _complete_order_from_transfers(
-            order,
-            dry_run=False,
-            swap_tx=tx_id,
-            payout_tx=tx_id,
+    with transaction.atomic():
+        cancel_user_pending_orders(user=user)
+
+        def _allocate() -> int:
+            return next_number_for(BuyOrder, lock_key=LOCK_BUY_ORDER)
+
+        def _create(number: int) -> BuyOrder:
+            return BuyOrder.objects.create(
+                user=user,
+                asset=asset,
+                number=number,
+                status=BuyOrder.STATUS_PENDING_PAYMENT,
+                amount_crypto=Decimal(qty),
+                recipient=handle,
+                destination_address=handle,
+                fiat_currency=quote["fiat_currency"],
+                amount_fiat=Decimal("0") if inventory_nft else Decimal(quote["amount_fiat"]),
+                amount_fiat_before_discount=(
+                    None if inventory_nft else (Decimal(before) if before else None)
+                ),
+                amount_usdt_cost=Decimal("0") if inventory_nft else Decimal(quote["amount_usdt_cost"]),
+                amount_usdt_charged=(
+                    Decimal("0") if inventory_nft else Decimal(quote["amount_usdt_charged"])
+                ),
+                margin_percent=0 if inventory_nft else int(quote["margin_percent"]),
+                subscription_discount_percent=Decimal(
+                    str(quote.get("subscription_discount_percent") or "0")
+                ),
+                subscription_plan_id=quote.get("subscription_plan_id"),
+                stonfi_raw=fragment_snap,
+                quote_expires_at=quote_expires_at,
+                idempotency_key=key,
+                metadata=meta,
+            )
+
+        order = create_with_unique_number(
+            lock_key=LOCK_BUY_ORDER,
+            allocate=_allocate,
+            create=_create,
+            label="buy_order",
         )
-        order.refresh_from_db()
-    else:
-        _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
-        publish_user_event(
-            user.id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
+
+        from .risk.constants import DECISION_HOLD
+        from .risk.fingerprint import (
+            KIND_CREATE_ORDER,
+            attach_to_metadata,
+            persist_action_snapshot,
         )
-    return order
+        from .risk.gates import mark_risk_hold_inherited
+
+        if client_fingerprint:
+            attach_to_metadata(order, client_fingerprint)
+            persist_action_snapshot(
+                user=user,
+                kind=KIND_CREATE_ORDER,
+                snapshot=client_fingerprint,
+                subject=order,
+            )
+        if decision.decision == DECISION_HOLD:
+            mark_risk_hold_inherited(order)
+        if inventory_nft:
+            from .nft_inventory_admin import assert_user_nft_ops_allowed
+            from .risk.constants import FREEZE_CODE_RISK_HOLD
+            from .risk.freeze import FREEZE_SOURCE_RISK, mark_order_frozen, user_has_risk_hold
+
+            assert_user_nft_ops_allowed(user)
+            if user_has_risk_hold(user) or decision.decision == DECISION_HOLD:
+                order.status = BuyOrder.STATUS_PAID
+                order.paid_at = timezone.now()
+                order.save(update_fields=["status", "paid_at", "updated_at"])
+                mark_order_frozen(
+                    order,
+                    code=FREEZE_CODE_RISK_HOLD,
+                    reason="Account under review — NFT inventory settle held",
+                    source=FREEZE_SOURCE_RISK,
+                )
+                order.refresh_from_db()
+                return order
+
+            from .nft_inventory import settle_inventory_nft_stars_purchase
+
+            settle_inventory_nft_stars_purchase(order=order)
+            tx_id = f"nft_stars:{order.id}"
+            order.payout_tx_hash = tx_id
+            order.swap_tx_hash = tx_id
+            order.save(update_fields=["payout_tx_hash", "swap_tx_hash", "updated_at"])
+            _complete_order_from_transfers(
+                order,
+                dry_run=False,
+                swap_tx=tx_id,
+                payout_tx=tx_id,
+            )
+            order.refresh_from_db()
+        else:
+            _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
+            publish_user_event(
+                user.id,
+                ORDER_STATUS_CHANGED,
+                data={"order_id": str(order.id), "status": order.status},
+            )
+        return order
+
 
 
 def _pick_active_card() -> PaymentCard:
@@ -1530,14 +1599,10 @@ def _assign_unique_amount_to_pay(
 
 
 def next_order_number() -> int:
-    """Allocate the next public order number (race-safe under the create transaction)."""
-    last = (
-        BuyOrder.objects.select_for_update()
-        .order_by("-number")
-        .values_list("number", flat=True)
-        .first()
-    )
-    return int(last or 0) + 1
+    """Allocate the next public order number (advisory lock + select_for_update)."""
+    from .numbering import LOCK_BUY_ORDER, next_number_for
+
+    return next_number_for(BuyOrder, lock_key=LOCK_BUY_ORDER)
 
 
 def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idempotency_key: str) -> Payment:
@@ -1612,7 +1677,11 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
 
 
 def serialize_payment(payment: Payment | None) -> dict[str, Any] | None:
-    """Pay UI needs amount_to_pay + full card number for copy-to-clipboard."""
+    """Pay UI needs amount_to_pay + full card number for copy-to-clipboard.
+
+    Security: PAN is intentional for Mini App copy only — never log this payload,
+    never put it on SSE/analytics, and never include it in exception JSON.
+    """
     if not payment:
         return None
     card = payment.card
@@ -1633,14 +1702,23 @@ def serialize_payment(payment: Payment | None) -> dict[str, Any] | None:
 
 def serialize_order(order: BuyOrder) -> dict[str, Any]:
     """Fields the Mini App actually renders — no treasury / provider / margin internals."""
+    from .risk.freeze import client_order_status
+
     payment = order.payments.select_related("card").order_by("-created_at").first()
     recipient = (order.recipient or order.destination_address or "").lstrip("@")
     meta = order.metadata if isinstance(order.metadata, dict) else {}
     product = str(meta.get("product_type") or asset_product_type(order.asset)).strip().lower()
+    client_status = client_order_status(order)
+    # Never leak freeze / internal failure codes to the Mini App for held orders.
+    failure_reason = ""
+    failure_code = ""
+    if order.status not in {BuyOrder.STATUS_FROZEN} and client_status == BuyOrder.STATUS_FAILED:
+        failure_reason = order.failure_reason
+        failure_code = order.failure_code or ""
     out: dict[str, Any] = {
         "id": str(order.id),
         "number": order.number,
-        "status": order.status,
+        "status": client_status,
         "asset": order.asset.symbol,
         "product_type": product,
         "quantity": order.quantity,
@@ -1649,8 +1727,8 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
         "destination_address": recipient,
         "fiat_currency": order.fiat_currency,
         "amount_fiat": str(order.amount_fiat),
-        "failure_reason": order.failure_reason,
-        "failure_code": order.failure_code or "",
+        "failure_reason": failure_reason,
+        "failure_code": failure_code,
         "created_at": order.created_at.isoformat(),
         "can_pay": order.status == BuyOrder.STATUS_PENDING_PAYMENT
         and (payment is None or payment.status == Payment.STATUS_PENDING),
@@ -1710,6 +1788,12 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
                 or meta.get("inventory")
             ),
         }
+    from .risk.gates import user_risk_review_payload
+
+    review = user_risk_review_payload(order.user)
+    if review.get("risk_review"):
+        out["risk_review"] = True
+        out["meta_safe"] = {"risk_review": True}
     return out
 
 
@@ -1999,6 +2083,17 @@ def confirm_card_payment_match(
                 getattr(sub, "status", None),
             )
             return None
+        if getattr(sub.user, "is_blocked", False):
+            logger.info("humo_skip_sub_user_blocked payment=%s sub=%s", matched.id, sub.id)
+            try:
+                from .ops_alerts import enqueue_ops_alert
+
+                enqueue_ops_alert(
+                    f"🧊 HUMO subscription held — user blocked\nPayment: {matched.id}\nUser: #{sub.user_id}"
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("humo_sub_blocked_alert_failed")
+            return None
         matched.subscription_order = sub
         _mark_subscription_paid(
             order=sub,
@@ -2018,6 +2113,12 @@ def confirm_card_payment_match(
             if (
                 op
                 and op.status == CryptoOperation.STATUS_COMPLETED
+                and matched.status == Payment.STATUS_SUCCEEDED
+            ):
+                return matched
+            if (
+                op
+                and op.status == CryptoOperation.STATUS_FROZEN
                 and matched.status == Payment.STATUS_SUCCEEDED
             ):
                 return matched
@@ -2130,7 +2231,9 @@ def _record_broadcast_hash(
 
 
 def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
+    """Operational / Fragment errors → frozen (manual review), not client-visible failed."""
     from .nft_inventory import inventory_nft_sale_settled, release_nft_reservation
+    from .risk.freeze import FREEZE_SOURCE_SYSTEM, mark_order_frozen
 
     meta = order.metadata if isinstance(order.metadata, dict) else {}
     inventory_nft = bool(meta.get("inventory")) or bool(
@@ -2152,11 +2255,12 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
         )
         return
 
-    order.status = BuyOrder.STATUS_FAILED
-    order.failed_at = timezone.now()
-    order.failure_code = (code or "FULFILLMENT_FAILED")[:64]
-    order.failure_reason = (reason or "Fulfillment failed")[:255]
-    order.save(update_fields=["status", "failed_at", "failure_reason", "failure_code", "updated_at"])
+    mark_order_frozen(
+        order,
+        code=(code or "FULFILLMENT_FAILED"),
+        reason=(reason or "Fulfillment held for review"),
+        source=FREEZE_SOURCE_SYSTEM,
+    )
     # Allow a later Process retry to call Fragment again — empty SUBMITTED claims mean
     # "may have sent" only when we leave them SUBMITTED after a crash mid-call.
     OnChainTransfer.objects.filter(
@@ -2171,31 +2275,18 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
         try:
             from .ops_alerts import enqueue_ops_alert
 
-            enqueue_ops_alert(f"NFT reservation release failed on fail: order={order.id}")
+            enqueue_ops_alert(f"NFT reservation release failed on freeze: order={order.id}")
         except Exception:  # noqa: BLE001
             logger.exception("nft_release_ops_alert_failed order=%s", order.id)
         raise
-    publish_user_event(
-        order.user_id,
-        ORDER_STATUS_CHANGED,
-        data={
-            "order_id": str(order.id),
-            "status": order.status,
-            "failure_code": order.failure_code,
-            "failure_reason": order.failure_reason,
-        },
-    )
-    try:
-        from .ops_alerts import enqueue_order_failed_alert
-
-        enqueue_order_failed_alert(order)
-    except Exception:  # noqa: BLE001
-        logger.exception("Failed to enqueue ops alert for order %s", order.id)
     if (code or "").strip() == "TREASURY_NOT_FUNDED":
         try:
             from .binance_topup import enqueue_binance_usdt_topup
 
-            enqueue_binance_usdt_topup(urgent=True)
+            enqueue_binance_usdt_topup(
+                urgent=True,
+                need_usdt=Decimal(order.amount_usdt_cost or 0),
+            )
         except Exception:  # noqa: BLE001
             logger.exception("Failed to enqueue Binance USDT top-up for order %s", order.id)
     else:
@@ -2204,7 +2295,67 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
 
             enqueue_binance_usdt_topup()
         except Exception:  # noqa: BLE001
-            logger.exception("Failed to enqueue Binance USDT top-up after failure for order %s", order.id)
+            logger.exception("Failed to enqueue Binance USDT top-up after freeze for order %s", order.id)
+
+
+def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
+    """Re-queue frozen TREASURY_NOT_FUNDED orders that have no ambiguous payout claim.
+
+    Safe after Binance credit: empty FAILED claims are fine; empty SUBMITTED
+    claims mean "may have sent" and must stay ops-manual.
+    """
+    from .models import OnChainTransfer
+    from .risk.freeze import FREEZE_SOURCE_SYSTEM
+    from .tasks import fulfill_buy_order
+
+    ambiguous_ids = set(
+        OnChainTransfer.objects.filter(
+            kind=OnChainTransfer.KIND_PAYOUT,
+            status=OnChainTransfer.STATUS_SUBMITTED,
+            tx_hash="",
+        ).values_list("order_id", flat=True)
+    )
+    qs = (
+        BuyOrder.objects.filter(
+            status=BuyOrder.STATUS_FROZEN,
+            freeze_code="TREASURY_NOT_FUNDED",
+            freeze_source=FREEZE_SOURCE_SYSTEM,
+        )
+        .exclude(id__in=ambiguous_ids)
+        .exclude(user__is_blocked=True)
+        .order_by("updated_at")[:limit]
+    )
+    queued = 0
+    for order in qs:
+        order.status = BuyOrder.STATUS_PAID
+        order.frozen_at = None
+        order.freeze_code = ""
+        order.freeze_reason = ""
+        order.freeze_source = ""
+        order.failure_code = ""
+        order.failure_reason = ""
+        order.failed_at = None
+        meta = dict(order.metadata or {})
+        meta["auto_retry_after_treasury_fund"] = timezone.now().isoformat()
+        order.metadata = meta
+        order.save(
+            update_fields=[
+                "status",
+                "frozen_at",
+                "freeze_code",
+                "freeze_reason",
+                "freeze_source",
+                "failure_code",
+                "failure_reason",
+                "failed_at",
+                "metadata",
+                "updated_at",
+            ]
+        )
+        fulfill_buy_order.delay(str(order.id))
+        queued += 1
+        logger.info("retry_safe_treasury_frozen order=%s number=%s", order.id, order.number)
+    return {"ok": True, "queued": queued}
 
 
 def _complete_order_from_transfers(
@@ -2242,6 +2393,16 @@ def _complete_order_from_transfers(
 
     schedule_referral_accrual(str(order.id), dry_run=dry_run)
     if not dry_run:
+        try:
+            from .risk.features import record_successful_money_settle
+
+            record_successful_money_settle(
+                user=order.user,
+                kind="order",
+                amount_uzs=Decimal(order.amount_fiat or 0),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("risk_settle_record_failed order=%s", order.id)
         try:
             from .task_progress import on_buy_completed
 
@@ -2371,6 +2532,10 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
             enqueue_binance_usdt_topup()
         except Exception:  # noqa: BLE001
             logger.exception("Failed to enqueue Binance USDT top-up after admin retry for order %s", order.id)
+    elif order.status == BuyOrder.STATUS_FROZEN:
+        from .risk.freeze import admin_unfreeze_order_and_process
+
+        return admin_unfreeze_order_and_process(order_id=str(order.id))
     elif order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be processed in its current state", 400)
 
@@ -2394,7 +2559,7 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
     if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
         _cancel_pending_order_locked(order)
         return {"ok": True, "status": order.status}
-    if order.status == BuyOrder.STATUS_FAILED:
+    if order.status in {BuyOrder.STATUS_FAILED, BuyOrder.STATUS_FROZEN}:
         order.status = BuyOrder.STATUS_CANCELLED
         order.save(update_fields=["status", "updated_at"])
         publish_user_event(
@@ -2405,7 +2570,7 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
         return {"ok": True, "status": order.status}
     raise ClientError(
         "ORDER_NOT_CANCELLABLE",
-        "Only pending payment or failed orders can be cancelled",
+        "Only pending payment, failed, or frozen orders can be cancelled",
         400,
     )
 
@@ -2549,6 +2714,22 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
 
 
 def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
+    try:
+        from .risk.fingerprint import KIND_FULFILL_START, SOURCE_WORKER, persist_action_snapshot
+        from .models import BuyOrder as _BO
+
+        order_pre = _BO.objects.select_related("user").filter(id=order_id).first()
+        if order_pre is not None:
+            persist_action_snapshot(
+                user=order_pre.user,
+                kind=KIND_FULFILL_START,
+                snapshot=None,
+                subject=order_pre,
+                source=SOURCE_WORKER,
+            )
+    except Exception:  # noqa: BLE001
+        logger.exception("fulfill_start_snapshot_failed order=%s", order_id)
+
     prepared = _fulfill_prepare(order_id)
     if prepared.get("done"):
         return prepared["result"]
@@ -2818,6 +2999,20 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 "result": {"ok": True, "status": order.status, "dry_run": order.dry_run},
             }
 
+        if order.status == BuyOrder.STATUS_FROZEN:
+            return {"ok": False, "error": "frozen"}
+
+        if getattr(order.user, "is_blocked", False):
+            from .risk.freeze import FREEZE_SOURCE_SYSTEM, mark_order_frozen
+
+            mark_order_frozen(
+                order,
+                code="USER_BLOCKED",
+                reason="User is blocked — fulfillment held",
+                source=FREEZE_SOURCE_SYSTEM,
+            )
+            return {"ok": False, "error": "user_blocked"}
+
         already_payout = _payout_already_sent(order)
         if already_payout:
             result = _complete_order_from_transfers(
@@ -2976,6 +3171,39 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                         ],
                     },
                 )
+
+            # Preflight Fragment wallet BEFORE empty SUBMITTED claims. Underfund
+            # must freeze + urgent Binance top-up without leaving an ambiguous
+            # "may have sent" payout claim that blocks automatic retry.
+            if need_usdt > 0 and not inventory_nft:
+                existing_payout = OnChainTransfer.objects.filter(
+                    idempotency_key=f"payout:{order.id}"
+                ).first()
+                skip_preflight = (
+                    existing_payout is not None
+                    and existing_payout.status == OnChainTransfer.STATUS_SUBMITTED
+                    and not (existing_payout.tx_hash or "").strip()
+                )
+                if not skip_preflight:
+                    balances = fragment_client.get_wallet_balances()
+                    methods = fragment_client.payment_methods_to_try(
+                        need_usdt=need_usdt,
+                        balances=balances,
+                    )
+                    prev_raw = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
+                    order.stonfi_raw = {
+                        **prev_raw,
+                        "payment_methods": methods,
+                        "preflight_balances": {
+                            "usdt": str(balances.get("balance_usdt") or 0),
+                            "ton": str(
+                                balances.get("balance_ton")
+                                or balances.get("balance_gram")
+                                or 0
+                            ),
+                        },
+                    }
+                    order.save(update_fields=["stonfi_raw", "updated_at"])
 
             OnChainTransfer.objects.get_or_create(
                 idempotency_key=f"swap:{order.id}",

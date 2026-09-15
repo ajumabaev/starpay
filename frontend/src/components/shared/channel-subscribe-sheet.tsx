@@ -39,7 +39,7 @@ export function ChannelSubscribeSheet() {
   const { user, locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const enabled = Boolean(user);
-  const { data: membership, loading, error } = useChannelSubscription(enabled);
+  const { data: membership, loading, error, reload } = useChannelSubscription(enabled);
 
   const configUrl = normalizeTelegramChannelUrl(publicConfig?.community_url);
   const apiUrl = normalizeTelegramChannelUrl(membership?.channel_url);
@@ -61,6 +61,7 @@ export function ChannelSubscribeSheet() {
   const [photoFailed, setPhotoFailed] = useState(false);
   const [homeDone, setHomeDone] = useState(homeOnboardingDone);
   const armedRef = useRef(false);
+  const wasSubscribedRef = useRef(false);
   const channelTourPendingRef = useRef(false);
   const channelSheetWasOpenRef = useRef(false);
   const openTimerRef = useRef<number | null>(null);
@@ -74,6 +75,30 @@ export function ChannelSubscribeSheet() {
       if (page === "/") setHomeDone(true);
     });
   }, []);
+
+  // Fresh membership when landing on home — leave channel must re-prompt.
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  useEffect(() => {
+    if (pathname !== "/" || !enabled) return;
+    void reloadRef.current().catch(() => {
+      /* keep last known membership */
+    });
+  }, [pathname, enabled]);
+
+  // If user was subscribed and then left, allow the sheet to arm again.
+  useEffect(() => {
+    if (isSubscribed) {
+      wasSubscribedRef.current = true;
+      armedRef.current = false;
+      setOpen(false);
+      return;
+    }
+    if (wasSubscribedRef.current && !isSubscribed) {
+      armedRef.current = false;
+      wasSubscribedRef.current = false;
+    }
+  }, [isSubscribed]);
 
   const canPrompt =
     pathname === "/" &&

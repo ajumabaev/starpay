@@ -149,6 +149,10 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
     return () => obs.disconnect();
   }, [hasMore, loadMore, items.length]);
 
+  const safeReload = useCallback(() => {
+    void reload().catch(() => undefined);
+  }, [reload]);
+
   return {
     items,
     total,
@@ -157,6 +161,6 @@ export function useOrdersInfiniteQuery(statusFilter = "") {
     hasMore,
     error,
     sentinelRef,
-    reload: () => reload().catch(() => undefined),
+    reload: safeReload,
   };
 }

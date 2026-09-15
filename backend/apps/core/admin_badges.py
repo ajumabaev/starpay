@@ -18,6 +18,8 @@ _STATUS_COLORS: dict[str, str] = {
     "pending_payment": "#D97706",
     "quote": "#D97706",
     "listed": "#2563EB",
+    "fulfilling": "#2563EB",
+    "frozen": "#7C3AED",
     "processing": "#2563EB",
     "swapping": "#2563EB",
     "sending": "#2563EB",

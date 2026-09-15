@@ -126,6 +126,7 @@ def retry_stale_fulfillments() -> dict:
         )
         .exclude(id__in=sent_ids)
         .exclude(id__in=claim_no_hash_ids)
+        .exclude(user__is_blocked=True)
         .order_by("updated_at")
         .values_list("id", flat=True)[:STALE_FULFILL_BATCH]
     )
@@ -391,3 +392,28 @@ def poll_binance_pending_topup_task() -> dict:
         "poll_binance_pending_topup",
         lambda: maybe_topup_fragment_usdt(pending_only=True),
     )
+
+
+@shared_task(acks_late=True, soft_time_limit=100, time_limit=120)
+def ensure_fragment_funded_task() -> dict:
+    """Periodic safety net: if Fragment USDT is below threshold, enqueue Binance top-up.
+
+    Event-driven enqueue remains primary; this closes the gap when nobody paid/failed
+    recently but the wallet drifted below the admin threshold.
+    """
+    from .binance_topup import enqueue_binance_usdt_topup
+    from .models import Wallet
+
+    wallet = Wallet.objects.only("binance_topup_enabled").order_by("id").first()
+    if wallet is None or not wallet.binance_topup_enabled:
+        return {"ok": True, "skipped": True, "reason": "disabled"}
+    queued = enqueue_binance_usdt_topup()
+    return {"ok": True, "queued": bool(queued)}
+
+
+@shared_task(acks_late=True, soft_time_limit=60, time_limit=90)
+def decay_risk_profiles_task() -> dict:
+    """Gently lower risk scores when suspicious activity stops."""
+    from .risk.engine import decay_risk_profiles
+
+    return _run_sync_task("decay_risk_profiles", decay_risk_profiles)

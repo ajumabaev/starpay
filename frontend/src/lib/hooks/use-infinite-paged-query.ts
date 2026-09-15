@@ -253,6 +253,10 @@ export function useInfinitePagedQuery<T>({
     }
   }, [sentinelEl, hasMore, items.length, loading, loadingMore, loadMoreEnabled, loadMore]);
 
+  const safeReload = useCallback(() => {
+    void reload().catch(() => undefined);
+  }, [reload]);
+
   return {
     items,
     total,
@@ -261,6 +265,6 @@ export function useInfinitePagedQuery<T>({
     hasMore,
     error,
     sentinelRef,
-    reload: () => reload().catch(() => undefined),
+    reload: safeReload,
   };
 }

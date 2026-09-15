@@ -616,13 +616,10 @@ def schedule_referral_accrual(order_id: str, *, dry_run: bool = False) -> None:
 
 
 def next_crypto_operation_number() -> int:
-    last = (
-        CryptoOperation.objects.select_for_update()
-        .order_by("-number")
-        .values_list("number", flat=True)
-        .first()
-    )
-    return int(last or 0) + 1
+    from .numbering import LOCK_CRYPTO_OPERATION, next_number_for
+    from .models import CryptoOperation
+
+    return next_number_for(CryptoOperation, lock_key=LOCK_CRYPTO_OPERATION)
 
 
 def _stars_asset():
@@ -660,6 +657,7 @@ def create_reward_withdraw(
     amount: Decimal,
     destination_address: str,
     idempotency_key: str,
+    client_fingerprint: dict | None = None,
 ) -> CryptoOperation:
     from . import fragment_client
     from .services import get_or_create_app_config
@@ -668,10 +666,22 @@ def create_reward_withdraw(
     if not cfg.reward_withdraw_enabled:
         raise ClientError("REWARD_WITHDRAW_DISABLED", "Reward withdrawals are temporarily unavailable", 503)
 
+    from .risk.constants import DECISION_HOLD
+    from .risk.fingerprint import (
+        KIND_CREATE_WITHDRAW,
+        attach_to_metadata,
+        persist_action_snapshot,
+    )
+    from .risk.gates import enforce_create_withdraw, mark_risk_hold_inherited
+
     username = fragment_client.normalize_username(destination_address)
     amount = Decimal(amount).quantize(REWARD_DECIMALS, rounding=ROUND_DOWN)
     if amount <= 0:
         raise ClientError("INVALID_AMOUNT", "Amount must be positive", 400)
+
+    decision = enforce_create_withdraw(
+        user=user, amount_stars=amount, fingerprint=client_fingerprint
+    )
 
     min_amount = effective_reward_withdraw_min()
     if amount < min_amount:
@@ -694,18 +704,41 @@ def create_reward_withdraw(
     if existing:
         return existing
 
-    op = CryptoOperation.objects.create(
-        number=next_crypto_operation_number(),
-        user=user,
-        op_type=CryptoOperation.OP_REWARD_WITHDRAW,
-        status=CryptoOperation.STATUS_PENDING,
-        provider="",
-        asset_symbol=REWARD_ASSET,
-        amount=amount,
-        destination_address=username,
-        idempotency_key=key,
-        metadata={},
+    from .numbering import LOCK_CRYPTO_OPERATION, create_with_unique_number, next_number_for
+
+    def _allocate() -> int:
+        return next_number_for(CryptoOperation, lock_key=LOCK_CRYPTO_OPERATION)
+
+    def _create(number: int) -> CryptoOperation:
+        return CryptoOperation.objects.create(
+            number=number,
+            user=user,
+            op_type=CryptoOperation.OP_REWARD_WITHDRAW,
+            status=CryptoOperation.STATUS_PENDING,
+            provider="",
+            asset_symbol=REWARD_ASSET,
+            amount=amount,
+            destination_address=username,
+            idempotency_key=key,
+            metadata={},
+        )
+
+    op = create_with_unique_number(
+        lock_key=LOCK_CRYPTO_OPERATION,
+        allocate=_allocate,
+        create=_create,
+        label="reward_withdraw",
     )
+    if client_fingerprint:
+        attach_to_metadata(op, client_fingerprint)
+        persist_action_snapshot(
+            user=user,
+            kind=KIND_CREATE_WITHDRAW,
+            snapshot=client_fingerprint,
+            subject=op,
+        )
+    if decision.decision == DECISION_HOLD:
+        mark_risk_hold_inherited(op)
     apply_reward_ledger_entry(
         user=user,
         entry_type=RewardLedgerEntry.DEBIT,
@@ -740,23 +773,28 @@ def _bump_lifetime_withdrawn(op: CryptoOperation) -> None:
 
 
 def _mark_op_failed(op: CryptoOperation, *, code: str, reason: str) -> None:
-    op.status = CryptoOperation.STATUS_FAILED
-    op.failure_code = (code or "")[:64]
-    op.failure_reason = (reason or "")[:255]
-    op.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
-    _publish_crypto_operation_status(op)
+    """Operational withdraw errors → frozen with hold intact (no auto-refund)."""
+    from .risk.freeze import FREEZE_SOURCE_SYSTEM, mark_op_frozen
+
+    mark_op_frozen(
+        op,
+        code=(code or "REWARD_WITHDRAW_FAILED"),
+        reason=(reason or "Withdrawal held for review"),
+        source=FREEZE_SOURCE_SYSTEM,
+    )
 
 
 def _publish_crypto_operation_status(op: CryptoOperation) -> None:
+    from .risk.freeze import client_op_status
+
     publish_user_event(
         op.user_id,
         CRYPTO_OPERATION_STATUS_CHANGED,
         data={
             "operation_id": str(op.id),
             "number": op.number,
-            "status": op.status,
+            "status": client_op_status(op),
             "op_type": op.op_type,
-            "failure_code": op.failure_code or "",
             "amount": str(op.amount),
         },
     )
@@ -803,10 +841,17 @@ def _execute_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
             return {"ok": True, "status": op.status, "already_done": True}
         if op.status == CryptoOperation.STATUS_FAILED:
             return {"ok": False, "error": "already_failed", "status": op.status}
+        if op.status == CryptoOperation.STATUS_FROZEN:
+            return {"ok": False, "error": "frozen", "status": op.status}
         if op.status == CryptoOperation.STATUS_CANCELLED:
             return {"ok": False, "error": "already_cancelled", "status": op.status}
         if op.op_type != CryptoOperation.OP_REWARD_WITHDRAW:
             return {"ok": False, "error": "unsupported_op"}
+
+        from .risk.gates import gate_withdraw_execution
+
+        if not gate_withdraw_execution(op):
+            return {"ok": False, "error": "frozen", "status": CryptoOperation.STATUS_FROZEN}
 
         if not fragment_client.is_configured() or not execution_enabled():
             _mark_op_failed(
@@ -814,7 +859,6 @@ def _execute_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
                 code="LIVE_EXECUTION_REQUIRED",
                 reason="Live execution is disabled or Fragment wallet is not configured",
             )
-            _refund_withdraw(op)
             return {"ok": False, "error": "LIVE_EXECUTION_REQUIRED"}
 
         op.status = CryptoOperation.STATUS_SUBMITTING
@@ -851,12 +895,11 @@ def _execute_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
                 )
                 return {"ok": False, "error": exc.code, "retry": True}
             _mark_op_failed(locked, code=exc.code, reason=exc.client_message)
-            _refund_withdraw(locked)
         try:
             from .ops_alerts import enqueue_ops_alert
 
             enqueue_ops_alert(
-                f"Reward withdraw failed op={op.id} user={op.user_id} code={exc.code}"
+                f"Reward withdraw frozen op={op.id} user={op.user_id} code={exc.code}"
             )
         except Exception:  # noqa: BLE001
             logger.exception("ops_alert_reward_withdraw_failed")
@@ -870,7 +913,6 @@ def _execute_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
             if locked.external_id or external_id:
                 return {"ok": False, "error": "internal", "retry": True}
             _mark_op_failed(locked, code="REWARD_WITHDRAW_FAILED", reason="Withdrawal failed")
-            _refund_withdraw(locked)
         return {"ok": False, "error": "internal"}
 
     with transaction.atomic():
@@ -894,6 +936,14 @@ def _execute_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
         )
         _bump_lifetime_withdrawn(locked)
         _publish_crypto_operation_status(locked)
+    try:
+        from .risk.features import record_successful_money_settle
+
+        record_successful_money_settle(
+            user=op.user, kind="withdraw", amount_stars=Decimal(op.amount or 0)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("risk_settle_record_failed withdraw=%s", op.id)
     return {"ok": True, "status": CryptoOperation.STATUS_COMPLETED, "external_id": external_id}
 
 
@@ -936,6 +986,16 @@ def _admin_cancel_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
         raise ClientError(
             "CRYPTO_OP_NOT_CANCELLABLE",
             "Failed operations were already refunded",
+            400,
+        )
+    if op.status not in {
+        CryptoOperation.STATUS_PENDING,
+        CryptoOperation.STATUS_SUBMITTING,
+        CryptoOperation.STATUS_FROZEN,
+    }:
+        raise ClientError(
+            "CRYPTO_OP_NOT_CANCELLABLE",
+            "Operation cannot be cancelled in its current state",
             400,
         )
     if op.op_type != CryptoOperation.OP_REWARD_WITHDRAW:
@@ -1010,6 +1070,7 @@ def _admin_mark_crypto_operation_complete_locked(operation_id: str) -> dict[str,
     if op.status not in {
         CryptoOperation.STATUS_PENDING,
         CryptoOperation.STATUS_SUBMITTING,
+        CryptoOperation.STATUS_FROZEN,
     }:
         raise ClientError(
             "CRYPTO_OP_NOT_COMPLETABLE",
@@ -1056,12 +1117,17 @@ def serialize_reward_ledger_entry(entry: RewardLedgerEntry) -> dict[str, Any]:
             status = "failed"
             failure_code = op.failure_code or ""
             failure_reason = op.failure_reason or ""
-        elif op.status in {CryptoOperation.STATUS_PENDING, CryptoOperation.STATUS_SUBMITTING}:
+        elif op.status in {
+            CryptoOperation.STATUS_PENDING,
+            CryptoOperation.STATUS_SUBMITTING,
+            CryptoOperation.STATUS_FROZEN,
+        }:
             status = "pending"
     meta = entry.metadata if isinstance(entry.metadata, dict) else {}
     detail = str(meta.get("destination_address") or meta.get("detail") or "").strip()
     if not detail and op is not None:
         detail = (op.destination_address or "").strip()
+    # Never leak internal failure/freeze codes via raw metadata.
     return {
         "id": entry.id,
         "entry_type": entry.entry_type,
@@ -1073,23 +1139,31 @@ def serialize_reward_ledger_entry(entry: RewardLedgerEntry) -> dict[str, Any]:
         "failure_code": failure_code or None,
         "failure_reason": failure_reason or None,
         "detail": detail or None,
-        "metadata": meta,
     }
 
 
 def serialize_crypto_operation(op: CryptoOperation) -> dict[str, Any]:
-    return {
+    from .risk.freeze import client_op_status
+    from .risk.gates import user_risk_review_payload
+
+    meta = op.metadata if isinstance(op.metadata, dict) else {}
+    out: dict[str, Any] = {
         "id": str(op.id),
         "number": op.number,
         "op_type": op.op_type,
-        "status": op.status,
+        "status": client_op_status(op),
         "asset_symbol": op.asset_symbol,
         "amount": str(op.amount),
         "destination_address": op.destination_address,
-        "failure_code": op.failure_code or None,
+        "failure_code": None,
         "created_at": op.created_at.isoformat(),
         "completed_at": op.completed_at.isoformat() if op.completed_at else None,
     }
+    review = user_risk_review_payload(op.user)
+    if review.get("risk_review"):
+        out["risk_review"] = True
+        out["meta_safe"] = {"risk_review": True}
+    return out
 
 
 def referral_summary(user: User) -> dict[str, Any]:

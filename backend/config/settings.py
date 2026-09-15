@@ -192,6 +192,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.poll_binance_pending_topup_task",
         "schedule": 600.0,
     },
+    "ensure-fragment-funded-every-3-min": {
+        "task": "apps.core.tasks.ensure_fragment_funded_task",
+        "schedule": 180.0,
+    },
+    "decay-risk-profiles-hourly": {
+        "task": "apps.core.tasks.decay_risk_profiles_task",
+        "schedule": 3600.0,
+    },
     "reconcile-pending-inpay-every-60-sec": {
         "task": "apps.core.tasks.reconcile_pending_inpay_task",
         "schedule": 60.0,

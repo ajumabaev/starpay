@@ -142,6 +142,8 @@ export type Order = {
   can_pay: boolean;
   can_cancel?: boolean;
   payment: OrderPayment | null;
+  risk_review?: boolean;
+  meta_safe?: { risk_review?: boolean };
   gift?: {
     telegram_gift_id?: string;
     star_count?: number;
@@ -211,6 +213,8 @@ export function formatOrderNumber(order: Pick<Order, "number"> | { number?: numb
 }
 
 export function orderStatusLabelKey(status: string): string {
+  // Safety net: server should already mask frozen → fulfilling.
+  if (status === "frozen") return "orderStatus_fulfilling";
   return `orderStatus_${status}`;
 }
 

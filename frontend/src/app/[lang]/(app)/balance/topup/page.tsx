@@ -21,7 +21,7 @@ import {
   balanceTopupPaymentExpiresAt,
   isBalanceTopupAwaitingPayment,
 } from "@/lib/balance-topup-ui";
-import { showApiErrorToast } from "@/lib/api-errors";
+import { showApiErrorToast, showRiskReviewToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatCrypto, formatFiat } from "@/lib/format";
@@ -291,6 +291,9 @@ export default function BalanceTopupPage() {
     try {
       const op = await createBalanceTopup(quantity, newIdempotencyKey());
       noteLocalDomainMutation(["rewards"]);
+      if (op.risk_review || op.meta_safe?.risk_review) {
+        showRiskReviewToast(locale, "topup", op.id);
+      }
       await startPayFlow(
         {
           kind: "topup",

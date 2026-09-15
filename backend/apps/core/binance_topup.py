@@ -1,13 +1,15 @@
 """Auto-top-up Fragment treasury USDT from Binance (TON network).
 
 Event-driven: paid orders, fulfill success/failure, TREASURY_NOT_FUNDED.
-No idle balance polling. Enqueue is coalesced so a burst of orders becomes
-one Celery job. A 10-minute beat only runs if a Binance withdraw is already
-in flight (history poll, not Fragment/TonAPI).
+Enqueue is coalesced so a burst of orders becomes one Celery job. A 10-minute
+beat only runs if a Binance withdraw is already in flight (history poll). A
+3-minute beat also enqueues when auto top-up is enabled (coalesced + healthy
+skip) so Fragment cannot stay under threshold with no traffic.
 
 The admin amount is the **net** USDT that must arrive on the TON wallet.
 Binance withdraw fee is added on top. If Spot USDT is short, TON (ex-GRAM)
-and UZS are converted first.
+and UZS are converted first. Funding wallet is swept via POST get-funding-asset.
+Auto top-up cannot invent Spot balance — fund Binance separately.
 """
 
 from __future__ import annotations
@@ -31,9 +33,11 @@ LOCK_TTL = 140
 ENQUEUE_KEY = "binance:topup:enqueue"
 URGENT_ENQUEUE_KEY = "binance:topup:enqueue_urgent"
 HEALTHY_KEY = "binance:topup:healthy"
+NEED_USDT_KEY = "binance:topup:need_usdt"
 ENQUEUE_COALESCE_SEC = 30
 URGENT_COALESCE_SEC = 5
 HEALTHY_SKIP_SEC = 60
+NEED_USDT_TTL_SEC = 15 * 60
 AWAITING_CREDIT_MINUTES = 20
 PENDING_STALE_MINUTES = 45
 STATUS_MAX = 240
@@ -109,17 +113,29 @@ def _mark_healthy() -> None:
     cache.set(HEALTHY_KEY, "1", timeout=HEALTHY_SKIP_SEC)
 
 
-def enqueue_binance_usdt_topup(*, urgent: bool = False, spent: bool = False) -> bool:
+def enqueue_binance_usdt_topup(
+    *,
+    urgent: bool = False,
+    spent: bool = False,
+    need_usdt: Decimal | None = None,
+) -> bool:
     """Queue a background top-up. Returns True if a Celery task was actually sent.
 
     ``spent``: Fragment USDT just moved (successful fulfill) — drop healthy skip.
     ``urgent``: treasury empty — bypass the 30s coalesce (still 5s among urgents).
+    ``need_usdt``: order cost that failed payment_methods — raise effective threshold
+    so we do not mark healthy while Fragment still cannot cover the order.
     """
     from .tasks import maybe_binance_usdt_topup_task
 
     wallet = Wallet.objects.only("binance_topup_enabled").order_by("id").first()
     if wallet is None or not wallet.binance_topup_enabled:
         return False
+    need = _dec(need_usdt)
+    if need > 0:
+        prev = _dec(cache.get(NEED_USDT_KEY))
+        if need > prev:
+            cache.set(NEED_USDT_KEY, str(need), timeout=NEED_USDT_TTL_SEC)
     if spent or urgent:
         invalidate_fragment_usdt_cache()
     if not urgent:
@@ -366,16 +382,40 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
 
         threshold = _dec(wallet.binance_usdt_min_threshold)
         net = _dec(wallet.binance_usdt_topup_amount)
-        if not force and usdt >= threshold:
-            if wallet.binance_awaiting_credit_until:
+        order_need = _dec(cache.get(NEED_USDT_KEY))
+        effective_threshold = max(threshold, order_need) if order_need > 0 else threshold
+        if not force and usdt >= effective_threshold:
+            was_awaiting = bool(wallet.binance_awaiting_credit_until)
+            if wallet.binance_awaiting_credit_until or order_need > 0:
                 _set_status(
                     wallet,
-                    f"Fragment USDT={usdt} (above {threshold})",
+                    f"Fragment USDT={usdt} (above {effective_threshold})",
                     binance_awaiting_credit_until=None,
                     binance_pending_amount=Decimal("0"),
                 )
+            cache.delete(NEED_USDT_KEY)
             _mark_healthy()
-            return {"ok": True, "reason": "funded", "usdt": str(usdt)}
+            if was_awaiting or order_need > 0:
+                try:
+                    from .services import retry_safe_treasury_frozen_orders
+
+                    retry_safe_treasury_frozen_orders()
+                except Exception:  # noqa: BLE001
+                    logger.exception("retry_safe_treasury_frozen_after_credit_failed")
+            return {
+                "ok": True,
+                "reason": "funded",
+                "usdt": str(usdt),
+                "threshold": str(effective_threshold),
+            }
+        if not force and usdt >= threshold and order_need > usdt:
+            # Above admin min but still short for a stuck order — keep trying to top up.
+            logger.info(
+                "binance_topup_order_need fragment_usdt=%s threshold=%s order_need=%s",
+                usdt,
+                threshold,
+                order_need,
+            )
 
         try:
             if binance_client.travel_rule_required():

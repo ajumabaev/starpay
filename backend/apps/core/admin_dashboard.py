@@ -77,6 +77,16 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "cryptooperation"),
             },
             {
+                "title": _("Frozen orders"),
+                "icon": "ac_unit",
+                "link": _admin_link("core", "buyorder", query="?status__exact=frozen"),
+            },
+            {
+                "title": _("Risk profiles"),
+                "icon": "health_and_safety",
+                "link": _admin_link("core", "userriskprofile"),
+            },
+            {
                 "title": _("Reward journal"),
                 "icon": "menu_book",
                 "link": _admin_link("core", "rewardledgerentry"),

@@ -29,6 +29,8 @@ export type SubscriptionOrder = {
   paid_at: string | null;
   created_at: string;
   payment: OrderPayment | null;
+  risk_review?: boolean;
+  meta_safe?: { risk_review?: boolean };
 };
 
 export type ActiveSubscription = {
