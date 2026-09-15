@@ -124,6 +124,23 @@ apply_admin_model_labels(
 )
 
 
+def _unfold_action_name(action) -> str:
+    """Resolve Unfold detail-action name (UnfoldAction.path / bound method)."""
+    path = getattr(action, "path", None)
+    if path:
+        return str(path)
+    method = getattr(action, "method", None)
+    if method is not None:
+        name = getattr(method, "__name__", "") or ""
+        if name:
+            return name
+    name = getattr(action, "__name__", "") or ""
+    if name:
+        return name
+    func = getattr(action, "func", None)
+    return getattr(func, "__name__", "") or ""
+
+
 class SingletonAdminMixin:
     """Force add-or-change only — never show a list page."""
 
@@ -882,8 +899,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         return [
             a
             for a in actions
-            if getattr(a, "__name__", "") == "sync_nft_collections"
-            or getattr(getattr(a, "func", None), "__name__", "") == "sync_nft_collections"
+            if _unfold_action_name(a) == "sync_nft_collections"
         ]
 
     def has_delete_permission(self, request, obj=None):
@@ -2321,26 +2337,21 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         actions = list(super().get_actions_detail(request, object_id))
 
-        def _action_name(action) -> str:
-            return getattr(action, "__name__", "") or getattr(
-                getattr(action, "func", None), "__name__", ""
-            )
-
         if obj.status == BuyOrder.STATUS_FROZEN:
             keep = {"order_unfreeze_process", "order_mark_cancelled", "order_mark_complete"}
-            return [a for a in actions if _action_name(a) in keep]
+            return [a for a in actions if _unfold_action_name(a) in keep]
 
         # Cancel allowed for unpaid pending and terminal failed / frozen (ops cleanup).
         if obj.status == BuyOrder.STATUS_PENDING_PAYMENT:
             keep = {"order_process", "order_mark_cancelled", "order_mark_complete"}
-            return [a for a in actions if _action_name(a) in keep]
+            return [a for a in actions if _unfold_action_name(a) in keep]
         if obj.status == BuyOrder.STATUS_FAILED:
             keep = {"order_process", "order_mark_cancelled", "order_mark_complete", "order_freeze"}
-            return [a for a in actions if _action_name(a) in keep]
+            return [a for a in actions if _unfold_action_name(a) in keep]
 
         # Active fulfill: process / complete / freeze (no cancel).
         drop = {"order_mark_cancelled", "order_unfreeze_process"}
-        return [a for a in actions if _action_name(a) not in drop]
+        return [a for a in actions if _unfold_action_name(a) not in drop]
 
     def _order_change_redirect(self, object_id):
         return HttpResponseRedirect(reverse("admin:core_buyorder_change", args=[object_id]))
@@ -3689,17 +3700,30 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         if obj.status in {CryptoOperation.STATUS_CANCELLED, CryptoOperation.STATUS_FAILED}:
             return []
+
+        actions = list(super().get_actions_detail(request, object_id))
+
         if obj.status == CryptoOperation.STATUS_FROZEN:
             if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
-                return ["op_unfreeze_process", "cancel_topup"]
-            return ["op_unfreeze_process", "cancel_operation", "mark_complete"]
+                keep = {"op_unfreeze_process", "cancel_topup"}
+            else:
+                keep = {"op_unfreeze_process", "cancel_operation", "mark_complete"}
+            return [a for a in actions if _unfold_action_name(a) in keep]
+
         if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
             # Never show withdraw "Cancel (refund)" / force-complete on top-ups.
             if obj.status == CryptoOperation.STATUS_PENDING:
-                return ["cancel_topup", "op_freeze"]
-            return ["op_freeze"] if obj.status == CryptoOperation.STATUS_SUBMITTING else []
+                keep = {"cancel_topup", "op_freeze"}
+            elif obj.status == CryptoOperation.STATUS_SUBMITTING:
+                keep = {"op_freeze"}
+            else:
+                return []
+            return [a for a in actions if _unfold_action_name(a) in keep]
+
         if obj.op_type == CryptoOperation.OP_REWARD_WITHDRAW:
-            return ["cancel_operation", "mark_complete", "op_freeze"]
+            keep = {"cancel_operation", "mark_complete", "op_freeze"}
+            return [a for a in actions if _unfold_action_name(a) in keep]
+
         return []
 
     def _crypto_op_redirect(self, object_id):
