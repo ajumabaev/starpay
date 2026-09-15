@@ -7,7 +7,7 @@ import { PageContainer } from "@/components/layout/page-section";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
-import { showApiErrorToast, showRiskReviewToast } from "@/lib/api-errors";
+import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
@@ -118,9 +118,6 @@ export function SubscriptionsPlansPage() {
       noteLocalDomainMutation(["subscriptions"]);
       markQueryCacheStale("subscriptions:");
       markQueryCacheStale("gifts:");
-      if (order.risk_review || order.meta_safe?.risk_review) {
-        showRiskReviewToast(locale, "generic", order.id);
-      }
       openSubPaySheet(order);
     } catch (error) {
       showApiErrorToast(error, locale);

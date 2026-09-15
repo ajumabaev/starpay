@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
-import { isNotFoundError, showApiErrorToast, showRiskReviewToast } from "@/lib/api-errors";
+import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
@@ -147,9 +147,7 @@ export default function GiftDetailPage() {
         }),
       });
       noteLocalDomainMutation(["orders", "home"]);
-      if (order.risk_review || order.meta_safe?.risk_review) {
-        showRiskReviewToast(locale, "order", order.id);
-      } else {
+      if (!(order.risk_review || order.meta_safe?.risk_review)) {
         showToast(t.orderCreated, "success");
       }
       router.push(`/orders/${order.id}/success`);

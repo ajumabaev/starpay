@@ -132,13 +132,8 @@ export function showOrderStatusToast(
   const status = (opts.status || "").trim().toLowerCase();
   if (!status) return;
 
-  if (opts.riskReview) {
-    showRiskReviewToast(locale, "order", opts.orderId);
-    return;
-  }
-
-  // Frozen / held orders are shown as processing — never toast as failed.
-  if (status === "frozen") return;
+  // Risk review / freeze mask as processing — no toast, UI status only.
+  if (opts.riskReview || status === "frozen") return;
 
   if (status === "failed") {
     showOrderFailedToast(locale, { code: opts.failureCode, orderId: opts.orderId });
@@ -189,10 +184,8 @@ export function showWithdrawStatusToast(
   const status = (opts.status || "").trim().toLowerCase();
   if (!status) return;
 
-  if (opts.riskReview) {
-    showRiskReviewToast(locale, "withdraw", opts.operationId);
-    return;
-  }
+  // Risk review / freeze mask as processing — no toast, UI status only.
+  if (opts.riskReview || status === "frozen") return;
 
   const t = dictionaries[locale];
   const dedupeBase = `withdraw-status:${status}:${opts.operationId || "x"}`;
@@ -202,8 +195,7 @@ export function showWithdrawStatusToast(
     return;
   }
 
-  if (status === "failed" || status === "frozen") {
-    if (status === "frozen") return;
+  if (status === "failed") {
     const keyed =
       opts.failureCode && typeof t[`err_${opts.failureCode}` as keyof typeof t] === "string"
         ? (t[`err_${opts.failureCode}` as keyof typeof t] as string)

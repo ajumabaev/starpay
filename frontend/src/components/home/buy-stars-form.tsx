@@ -13,7 +13,7 @@ import {
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { BuyFormSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
-import { showApiErrorToast, showRiskReviewToast } from "@/lib/api-errors";
+import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
@@ -364,9 +364,8 @@ export function BuyStarsForm({
         }),
       });
       noteLocalDomainMutation(["orders", "home"]);
-      if (order.risk_review || order.meta_safe?.risk_review) {
-        showRiskReviewToast(locale, "order", order.id);
-      } else {
+      // Soft risk hold looks like processing — no review toast.
+      if (!(order.risk_review || order.meta_safe?.risk_review)) {
         showToast(t.orderCreated, "success", 3200, `order-created:${order.id}`, false);
       }
       router.push(`/orders/${order.id}/success`);

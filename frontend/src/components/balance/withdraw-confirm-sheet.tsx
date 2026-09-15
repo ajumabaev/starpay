@@ -7,7 +7,7 @@ import { StarsMark } from "@/components/icons/stars-mark";
 import { ActionSheet } from "@/components/ui/action-sheet";
 import { SlideToConfirm } from "@/components/ui/slide-to-confirm";
 import { apiFetch } from "@/lib/api";
-import { showApiErrorToast, showRiskReviewToast } from "@/lib/api-errors";
+import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { copyWithFeedback } from "@/lib/copy";
 import { publishLocalDomainEvent } from "@/lib/domain-events";
@@ -88,9 +88,7 @@ export function WithdrawConfirmSheet({
           idempotency_key: draft.idempotency_key,
         }),
       });
-      if ((op as { risk_review?: boolean }).risk_review) {
-        showRiskReviewToast(locale, "withdraw", op.id);
-      } else {
+      if (!(op as { risk_review?: boolean }).risk_review) {
         showToast(
           t.withdrawToast_submitted,
           "success",

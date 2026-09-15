@@ -7,7 +7,6 @@ import {
   showOrderStatusToast,
   showRewardAutoCreditToast,
   showRewardClaimedToast,
-  showRiskReviewToast,
   showWithdrawStatusToast,
 } from "@/lib/api-errors";
 import { startDomainEventStream, stopDomainEventStream, subscribeDomainEvents } from "@/lib/domain-events";
@@ -136,9 +135,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         markQueryCacheStale("orders:quote:");
         markQueryCacheStale("gifts:");
         const status = String(evt.data?.status || "");
-        if (evt.data?.risk_review) {
-          showRiskReviewToast(localeRef.current, "generic", String(evt.data?.subscription_order_id || ""));
-        } else if (status === "paid") {
+        if (status === "paid") {
           const t = dictionaries[localeRef.current];
           showToast(t.subscriptionPaidToast, "success", 4000, "subscription:paid", false);
         }

@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
-import { isNotFoundError, showApiErrorToast, showRiskReviewToast } from "@/lib/api-errors";
+import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { publishLocalDomainEvent } from "@/lib/domain-events";
 import { INVENTORY_DOMAIN_EVENTS, REWARD_BALANCE_CHANGED, noteLocalDomainMutation } from "@/lib/domain-sync";
@@ -298,9 +298,7 @@ export default function NftDetailPage() {
         router.push(`/inventory/${encodeURIComponent(slug)}`);
       } else {
         noteLocalDomainMutation(["orders", "home"]);
-        if (order.risk_review || order.meta_safe?.risk_review) {
-          showRiskReviewToast(locale, "order", order.id);
-        } else {
+        if (!(order.risk_review || order.meta_safe?.risk_review)) {
           showToast(t.orderCreated, "success");
         }
         router.push(`/orders/${order.id}/success`);
