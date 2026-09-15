@@ -1521,18 +1521,24 @@ def create_buy_order(
         if inventory_nft:
             from .nft_inventory_admin import assert_user_nft_ops_allowed
             from .risk.constants import FREEZE_CODE_RISK_HOLD
-            from .risk.freeze import FREEZE_SOURCE_RISK, mark_order_frozen, user_has_risk_hold
+            from .risk.freeze import FREEZE_SOURCE_RISK, mark_order_frozen, user_money_ops_frozen
 
             assert_user_nft_ops_allowed(user)
-            if user_has_risk_hold(user) or decision.decision == DECISION_HOLD:
+            if user_money_ops_frozen(user) or decision.decision == DECISION_HOLD:
                 order.status = BuyOrder.STATUS_PAID
                 order.paid_at = timezone.now()
                 order.save(update_fields=["status", "paid_at", "updated_at"])
+                admin_frozen = bool(getattr(user, "money_ops_frozen", False))
                 mark_order_frozen(
                     order,
-                    code=FREEZE_CODE_RISK_HOLD,
-                    reason="Account under review — NFT inventory settle held",
+                    code="ACCOUNT_FROZEN" if admin_frozen else FREEZE_CODE_RISK_HOLD,
+                    reason=(
+                        "Account money operations frozen — NFT inventory settle held"
+                        if admin_frozen
+                        else "Account under review — NFT inventory settle held"
+                    ),
                     source=FREEZE_SOURCE_RISK,
+                    arm_account_hold=False if admin_frozen else None,
                 )
                 order.refresh_from_db()
                 return order
@@ -2323,6 +2329,7 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
         )
         .exclude(id__in=ambiguous_ids)
         .exclude(user__is_blocked=True)
+        .exclude(user__money_ops_frozen=True)
         .order_by("updated_at")[:limit]
     )
     queued = 0
@@ -3038,6 +3045,24 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 source=FREEZE_SOURCE_SYSTEM,
             )
             return {"ok": False, "error": "user_blocked"}
+
+        from .risk.freeze import FREEZE_SOURCE_SYSTEM, mark_order_frozen, user_money_ops_frozen
+
+        if user_money_ops_frozen(order.user):
+            admin_frozen = bool(getattr(order.user, "money_ops_frozen", False))
+            mark_order_frozen(
+                order,
+                code="ACCOUNT_FROZEN" if admin_frozen else "RISK_HOLD",
+                reason=(
+                    "Account money operations frozen — fulfillment held"
+                    if admin_frozen
+                    else "Account under review — fulfillment held"
+                ),
+                source=FREEZE_SOURCE_SYSTEM,
+                arm_account_hold=False,
+                alert=False,
+            )
+            return {"ok": False, "error": "account_frozen"}
 
         already_payout = _payout_already_sent(order)
         if already_payout:

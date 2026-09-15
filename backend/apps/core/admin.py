@@ -1191,6 +1191,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "locale",
         "preferred_currency",
         "is_blocked",
+        "money_ops_frozen",
         "reward_balance_frozen",
         "nft_inventory_frozen",
         "is_active",
@@ -1200,6 +1201,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     list_select_related = ("referred_by",)
     list_filter = (
         "is_blocked",
+        "money_ops_frozen",
         "reward_balance_frozen",
         "nft_inventory_frozen",
         "is_active",
@@ -1264,6 +1266,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             {
                 "fields": (
                     "is_blocked",
+                    "money_ops_frozen",
                     "reward_balance_frozen",
                     "nft_inventory_frozen",
                     "is_active",
@@ -1497,6 +1500,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         wd_used = get_live_daily_withdraw_stars(obj.id)
         profile_url = reverse("admin:core_userriskprofile_change", args=[profile.pk])
         hold = "YES" if profile.risk_hold_active else "no"
+        money_frozen = "YES" if getattr(obj, "money_ops_frozen", False) else "no"
         bonus_bp = int(getattr(profile, "limit_bonus_bp", 10000) or 10000)
         penalty_bp = int(getattr(profile, "limit_penalty_bp", 10000) or 10000)
         bonus_pct = (bonus_bp - 10000) / 100
@@ -1504,7 +1508,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         pf = personal_limit_factor(profile)
         return format_html(
             "<div>score: <strong>{}</strong> · level: <strong>{}</strong> · tier: {}</div>"
-            "<div>hold: <strong>{}</strong> · rehab: {} · settles: {}</div>"
+            "<div>money frozen: <strong>{}</strong> · risk hold: <strong>{}</strong> · rehab: {} · settles: {}</div>"
             "<div>daily used: {} / {} UZS · stage: <code>{}</code></div>"
             "<div>withdraw stars today: {} / {}</div>"
             "<div>order max {} · topup max {} · withdraw max {}★</div>"
@@ -1513,6 +1517,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             int(profile.risk_score or 0),
             profile.risk_level or "—",
             tier,
+            money_frozen,
             hold,
             "yes" if profile.rehab_required else "no",
             int(profile.successful_money_settles or 0),
@@ -1775,14 +1780,45 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         return form
 
     def save_model(self, request, obj, form, change):
+        previous_frozen = False
         if change and obj.pk:
-            previous = User.objects.filter(pk=obj.pk).only("is_superuser").first()
+            previous = User.objects.filter(pk=obj.pk).only("is_superuser", "money_ops_frozen").first()
             if previous is not None:
                 # Keep existing superuser bit; admin UI cannot grant/revoke it.
                 obj.is_superuser = previous.is_superuser
+                previous_frozen = bool(previous.money_ops_frozen)
         else:
             obj.is_superuser = False
+            previous = None
         super().save_model(request, obj, form, change)
+        # Soft freeze newly armed: pin in-flight money subjects so beat cannot fulfill.
+        if bool(obj.money_ops_frozen) and not previous_frozen:
+            try:
+                from .risk.freeze import freeze_active_money_ops_for_user
+
+                stats = freeze_active_money_ops_for_user(
+                    obj,
+                    code="ACCOUNT_FROZEN",
+                    reason="Account money operations frozen by admin",
+                )
+                if stats.get("orders") or stats.get("ops"):
+                    messages.info(
+                        request,
+                        _(
+                            "Froze %(orders)s in-flight order(s) and %(ops)s operation(s)."
+                        )
+                        % {
+                            "orders": stats.get("orders") or 0,
+                            "ops": stats.get("ops") or 0,
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("freeze_active_money_ops_failed user=%s", obj.pk)
+                messages.warning(
+                    request,
+                    _("Account frozen, but pinning in-flight ops failed: %(error)s")
+                    % {"error": exc},
+                )
 
     def _user_change_redirect(self, obj):
         return HttpResponseRedirect(reverse("admin:core_user_change", args=[obj.pk]))

@@ -23,6 +23,12 @@ def user_reward_balance_frozen(user: User | None) -> bool:
 
 
 def assert_user_nft_ops_allowed(user: User) -> None:
+    if bool(getattr(user, "money_ops_frozen", False)):
+        raise ClientError(
+            "ACCOUNT_FROZEN",
+            "Your account is temporarily frozen. Please try again later.",
+            409,
+        )
     if user_nft_ops_blocked(user):
         raise ClientError("NFT_INVENTORY_FROZEN", "NFT inventory is temporarily frozen", 403)
 

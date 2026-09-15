@@ -30,7 +30,7 @@ from .freeze import (
     FREEZE_SOURCE_SYSTEM,
     mark_op_frozen,
     mark_order_frozen,
-    user_has_risk_hold,
+    user_money_ops_frozen,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,11 +42,17 @@ def enforce_user_not_blocked_for_money(user: User | None) -> None:
 
 
 def _raise_if_account_already_restricted(user: User) -> None:
-    """Subsequent money actions: block at start only when account already under risk hold."""
-    if user_has_risk_hold(user):
+    """Subsequent money actions: block at start when account money ops are frozen."""
+    if user_money_ops_frozen(user):
+        # Prefer ACCOUNT_FROZEN for admin soft-freeze; RISK_REVIEW for engine hold.
+        code = (
+            "ACCOUNT_FROZEN"
+            if bool(getattr(user, "money_ops_frozen", False))
+            else "RISK_REVIEW"
+        )
         raise ClientError(
-            "RISK_REVIEW",
-            "Your account is under review. Please try again later.",
+            code,
+            "Your account is temporarily frozen. Please try again later.",
             409,
         )
 
@@ -71,9 +77,9 @@ def _as_create_hold(decision: Decision, *, extra_factor: dict | None = None) -> 
 
 
 def _force_account_hold(user: User | None, meta: dict | None = None) -> bool:
-    """True only while account risk_hold_active. Stale risk_hold_inherited is ignored."""
+    """True while admin money_ops_frozen or risk_hold_active. Stale inherited flags ignored."""
     del meta  # kept for call-site compatibility; cleared on clear-hold
-    return user_has_risk_hold(user)
+    return user_money_ops_frozen(user)
 
 
 def _maybe_alert_limit_stage(user: User, decision: Decision) -> None:
@@ -132,7 +138,7 @@ def mark_risk_hold_inherited(obj) -> None:
 
 def user_risk_review_payload(user: User | None) -> dict[str, Any]:
     """Safe client flag for toast — never leaks scores."""
-    if user is not None and user_has_risk_hold(user):
+    if user is not None and user_money_ops_frozen(user):
         return {"risk_review": True}
     return {}
 
@@ -303,7 +309,7 @@ def after_buy_order_paid(
         fulfill_buy_order.delay(str(order.id))
         return {"queued": True, "frozen": False, "reason": "admin_approved"}
 
-    # Force-hold while account is under risk review (closes "small second order" hole).
+    # Force-hold while account money ops are frozen (admin flag or risk hold).
     # Ignore stale risk_hold_inherited after clear-hold.
     if _force_account_hold(user, meta):
         fp = fingerprint or merge_payment_fingerprint(payment, meta)
@@ -317,13 +323,23 @@ def after_buy_order_paid(
             card_id=getattr(payment, "card_id", None) if payment else None,
             source=SOURCE_WEBHOOK,
         )
+        admin_frozen = bool(getattr(user, "money_ops_frozen", False))
         mark_order_frozen(
             order,
-            code=FREEZE_CODE_RISK_HOLD,
-            reason="Account under review — fulfillment held",
-            source=FREEZE_SOURCE_RISK,
+            code="ACCOUNT_FROZEN" if admin_frozen else FREEZE_CODE_RISK_HOLD,
+            reason=(
+                "Account money operations frozen — fulfillment held"
+                if admin_frozen
+                else "Account under review — fulfillment held"
+            ),
+            source=FREEZE_SOURCE_SYSTEM if admin_frozen else FREEZE_SOURCE_RISK,
+            arm_account_hold=False if admin_frozen else None,
         )
-        return {"queued": False, "frozen": True, "reason": "account_risk_hold"}
+        return {
+            "queued": False,
+            "frozen": True,
+            "reason": "account_frozen" if admin_frozen else "account_risk_hold",
+        }
 
     if not getattr(cfg, "risk_engine_enabled", True):
         from ..tasks import fulfill_buy_order
@@ -461,11 +477,17 @@ def should_credit_balance_topup(
         return True, None
 
     if _force_account_hold(user, meta):
+        admin_frozen = bool(getattr(user, "money_ops_frozen", False))
         mark_op_frozen(
             op,
-            code=FREEZE_CODE_RISK_HOLD,
-            reason="Account under review — top-up credit held",
-            source=FREEZE_SOURCE_RISK,
+            code="ACCOUNT_FROZEN" if admin_frozen else FREEZE_CODE_RISK_HOLD,
+            reason=(
+                "Account money operations frozen — top-up credit held"
+                if admin_frozen
+                else "Account under review — top-up credit held"
+            ),
+            source=FREEZE_SOURCE_SYSTEM if admin_frozen else FREEZE_SOURCE_RISK,
+            arm_account_hold=False if admin_frozen else None,
         )
         return False, None
 
@@ -557,11 +579,17 @@ def gate_withdraw_execution(op: CryptoOperation) -> bool:
     )
 
     if _force_account_hold(user, meta):
+        admin_frozen = bool(getattr(user, "money_ops_frozen", False))
         mark_op_frozen(
             op,
-            code=FREEZE_CODE_RISK_HOLD,
-            reason="Account under review — withdraw held",
-            source=FREEZE_SOURCE_RISK,
+            code="ACCOUNT_FROZEN" if admin_frozen else FREEZE_CODE_RISK_HOLD,
+            reason=(
+                "Account money operations frozen — withdraw held"
+                if admin_frozen
+                else "Account under review — withdraw held"
+            ),
+            source=FREEZE_SOURCE_SYSTEM if admin_frozen else FREEZE_SOURCE_RISK,
+            arm_account_hold=False if admin_frozen else None,
         )
         return False
 

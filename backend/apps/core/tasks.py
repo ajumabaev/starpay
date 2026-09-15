@@ -127,6 +127,7 @@ def retry_stale_fulfillments() -> dict:
         .exclude(id__in=sent_ids)
         .exclude(id__in=claim_no_hash_ids)
         .exclude(user__is_blocked=True)
+        .exclude(user__money_ops_frozen=True)
         .order_by("updated_at")
         .values_list("id", flat=True)[:STALE_FULFILL_BATCH]
     )

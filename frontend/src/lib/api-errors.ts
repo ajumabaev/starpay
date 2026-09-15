@@ -59,6 +59,14 @@ export function showApiErrorToast(error: unknown, locale: Locale) {
     showRiskReviewToast(locale, "generic");
     return;
   }
+  if (code === "ACCOUNT_FROZEN") {
+    const message =
+      typeof t.err_ACCOUNT_FROZEN === "string" && t.err_ACCOUNT_FROZEN
+        ? t.err_ACCOUNT_FROZEN
+        : t.riskReviewToastGeneric;
+    showToast(message, "info", 4500, "account-frozen", false);
+    return;
+  }
   const keyed =
     code && typeof t[`err_${code}` as keyof typeof t] === "string"
       ? (t[`err_${code}` as keyof typeof t] as string)

@@ -202,6 +202,14 @@ class User(AbstractUser):
         default=False,
         help_text="Mini App ban: blocks API mutations and money settlement/fulfillment.",
     )
+    money_ops_frozen = models.BooleanField(
+        default=False,
+        help_text=(
+            "Soft freeze: user can browse Mini App, but all money ops are blocked "
+            "(buy Stars/Premium/gifts/NFT, top-up, withdraw, subscription, NFT withdraw). "
+            "Does not show the blocked splash screen."
+        ),
+    )
     reward_balance_frozen = models.BooleanField(
         default=False,
         help_text=(

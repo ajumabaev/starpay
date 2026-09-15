@@ -293,6 +293,61 @@ def user_has_risk_hold(user) -> bool:
         return False
 
 
+def user_money_ops_frozen(user) -> bool:
+    """Admin soft freeze and/or risk-engine account hold — browse OK, money blocked."""
+    if user is None:
+        return False
+    if bool(getattr(user, "money_ops_frozen", False)):
+        return True
+    return user_has_risk_hold(user)
+
+
+def freeze_active_money_ops_for_user(user, *, code: str = "ACCOUNT_FROZEN", reason: str = "") -> dict[str, int]:
+    """When admin arms money_ops_frozen, pin in-flight money subjects so beat cannot fulfill."""
+    if user is None:
+        return {"orders": 0, "ops": 0}
+    reason = (reason or "Account money operations frozen by admin").strip()
+    orders = 0
+    ops = 0
+    for order in BuyOrder.objects.filter(
+        user_id=user.id,
+        status__in=[
+            BuyOrder.STATUS_PAID,
+            BuyOrder.STATUS_FULFILLING,
+            BuyOrder.STATUS_SWAPPING,
+            BuyOrder.STATUS_SENDING,
+            BuyOrder.STATUS_FAILED,
+        ],
+    ).iterator():
+        mark_order_frozen(
+            order,
+            code=code,
+            reason=reason,
+            source=FREEZE_SOURCE_ADMIN,
+            alert=False,
+            arm_account_hold=False,
+        )
+        orders += 1
+    for op in CryptoOperation.objects.filter(
+        user_id=user.id,
+        status__in=[
+            CryptoOperation.STATUS_PENDING,
+            CryptoOperation.STATUS_SUBMITTING,
+            CryptoOperation.STATUS_FAILED,
+        ],
+    ).iterator():
+        mark_op_frozen(
+            op,
+            code=code,
+            reason=reason,
+            source=FREEZE_SOURCE_ADMIN,
+            alert=False,
+            arm_account_hold=False,
+        )
+        ops += 1
+    return {"orders": orders, "ops": ops}
+
+
 def mark_order_frozen(
     order: BuyOrder,
     *,

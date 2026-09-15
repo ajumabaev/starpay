@@ -362,7 +362,7 @@ def _mark_subscription_paid(
         merge_payment_fingerprint,
         persist_action_snapshot,
     )
-    from .risk.freeze import activate_account_risk_hold, user_has_risk_hold
+    from .risk.freeze import activate_account_risk_hold, user_money_ops_frozen
     from .services import get_or_create_app_config
 
     meta = order.metadata if isinstance(order.metadata, dict) else {}
@@ -381,7 +381,7 @@ def _mark_subscription_paid(
         source=SOURCE_WEBHOOK,
     )
 
-    hold = bool(user_has_risk_hold(order.user))
+    hold = bool(user_money_ops_frozen(order.user))
     arm_account = False
     cfg = get_or_create_app_config()
     if not hold and not meta.get("risk_admin_approved") and getattr(cfg, "risk_engine_enabled", True):
@@ -424,17 +424,22 @@ def _mark_subscription_paid(
                 )
 
     if hold:
+        admin_frozen = bool(getattr(order.user, "money_ops_frozen", False))
         order.metadata = {
             **meta,
             "activation_held": True,
-            "risk_hold_inherited": bool(arm_account or user_has_risk_hold(order.user)),
+            "risk_hold_inherited": bool(arm_account or user_money_ops_frozen(order.user)),
             "limit_stage": (meta or {}).get("limit_stage") or "",
         }
-        order.failure_code = "RISK_HOLD"
+        order.failure_code = "ACCOUNT_FROZEN" if admin_frozen else "RISK_HOLD"
         order.failure_reason = (
-            "Account under review — subscription activation held"
-            if arm_account or user_has_risk_hold(order.user)
-            else "Subscription activation held for review"
+            "Account money operations frozen — subscription activation held"
+            if admin_frozen
+            else (
+                "Account under review — subscription activation held"
+                if arm_account or user_money_ops_frozen(order.user)
+                else "Subscription activation held for review"
+            )
         )
         order.save(update_fields=["metadata", "failure_code", "failure_reason", "updated_at"])
         try:
@@ -457,7 +462,7 @@ def _mark_subscription_paid(
                     f"Fiat: {order.amount_fiat} {order.fiat_currency}",
                     (
                         "Account risk hold armed/inherited."
-                        if arm_account or user_has_risk_hold(order.user)
+                        if arm_account or user_money_ops_frozen(order.user)
                         else "This subscription only — other money ops still allowed."
                     ),
                 ],

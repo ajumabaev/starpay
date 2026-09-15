@@ -139,6 +139,7 @@ FIELD_LABELS = {
     "icon_url": "Icon URL",
     "idempotency_key": "Idempotency key",
     "is_blocked": "Blocked",
+    "money_ops_frozen": "Money ops frozen",
     "reward_balance_frozen": "Reward balance frozen",
     "nft_inventory_frozen": "NFT inventory frozen",
     "is_frozen": "NFT frozen",
