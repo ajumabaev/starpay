@@ -2227,7 +2227,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "order_mark_complete",
         "order_mark_cancelled",
         "order_freeze",
-        "order_unfreeze_process",
+        "order_unfreeze",
     ]
     readonly_fields = (
         "number",
@@ -2333,25 +2333,44 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         obj = self.get_object(request, object_id)
         if not obj:
             return []
-        if obj.status == BuyOrder.STATUS_COMPLETED:
+
+        # Explicit matrix — never fall through to "show almost everything".
+        by_status: dict[str, set[str]] = {
+            BuyOrder.STATUS_PENDING_PAYMENT: {
+                "order_process",
+                "order_mark_complete",
+                "order_mark_cancelled",
+            },
+            BuyOrder.STATUS_PAID: {"order_process", "order_mark_complete", "order_freeze"},
+            BuyOrder.STATUS_FULFILLING: {"order_process", "order_mark_complete", "order_freeze"},
+            BuyOrder.STATUS_SWAPPING: {"order_process", "order_mark_complete", "order_freeze"},
+            BuyOrder.STATUS_SENDING: {"order_process", "order_mark_complete", "order_freeze"},
+            BuyOrder.STATUS_FAILED: {
+                "order_process",
+                "order_mark_complete",
+                "order_mark_cancelled",
+                "order_freeze",
+            },
+            BuyOrder.STATUS_FROZEN: {
+                "order_unfreeze",
+                "order_process",
+                "order_mark_complete",
+                "order_mark_cancelled",
+            },
+            # Terminal / pre-pay: no detail actions.
+            BuyOrder.STATUS_COMPLETED: set(),
+            BuyOrder.STATUS_CANCELLED: set(),
+            BuyOrder.STATUS_EXPIRED: set(),
+            BuyOrder.STATUS_QUOTE: set(),
+        }
+        keep = by_status.get(obj.status)
+        if keep is None:
             return []
+        if not keep:
+            return []
+
         actions = list(super().get_actions_detail(request, object_id))
-
-        if obj.status == BuyOrder.STATUS_FROZEN:
-            keep = {"order_unfreeze_process", "order_mark_cancelled", "order_mark_complete"}
-            return [a for a in actions if _unfold_action_name(a) in keep]
-
-        # Cancel allowed for unpaid pending and terminal failed / frozen (ops cleanup).
-        if obj.status == BuyOrder.STATUS_PENDING_PAYMENT:
-            keep = {"order_process", "order_mark_cancelled", "order_mark_complete"}
-            return [a for a in actions if _unfold_action_name(a) in keep]
-        if obj.status == BuyOrder.STATUS_FAILED:
-            keep = {"order_process", "order_mark_cancelled", "order_mark_complete", "order_freeze"}
-            return [a for a in actions if _unfold_action_name(a) in keep]
-
-        # Active fulfill: process / complete / freeze (no cancel).
-        drop = {"order_mark_cancelled", "order_unfreeze_process"}
-        return [a for a in actions if _unfold_action_name(a) not in drop]
+        return [a for a in actions if _unfold_action_name(a) in keep]
 
     def _order_change_redirect(self, object_id):
         return HttpResponseRedirect(reverse("admin:core_buyorder_change", args=[object_id]))
@@ -2426,28 +2445,21 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             messages.error(request, _("Freeze failed: %(error)s") % {"error": exc})
         return self._order_change_redirect(object_id)
 
-    @action(description=_("Unfreeze + Process"))
-    def order_unfreeze_process(self, request, object_id):
-        from .risk.freeze import admin_unfreeze_order_and_process
+    @action(description=_("Unfreeze"))
+    def order_unfreeze(self, request, object_id):
+        """Clear freeze only — does not enqueue fulfillment."""
+        from .risk.freeze import admin_unfreeze_order
 
         try:
-            result = admin_unfreeze_order_and_process(order_id=str(object_id))
-            if result.get("queued"):
-                messages.success(
-                    request,
-                    _(
-                        "Order unfrozen and queued for fulfillment. "
-                        "Account risk hold is unchanged — clear it separately if needed."
-                    ),
+            result = admin_unfreeze_order(order_id=str(object_id))
+            messages.success(
+                request,
+                _(
+                    "Order unfrozen (status → %(status)s). "
+                    "Account risk hold is unchanged — clear it separately if needed."
                 )
-            else:
-                messages.success(
-                    request,
-                    _(
-                        "Order unfrozen. Account risk hold is unchanged — "
-                        "clear it separately if needed."
-                    ),
-                )
+                % {"status": result.get("status") or "—"},
+            )
         except ClientError as exc:
             messages.error(request, exc.client_message or str(exc.code))
         except Exception as exc:  # noqa: BLE001
@@ -3686,7 +3698,14 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_filter = ("op_type", "status", "asset_symbol", "provider")
     search_fields = ("id", "number", "external_id", "user__telegram_id", "destination_address", "failure_code")
     date_hierarchy = "created_at"
-    actions_detail = ["cancel_operation", "cancel_topup", "mark_complete", "op_freeze", "op_unfreeze_process"]
+    actions_detail = [
+        "cancel_operation",
+        "cancel_topup",
+        "mark_complete",
+        "op_freeze",
+        "op_unfreeze",
+        "op_process",
+    ]
 
     @admin.display(description=_("Amount"), ordering="amount")
     def amount_display(self, obj: CryptoOperation):
@@ -3696,35 +3715,51 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         obj = self.get_object(request, object_id)
         if not obj:
             return []
-        if obj.status == CryptoOperation.STATUS_COMPLETED:
+
+        if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
+            by_status: dict[str, set[str]] = {
+                CryptoOperation.STATUS_PENDING: {"cancel_topup", "op_freeze"},
+                CryptoOperation.STATUS_SUBMITTING: {"op_freeze"},
+                CryptoOperation.STATUS_FROZEN: {"op_unfreeze", "op_process", "cancel_topup"},
+                CryptoOperation.STATUS_FAILED: {"cancel_topup"},
+                CryptoOperation.STATUS_COMPLETED: set(),
+                CryptoOperation.STATUS_CANCELLED: set(),
+            }
+        elif obj.op_type == CryptoOperation.OP_REWARD_WITHDRAW:
+            by_status = {
+                CryptoOperation.STATUS_PENDING: {
+                    "cancel_operation",
+                    "mark_complete",
+                    "op_freeze",
+                },
+                CryptoOperation.STATUS_SUBMITTING: {
+                    "cancel_operation",
+                    "mark_complete",
+                    "op_freeze",
+                },
+                CryptoOperation.STATUS_FROZEN: {
+                    "op_unfreeze",
+                    "op_process",
+                    "cancel_operation",
+                    "mark_complete",
+                },
+                CryptoOperation.STATUS_FAILED: {
+                    "cancel_operation",
+                    "mark_complete",
+                    "op_freeze",
+                },
+                CryptoOperation.STATUS_COMPLETED: set(),
+                CryptoOperation.STATUS_CANCELLED: set(),
+            }
+        else:
             return []
-        if obj.status in {CryptoOperation.STATUS_CANCELLED, CryptoOperation.STATUS_FAILED}:
+
+        keep = by_status.get(obj.status)
+        if not keep:
             return []
 
         actions = list(super().get_actions_detail(request, object_id))
-
-        if obj.status == CryptoOperation.STATUS_FROZEN:
-            if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
-                keep = {"op_unfreeze_process", "cancel_topup"}
-            else:
-                keep = {"op_unfreeze_process", "cancel_operation", "mark_complete"}
-            return [a for a in actions if _unfold_action_name(a) in keep]
-
-        if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
-            # Never show withdraw "Cancel (refund)" / force-complete on top-ups.
-            if obj.status == CryptoOperation.STATUS_PENDING:
-                keep = {"cancel_topup", "op_freeze"}
-            elif obj.status == CryptoOperation.STATUS_SUBMITTING:
-                keep = {"op_freeze"}
-            else:
-                return []
-            return [a for a in actions if _unfold_action_name(a) in keep]
-
-        if obj.op_type == CryptoOperation.OP_REWARD_WITHDRAW:
-            keep = {"cancel_operation", "mark_complete", "op_freeze"}
-            return [a for a in actions if _unfold_action_name(a) in keep]
-
-        return []
+        return [a for a in actions if _unfold_action_name(a) in keep]
 
     def _crypto_op_redirect(self, object_id):
         opts = self.model._meta
@@ -3746,8 +3781,31 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             messages.error(request, _("Freeze failed: %(error)s") % {"error": exc})
         return self._crypto_op_redirect(object_id)
 
-    @action(description=_("Unfreeze + Process"))
-    def op_unfreeze_process(self, request, object_id):
+    @action(description=_("Unfreeze"))
+    def op_unfreeze(self, request, object_id):
+        """Clear freeze only — does not credit balance or enqueue withdraw."""
+        from .risk.freeze import admin_unfreeze_op
+
+        try:
+            result = admin_unfreeze_op(operation_id=str(object_id))
+            messages.success(
+                request,
+                _(
+                    "Operation unfrozen (status → %(status)s). "
+                    "Account risk hold is unchanged — clear it separately if needed."
+                )
+                % {"status": result.get("status") or "—"},
+            )
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_unfreeze_op failed op=%s", object_id)
+            messages.error(request, _("Unfreeze failed: %(error)s") % {"error": exc})
+        return self._crypto_op_redirect(object_id)
+
+    @action(description=_("Process"))
+    def op_process(self, request, object_id):
+        """Approve frozen op and run credit / withdraw fulfillment."""
         from .risk.freeze import admin_unfreeze_op_and_process
 
         try:
@@ -3764,15 +3822,15 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                 messages.success(
                     request,
                     _(
-                        "Operation unfrozen. Account risk hold is unchanged — "
-                        "clear it separately if needed."
+                        "Operation processed. "
+                        "Account risk hold is unchanged — clear it separately if needed."
                     ),
                 )
         except ClientError as exc:
             messages.error(request, exc.client_message or str(exc.code))
         except Exception as exc:  # noqa: BLE001
-            logger.exception("admin_unfreeze_op failed op=%s", object_id)
-            messages.error(request, _("Unfreeze failed: %(error)s") % {"error": exc})
+            logger.exception("admin_process_op failed op=%s", object_id)
+            messages.error(request, _("Process failed: %(error)s") % {"error": exc})
         return self._crypto_op_redirect(object_id)
 
     @action(description=_("Cancel (refund)"))

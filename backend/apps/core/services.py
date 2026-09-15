@@ -2371,6 +2371,10 @@ def _complete_order_from_transfers(
     order.payout_tx_hash = payout_tx or order.payout_tx_hash
     order.failure_reason = ""
     order.failure_code = ""
+    order.frozen_at = None
+    order.freeze_code = ""
+    order.freeze_reason = ""
+    order.freeze_source = ""
     order.dry_run = dry_run
     order.save(
         update_fields=[
@@ -2380,6 +2384,10 @@ def _complete_order_from_transfers(
             "completed_at",
             "failure_reason",
             "failure_code",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
             "dry_run",
             "updated_at",
         ]
@@ -2671,6 +2679,7 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
     elif order.status not in {
         *BuyOrder.ACTIVE_FULFILL_STATUSES,
         BuyOrder.STATUS_FAILED,
+        BuyOrder.STATUS_FROZEN,
     }:
         raise ClientError(
             "ORDER_NOT_COMPLETABLE",
@@ -2678,12 +2687,29 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
             400,
         )
 
+    if order.status == BuyOrder.STATUS_FROZEN:
+        meta = dict(order.metadata or {})
+        meta.pop("frozen_from_status", None)
+        order.metadata = meta
+        order.frozen_at = None
+        order.freeze_code = ""
+        order.freeze_reason = ""
+        order.freeze_source = ""
+
     meta = dict(order.metadata or {})
     meta["admin_manual_complete"] = True
     meta["admin_manual_complete_at"] = timezone.now().isoformat()
     order.metadata = meta
-    order.save(update_fields=["metadata", "updated_at"])
-
+    order.save(
+        update_fields=[
+            "metadata",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "updated_at",
+        ]
+    )
     result = _complete_order_from_transfers(
         order,
         dry_run=False,

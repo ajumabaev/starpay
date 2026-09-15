@@ -344,6 +344,9 @@ def mark_order_frozen(
             )
         return order
 
+    meta = dict(order.metadata or {})
+    meta["frozen_from_status"] = order.status
+    order.metadata = meta
     order.status = BuyOrder.STATUS_FROZEN
     order.frozen_at = timezone.now()
     order.freeze_code = (code or "RISK_HOLD")[:64]
@@ -363,6 +366,7 @@ def mark_order_frozen(
             "failure_code",
             "failure_reason",
             "failed_at",
+            "metadata",
             "updated_at",
         ]
     )
@@ -444,6 +448,9 @@ def mark_op_frozen(
             )
         return op
 
+    meta = dict(op.metadata or {})
+    meta["frozen_from_status"] = op.status
+    op.metadata = meta
     op.status = CryptoOperation.STATUS_FROZEN
     op.frozen_at = timezone.now()
     op.freeze_code = (code or "RISK_HOLD")[:64]
@@ -460,6 +467,7 @@ def mark_op_frozen(
             "freeze_source",
             "failure_code",
             "failure_reason",
+            "metadata",
             "updated_at",
         ]
     )
@@ -569,6 +577,64 @@ def admin_freeze_op(*, operation_id: str, reason: str = "") -> dict[str, Any]:
 
 
 @transaction.atomic
+def admin_unfreeze_order(*, order_id: str) -> dict[str, Any]:
+    """Clear freeze only — restore prior status. Does not enqueue fulfill."""
+    order = (
+        BuyOrder.objects.select_for_update()
+        .select_related("user", "asset")
+        .filter(id=order_id)
+        .first()
+    )
+    if not order:
+        raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    if order.status != BuyOrder.STATUS_FROZEN:
+        raise ClientError("ORDER_NOT_FROZEN", "Order is not frozen", 400)
+
+    meta = dict(order.metadata or {})
+    resume = str(meta.pop("frozen_from_status", "") or "").strip()
+    allowed_resume = {
+        BuyOrder.STATUS_PAID,
+        BuyOrder.STATUS_FULFILLING,
+        BuyOrder.STATUS_SWAPPING,
+        BuyOrder.STATUS_SENDING,
+        BuyOrder.STATUS_FAILED,
+        BuyOrder.STATUS_PENDING_PAYMENT,
+    }
+    if resume not in allowed_resume:
+        resume = BuyOrder.STATUS_PAID
+
+    order.status = resume
+    order.frozen_at = None
+    order.freeze_code = ""
+    order.freeze_reason = ""
+    order.freeze_source = ""
+    order.failure_code = ""
+    order.failure_reason = ""
+    order.failed_at = None
+    order.metadata = meta
+    order.save(
+        update_fields=[
+            "status",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "failed_at",
+            "metadata",
+            "updated_at",
+        ]
+    )
+    publish_user_event(
+        order.user_id,
+        ORDER_STATUS_CHANGED,
+        data={"order_id": str(order.id), "status": order.status},
+    )
+    return {"ok": True, "status": order.status, "queued": False}
+
+
+@transaction.atomic
 def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
     """Clear freeze → paid and enqueue fulfill (admin-approved)."""
     order = (
@@ -582,6 +648,10 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
     if order.status != BuyOrder.STATUS_FROZEN:
         raise ClientError("ORDER_NOT_FROZEN", "Order is not frozen", 400)
 
+    meta = dict(order.metadata or {})
+    meta.pop("frozen_from_status", None)
+    meta["risk_admin_approved"] = True
+    meta["risk_admin_approved_at"] = timezone.now().isoformat()
     order.status = BuyOrder.STATUS_PAID
     order.frozen_at = None
     order.freeze_code = ""
@@ -590,9 +660,6 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
     order.failure_code = ""
     order.failure_reason = ""
     order.failed_at = None
-    meta = dict(order.metadata or {})
-    meta["risk_admin_approved"] = True
-    meta["risk_admin_approved_at"] = timezone.now().isoformat()
     order.metadata = meta
     order.save(
         update_fields=[
@@ -620,6 +687,64 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
 
 
 @transaction.atomic
+def admin_unfreeze_op(*, operation_id: str) -> dict[str, Any]:
+    """Clear freeze only — restore prior status. Does not credit / enqueue."""
+    op = (
+        CryptoOperation.objects.select_for_update()
+        .select_related("user")
+        .filter(id=operation_id)
+        .first()
+    )
+    if not op:
+        raise ClientError("OPERATION_NOT_FOUND", "Operation not found", 404)
+    if op.status != CryptoOperation.STATUS_FROZEN:
+        raise ClientError("OPERATION_NOT_FROZEN", "Operation is not frozen", 400)
+
+    meta = dict(op.metadata or {})
+    resume = str(meta.pop("frozen_from_status", "") or "").strip()
+    if resume not in {
+        CryptoOperation.STATUS_PENDING,
+        CryptoOperation.STATUS_SUBMITTING,
+        CryptoOperation.STATUS_FAILED,
+    }:
+        resume = CryptoOperation.STATUS_PENDING
+
+    op.status = resume
+    op.frozen_at = None
+    op.freeze_code = ""
+    op.freeze_reason = ""
+    op.freeze_source = ""
+    op.failure_code = ""
+    op.failure_reason = ""
+    op.metadata = meta
+    op.save(
+        update_fields=[
+            "status",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
+            "failure_code",
+            "failure_reason",
+            "metadata",
+            "updated_at",
+        ]
+    )
+    publish_user_event(
+        op.user_id,
+        CRYPTO_OPERATION_STATUS_CHANGED,
+        data={
+            "operation_id": str(op.id),
+            "number": op.number,
+            "status": op.status,
+            "op_type": op.op_type,
+            "amount": str(op.amount),
+        },
+    )
+    return {"ok": True, "status": op.status, "queued": False}
+
+
+@transaction.atomic
 def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
     op = (
         CryptoOperation.objects.select_for_update()
@@ -643,6 +768,9 @@ def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
                 .order_by("-created_at")
                 .first()
             )
+        meta = dict(op.metadata or {})
+        meta.pop("frozen_from_status", None)
+        meta["risk_admin_approved"] = True
         op.status = CryptoOperation.STATUS_PENDING
         op.frozen_at = None
         op.freeze_code = ""
@@ -650,8 +778,6 @@ def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
         op.freeze_source = ""
         op.failure_code = ""
         op.failure_reason = ""
-        meta = dict(op.metadata or {})
-        meta["risk_admin_approved"] = True
         op.metadata = meta
         op.save(
             update_fields=[
@@ -679,6 +805,9 @@ def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
         return {"ok": True, "status": op.status, "queued": False}
 
     # Withdraw: back to pending and enqueue execute.
+    meta = dict(op.metadata or {})
+    meta.pop("frozen_from_status", None)
+    meta["risk_admin_approved"] = True
     op.status = CryptoOperation.STATUS_PENDING
     op.frozen_at = None
     op.freeze_code = ""
@@ -686,8 +815,6 @@ def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
     op.freeze_source = ""
     op.failure_code = ""
     op.failure_reason = ""
-    meta = dict(op.metadata or {})
-    meta["risk_admin_approved"] = True
     op.metadata = meta
     op.save(
         update_fields=[

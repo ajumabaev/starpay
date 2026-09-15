@@ -1087,17 +1087,26 @@ def _admin_mark_crypto_operation_complete_locked(operation_id: str) -> dict[str,
     meta = dict(op.metadata or {})
     meta["admin_manual_complete"] = True
     meta["admin_manual_complete_at"] = timezone.now().isoformat()
+    meta.pop("frozen_from_status", None)
     op.metadata = meta
     op.status = CryptoOperation.STATUS_COMPLETED
     op.completed_at = timezone.now()
     op.failure_code = ""
     op.failure_reason = ""
+    op.frozen_at = None
+    op.freeze_code = ""
+    op.freeze_reason = ""
+    op.freeze_source = ""
     op.save(
         update_fields=[
             "status",
             "completed_at",
             "failure_code",
             "failure_reason",
+            "frozen_at",
+            "freeze_code",
+            "freeze_reason",
+            "freeze_source",
             "metadata",
             "updated_at",
         ]
