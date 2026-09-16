@@ -205,7 +205,7 @@ def _metric_cards() -> list[dict[str, Any]]:
     now = timezone.now()
     day_ago = now - timedelta(days=1)
     cfg = AppConfigSingleton.objects.filter(singleton_key="default").only(
-        "bot_token", "maintenance_mode"
+        "bot_token_encrypted", "maintenance_mode"
     ).first()
     bot_st = bot_container_status()
 
