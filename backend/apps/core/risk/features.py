@@ -16,7 +16,7 @@ from .velocity import collect_velocity
 logger = logging.getLogger(__name__)
 
 FEATURE_TTL_SEC = 45
-FEATURE_KEY = "risk:feat:v1:{user_id}"
+FEATURE_KEY = "risk:feat:v2:{user_id}"
 VOLUME_KEY = "risk:vol:uzs:{user_id}:{day}"
 WITHDRAW_STARS_KEY = "risk:vol:wd:{user_id}:{day}"
 
@@ -214,11 +214,19 @@ def build_user_risk_features(user: User) -> dict[str, Any]:
             "payments_5m": snap.payments_5m,
             "payments_1h": snap.payments_1h,
             "payments_24h": snap.payments_24h,
+            "large_payments_5m": snap.large_payments_5m,
+            "large_payments_1h": snap.large_payments_1h,
+            "large_payments_24h": snap.large_payments_24h,
             "amount_uzs_5m": str(snap.amount_uzs_5m),
             "amount_uzs_1h": str(snap.amount_uzs_1h),
             "amount_uzs_24h": str(snap.amount_uzs_24h),
+            "large_amount_uzs_5m": str(snap.large_amount_uzs_5m),
+            "large_amount_uzs_1h": str(snap.large_amount_uzs_1h),
+            "large_amount_uzs_24h": str(snap.large_amount_uzs_24h),
             "orders_24h": snap.orders_24h,
+            "large_orders_24h": snap.large_orders_24h,
             "withdraws_24h": snap.withdraws_24h,
+            "large_withdraws_24h": snap.large_withdraws_24h,
         },
         "built_at": timezone.now().isoformat(),
     }

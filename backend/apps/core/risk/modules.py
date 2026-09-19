@@ -208,11 +208,19 @@ def evaluate_velocity(
             payments_5m=int(v.get("payments_5m") or 0),
             payments_1h=int(v.get("payments_1h") or 0),
             payments_24h=int(v.get("payments_24h") or 0),
+            large_payments_5m=int(v.get("large_payments_5m") or 0),
+            large_payments_1h=int(v.get("large_payments_1h") or 0),
+            large_payments_24h=int(v.get("large_payments_24h") or 0),
             amount_uzs_5m=Decimal(str(v.get("amount_uzs_5m") or 0)),
             amount_uzs_1h=Decimal(str(v.get("amount_uzs_1h") or 0)),
             amount_uzs_24h=Decimal(str(v.get("amount_uzs_24h") or 0)),
+            large_amount_uzs_5m=Decimal(str(v.get("large_amount_uzs_5m") or 0)),
+            large_amount_uzs_1h=Decimal(str(v.get("large_amount_uzs_1h") or 0)),
+            large_amount_uzs_24h=Decimal(str(v.get("large_amount_uzs_24h") or 0)),
             orders_24h=int(v.get("orders_24h") or 0),
+            large_orders_24h=int(v.get("large_orders_24h") or 0),
             withdraws_24h=int(v.get("withdraws_24h") or 0),
+            large_withdraws_24h=int(v.get("large_withdraws_24h") or 0),
         )
     else:
         snap = collect_velocity(user_id=user.id)
@@ -232,9 +240,14 @@ def evaluate_velocity(
         signals={
             "payments_5m": snap.payments_5m,
             "payments_1h": snap.payments_1h,
+            "large_payments_5m": snap.large_payments_5m,
+            "large_payments_1h": snap.large_payments_1h,
             "amount_uzs_24h": str(snap.amount_uzs_24h),
+            "large_amount_uzs_1h": str(snap.large_amount_uzs_1h),
             "orders_24h": snap.orders_24h,
+            "large_orders_24h": snap.large_orders_24h,
             "withdraws_24h": snap.withdraws_24h,
+            "large_withdraws_24h": snap.large_withdraws_24h,
             "factors": factors,
         },
     )

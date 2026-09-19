@@ -76,11 +76,19 @@ def _velocity_signals(assessments: list[ModuleAssessment], features: dict[str, A
         "payments_5m",
         "payments_1h",
         "payments_24h",
+        "large_payments_5m",
+        "large_payments_1h",
+        "large_payments_24h",
         "orders_24h",
+        "large_orders_24h",
         "withdraws_24h",
+        "large_withdraws_24h",
         "amount_uzs_1h",
         "amount_uzs_5m",
         "amount_uzs_24h",
+        "large_amount_uzs_1h",
+        "large_amount_uzs_5m",
+        "large_amount_uzs_24h",
     ):
         if key not in signals and key in raw:
             signals[key] = raw[key]
@@ -231,22 +239,51 @@ def decide(
     )
     tier = str(limits.get("trust_tier") or trust_tier_for(profile, settles=settles))
 
-    # Hard velocity — freeze THIS op only (spam), not the whole account.
+    # Hard velocity — freeze THIS op only (large-ticket spam), not the whole account.
     vsig = _velocity_signals(assessments, feat)
+    nested = feat.get("velocity") if isinstance(feat.get("velocity"), dict) else {}
     try:
-        payments_5m = int(vsig.get("payments_5m") or 0)
-        payments_1h = int(vsig.get("payments_1h") or 0)
-        orders_24h = int(vsig.get("orders_24h") or 0)
-        withdraws_24h = int(vsig.get("withdraws_24h") or 0)
-        amount_1h = Decimal(str(vsig.get("amount_uzs_1h") or feat.get("daily_volume_uzs") or 0))
-        nested = feat.get("velocity") if isinstance(feat.get("velocity"), dict) else {}
-        if nested.get("amount_uzs_1h") is not None:
-            amount_1h = Decimal(str(nested.get("amount_uzs_1h") or 0))
-        elif vsig.get("amount_uzs_1h") is not None:
-            amount_1h = Decimal(str(vsig.get("amount_uzs_1h") or 0))
+        # Prefer large-ticket counters; fall back to all-payments for older snapshots.
+        large_payments_5m = int(
+            vsig.get("large_payments_5m")
+            if vsig.get("large_payments_5m") is not None
+            else nested.get("large_payments_5m")
+            if nested.get("large_payments_5m") is not None
+            else 0
+        )
+        large_payments_1h = int(
+            vsig.get("large_payments_1h")
+            if vsig.get("large_payments_1h") is not None
+            else nested.get("large_payments_1h")
+            if nested.get("large_payments_1h") is not None
+            else 0
+        )
+        large_orders_24h = int(
+            vsig.get("large_orders_24h")
+            if vsig.get("large_orders_24h") is not None
+            else nested.get("large_orders_24h")
+            if nested.get("large_orders_24h") is not None
+            else 0
+        )
+        large_withdraws_24h = int(
+            vsig.get("large_withdraws_24h")
+            if vsig.get("large_withdraws_24h") is not None
+            else nested.get("large_withdraws_24h")
+            if nested.get("large_withdraws_24h") is not None
+            else 0
+        )
+        large_amount_1h = Decimal(
+            str(
+                nested.get("large_amount_uzs_1h")
+                if nested.get("large_amount_uzs_1h") is not None
+                else vsig.get("large_amount_uzs_1h")
+                if vsig.get("large_amount_uzs_1h") is not None
+                else 0
+            )
+        )
     except Exception:  # noqa: BLE001
-        payments_5m = payments_1h = orders_24h = withdraws_24h = 0
-        amount_1h = Decimal("0")
+        large_payments_5m = large_payments_1h = large_orders_24h = large_withdraws_24h = 0
+        large_amount_1h = Decimal("0")
 
     try:
         current_uzs = Decimal(amount_uzs or 0)
@@ -258,9 +295,9 @@ def decide(
         current_stars = Decimal("0")
 
     if kind in {"order", "topup", "subscription"}:
-        # Pure payment-count spam HOLD only for large tickets — micro retail is OK.
         large_ticket = current_uzs >= VELOCITY_LARGE_MIN_UZS
-        if large_ticket and payments_5m >= VELOCITY_PAYMENTS_5M_HOLD:
+        # Count HOLD: only large payments in the window + current is large.
+        if large_ticket and large_payments_5m >= VELOCITY_PAYMENTS_5M_HOLD:
             return EngineDecision(
                 DECISION_HOLD,
                 "Large-payment velocity 5m exceeded",
@@ -268,7 +305,7 @@ def decide(
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
             )
-        if large_ticket and payments_1h >= VELOCITY_PAYMENTS_1H_HOLD:
+        if large_ticket and large_payments_1h >= VELOCITY_PAYMENTS_1H_HOLD:
             return EngineDecision(
                 DECISION_HOLD,
                 "Large-payment velocity 1h exceeded",
@@ -276,11 +313,11 @@ def decide(
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
             )
-        # Hourly volume already implies large aggregate spend.
-        if amount_1h >= VELOCITY_AMOUNT_1H_HOLD_UZS:
+        # Large-ticket hourly volume spam (aggregate of big pays).
+        if large_amount_1h >= VELOCITY_AMOUNT_1H_HOLD_UZS:
             return EngineDecision(
                 DECISION_HOLD,
-                "Hourly volume exceeded",
+                "Large hourly volume exceeded",
                 ("VELOCITY_AMOUNT_1H",),
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
@@ -288,7 +325,7 @@ def decide(
         if (
             large_ticket
             and tier in {TIER_PROBATION, TIER_ESTABLISHED}
-            and orders_24h >= VELOCITY_ORDERS_24H_HOLD
+            and large_orders_24h >= VELOCITY_ORDERS_24H_HOLD
         ):
             return EngineDecision(
                 DECISION_HOLD,
@@ -301,7 +338,7 @@ def decide(
     if (
         kind == "withdraw"
         and current_stars >= VELOCITY_LARGE_WITHDRAW_STARS
-        and withdraws_24h >= VELOCITY_WITHDRAWS_24H_HOLD
+        and large_withdraws_24h >= VELOCITY_WITHDRAWS_24H_HOLD
     ):
         return EngineDecision(
             DECISION_HOLD,

@@ -274,14 +274,19 @@ class MultiDimensionalRiskTests(TestCase):
                 80,
                 MODULE_HIGH,
                 reasons=["fast"],
-                signals={"payments_5m": 3, "payments_1h": 3, "orders_24h": 3, "withdraws_24h": 0},
+                signals={
+                    "payments_5m": 8,
+                    "large_payments_5m": 3,
+                    "large_payments_1h": 3,
+                    "large_amount_uzs_1h": "1350000",
+                },
             ),
             ModuleAssessment("device", 5, "CLEAR", reasons=["ok"]),
             ModuleAssessment("behavior", 5, "CLEAR", reasons=["ok"]),
             ModuleAssessment("destination", 0, "CLEAR", reasons=["ok"]),
             ModuleAssessment("trust_rehab", 0, "CLEAR", reasons=["ok"]),
-        )
-        # Small retail ticket — velocity count must NOT hard-HOLD.
+        ]
+        # Many small payments + small current — must NOT HOLD.
         small = decide(
             assessments=assessments,
             user=self.user,
@@ -294,13 +299,20 @@ class MultiDimensionalRiskTests(TestCase):
             features={
                 "successful_settles": 20,
                 "daily_volume_uzs": "0",
-                "velocity": {"payments_5m": 3, "payments_1h": 3, "amount_uzs_1h": "0"},
+                "velocity": {
+                    "payments_5m": 8,
+                    "payments_1h": 8,
+                    "large_payments_5m": 0,
+                    "large_payments_1h": 0,
+                    "large_amount_uzs_1h": "0",
+                    "amount_uzs_1h": "240000",
+                },
             },
         )
         self.assertNotEqual(small.decision, DECISION_HOLD)
         self.assertNotIn("VELOCITY_PAYMENTS_5M", small.reason_codes)
 
-        # Large ticket + fast payments → HOLD this op only.
+        # Large ticket + 3 large payments in 5m → HOLD this op only.
         large = decide(
             assessments=assessments,
             user=self.user,
@@ -313,12 +325,48 @@ class MultiDimensionalRiskTests(TestCase):
             features={
                 "successful_settles": 20,
                 "daily_volume_uzs": "0",
-                "velocity": {"payments_5m": 3, "payments_1h": 3, "amount_uzs_1h": "0"},
+                "velocity": {
+                    "payments_5m": 8,
+                    "payments_1h": 8,
+                    "large_payments_5m": 3,
+                    "large_payments_1h": 3,
+                    "large_amount_uzs_1h": "1350000",
+                },
             },
         )
         self.assertEqual(large.decision, DECISION_HOLD)
         self.assertIn("VELOCITY_PAYMENTS_5M", large.reason_codes)
         self.assertFalse(large.arm_account_hold)
+
+        # Aggregate large volume in 1h → HOLD.
+        volume = decide(
+            assessments=[
+                ModuleAssessment("account", 10, "LOW", reasons=["ok"]),
+                ModuleAssessment("payment", 10, "LOW", reasons=["ok"]),
+                ModuleAssessment("velocity", 40, "MEDIUM", reasons=["vol"], signals={}),
+                ModuleAssessment("device", 0, "CLEAR", reasons=["ok"]),
+                ModuleAssessment("behavior", 0, "CLEAR", reasons=["ok"]),
+                ModuleAssessment("destination", 0, "CLEAR", reasons=["ok"]),
+                ModuleAssessment("trust_rehab", 0, "CLEAR", reasons=["ok"]),
+            ],
+            user=self.user,
+            kind="order",
+            amount_uzs=Decimal("500000"),
+            amount_stars=None,
+            level="LOW",
+            score=30,
+            profile=get_or_create_risk_profile(self.user),
+            features={
+                "successful_settles": 20,
+                "velocity": {
+                    "large_payments_5m": 1,
+                    "large_payments_1h": 2,
+                    "large_amount_uzs_1h": "2100000",
+                },
+            },
+        )
+        self.assertEqual(volume.decision, DECISION_HOLD)
+        self.assertIn("VELOCITY_AMOUNT_1H", volume.reason_codes)
 
     def test_probation_daily_over_hard_holds_this_op(self):
         profile = get_or_create_risk_profile(self.user)

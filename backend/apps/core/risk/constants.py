@@ -131,7 +131,7 @@ FREEZE_CODE_NEW_ACCOUNT = "NEW_ACCOUNT_HOLD"
 FREEZE_CODE_AMOUNT_HOLD = "AMOUNT_HOLD"
 
 # Immutable assessment provenance.
-ENGINE_VERSION = "1.4.0"
+ENGINE_VERSION = "1.5.0"
 POLICY_VERSION = "uzb_staged_v1"
 
 # Staged daily/order limits (fractions of the user's personal ceiling).
