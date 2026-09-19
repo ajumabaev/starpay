@@ -42,12 +42,15 @@ REHAB_SETTLES_REQUIRED = 3
 REHAB_SCORE_FLOOR = 40
 FIRST_OPS_PROBATION_MAX = 2
 
-# Hard velocity (successful payments / ops) — Decision Engine HOLD thresholds.
+# Hard velocity — spam of LARGE tickets only (not retail micro-buys).
+# Count-based HOLDs apply only when the current op is >= VELOCITY_LARGE_MIN_UZS.
+VELOCITY_LARGE_MIN_UZS = Decimal("400000")  # ~$34 — same band as DEFAULT_HOLD_AMOUNT
 VELOCITY_PAYMENTS_5M_HOLD = 3
 VELOCITY_PAYMENTS_1H_HOLD = 6
 VELOCITY_ORDERS_24H_HOLD = 8
 VELOCITY_WITHDRAWS_24H_HOLD = 3
 VELOCITY_AMOUNT_1H_HOLD_UZS = Decimal("2000000")
+VELOCITY_LARGE_WITHDRAW_STARS = Decimal("2000")
 
 # Automatic trust tiers (no per-user manual config).
 TIER_PROBATION = "probation"

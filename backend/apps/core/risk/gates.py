@@ -110,6 +110,11 @@ def _maybe_alert_limit_stage(user: User, decision: Decision) -> None:
         logger.exception("limit_stage_alert_failed user=%s", getattr(user, "id", None))
 
 
+def _limit_penalty_from_decision(decision: Decision | None) -> bool:
+    codes = set(getattr(decision, "reason_codes", None) or ())
+    return bool(codes & {"LIMIT_HARD", "LIMIT_EMERGENCY"})
+
+
 def _arm_from_decision(decision: Decision | None) -> bool:
     return bool(decision is not None and getattr(decision, "arm_account_hold", False))
 
@@ -409,6 +414,7 @@ def after_buy_order_paid(
             reason=decision.reason or "Risk delay held",
             source=_freeze_source_for(decision),
             arm_account_hold=_arm_from_decision(decision),
+            apply_limit_penalty=_limit_penalty_from_decision(decision),
         )
         return {"queued": False, "frozen": True, "reason": decision.reason}
 
@@ -426,6 +432,7 @@ def after_buy_order_paid(
             reason=decision.reason or "Risk hold",
             source=_freeze_source_for(decision),
             arm_account_hold=_arm_from_decision(decision),
+            apply_limit_penalty=_limit_penalty_from_decision(decision),
         )
         return {
             "queued": False,
@@ -526,6 +533,7 @@ def should_credit_balance_topup(
             reason=decision.reason or "Risk delay — top-up credit held",
             source=FREEZE_SOURCE_SYSTEM,
             arm_account_hold=False,
+            apply_limit_penalty=_limit_penalty_from_decision(decision),
         )
         return False, decision
     if decision.decision in {DECISION_HOLD, DECISION_REJECT}:
@@ -535,6 +543,7 @@ def should_credit_balance_topup(
             reason=decision.reason or "Risk hold",
             source=_freeze_source_for(decision),
             arm_account_hold=_arm_from_decision(decision),
+            apply_limit_penalty=_limit_penalty_from_decision(decision),
         )
         return False, decision
     return True, decision
@@ -620,6 +629,7 @@ def gate_withdraw_execution(op: CryptoOperation) -> bool:
             reason=decision.reason or "Risk delay — withdraw held for review",
             source=FREEZE_SOURCE_SYSTEM,
             arm_account_hold=False,
+            apply_limit_penalty=_limit_penalty_from_decision(decision),
         )
         return False
     if decision.decision in {DECISION_HOLD, DECISION_REJECT}:
@@ -629,6 +639,7 @@ def gate_withdraw_execution(op: CryptoOperation) -> bool:
             reason=decision.reason or "Risk hold",
             source=_freeze_source_for(decision),
             arm_account_hold=_arm_from_decision(decision),
+            apply_limit_penalty=_limit_penalty_from_decision(decision),
         )
         return False
     return True

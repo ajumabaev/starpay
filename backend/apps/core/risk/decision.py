@@ -29,6 +29,8 @@ from .constants import (
     TIER_ESTABLISHED,
     TIER_PROBATION,
     VELOCITY_AMOUNT_1H_HOLD_UZS,
+    VELOCITY_LARGE_MIN_UZS,
+    VELOCITY_LARGE_WITHDRAW_STARS,
     VELOCITY_ORDERS_24H_HOLD,
     VELOCITY_PAYMENTS_1H_HOLD,
     VELOCITY_PAYMENTS_5M_HOLD,
@@ -246,23 +248,35 @@ def decide(
         payments_5m = payments_1h = orders_24h = withdraws_24h = 0
         amount_1h = Decimal("0")
 
+    try:
+        current_uzs = Decimal(amount_uzs or 0)
+    except Exception:  # noqa: BLE001
+        current_uzs = Decimal("0")
+    try:
+        current_stars = Decimal(amount_stars or 0)
+    except Exception:  # noqa: BLE001
+        current_stars = Decimal("0")
+
     if kind in {"order", "topup", "subscription"}:
-        if payments_5m >= VELOCITY_PAYMENTS_5M_HOLD:
+        # Pure payment-count spam HOLD only for large tickets — micro retail is OK.
+        large_ticket = current_uzs >= VELOCITY_LARGE_MIN_UZS
+        if large_ticket and payments_5m >= VELOCITY_PAYMENTS_5M_HOLD:
             return EngineDecision(
                 DECISION_HOLD,
-                "Payment velocity 5m exceeded",
+                "Large-payment velocity 5m exceeded",
                 ("VELOCITY_PAYMENTS_5M",),
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
             )
-        if payments_1h >= VELOCITY_PAYMENTS_1H_HOLD:
+        if large_ticket and payments_1h >= VELOCITY_PAYMENTS_1H_HOLD:
             return EngineDecision(
                 DECISION_HOLD,
-                "Payment velocity 1h exceeded",
+                "Large-payment velocity 1h exceeded",
                 ("VELOCITY_PAYMENTS_1H",),
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
             )
+        # Hourly volume already implies large aggregate spend.
         if amount_1h >= VELOCITY_AMOUNT_1H_HOLD_UZS:
             return EngineDecision(
                 DECISION_HOLD,
@@ -271,19 +285,27 @@ def decide(
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
             )
-        if tier in {TIER_PROBATION, TIER_ESTABLISHED} and orders_24h >= VELOCITY_ORDERS_24H_HOLD:
+        if (
+            large_ticket
+            and tier in {TIER_PROBATION, TIER_ESTABLISHED}
+            and orders_24h >= VELOCITY_ORDERS_24H_HOLD
+        ):
             return EngineDecision(
                 DECISION_HOLD,
-                "Daily order count exceeded",
+                "Daily large-order count exceeded",
                 ("VELOCITY_ORDERS_24H",),
                 limit_stage=STAGE_HARD,
                 arm_account_hold=False,
             )
 
-    if kind == "withdraw" and withdraws_24h >= VELOCITY_WITHDRAWS_24H_HOLD:
+    if (
+        kind == "withdraw"
+        and current_stars >= VELOCITY_LARGE_WITHDRAW_STARS
+        and withdraws_24h >= VELOCITY_WITHDRAWS_24H_HOLD
+    ):
         return EngineDecision(
             DECISION_HOLD,
-            "Withdraw velocity 24h exceeded",
+            "Large-withdraw velocity 24h exceeded",
             ("VELOCITY_WITHDRAWS_24H",),
             limit_stage=STAGE_HARD,
             arm_account_hold=False,

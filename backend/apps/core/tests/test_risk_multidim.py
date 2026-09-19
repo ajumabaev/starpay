@@ -259,7 +259,7 @@ class MultiDimensionalRiskTests(TestCase):
         self.assertFalse(profile.rehab_required)
         self.assertEqual(profile.rehab_until_settles, 0)
 
-    def test_velocity_payments_5m_holds(self):
+    def test_velocity_payments_5m_holds_large_only(self):
         assessments = [
             ModuleAssessment(
                 "account",
@@ -280,8 +280,9 @@ class MultiDimensionalRiskTests(TestCase):
             ModuleAssessment("behavior", 5, "CLEAR", reasons=["ok"]),
             ModuleAssessment("destination", 0, "CLEAR", reasons=["ok"]),
             ModuleAssessment("trust_rehab", 0, "CLEAR", reasons=["ok"]),
-        ]
-        out = decide(
+        )
+        # Small retail ticket — velocity count must NOT hard-HOLD.
+        small = decide(
             assessments=assessments,
             user=self.user,
             kind="order",
@@ -296,8 +297,28 @@ class MultiDimensionalRiskTests(TestCase):
                 "velocity": {"payments_5m": 3, "payments_1h": 3, "amount_uzs_1h": "0"},
             },
         )
-        self.assertEqual(out.decision, DECISION_HOLD)
-        self.assertIn("VELOCITY_PAYMENTS_5M", out.reason_codes)
+        self.assertNotEqual(small.decision, DECISION_HOLD)
+        self.assertNotIn("VELOCITY_PAYMENTS_5M", small.reason_codes)
+
+        # Large ticket + fast payments → HOLD this op only.
+        large = decide(
+            assessments=assessments,
+            user=self.user,
+            kind="order",
+            amount_uzs=Decimal("450000"),
+            amount_stars=None,
+            level="LOW",
+            score=40,
+            profile=get_or_create_risk_profile(self.user),
+            features={
+                "successful_settles": 20,
+                "daily_volume_uzs": "0",
+                "velocity": {"payments_5m": 3, "payments_1h": 3, "amount_uzs_1h": "0"},
+            },
+        )
+        self.assertEqual(large.decision, DECISION_HOLD)
+        self.assertIn("VELOCITY_PAYMENTS_5M", large.reason_codes)
+        self.assertFalse(large.arm_account_hold)
 
     def test_probation_daily_over_hard_holds_this_op(self):
         profile = get_or_create_risk_profile(self.user)

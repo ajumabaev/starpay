@@ -2548,9 +2548,11 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             logger.exception("Failed to enqueue Binance USDT top-up after admin retry for order %s", order.id)
     elif order.status == BuyOrder.STATUS_FROZEN:
-        from .risk.freeze import admin_unfreeze_order_and_process
-
-        return admin_unfreeze_order_and_process(order_id=str(order.id))
+        raise ClientError(
+            "ORDER_FROZEN",
+            "Order is frozen — Unfreeze first, then Process.",
+            400,
+        )
     elif order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be processed in its current state", 400)
 

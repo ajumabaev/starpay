@@ -2389,7 +2389,6 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             },
             BuyOrder.STATUS_FROZEN: {
                 "order_unfreeze",
-                "order_process",
                 "order_mark_complete",
                 "order_mark_cancelled",
             },
@@ -2413,8 +2412,15 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
     @action(description=_("Process"))
     def order_process(self, request, object_id):
-        """Mark paid (skip card scrape) and enqueue fulfill immediately."""
+        """Mark paid (skip card scrape) and enqueue fulfill immediately. Not allowed while frozen."""
         try:
+            order = BuyOrder.objects.filter(pk=object_id).only("status").first()
+            if order and order.status == BuyOrder.STATUS_FROZEN:
+                messages.error(
+                    request,
+                    _("Order is frozen — Unfreeze first, then Process."),
+                )
+                return self._order_change_redirect(object_id)
             result = admin_process_order(order_id=str(object_id))
             if result.get("already_done"):
                 messages.info(request, _("Order already completed."))
@@ -2492,7 +2498,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                 request,
                 _(
                     "Order unfrozen (status → %(status)s). "
-                    "Account risk hold is unchanged — clear it separately if needed."
+                    "Use Process when ready to fulfill."
                 )
                 % {"status": result.get("status") or "—"},
             )
@@ -3754,10 +3760,10 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
         if obj.op_type == CryptoOperation.OP_BALANCE_TOPUP:
             by_status: dict[str, set[str]] = {
-                CryptoOperation.STATUS_PENDING: {"cancel_topup", "op_freeze"},
-                CryptoOperation.STATUS_SUBMITTING: {"op_freeze"},
-                CryptoOperation.STATUS_FROZEN: {"op_unfreeze", "op_process", "cancel_topup"},
-                CryptoOperation.STATUS_FAILED: {"cancel_topup"},
+                CryptoOperation.STATUS_PENDING: {"cancel_topup", "op_freeze", "op_process"},
+                CryptoOperation.STATUS_SUBMITTING: {"op_freeze", "op_process"},
+                CryptoOperation.STATUS_FROZEN: {"op_unfreeze", "cancel_topup"},
+                CryptoOperation.STATUS_FAILED: {"cancel_topup", "op_process"},
                 CryptoOperation.STATUS_COMPLETED: set(),
                 CryptoOperation.STATUS_CANCELLED: set(),
             }
@@ -3767,15 +3773,16 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "cancel_operation",
                     "mark_complete",
                     "op_freeze",
+                    "op_process",
                 },
                 CryptoOperation.STATUS_SUBMITTING: {
                     "cancel_operation",
                     "mark_complete",
                     "op_freeze",
+                    "op_process",
                 },
                 CryptoOperation.STATUS_FROZEN: {
                     "op_unfreeze",
-                    "op_process",
                     "cancel_operation",
                     "mark_complete",
                 },
@@ -3783,6 +3790,7 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "cancel_operation",
                     "mark_complete",
                     "op_freeze",
+                    "op_process",
                 },
                 CryptoOperation.STATUS_COMPLETED: set(),
                 CryptoOperation.STATUS_CANCELLED: set(),
@@ -3828,7 +3836,7 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                 request,
                 _(
                     "Operation unfrozen (status → %(status)s). "
-                    "Account risk hold is unchanged — clear it separately if needed."
+                    "Use Process when ready."
                 )
                 % {"status": result.get("status") or "—"},
             )
@@ -3841,27 +3849,24 @@ class CryptoOperationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
     @action(description=_("Process"))
     def op_process(self, request, object_id):
-        """Approve frozen op and run credit / withdraw fulfillment."""
-        from .risk.freeze import admin_unfreeze_op_and_process
+        """Run credit / withdraw. Not allowed while frozen — Unfreeze first."""
+        from .risk.freeze import admin_process_op
 
         try:
-            result = admin_unfreeze_op_and_process(operation_id=str(object_id))
-            if result.get("queued"):
-                messages.success(
+            op = CryptoOperation.objects.filter(pk=object_id).only("status").first()
+            if op and op.status == CryptoOperation.STATUS_FROZEN:
+                messages.error(
                     request,
-                    _(
-                        "Operation unfrozen and queued. "
-                        "Account risk hold is unchanged — clear it separately if needed."
-                    ),
+                    _("Operation is frozen — Unfreeze first, then Process."),
                 )
+                return self._crypto_op_redirect(object_id)
+            result = admin_process_op(operation_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Operation already completed."))
+            elif result.get("queued"):
+                messages.success(request, _("Operation queued for processing."))
             else:
-                messages.success(
-                    request,
-                    _(
-                        "Operation processed. "
-                        "Account risk hold is unchanged — clear it separately if needed."
-                    ),
-                )
+                messages.success(request, _("Operation processed."))
         except ClientError as exc:
             messages.error(request, exc.client_message or str(exc.code))
         except Exception as exc:  # noqa: BLE001

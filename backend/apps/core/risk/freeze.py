@@ -357,6 +357,7 @@ def mark_order_frozen(
     publish: bool = True,
     alert: bool = True,
     arm_account_hold: bool | None = None,
+    apply_limit_penalty: bool = False,
 ) -> BuyOrder:
     """Move order to frozen. No-op / refuse for terminal statuses.
 
@@ -432,7 +433,8 @@ def mark_order_frozen(
             )
         except Exception:  # noqa: BLE001
             logger.exception("activate_risk_hold_failed order=%s", order.id)
-    else:
+    elif apply_limit_penalty:
+        # Only LIMIT_HARD / LIMIT_EMERGENCY shrink personal ceilings — not velocity/treasury.
         try:
             from .personal import note_hard_limit_penalty
             from .engine import get_or_create_risk_profile
@@ -467,6 +469,7 @@ def mark_op_frozen(
     publish: bool = True,
     alert: bool = True,
     arm_account_hold: bool | None = None,
+    apply_limit_penalty: bool = False,
 ) -> CryptoOperation:
     should_arm = (
         bool(arm_account_hold)
@@ -533,7 +536,7 @@ def mark_op_frozen(
             )
         except Exception:  # noqa: BLE001
             logger.exception("activate_risk_hold_failed op=%s", op.id)
-    else:
+    elif apply_limit_penalty:
         try:
             from .personal import note_hard_limit_penalty
             from .engine import get_or_create_risk_profile
@@ -797,6 +800,88 @@ def admin_unfreeze_op(*, operation_id: str) -> dict[str, Any]:
         },
     )
     return {"ok": True, "status": op.status, "queued": False}
+
+
+@transaction.atomic
+def admin_process_op(*, operation_id: str) -> dict[str, Any]:
+    """Admin Process for non-frozen ops — credit topup / enqueue withdraw. Refuses frozen."""
+    op = (
+        CryptoOperation.objects.select_for_update()
+        .select_related("user")
+        .filter(id=operation_id)
+        .first()
+    )
+    if not op:
+        raise ClientError("OPERATION_NOT_FOUND", "Operation not found", 404)
+    if op.status == CryptoOperation.STATUS_COMPLETED:
+        return {"ok": True, "status": op.status, "queued": False, "already_done": True}
+    if op.status == CryptoOperation.STATUS_FROZEN:
+        raise ClientError(
+            "OPERATION_FROZEN",
+            "Operation is frozen — Unfreeze first, then Process.",
+            400,
+        )
+    if op.status == CryptoOperation.STATUS_CANCELLED:
+        raise ClientError("OPERATION_CANCELLED", "Operation is cancelled", 400)
+
+    meta = dict(op.metadata or {})
+    meta["risk_admin_approved"] = True
+    meta["risk_admin_approved_at"] = timezone.now().isoformat()
+    op.metadata = meta
+    op.save(update_fields=["metadata", "updated_at"])
+
+    if op.op_type == CryptoOperation.OP_BALANCE_TOPUP:
+        payment = op.payments.filter(status=Payment.STATUS_SUCCEEDED).order_by("-created_at").first()
+        if not payment:
+            payment = (
+                Payment.objects.filter(
+                    crypto_operation_id=op.id, status=Payment.STATUS_SUCCEEDED
+                )
+                .order_by("-created_at")
+                .first()
+            )
+        if not payment:
+            raise ClientError(
+                "PAYMENT_NOT_FOUND",
+                "No succeeded payment to credit this top-up",
+                400,
+            )
+        if op.status == CryptoOperation.STATUS_FAILED:
+            op.status = CryptoOperation.STATUS_PENDING
+            op.failure_code = ""
+            op.failure_reason = ""
+            op.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+        from ..balance_topup import complete_balance_topup_from_payment
+
+        complete_balance_topup_from_payment(
+            op=op,
+            payment=payment,
+            provider_ref=payment.provider_ref or f"admin:process:{op.id}",
+            metadata={"admin_process": True},
+        )
+        return {"ok": True, "status": CryptoOperation.STATUS_COMPLETED, "queued": False}
+
+    if op.op_type == CryptoOperation.OP_REWARD_WITHDRAW:
+        if op.status == CryptoOperation.STATUS_FAILED:
+            op.status = CryptoOperation.STATUS_PENDING
+            op.failure_code = ""
+            op.failure_reason = ""
+            op.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+        elif op.status not in {
+            CryptoOperation.STATUS_PENDING,
+            CryptoOperation.STATUS_SUBMITTING,
+        }:
+            raise ClientError(
+                "OPERATION_NOT_PROCESSABLE",
+                "Operation cannot be processed in its current state",
+                400,
+            )
+        from ..tasks import execute_crypto_operation_task
+
+        execute_crypto_operation_task.delay(str(op.id))
+        return {"ok": True, "status": op.status, "queued": True}
+
+    raise ClientError("OPERATION_NOT_PROCESSABLE", "Unsupported operation type", 400)
 
 
 @transaction.atomic
