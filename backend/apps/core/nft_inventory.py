@@ -151,7 +151,11 @@ def deposit_gift_guide_images() -> list[str]:
 
     cfg = get_or_create_app_config()
     rows = deposit_gift_guide_frame_rows(cfg)
-    urls = [str(row["url"]).strip() for row in rows if str(row.get("url") or "").strip()]
+    urls = [
+        str(row["url"]).strip()
+        for row in rows
+        if str(row.get("url") or "").strip() and not row.get("file_missing")
+    ]
     if urls:
         return urls
     return list(DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES)

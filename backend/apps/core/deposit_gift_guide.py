@@ -6,6 +6,7 @@ import logging
 from typing import Any, TypedDict
 
 from django.core.files.uploadedfile import UploadedFile
+from django.db import IntegrityError
 
 from .models import AppConfigSingleton, DepositGiftGuideFrame, MediaAsset, User
 
@@ -20,17 +21,109 @@ class DepositGuideFrameRow(TypedDict, total=False):
     removed: bool
 
 
-def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | None) -> MediaAsset:
-    asset = MediaAsset(title=(title or upload.name or "")[:128], uploaded_by=uploaded_by)
+def _media_file_missing(asset: MediaAsset) -> bool:
+    """True when the DB row points at a local file that is gone from storage."""
+    if (asset.external_url or "").strip() and not (asset.file and asset.file.name):
+        return False
+    stored = getattr(asset, "file", None)
+    name = getattr(stored, "name", None) if stored else None
+    if not name:
+        return True
+    try:
+        storage = stored.storage
+        if hasattr(storage, "exists"):
+            return not storage.exists(name)
+    except Exception:  # noqa: BLE001
+        return True
+    return False
+
+
+def _apply_upload_to_asset(
+    asset: MediaAsset,
+    *,
+    upload: UploadedFile,
+    title: str,
+    uploaded_by: User | None,
+) -> MediaAsset:
+    label = (title or upload.name or asset.title or "")[:128]
     asset.file = upload
-    asset.save()
-    duplicate = asset.find_duplicate()
-    if duplicate and duplicate.pk != asset.pk:
-        asset.delete()
-        asset = duplicate
-        if title and asset.title != title:
-            asset.title = title[:128]
-            asset.save(update_fields=["title", "updated_at"])
+    if label:
+        asset.title = label
+    if uploaded_by is not None:
+        asset.uploaded_by = uploaded_by
+    # Force full metadata recompute for the new bytes.
+    asset.sha256 = ""
+    asset.size_bytes = 0
+    asset.compute_metadata()
+    asset.save(skip_metadata=True)
+    return asset
+
+
+def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | None) -> MediaAsset:
+    """Store upload as MediaAsset.
+
+    Same sha256 + healthy file → reuse (dedupe).
+    Same sha256 + missing file on disk → rewrite bytes onto that row (fixes vanished
+    media volume files without UniqueViolation).
+    """
+    label = (title or upload.name or "")[:128]
+    probe = MediaAsset(title=label, uploaded_by=uploaded_by)
+    probe.file = upload
+    probe.compute_metadata()
+
+    if probe.sha256:
+        existing = MediaAsset.objects.filter(sha256=probe.sha256).first()
+        if existing is not None:
+            if _media_file_missing(existing):
+                logger.warning(
+                    "deposit_guide_restore_missing_media media_id=%s name=%s",
+                    existing.pk,
+                    getattr(existing.file, "name", ""),
+                )
+                # Rewind upload after probe hashed it.
+                try:
+                    upload.seek(0)
+                except (AttributeError, OSError):
+                    pass
+                return _apply_upload_to_asset(
+                    existing, upload=upload, title=label, uploaded_by=uploaded_by
+                )
+            if label and existing.title != label:
+                existing.title = label
+                existing.save(update_fields=["title", "updated_at"])
+            return existing
+
+    asset = MediaAsset(title=label, uploaded_by=uploaded_by)
+    asset.file = upload
+    asset.sha256 = probe.sha256
+    asset.size_bytes = probe.size_bytes
+    asset.mime_type = probe.mime_type
+    asset.kind = probe.kind
+    asset.width = probe.width
+    asset.height = probe.height
+    asset.is_validated = probe.is_validated
+    try:
+        # Rewind after probe read so FileField can store the bytes.
+        try:
+            upload.seek(0)
+        except (AttributeError, OSError):
+            pass
+        asset.save(skip_metadata=True)
+    except IntegrityError:
+        if not probe.sha256:
+            raise
+        existing = MediaAsset.objects.filter(sha256=probe.sha256).first()
+        if existing is None:
+            raise
+        if _media_file_missing(existing):
+            try:
+                upload.seek(0)
+            except (AttributeError, OSError):
+                pass
+            return _apply_upload_to_asset(
+                existing, upload=upload, title=label, uploaded_by=uploaded_by
+            )
+        return existing
     return asset
 
 
@@ -100,6 +193,11 @@ def sync_deposit_gift_guide_frames(
 
 
 def deposit_gift_guide_frame_rows(app_config: AppConfigSingleton) -> list[dict[str, Any]]:
+    """Rows for admin widget + API.
+
+    Missing storage files stay visible in admin (empty preview + file_missing) so
+    re-upload is possible; callers that need working URLs must filter file_missing.
+    """
     frames = (
         DepositGiftGuideFrame.objects.filter(app_config=app_config)
         .select_related("media")
@@ -109,29 +207,24 @@ def deposit_gift_guide_frame_rows(app_config: AppConfigSingleton) -> list[dict[s
     for frame in frames:
         if not frame.media_id or not frame.media:
             continue
-        url = (frame.media.url or "").strip()
-        if not url:
+        media = frame.media
+        missing = _media_file_missing(media)
+        url = "" if missing else (media.url or "").strip()
+        if missing:
+            logger.warning(
+                "deposit_guide_media_missing media_id=%s name=%s",
+                frame.media_id,
+                getattr(media.file, "name", ""),
+            )
+        if not url and not missing and not (media.external_url or "").strip():
             continue
-        # Skip DB rows whose file vanished from the media volume (broken /media URL).
-        stored = getattr(frame.media, "file", None)
-        if stored and getattr(stored, "name", None):
-            try:
-                storage = stored.storage
-                if hasattr(storage, "exists") and not storage.exists(stored.name):
-                    logger.warning(
-                        "deposit_guide_media_missing media_id=%s name=%s",
-                        frame.media_id,
-                        stored.name,
-                    )
-                    continue
-            except Exception:  # noqa: BLE001
-                pass
         out.append(
             {
                 "frame_id": str(frame.pk),
                 "media_id": str(frame.media_id),
-                "title": frame.media.title if frame.media_id else "",
-                "url": url,
+                "title": media.title if frame.media_id else "",
+                "url": url or ("" if missing else (media.external_url or "").strip()),
+                "file_missing": missing,
             }
         )
     return out

@@ -27,6 +27,71 @@ class DepositGiftGuideSyncTests(TestCase):
         self.assertEqual(frames.first().media.title, "Step 1")
         self.assertTrue(frames.first().media.file)
 
+    def test_reupload_same_bytes_reuses_media_asset(self):
+        """Admin re-save with the same image must not hit unique sha256."""
+        payload = b"identical-png-bytes-for-dedupe"
+        first = SimpleUploadedFile("a.png", payload, content_type="image/png")
+        sync_deposit_gift_guide_frames(
+            self.cfg,
+            [{"title": "Step 1", "file": first, "removed": False}],
+            uploaded_by=self.user,
+        )
+        media_id = DepositGiftGuideFrame.objects.get(app_config=self.cfg).media_id
+        before = MediaAsset.objects.count()
+
+        second = SimpleUploadedFile("a-again.png", payload, content_type="image/png")
+        sync_deposit_gift_guide_frames(
+            self.cfg,
+            [{"title": "Step 1 renamed", "file": second, "removed": False}],
+            uploaded_by=self.user,
+        )
+        frame = DepositGiftGuideFrame.objects.get(app_config=self.cfg)
+        self.assertEqual(frame.media_id, media_id)
+        self.assertEqual(MediaAsset.objects.count(), before)
+        self.assertEqual(frame.media.title, "Step 1 renamed")
+
+    def test_missing_file_still_listed_for_admin(self):
+        from unittest.mock import patch
+
+        media = MediaAsset.objects.create(title="Gone", external_url="")
+        media.file.name = "library/2026/09/gone.png"
+        media.sha256 = "abc"
+        media.save(update_fields=["file", "sha256"])
+        DepositGiftGuideFrame.objects.create(app_config=self.cfg, media=media, sort_order=0)
+
+        with patch.object(media.file.storage, "exists", return_value=False):
+            # Re-fetch so storage.exists is used via the related media instance.
+            rows = deposit_gift_guide_frame_rows(self.cfg)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["file_missing"])
+        self.assertEqual(rows[0]["url"], "")
+
+    def test_reupload_restores_missing_file_same_sha(self):
+        from unittest.mock import patch
+
+        payload = b"restore-me-png-bytes"
+        first = SimpleUploadedFile("a.png", payload, content_type="image/png")
+        sync_deposit_gift_guide_frames(
+            self.cfg,
+            [{"title": "Step", "file": first, "removed": False}],
+            uploaded_by=self.user,
+        )
+        media = DepositGiftGuideFrame.objects.get(app_config=self.cfg).media
+        media_id = media.pk
+
+        with patch.object(type(media.file.storage), "exists", return_value=False):
+            again = SimpleUploadedFile("a2.png", payload, content_type="image/png")
+            sync_deposit_gift_guide_frames(
+                self.cfg,
+                [{"title": "Step fixed", "file": again, "removed": False}],
+                uploaded_by=self.user,
+            )
+        media.refresh_from_db()
+        self.assertEqual(media.pk, media_id)
+        self.assertEqual(media.title, "Step fixed")
+        self.assertTrue(media.file.storage.exists(media.file.name))
+
+
     @override_settings(FILE_UPLOAD_MAX_MEMORY_SIZE=1)
     def test_upload_via_temp_file(self):
         """Large uploads use TemporaryUploadedFile; metadata must not delete /tmp before save."""

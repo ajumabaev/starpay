@@ -459,7 +459,9 @@ class DepositGiftGuideMediaWidget(forms.Widget):
                     if row.get("url")
                     else format_html(
                         '<span class="deposit-guide-thumb-empty">{}</span>',
-                        _("No image"),
+                        _("File missing — upload again")
+                        if row.get("file_missing")
+                        else _("No image"),
                     ),
                     _("Title"),
                     name,
