@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, TypedDict
 
 from django.core.files.uploadedfile import UploadedFile
 
 from .models import AppConfigSingleton, DepositGiftGuideFrame, MediaAsset, User
+
+logger = logging.getLogger(__name__)
 
 
 class DepositGuideFrameRow(TypedDict, total=False):
@@ -102,13 +105,33 @@ def deposit_gift_guide_frame_rows(app_config: AppConfigSingleton) -> list[dict[s
         .select_related("media")
         .order_by("sort_order", "pk")
     )
-    return [
-        {
-            "frame_id": str(frame.pk),
-            "media_id": str(frame.media_id),
-            "title": frame.media.title if frame.media_id else "",
-            "url": frame.media.url if frame.media_id else "",
-        }
-        for frame in frames
-        if frame.media_id and frame.media.url
-    ]
+    out: list[dict[str, Any]] = []
+    for frame in frames:
+        if not frame.media_id or not frame.media:
+            continue
+        url = (frame.media.url or "").strip()
+        if not url:
+            continue
+        # Skip DB rows whose file vanished from the media volume (broken /media URL).
+        stored = getattr(frame.media, "file", None)
+        if stored and getattr(stored, "name", None):
+            try:
+                storage = stored.storage
+                if hasattr(storage, "exists") and not storage.exists(stored.name):
+                    logger.warning(
+                        "deposit_guide_media_missing media_id=%s name=%s",
+                        frame.media_id,
+                        stored.name,
+                    )
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+        out.append(
+            {
+                "frame_id": str(frame.pk),
+                "media_id": str(frame.media_id),
+                "title": frame.media.title if frame.media_id else "",
+                "url": url,
+            }
+        )
+    return out

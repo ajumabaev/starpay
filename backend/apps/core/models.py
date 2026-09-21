@@ -2451,6 +2451,7 @@ class RewardLedgerEntry(models.Model):
     REASON_NFT_WITHDRAW_FEE = "nft_withdraw_fee"
     REASON_NFT_WITHDRAW_FEE_REFUND = "nft_withdraw_fee_refund"
     REASON_BALANCE_TOPUP = "balance_topup"
+    REASON_GIFT_ORDER_REFUND = "gift_order_refund"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reward_ledger_entries")
     entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)

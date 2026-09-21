@@ -1511,7 +1511,8 @@ def recipients_validate(request, payload: ValidateRecipientIn):
     asset = (payload.asset or "STARS").strip().upper() or "STARS"
     handle = (payload.username or "").strip().lstrip("@").lower()
     months = int(payload.months or 3) if asset == "PREMIUM" else 0
-    cache_key = f"recipient_validate_v2:{asset}:{handle}:{months}"
+    gift_id = (payload.gift_id or "").strip() if asset == "GIFTS" else ""
+    cache_key = f"recipient_validate_v3:{asset}:{handle}:{months}:{gift_id}"
     cached = cache.get(cache_key)
     if isinstance(cached, dict) and cached.get("ok"):
         return cached
@@ -1521,7 +1522,12 @@ def recipients_validate(request, payload: ValidateRecipientIn):
     elif asset in {"GIFTS", "NFT"}:
         from .telethon_gifts import resolve_gift_recipient
 
-        info = resolve_gift_recipient(payload.username)
+        gift_kind = "unique" if asset == "NFT" else "unlimited"
+        info = resolve_gift_recipient(
+            payload.username,
+            gift_id=gift_id or None,
+            gift_kind=gift_kind,
+        )
     else:
         info = lookup_stars_recipient(payload.username)
     out = {

@@ -381,9 +381,24 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
             )
 
         threshold = _dec(wallet.binance_usdt_min_threshold)
-        net = _dec(wallet.binance_usdt_topup_amount)
+        admin_net = _dec(wallet.binance_usdt_topup_amount)
         order_need = _dec(cache.get(NEED_USDT_KEY))
-        effective_threshold = max(threshold, order_need) if order_need > 0 else threshold
+        # Cover the stuck order + leave headroom (admin threshold or +25% of need).
+        shortfall = max(Decimal("0"), order_need - usdt) if order_need > 0 else Decimal("0")
+        order_buffer = (
+            max(threshold, (order_need * Decimal("0.25")).quantize(Decimal("0.01")), Decimal("10"))
+            if order_need > 0
+            else Decimal("0")
+        )
+        # Order-driven: size to shortfall+buffer only — do not inflate to admin_net when
+        # Binance Spot may only cover the order gap (oversized ask → underfunded fail).
+        if shortfall > 0:
+            net = shortfall + order_buffer
+        else:
+            net = admin_net
+        effective_threshold = (
+            max(threshold, order_need + Decimal("1")) if order_need > 0 else threshold
+        )
         if not force and usdt >= effective_threshold:
             was_awaiting = bool(wallet.binance_awaiting_credit_until)
             if wallet.binance_awaiting_credit_until or order_need > 0:
@@ -411,10 +426,11 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
         if not force and usdt >= threshold and order_need > usdt:
             # Above admin min but still short for a stuck order — keep trying to top up.
             logger.info(
-                "binance_topup_order_need fragment_usdt=%s threshold=%s order_need=%s",
+                "binance_topup_order_need fragment_usdt=%s threshold=%s order_need=%s net=%s",
                 usdt,
                 threshold,
                 order_need,
+                net,
             )
 
         try:
@@ -452,7 +468,9 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
                 extra={"withdraw_min": str(withdraw_min)},
             )
         received = gross - fee
-        if received <= threshold:
+        # Admin top-ups must clear the min threshold. Order-driven top-ups may be smaller
+        # when they still cover shortfall + buffer (Fragment already has some USDT).
+        if received <= threshold and not (shortfall > 0 and received >= shortfall):
             return _fail(
                 wallet,
                 "amount_too_small",

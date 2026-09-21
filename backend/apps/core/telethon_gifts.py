@@ -260,7 +260,119 @@ async def _resolve_username_async(account: Account, username: str) -> dict[str, 
         ) from exc
 
 
-def resolve_gift_recipient(username: str, account: Account | None = None) -> dict[str, Any]:
+def _disallowed_blocks_unlimited(disallowed: Any) -> bool:
+    return bool(getattr(disallowed, "disallow_unlimited_stargifts", False))
+
+
+def _disallowed_blocks_unique(disallowed: Any) -> bool:
+    return bool(getattr(disallowed, "disallow_unique_stargifts", False))
+
+
+def _disallowed_blocks_limited(disallowed: Any) -> bool:
+    return bool(getattr(disallowed, "disallow_limited_stargifts", False))
+
+
+async def _assert_recipient_accepts_gifts_async(
+    account: Account,
+    *,
+    telegram_id: int,
+    gift_id: str | None = None,
+    gift_kind: str = "unlimited",
+) -> None:
+    """Raise if the peer's privacy settings block receiving this gift type.
+
+    Uses userFull.disallowed_gifts (no Stars spend). Optionally calls
+    payments.checkCanSendGift for gift-level locks (still no send).
+    """
+    from telethon.tl.functions.payments import CheckCanSendGiftRequest
+    from telethon.tl.functions.users import GetFullUserRequest
+
+    client, session_path = _client_for(account)
+    with exclusive_session_lock_yielding(session_path, timeout=20):
+        client = await _ensure_connected(client, account)
+        try:
+            entity = await client.get_entity(int(telegram_id))
+            full = await client(GetFullUserRequest(entity))
+            full_user = getattr(full, "full_user", None) or full
+            disallowed = getattr(full_user, "disallowed_gifts", None)
+            kind = (gift_kind or "unlimited").strip().lower()
+            blocked = False
+            if disallowed is not None:
+                if kind in {"unique", "collectible", "nft"}:
+                    blocked = _disallowed_blocks_unique(disallowed)
+                elif kind == "limited":
+                    blocked = _disallowed_blocks_limited(disallowed)
+                else:
+                    blocked = _disallowed_blocks_unlimited(disallowed)
+            if blocked:
+                raise ClientError(
+                    "GIFT_RECIPIENT_DISALLOWED",
+                    "This user does not accept Telegram gifts",
+                    400,
+                )
+
+            gid = int(gift_id or 0)
+            if gid > 0:
+                try:
+                    result = await client(CheckCanSendGiftRequest(gift_id=gid))
+                except Exception as exc:  # noqa: BLE001
+                    # Older layers / unknown gift — privacy check above is enough.
+                    logger.info("check_can_send_gift_skipped gift=%s err=%s", gid, exc)
+                    return
+                name = type(result).__name__
+                if "Fail" in name:
+                    reason = getattr(result, "reason", None)
+                    text = (getattr(reason, "text", None) or str(reason or "") or "").strip()
+                    raise ClientError(
+                        "GIFT_RECIPIENT_DISALLOWED",
+                        text[:200] or "This gift cannot be sent to this user",
+                        400,
+                    )
+        finally:
+            await client.disconnect()
+
+
+def assert_recipient_accepts_gifts(
+    *,
+    telegram_id: int,
+    gift_id: str | None = None,
+    gift_kind: str = "unlimited",
+    account: Account | None = None,
+) -> None:
+    acc = account or _gift_ops_account()
+    if not acc:
+        raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
+    if int(telegram_id or 0) <= 0:
+        raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    try:
+        _run(
+            _assert_recipient_accepts_gifts_async(
+                acc,
+                telegram_id=int(telegram_id),
+                gift_id=gift_id,
+                gift_kind=gift_kind,
+            )
+        )
+    except ClientError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.info("gift_recipient_privacy_check_failed id=%s: %s", telegram_id, exc)
+        # Do not soft-pass privacy failures — surface as temporary so FE can retry.
+        raise ClientError(
+            "GIFT_ACCOUNT_BUSY",
+            "Could not verify gift privacy — try again in a moment",
+            503,
+        ) from exc
+
+
+def resolve_gift_recipient(
+    username: str,
+    account: Account | None = None,
+    *,
+    gift_id: str | None = None,
+    gift_kind: str = "unlimited",
+    check_privacy: bool = True,
+) -> dict[str, Any]:
     acc = account or _gift_ops_account()
     if not acc:
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
@@ -273,6 +385,13 @@ def resolve_gift_recipient(username: str, account: Account | None = None) -> dic
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400) from exc
     if not info or not info.get("telegram_id"):
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    if check_privacy:
+        assert_recipient_accepts_gifts(
+            telegram_id=int(info["telegram_id"]),
+            gift_id=gift_id,
+            gift_kind=gift_kind,
+            account=acc,
+        )
     return info
 
 
@@ -350,8 +469,41 @@ async def _send_gift_async(
             if text:
                 invoice_kwargs["message"] = TextWithEntities(text=text[:200], entities=[])
             invoice = InputInvoiceStarGift(**invoice_kwargs)
-            form = await client(GetPaymentFormRequest(invoice=invoice))
-            await client(SendStarsFormRequest(form_id=form.form_id, invoice=invoice))
+            try:
+                form = await client(GetPaymentFormRequest(invoice=invoice))
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc)[:200]
+                low = msg.lower()
+                if any(
+                    bit in low
+                    for bit in (
+                        "privacy",
+                        "disallow",
+                        "forbidden",
+                        "user_privacy",
+                        "stargift_peer",
+                        "peer_id_invalid",
+                    )
+                ):
+                    raise ClientError(
+                        "GIFT_RECIPIENT_DISALLOWED",
+                        msg or "This user does not accept Telegram gifts",
+                        400,
+                    ) from exc
+                raise ClientError(
+                    "GIFT_SEND_FAILED",
+                    msg or "Failed to prepare gift payment",
+                    502,
+                ) from exc
+            try:
+                await client(SendStarsFormRequest(form_id=form.form_id, invoice=invoice))
+            except Exception as exc:  # noqa: BLE001
+                # Form succeeded but send failed — still treat as not delivered for refund.
+                raise ClientError(
+                    "GIFT_SEND_FAILED",
+                    str(exc)[:200] or "Failed to send gift",
+                    502,
+                ) from exc
         finally:
             await client.disconnect()
 

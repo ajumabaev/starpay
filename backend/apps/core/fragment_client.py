@@ -53,14 +53,18 @@ AUTH_ALERT_KEY = "fragment:auth_required_alert"
 AUTH_ALERT_TTL = 15 * 60
 # Fragment API hash (homepage) — shared across Stars/Premium; skip full page GET.
 FRAGMENT_HASH_CACHE_KEY = "fragment:api_hash_v1"
-FRAGMENT_HASH_CACHE_TTL = 600
+FRAGMENT_HASH_CACHE_TTL = 30 * 60
+FRAGMENT_HASH_LAST_GOOD_KEY = "fragment:api_hash_last_good_v1"
+FRAGMENT_HASH_LAST_GOOD_TTL = 6 * 3600
 FRAGMENT_HASH_LOCK_KEY = "fragment:api_hash_lock"
-FRAGMENT_HASH_LOCK_TTL = 20
+FRAGMENT_HASH_LOCK_TTL = 25
 # Recipient resolve — FE already debounces; share across quote/create for a short window.
 RECIPIENT_CACHE_TTL = 90
 RECIPIENT_CACHE_KEY = "fragment:stars_recipient_v1:{handle}"
-# Fail-fast for username validate only (fulfill keeps library default ~20s).
-VALIDATE_HTTP_TIMEOUT_SEC = 8.0
+# Validate path: proxy sticky sessions often need >8s for homepage hash GET.
+VALIDATE_HTTP_TIMEOUT_SEC = 15.0
+VALIDATE_HASH_TIMEOUT_SEC = 20.0
+VALIDATE_HASH_ATTEMPTS = 3
 
 
 def _note_fragment_http(method: str) -> None:
@@ -174,7 +178,11 @@ async def _fetch_fragment_hash_live(cookies, headers, page_url, timeout):
 
 
 async def _fragment_hash_cached(cookies, headers, page_url, timeout) -> str:
-    """Return Fragment API hash, reusing Redis + single-flight to avoid homepage GET storms."""
+    """Return Fragment API hash, reusing Redis + single-flight to avoid homepage GET storms.
+
+    On transient proxy timeouts, serve last-good hash when available so validate/fulfill
+    can proceed instead of failing the whole recipient check.
+    """
     from django.core.cache import cache
 
     cached = cache.get(FRAGMENT_HASH_CACHE_KEY)
@@ -183,20 +191,47 @@ async def _fragment_hash_cached(cookies, headers, page_url, timeout) -> str:
 
     got_lock = cache.add(FRAGMENT_HASH_LOCK_KEY, "1", timeout=FRAGMENT_HASH_LOCK_TTL)
     if not got_lock:
-        for _ in range(40):
+        for _ in range(50):
             await asyncio.sleep(0.05)
             cached = cache.get(FRAGMENT_HASH_CACHE_KEY)
             if isinstance(cached, str) and cached.strip():
                 return cached.strip()
         # Lock holder stalled — fall through and fetch ourselves.
 
+    hash_timeout = max(float(timeout or 0), VALIDATE_HASH_TIMEOUT_SEC)
+    last_exc: BaseException | None = None
     fragment_hash: Any = None
     try:
-        _note_fragment_http("hash")
-        fragment_hash = await _fetch_fragment_hash_live(cookies, headers, page_url, timeout)
-    except Exception:
-        invalidate_fragment_hash_cache()
-        raise
+        for attempt in range(VALIDATE_HASH_ATTEMPTS):
+            try:
+                _note_fragment_http("hash")
+                fragment_hash = await _fetch_fragment_hash_live(
+                    cookies, headers, page_url, hash_timeout
+                )
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                logger.warning(
+                    "Fragment hash fetch failed (attempt %s): %s",
+                    attempt + 1,
+                    exc,
+                )
+                if attempt + 1 < VALIDATE_HASH_ATTEMPTS:
+                    await asyncio.sleep(0.25 * (attempt + 1))
+                    continue
+        if last_exc is not None:
+            stale = cache.get(FRAGMENT_HASH_LAST_GOOD_KEY)
+            if isinstance(stale, str) and stale.strip():
+                logger.warning(
+                    "fragment_hash_stale_served err=%s",
+                    str(last_exc)[:160],
+                )
+                # Soft-fill live cache briefly so concurrent validates don't stampede.
+                cache.set(FRAGMENT_HASH_CACHE_KEY, stale.strip(), timeout=60)
+                return stale.strip()
+            invalidate_fragment_hash_cache()
+            raise last_exc
     finally:
         if got_lock:
             try:
@@ -205,8 +240,10 @@ async def _fragment_hash_cached(cookies, headers, page_url, timeout) -> str:
                 pass
 
     if isinstance(fragment_hash, str) and fragment_hash.strip():
-        cache.set(FRAGMENT_HASH_CACHE_KEY, fragment_hash.strip(), timeout=FRAGMENT_HASH_CACHE_TTL)
-        return fragment_hash.strip()
+        value = fragment_hash.strip()
+        cache.set(FRAGMENT_HASH_CACHE_KEY, value, timeout=FRAGMENT_HASH_CACHE_TTL)
+        cache.set(FRAGMENT_HASH_LAST_GOOD_KEY, value, timeout=FRAGMENT_HASH_LAST_GOOD_TTL)
+        return value
     invalidate_fragment_hash_cache()
     return fragment_hash or ""
 
@@ -1407,9 +1444,9 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
                     http_timeout,
                 )
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Fragment hash fetch failed (attempt %s): %s", attempt + 1, exc)
+                logger.warning("Fragment hash unavailable (attempt %s): %s", attempt + 1, exc)
                 if attempt < 1:
-                    await asyncio.sleep(0.15)
+                    await asyncio.sleep(0.2)
                     continue
                 raise
 

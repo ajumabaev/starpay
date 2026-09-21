@@ -143,6 +143,66 @@ class BinanceTopupTests(TestCase):
         self.assertTrue(self.wallet.binance_pending_withdraw_id)
         self.assertEqual(self.wallet.binance_pending_amount, Decimal("50"))
 
+    def test_order_shortfall_tops_up_even_above_admin_threshold(self):
+        """Fragment has some USDT but not enough for the stuck order — still withdraw."""
+        from apps.core.binance_topup import NEED_USDT_KEY
+
+        # Admin threshold 20, Fragment has 25 (above threshold) but order needs 50.
+        cache.set(NEED_USDT_KEY, "50", timeout=600)
+        funded = {
+            "ok": True,
+            "usdt": Decimal("1000"),
+            "need": Decimal("45.3"),
+            "balances": {"USDT": Decimal("1000")},
+            "steps": [],
+        }
+        with (
+            patch("apps.core.binance_topup._fragment_usdt", return_value=Decimal("25")),
+            patch("apps.core.binance_client.travel_rule_required", return_value=False),
+            patch("apps.core.binance_client.get_usdt_ton_network", return_value=_net()),
+            patch("apps.core.binance_client.ensure_spot_usdt", return_value=funded) as ensure,
+            patch(
+                "apps.core.binance_client.withdraw_usdt_ton",
+                return_value={"id": "wd-short"},
+            ) as withdraw,
+            patch("apps.core.binance_topup._alert"),
+        ):
+            result = maybe_topup_fragment_usdt()
+        self.assertEqual(result["reason"], "submitted")
+        # shortfall 25 + buffer (>= threshold 20) → net 45 (not inflated to admin 50).
+        self.assertEqual(Decimal(result["amount"]), Decimal("45"))
+        ensure.assert_called_once()
+        withdraw.assert_called_once()
+
+    def test_order_need_raises_effective_threshold(self):
+        from apps.core.binance_topup import NEED_USDT_KEY
+
+        cache.set(NEED_USDT_KEY, "80", timeout=600)
+        with (
+            patch("apps.core.binance_topup._fragment_usdt", return_value=Decimal("50")),
+            patch("apps.core.binance_client.travel_rule_required", return_value=False),
+            patch("apps.core.binance_client.get_usdt_ton_network", return_value=_net()),
+            patch(
+                "apps.core.binance_client.ensure_spot_usdt",
+                return_value={
+                    "ok": True,
+                    "usdt": Decimal("1000"),
+                    "need": Decimal("50.3"),
+                    "balances": {"USDT": Decimal("1000")},
+                    "steps": [],
+                },
+            ),
+            patch(
+                "apps.core.binance_client.withdraw_usdt_ton",
+                return_value={"id": "wd-need"},
+            ) as withdraw,
+            patch("apps.core.binance_topup._alert"),
+        ):
+            result = maybe_topup_fragment_usdt()
+        # 50 USDT is above admin threshold 20 but below order need 80 — must top up.
+        self.assertEqual(result["reason"], "submitted")
+        withdraw.assert_called_once()
+
     def test_converts_when_spot_usdt_short(self):
         funded = {
             "ok": True,

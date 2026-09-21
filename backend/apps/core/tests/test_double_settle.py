@@ -178,7 +178,17 @@ class DoubleSettleGuardsTests(TestCase):
     @patch("apps.core.services.fragment_client.is_configured", return_value=True)
     @patch("apps.core.services.execution_enabled", return_value=True)
     @patch("apps.core.ops_alerts.enqueue_ops_loss_alert")
-    def test_fulfill_prepare_blocks_empty_submitted_claim(self, alert, _exec, _frag):
+    @patch(
+        "apps.core.services.fragment_client.payment_methods_to_try",
+        return_value=["usdt_ton"],
+    )
+    @patch(
+        "apps.core.services.fragment_client.get_wallet_balances",
+        return_value={"balance_usdt": Decimal("20"), "balance_ton": Decimal("1")},
+    )
+    def test_fulfill_prepare_blocks_invoked_empty_claim(
+        self, _bal, _methods, alert, _exec, _frag
+    ):
         self.order.status = BuyOrder.STATUS_PAID
         self.order.paid_at = timezone.now()
         self.order.save(update_fields=["status", "paid_at", "updated_at"])
@@ -192,7 +202,7 @@ class DoubleSettleGuardsTests(TestCase):
             to_address="dbluser",
             tx_hash="",
             idempotency_key=f"payout:{self.order.id}",
-            metadata={"claim": True},
+            metadata={"claim": True, "fragment_invoke_started": True},
         )
         first = _fulfill_prepare(str(self.order.id))
         self.assertFalse(first.get("ok"))
@@ -203,7 +213,7 @@ class DoubleSettleGuardsTests(TestCase):
         self.assertTrue(any(str(k).startswith("fulfill_claim_no_hash:") for k in kinds))
 
     @patch("apps.core.tasks.fulfill_buy_order.delay")
-    def test_stale_retry_skips_claim_without_hash(self, delay):
+    def test_stale_retry_skips_invoked_claim_without_hash(self, delay):
         from apps.core.tasks import retry_stale_fulfillments
 
         self.order.status = BuyOrder.STATUS_FULFILLING
@@ -219,7 +229,7 @@ class DoubleSettleGuardsTests(TestCase):
             to_address="dbluser",
             tx_hash="",
             idempotency_key=f"payout:{self.order.id}",
-            metadata={"claim": True},
+            metadata={"claim": True, "fragment_invoke_started": True},
         )
         with patch("apps.core.ops_alerts.enqueue_ops_loss_alert"):
             out = retry_stale_fulfillments()

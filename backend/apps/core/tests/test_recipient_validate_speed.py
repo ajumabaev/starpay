@@ -60,6 +60,23 @@ class FragmentHashCacheTests(SimpleTestCase):
         asyncio.run(_run())
         self.assertIsNone(cache.get(FRAGMENT_HASH_CACHE_KEY))
 
+    def test_hash_timeout_serves_last_good(self):
+        from apps.core.fragment_client import FRAGMENT_HASH_LAST_GOOD_KEY
+
+        async def _run():
+            cache.delete(FRAGMENT_HASH_CACHE_KEY)
+            cache.set(FRAGMENT_HASH_LAST_GOOD_KEY, "stalehash", timeout=600)
+            with patch(
+                "apps.core.fragment_client._fetch_fragment_hash_live",
+                new_callable=AsyncMock,
+                side_effect=TimeoutError("curl: (28) Operation timed out"),
+            ) as fetch:
+                value = await _fragment_hash_cached({}, {}, "https://fragment.com/stars", 8.0)
+            self.assertEqual(value, "stalehash")
+            self.assertGreaterEqual(fetch.await_count, 1)
+
+        asyncio.run(_run())
+
     def test_invalidate_fragment_hash_cache(self):
         cache.set(FRAGMENT_HASH_CACHE_KEY, "x", timeout=90)
         invalidate_fragment_hash_cache()

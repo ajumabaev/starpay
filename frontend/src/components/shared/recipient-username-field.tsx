@@ -57,18 +57,18 @@ export type RecipientUsernameFieldHandle = {
   validate: (raw?: string) => void;
 };
 
-function recipientCacheKey(handle: string, asset = "STARS", months?: number) {
+function recipientCacheKey(handle: string, asset = "STARS", months?: number, giftId?: string) {
   const upper = asset.toUpperCase();
   if (upper === "PREMIUM") {
-    return `recipients:validate:v2:PREMIUM:${months ?? 3}:${handle}`;
+    return `recipients:validate:v3:PREMIUM:${months ?? 3}:${handle}`;
   }
   if (upper === "GIFTS") {
-    return `recipients:validate:v2:GIFTS:${handle}`;
+    return `recipients:validate:v3:GIFTS:${giftId || ""}:${handle}`;
   }
   if (upper === "NFT") {
-    return `recipients:validate:v2:NFT:${handle}`;
+    return `recipients:validate:v3:NFT:${handle}`;
   }
-  return `recipients:validate:v2:STARS:${handle}`;
+  return `recipients:validate:v3:STARS:${handle}`;
 }
 
 function formatPersonName(firstName: string, lastName: string, fallback = ""): string {
@@ -128,6 +128,8 @@ export const RecipientUsernameField = forwardRef<
     asset?: "STARS" | "PREMIUM" | "GIFTS" | "NFT";
     /** Premium gift months — used only when asset is PREMIUM. */
     months?: number;
+    /** Telegram gift id — privacy check for GIFTS validate. */
+    giftId?: string;
   }
 >(function RecipientUsernameField(
   {
@@ -136,6 +138,7 @@ export const RecipientUsernameField = forwardRef<
     onStateChange,
     asset = "STARS",
     months = 3,
+    giftId,
   },
   ref,
 ) {
@@ -241,7 +244,7 @@ export const RecipientUsernameField = forwardRef<
         return;
       }
 
-      const cacheKey = recipientCacheKey(handle, productAsset, premiumMonths);
+      const cacheKey = recipientCacheKey(handle, productAsset, premiumMonths, giftId);
       const cached = peekQueryCache<ValidateApiResult>(cacheKey);
       if (cached?.ok && isQueryCacheFresh(cacheKey, VALIDATE_STALE_MS)) {
         applyValidateResult(cached, handle);
@@ -251,12 +254,15 @@ export const RecipientUsernameField = forwardRef<
       const seq = ++validateSeq.current;
       setRecipientState("checking");
       try {
-        const body: { username: string; asset: string; months?: number } = {
+        const body: { username: string; asset: string; months?: number; gift_id?: string } = {
           username: handle,
           asset: productAsset,
         };
         if (productAsset === "PREMIUM") {
           body.months = premiumMonths ?? 3;
+        }
+        if (productAsset === "GIFTS" && giftId) {
+          body.gift_id = giftId;
         }
         const res = await fetchQueryCache(cacheKey, () =>
           apiFetch<ValidateApiResult>("/recipients/validate", {
@@ -274,7 +280,7 @@ export const RecipientUsernameField = forwardRef<
         showApiErrorToast(err, locale);
       }
     },
-    [applyValidateResult, locale, productAsset, premiumMonths],
+    [applyValidateResult, locale, productAsset, premiumMonths, giftId],
   );
 
   // Product switch (Stars ↔ Premium): full re-check.

@@ -105,15 +105,21 @@ def retry_stale_fulfillments() -> dict:
         .exclude(tx_hash="")
         .values_list("order_id", flat=True)
     )
-    # Empty SUBMITTED payout claim = prior attempt may already have called Fragment.
-    # Never auto-retry those — fulfill_prepare will refuse; ops must reconcile.
-    claim_no_hash_ids = set(
-        OnChainTransfer.objects.filter(
-            kind=OnChainTransfer.KIND_PAYOUT,
-            status=OnChainTransfer.STATUS_SUBMITTED,
-            tx_hash="",
-        ).values_list("order_id", flat=True)
-    )
+    # Empty SUBMITTED payout: only *invoked* claims are ambiguous (Fragment may have sent).
+    # Uninvoked claims are safe — prepare will release and retry on the next fulfill.
+    invoked_claim_ids: set = set()
+    uninvoked_claim_ids: set = set()
+    for oid, meta in OnChainTransfer.objects.filter(
+        kind=OnChainTransfer.KIND_PAYOUT,
+        status=OnChainTransfer.STATUS_SUBMITTED,
+        tx_hash="",
+    ).values_list("order_id", "metadata"):
+        row_meta = meta if isinstance(meta, dict) else {}
+        if row_meta.get("fragment_invoke_started") or row_meta.get("fragment_invoke_started_at"):
+            invoked_claim_ids.add(oid)
+        else:
+            uninvoked_claim_ids.add(oid)
+
     qs = (
         BuyOrder.objects.filter(
             status__in=[
@@ -125,7 +131,7 @@ def retry_stale_fulfillments() -> dict:
             updated_at__lte=cutoff,
         )
         .exclude(id__in=sent_ids)
-        .exclude(id__in=claim_no_hash_ids)
+        .exclude(id__in=invoked_claim_ids)
         .exclude(user__is_blocked=True)
         .exclude(user__money_ops_frozen=True)
         .order_by("updated_at")
@@ -164,7 +170,7 @@ def retry_stale_fulfillments() -> dict:
                 ),
                 ttl_sec=60 * 60,
             )
-        for oid in list(claim_no_hash_ids)[:10]:
+        for oid in list(invoked_claim_ids)[:10]:
             row = (
                 BuyOrder.objects.filter(
                     id=oid,
@@ -188,15 +194,15 @@ def retry_stale_fulfillments() -> dict:
                     "⚠️ Stuck fulfill claim without tx_hash (beat will not retry)\n"
                     f"Order №{number or oid}\n"
                     f"Status: {status}\n"
-                    "Product may already be sent. Verify Fragment/Telegram then "
-                    "Mark complete — do not force Process purchase blindly."
+                    "Fragment invoke already started; product may be sent. "
+                    "Verify Fragment/Telegram then Mark complete — do not force Process blindly."
                 ),
                 ttl_sec=60 * 60,
             )
     except Exception:  # noqa: BLE001
         logger.exception("stale_partial_ops_alert_failed")
 
-    return {"queued": len(ids)}
+    return {"queued": len(ids), "uninvoked_claims": len(uninvoked_claim_ids)}
 
 
 @shared_task

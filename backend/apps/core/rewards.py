@@ -191,6 +191,7 @@ def apply_reward_ledger_entry(
             RewardLedgerEntry.REASON_CLAIM,
             RewardLedgerEntry.REASON_NFT_SALE,
             RewardLedgerEntry.REASON_BALANCE_TOPUP,
+            RewardLedgerEntry.REASON_GIFT_ORDER_REFUND,
         }:
             bal.lifetime_earned = bal.lifetime_earned + amount
         # WITHDRAW_REFUND only restores available — lifetime_withdrawn is bumped on complete only.

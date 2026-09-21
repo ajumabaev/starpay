@@ -273,6 +273,7 @@ export default function GiftDetailPage() {
           <RecipientUsernameField
             ref={recipientRef}
             asset="GIFTS"
+            giftId={giftId}
             forceError={forceError}
             onStateChange={setRecipient}
           />

@@ -134,6 +134,52 @@ class FulfillPreflightTests(TestCase):
         enqueue.assert_called()
         kwargs = enqueue.call_args.kwargs
         self.assertTrue(kwargs.get("urgent"))
+        self.assertEqual(kwargs.get("need_usdt"), Decimal("5"))
+
+    @patch("apps.core.services.fragment_client.is_configured", return_value=True)
+    @patch("apps.core.services.execution_enabled", return_value=True)
+    @patch(
+        "apps.core.services.fragment_client.payment_methods_to_try",
+        return_value=["usdt_ton"],
+    )
+    @patch(
+        "apps.core.services.fragment_client.get_wallet_balances",
+        return_value={"balance_usdt": Decimal("20"), "balance_ton": Decimal("1")},
+    )
+    def test_uninvoked_empty_claim_allows_prepare_retry(self, _bal, _methods, _exec, _frag):
+        OnChainTransfer.objects.create(
+            order=self.order,
+            kind=OnChainTransfer.KIND_PAYOUT,
+            status=OnChainTransfer.STATUS_SUBMITTED,
+            asset_symbol="STARS",
+            amount=self.order.amount_crypto,
+            from_address="fragment:wallet",
+            to_address="pfuser",
+            tx_hash="",
+            idempotency_key=f"payout:{self.order.id}",
+            metadata={"claim": True},
+        )
+        OnChainTransfer.objects.create(
+            order=self.order,
+            kind=OnChainTransfer.KIND_SWAP,
+            status=OnChainTransfer.STATUS_SUBMITTED,
+            asset_symbol="USDT",
+            amount=self.order.amount_usdt_cost,
+            from_address="fragment:wallet",
+            to_address="stars:@pfuser",
+            tx_hash="",
+            idempotency_key=f"swap:{self.order.id}",
+            metadata={"claim": True},
+        )
+        out = _fulfill_prepare(str(self.order.id))
+        self.assertTrue(out.get("ok"))
+        self.assertFalse(out.get("done"))
+        claim = OnChainTransfer.objects.get(idempotency_key=f"payout:{self.order.id}")
+        self.assertEqual(claim.status, OnChainTransfer.STATUS_SUBMITTED)
+        self.assertFalse((claim.metadata or {}).get("fragment_invoke_started"))
+        self.assertTrue((claim.metadata or {}).get("retried_after_fail"))
+        # Preflight must run again after releasing the uninvoked claim.
+        _methods.assert_called()
 
     @patch("apps.core.services.fragment_client.is_configured", return_value=True)
     @patch("apps.core.services.execution_enabled", return_value=True)
@@ -222,7 +268,7 @@ class RetrySafeTreasuryFrozenTests(TestCase):
             to_address="retryuser",
             tx_hash="",
             idempotency_key=f"payout:{ambiguous.id}",
-            metadata={"claim": True},
+            metadata={"claim": True, "fragment_invoke_started": True},
         )
         out = retry_safe_treasury_frozen_orders()
         self.assertEqual(out["queued"], 1)

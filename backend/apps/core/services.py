@@ -1368,7 +1368,12 @@ def create_buy_order(
         elif product in {PRODUCT_GIFTS, PRODUCT_NFT}:
             from .telethon_gifts import resolve_gift_recipient
 
-            info = resolve_gift_recipient(handle)
+            gift_kind = "unique" if product == PRODUCT_NFT else "unlimited"
+            info = resolve_gift_recipient(
+                handle,
+                gift_id=gift_id if product == PRODUCT_GIFTS else None,
+                gift_kind=gift_kind,
+            )
             recipient_telegram_id = int(info.get("telegram_id") or 0)
             handle = fragment_client.normalize_username(str(info.get("username") or handle))
         else:
@@ -2211,6 +2216,95 @@ def _swap_already_sent(order: BuyOrder) -> OnChainTransfer | None:
     return _transfer_with_hash(order, kind=OnChainTransfer.KIND_SWAP)
 
 
+def _empty_submitted_payout_claim(order: BuyOrder) -> OnChainTransfer | None:
+    return (
+        OnChainTransfer.objects.filter(
+            order=order,
+            kind=OnChainTransfer.KIND_PAYOUT,
+            status=OnChainTransfer.STATUS_SUBMITTED,
+            tx_hash="",
+        )
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def _payout_claim_fragment_invoked(claim: OnChainTransfer | None) -> bool:
+    if claim is None:
+        return False
+    meta = claim.metadata if isinstance(claim.metadata, dict) else {}
+    return bool(meta.get("fragment_invoke_started") or meta.get("fragment_invoke_started_at"))
+
+
+def _stamp_payout_claim_invoke_started(order_id: str) -> None:
+    """Mark empty payout claim immediately before Fragment/Telethon send.
+
+    Claims without this stamp are safe to retry (worker died before any send).
+    """
+    with transaction.atomic():
+        claim = (
+            OnChainTransfer.objects.select_for_update()
+            .filter(
+                order_id=order_id,
+                kind=OnChainTransfer.KIND_PAYOUT,
+                status=OnChainTransfer.STATUS_SUBMITTED,
+                tx_hash="",
+            )
+            .first()
+        )
+        if claim is None:
+            return
+        meta = dict(claim.metadata or {})
+        if meta.get("fragment_invoke_started"):
+            return
+        meta["fragment_invoke_started"] = True
+        meta["fragment_invoke_started_at"] = timezone.now().isoformat()
+        claim.metadata = meta
+        claim.save(update_fields=["metadata", "updated_at"])
+
+
+def _release_empty_payout_claim_for_retry(order: BuyOrder, *, reason: str = "") -> bool:
+    """Fail empty SUBMITTED payout claim so prepare/Process can retry safely."""
+    claim = _empty_submitted_payout_claim(order)
+    if claim is None:
+        return False
+    meta = dict(claim.metadata or {})
+    meta["released_for_retry"] = True
+    meta["released_for_retry_at"] = timezone.now().isoformat()
+    if reason:
+        meta["released_for_retry_reason"] = (reason or "")[:200]
+    meta.pop("fragment_invoke_started", None)
+    meta.pop("fragment_invoke_started_at", None)
+    claim.status = OnChainTransfer.STATUS_FAILED
+    claim.metadata = meta
+    claim.save(update_fields=["status", "metadata", "updated_at"])
+    # Mirror swap claim if it is also an empty SUBMITTED placeholder.
+    OnChainTransfer.objects.filter(
+        order=order,
+        kind=OnChainTransfer.KIND_SWAP,
+        status=OnChainTransfer.STATUS_SUBMITTED,
+        tx_hash="",
+    ).update(status=OnChainTransfer.STATUS_FAILED, updated_at=timezone.now())
+    return True
+
+
+# Errors where Fragment/Telethon almost certainly did not deliver product.
+_FULFILL_SAFE_RETRY_CODES = frozenset(
+    {
+        "TREASURY_NOT_FUNDED",
+        "LIVE_EXECUTION_REQUIRED",
+        "FRAGMENT_NOT_CONFIGURED",
+        "FRAGMENT_CONFIG",
+        "FRAGMENT_AUTH_REQUIRED",
+        "FRAGMENT_AUTH_FAILED",
+        "QUOTE_UNAVAILABLE",
+        "AMOUNT_OUT_OF_RANGE",
+        "INVALID_RECIPIENT",
+        "COST_EXCEEDED",
+    }
+)
+
+
 def _record_broadcast_hash(
     *,
     order_id: str,
@@ -2289,9 +2383,11 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
         try:
             from .binance_topup import enqueue_binance_usdt_topup
 
+            cost = Decimal(order.amount_usdt_cost or 0)
+            # Pass raw order cost — maybe_topup sizes shortfall + buffer headroom.
             enqueue_binance_usdt_topup(
                 urgent=True,
-                need_usdt=Decimal(order.amount_usdt_cost or 0),
+                need_usdt=cost if cost > 0 else None,
             )
         except Exception:  # noqa: BLE001
             logger.exception("Failed to enqueue Binance USDT top-up for order %s", order.id)
@@ -2307,20 +2403,23 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
 def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
     """Re-queue frozen TREASURY_NOT_FUNDED orders that have no ambiguous payout claim.
 
-    Safe after Binance credit: empty FAILED claims are fine; empty SUBMITTED
-    claims mean "may have sent" and must stay ops-manual.
+    Safe after Binance credit: empty FAILED claims are fine; empty SUBMITTED claims
+    without fragment_invoke are released for retry; invoked empty claims stay manual.
     """
     from .models import OnChainTransfer
     from .risk.freeze import FREEZE_SOURCE_SYSTEM
     from .tasks import fulfill_buy_order
 
-    ambiguous_ids = set(
-        OnChainTransfer.objects.filter(
-            kind=OnChainTransfer.KIND_PAYOUT,
-            status=OnChainTransfer.STATUS_SUBMITTED,
-            tx_hash="",
-        ).values_list("order_id", flat=True)
-    )
+    ambiguous_ids = set()
+    for oid, meta in OnChainTransfer.objects.filter(
+        kind=OnChainTransfer.KIND_PAYOUT,
+        status=OnChainTransfer.STATUS_SUBMITTED,
+        tx_hash="",
+    ).values_list("order_id", "metadata"):
+        row_meta = meta if isinstance(meta, dict) else {}
+        if row_meta.get("fragment_invoke_started") or row_meta.get("fragment_invoke_started_at"):
+            ambiguous_ids.add(oid)
+
     qs = (
         BuyOrder.objects.filter(
             status=BuyOrder.STATUS_FROZEN,
@@ -2334,6 +2433,10 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
     )
     queued = 0
     for order in qs:
+        # Legacy uninvoked empty claim → release so prepare can recreate.
+        claim = _empty_submitted_payout_claim(order)
+        if claim is not None and not _payout_claim_fragment_invoked(claim):
+            _release_empty_payout_claim_for_retry(order, reason="treasury_auto_retry")
         order.status = BuyOrder.STATUS_PAID
         order.frozen_at = None
         order.freeze_code = ""
@@ -2778,6 +2881,21 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
     product = str(prepared.get("product_type") or PRODUCT_STARS)
 
     try:
+        # Wallet/method selection can raise TREASURY_NOT_FUNDED before any send.
+        # Stamp only after this gate so underfunded orders never look "maybe sent".
+        if product in {PRODUCT_STARS, PRODUCT_PREMIUM} and need_usdt is not None:
+            quote = (
+                fragment_client.get_premium_price_quote(quantity)
+                if product == PRODUCT_PREMIUM
+                else fragment_client.get_stars_price_quote(quantity)
+            )
+            fragment_client.payment_methods_to_try(
+                need_usdt=Decimal(need_usdt),
+                need_ton=quote.get("ton"),
+            )
+
+        _stamp_payout_claim_invoke_started(order_id_str)
+
         if product == PRODUCT_GIFTS:
             from .gift_fulfillment import fulfill_gift_order
 
@@ -2866,14 +2984,43 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                     except Exception:  # noqa: BLE001
                         logger.exception("fulfill_partial_ops_alert_failed")
                     return {"ok": False, "error": exc.code, "partial": True}
-                # Empty SUBMITTED payout claim means Fragment/Telethon may already
-                # have been called — never FAIL the claim (would allow re-purchase).
-                if OnChainTransfer.objects.filter(
-                    order=order,
-                    kind=OnChainTransfer.KIND_PAYOUT,
-                    status=OnChainTransfer.STATUS_SUBMITTED,
-                    tx_hash="",
-                ).exists():
+                empty_claim = _empty_submitted_payout_claim(order)
+                # Gift not delivered → cancel + credit Stars balance (never leave stuck claim).
+                if product == PRODUCT_GIFTS:
+                    from .gift_fulfillment import (
+                        GIFT_SAFE_REFUND_CODES,
+                        cancel_gift_order_with_star_refund,
+                    )
+
+                    if exc.code in GIFT_SAFE_REFUND_CODES or (
+                        empty_claim is not None and not _payout_claim_fragment_invoked(empty_claim)
+                    ):
+                        cancel_gift_order_with_star_refund(
+                            order,
+                            code=exc.code,
+                            reason=exc.client_message or "",
+                        )
+                        return {"ok": False, "error": exc.code, "gift_refunded": True}
+                # Underfunded/config OR claim never stamped → safe to release + freeze/retry.
+                safe_retry = (
+                    empty_claim is not None
+                    and (
+                        exc.code in _FULFILL_SAFE_RETRY_CODES
+                        or not _payout_claim_fragment_invoked(empty_claim)
+                    )
+                )
+                if safe_retry:
+                    _release_empty_payout_claim_for_retry(
+                        order, reason=f"client_error:{exc.code}"
+                    )
+                    _mark_order_failed(order, code=exc.code, reason=exc.client_message)
+                    logger.warning(
+                        "fulfill_safe_retry_freeze order=%s code=%s",
+                        order.id,
+                        exc.code,
+                    )
+                    return {"ok": False, "error": exc.code}
+                if empty_claim is not None:
                     try:
                         from .ops_alerts import enqueue_ops_loss_alert
 
@@ -2918,12 +3065,16 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                     except Exception:  # noqa: BLE001
                         logger.exception("fulfill_partial_crash_ops_alert_failed")
                     return {"ok": False, "error": "internal", "partial": True}
-                if OnChainTransfer.objects.filter(
-                    order=order,
-                    kind=OnChainTransfer.KIND_PAYOUT,
-                    status=OnChainTransfer.STATUS_SUBMITTED,
-                    tx_hash="",
-                ).exists():
+                empty_claim = _empty_submitted_payout_claim(order)
+                if empty_claim is not None and not _payout_claim_fragment_invoked(empty_claim):
+                    _release_empty_payout_claim_for_retry(
+                        order, reason="crash_before_invoke"
+                    )
+                    _mark_order_failed(
+                        order, code="FULFILLMENT_FAILED", reason="Fulfillment failed"
+                    )
+                    return {"ok": False, "error": "internal"}
+                if empty_claim is not None:
                     try:
                         from .ops_alerts import enqueue_ops_loss_alert
 
@@ -3225,17 +3376,36 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     },
                 )
 
-            # Preflight Fragment wallet BEFORE empty SUBMITTED claims. Underfund
-            # must freeze + urgent Binance top-up without leaving an ambiguous
-            # "may have sent" payout claim that blocks automatic retry.
-            if need_usdt > 0 and not inventory_nft:
+            # Release uninvoked empty claims BEFORE preflight so Process/retry
+            # re-checks Fragment balance and can enqueue Binance when short.
+            existing_payout = OnChainTransfer.objects.filter(
+                idempotency_key=f"payout:{order.id}"
+            ).first()
+            if (
+                existing_payout is not None
+                and existing_payout.status == OnChainTransfer.STATUS_SUBMITTED
+                and not (existing_payout.tx_hash or "").strip()
+                and not _payout_claim_fragment_invoked(existing_payout)
+            ):
+                logger.warning(
+                    "fulfill_release_uninvoked_claim_preflight order=%s",
+                    order.id,
+                )
+                _release_empty_payout_claim_for_retry(
+                    order, reason="prepare_preflight_uninvoked"
+                )
                 existing_payout = OnChainTransfer.objects.filter(
                     idempotency_key=f"payout:{order.id}"
                 ).first()
+
+            # Preflight Fragment wallet BEFORE (re)creating SUBMITTED claims.
+            # Skip only for invoked empty claims (may already be sent).
+            if need_usdt > 0 and not inventory_nft:
                 skip_preflight = (
                     existing_payout is not None
                     and existing_payout.status == OnChainTransfer.STATUS_SUBMITTED
                     and not (existing_payout.tx_hash or "").strip()
+                    and _payout_claim_fragment_invoked(existing_payout)
                 )
                 if not skip_preflight:
                     balances = fragment_client.get_wallet_balances()
@@ -3313,31 +3483,41 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 )
                 return {"ok": True, "done": True, "result": result}
 
-            # Existing SUBMITTED claim with empty hash: prior worker may already
-            # have called Fragment/Telethon and crashed before saving tx_hash.
-            # Do NOT purchase again — ops must reconcile / Mark complete.
+            # Existing SUBMITTED claim with empty hash:
+            # - no fragment_invoke stamp → worker died before send → safe retry
+            # - invoke stamped → may already be sent → ops must Mark complete
             if (
                 not payout_created
                 and payout_claim.status == OnChainTransfer.STATUS_SUBMITTED
                 and not (payout_claim.tx_hash or "").strip()
             ):
-                try:
-                    from .ops_alerts import enqueue_ops_loss_alert
-
-                    enqueue_ops_loss_alert(
-                        kind=f"fulfill_claim_no_hash:{order.id}",
-                        text=(
-                            "⚠️ Fulfill blocked — payout claim exists without tx_hash\n"
-                            f"Order №{order.number or order.id}\n"
-                            "Stars/Premium may already have been sent. "
-                            "Do not retry purchase automatically — use admin Mark complete "
-                            "after verifying Fragment/Telegram, or reconcile manually."
-                        ),
-                        ttl_sec=60 * 60,
+                if not _payout_claim_fragment_invoked(payout_claim):
+                    logger.warning(
+                        "fulfill_release_uninvoked_claim order=%s — safe retry",
+                        order.id,
                     )
-                except Exception:  # noqa: BLE001
-                    logger.exception("fulfill_claim_alert_failed order=%s", order.id)
-                return {"ok": False, "error": "fulfill_claim_no_hash", "partial": True}
+                    _release_empty_payout_claim_for_retry(
+                        order, reason="prepare_uninvoked_claim"
+                    )
+                    payout_claim.refresh_from_db()
+                else:
+                    try:
+                        from .ops_alerts import enqueue_ops_loss_alert
+
+                        enqueue_ops_loss_alert(
+                            kind=f"fulfill_claim_no_hash:{order.id}",
+                            text=(
+                                "⚠️ Fulfill blocked — payout claim exists without tx_hash\n"
+                                f"Order №{order.number or order.id}\n"
+                                "Fragment invoke already started; product may be sent. "
+                                "Do not retry purchase automatically — use admin Mark complete "
+                                "after verifying Fragment/Telegram, or reconcile manually."
+                            ),
+                            ttl_sec=60 * 60,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("fulfill_claim_alert_failed order=%s", order.id)
+                    return {"ok": False, "error": "fulfill_claim_no_hash", "partial": True}
 
             # FAILED empty claim from a recorded error — allow a fresh attempt.
             if payout_claim.status == OnChainTransfer.STATUS_FAILED and not (
@@ -3346,8 +3526,17 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 payout_claim.status = OnChainTransfer.STATUS_SUBMITTED
                 meta = dict(payout_claim.metadata or {})
                 meta["retried_after_fail"] = True
+                meta.pop("fragment_invoke_started", None)
+                meta.pop("fragment_invoke_started_at", None)
+                meta.pop("released_for_retry", None)
                 payout_claim.metadata = meta
                 payout_claim.save(update_fields=["status", "metadata", "updated_at"])
+                OnChainTransfer.objects.filter(
+                    order=order,
+                    kind=OnChainTransfer.KIND_SWAP,
+                    status=OnChainTransfer.STATUS_FAILED,
+                    tx_hash="",
+                ).update(status=OnChainTransfer.STATUS_SUBMITTED, updated_at=timezone.now())
 
             return {
                 "ok": True,
