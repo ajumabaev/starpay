@@ -568,16 +568,70 @@ def ensure_referral_code(user: User) -> ReferralLink:
     return link
 
 
-def attach_referral_if_needed(user: User, referral_code: str | None) -> bool:
+def _referral_would_cycle(*, invitee: User, referrer: User) -> bool:
+    """True if attaching invitee→referrer would create a referred_by loop."""
+    seen: set[int] = {int(invitee.id)}
+    current_id = referrer.referred_by_id
+    depth = 0
+    while current_id and depth < 32:
+        if int(current_id) in seen:
+            return True
+        if int(current_id) == int(invitee.id):
+            return True
+        seen.add(int(current_id))
+        current_id = (
+            User.objects.filter(id=current_id).values_list("referred_by_id", flat=True).first()
+        )
+        depth += 1
+    return False
+
+
+def attach_referral_if_needed(
+    user: User,
+    referral_code: str | None,
+    *,
+    is_new_user: bool,
+) -> bool:
+    """Bind referred_by only on the invitee's first create (bot /start or Mini App auth).
+
+    Intended product rule:
+    - not invited yet + first account creation + valid code → invited
+    - already existed / already started → never late-bind (prevents A↔B and
+      old users claiming a newer friend's code)
+
+    Extra guards: referrer must be older (or same-second with lower id), no cycles.
+    """
     code = (referral_code or "").strip()
-    if not code:
+    if not code or not is_new_user:
         return False
     with transaction.atomic():
         locked = User.objects.select_for_update().filter(id=user.id).first()
         if not locked or locked.referred_by_id:
             return False
-        referrer = User.objects.filter(referral_link__code=code).exclude(id=locked.id).first()
+        referrer = (
+            User.objects.select_related("referral_link")
+            .filter(referral_link__code=code)
+            .exclude(id=locked.id)
+            .first()
+        )
         if not referrer:
+            return False
+        # Referrer must already exist before this invitee account.
+        if referrer.date_joined > locked.date_joined or (
+            referrer.date_joined == locked.date_joined and referrer.id > locked.id
+        ):
+            logger.info(
+                "referral_attach_rejected_newer_referrer invitee=%s referrer=%s",
+                locked.id,
+                referrer.id,
+            )
+            return False
+        if _referral_would_cycle(invitee=locked, referrer=referrer):
+            logger.info(
+                "referral_attach_rejected_cycle invitee=%s referrer=%s",
+                locked.id,
+                referrer.id,
+            )
             return False
         locked.referred_by = referrer
         locked.save(update_fields=["referred_by"])
@@ -588,6 +642,12 @@ def attach_referral_if_needed(user: User, referral_code: str | None) -> bool:
             on_referral_attached(referrer)
         except Exception:  # noqa: BLE001
             logger.exception("task_progress_invite_failed referrer=%s", referrer.id)
+        logger.info(
+            "referral_attached invitee=%s referrer=%s code=%s",
+            locked.id,
+            referrer.id,
+            code[:32],
+        )
         return True
 
 

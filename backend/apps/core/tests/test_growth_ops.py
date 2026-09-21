@@ -286,6 +286,155 @@ class ReferralAccrualTests(TestCase):
         )
 
 
+class ReferralAttachGuardsTests(TestCase):
+    def setUp(self):
+        from apps.core.services import ensure_referral_code
+
+        self.older = User.objects.create_user(username="ref_old", telegram_id=901)
+        ensure_referral_code(self.older)
+        self.older_code = self.older.referral_link.code
+
+    def test_first_create_with_code_attaches(self):
+        from apps.core.services import attach_referral_if_needed, ensure_referral_code
+
+        invitee = User.objects.create_user(username="ref_new", telegram_id=902)
+        ok = attach_referral_if_needed(invitee, self.older_code, is_new_user=True)
+        self.assertTrue(ok)
+        invitee.refresh_from_db()
+        self.assertEqual(invitee.referred_by_id, self.older.id)
+        # Second call (late login) must not change / re-bind.
+        ensure_referral_code(invitee)
+        other = User.objects.create_user(username="ref_other", telegram_id=903)
+        ensure_referral_code(other)
+        ok2 = attach_referral_if_needed(self.older, other.referral_link.code, is_new_user=False)
+        self.assertFalse(ok2)
+        self.older.refresh_from_db()
+        self.assertIsNone(self.older.referred_by_id)
+
+    def test_late_bind_rejected_even_without_referrer(self):
+        from apps.core.services import attach_referral_if_needed, ensure_referral_code
+
+        # Existing organic user (already "started") must not late-bind a newer friend's code.
+        organic = User.objects.create_user(username="ref_organic2", telegram_id=904)
+        newer = User.objects.create_user(username="ref_newer", telegram_id=905)
+        ensure_referral_code(newer)
+        ok = attach_referral_if_needed(organic, newer.referral_link.code, is_new_user=False)
+        self.assertFalse(ok)
+        organic.refresh_from_db()
+        self.assertIsNone(organic.referred_by_id)
+
+    def test_rejects_newer_referrer(self):
+        from apps.core.services import attach_referral_if_needed, ensure_referral_code
+
+        newer = User.objects.create_user(username="ref_cycle_new", telegram_id=906)
+        ensure_referral_code(newer)
+        # Even if marked is_new_user, cannot attach to a newer account.
+        ok = attach_referral_if_needed(self.older, newer.referral_link.code, is_new_user=True)
+        self.assertFalse(ok)
+        self.older.refresh_from_db()
+        self.assertIsNone(self.older.referred_by_id)
+
+
+class ReferralRepairTests(TestCase):
+    def test_repair_clears_late_bind_and_claws_rewards(self):
+        from apps.core.models import Asset, BuyOrder, ReferralReward
+        from apps.core.referral_repair import repair_invalid_referrals
+        from apps.core.rewards import REWARD_ASSET, apply_reward_ledger_entry
+        from apps.core.services import ensure_referral_code
+
+        older = User.objects.create_user(username="rep_old", telegram_id=911)
+        ensure_referral_code(older)
+        newer = User.objects.create_user(username="rep_new", telegram_id=912)
+        ensure_referral_code(newer)
+        # Late-bind: older wrongly points at newer.
+        older.referred_by = newer
+        older.save(update_fields=["referred_by"])
+
+        asset = Asset.objects.create(
+            symbol="STARS",
+            name="Stars",
+            chain="telegram",
+            is_enabled=True,
+            metadata={"product_type": "stars"},
+        )
+        order = BuyOrder.objects.create(
+            number=9301,
+            user=older,
+            asset=asset,
+            status=BuyOrder.STATUS_COMPLETED,
+            amount_crypto=Decimal("100"),
+            recipient="rep_old",
+            destination_address="rep_old",
+            fiat_currency="UZS",
+            amount_fiat=Decimal("10000"),
+            amount_usdt_cost=Decimal("1"),
+            amount_usdt_charged=Decimal("1"),
+            dry_run=False,
+            idempotency_key="rep-order-1",
+        )
+        # Fake rewards as if accrue ran under the bad link.
+        ref_row = ReferralReward.objects.create(
+            beneficiary=newer,
+            source_user=older,
+            order=order,
+            kind=ReferralReward.KIND_REFERRER,
+            stage=None,
+            percent=Decimal("5"),
+            base_amount_stars=Decimal("100"),
+            amount_stars=Decimal("5"),
+            idempotency_key=f"ref:{order.id}:referrer",
+        )
+        inv_row = ReferralReward.objects.create(
+            beneficiary=older,
+            source_user=older,
+            order=order,
+            kind=ReferralReward.KIND_INVITEE_STAGE,
+            stage=1,
+            percent=Decimal("1"),
+            base_amount_stars=Decimal("100"),
+            amount_stars=Decimal("1"),
+            idempotency_key=f"ref:{order.id}:invitee_stage",
+        )
+        apply_reward_ledger_entry(
+            user=newer,
+            entry_type=RewardLedgerEntry.CREDIT,
+            amount=Decimal("5"),
+            reason=RewardLedgerEntry.REASON_REFERRER,
+            idempotency_key=f"ledger:ref:{order.id}:referrer",
+            referral_reward=ref_row,
+        )
+        apply_reward_ledger_entry(
+            user=older,
+            entry_type=RewardLedgerEntry.CREDIT,
+            amount=Decimal("1"),
+            reason=RewardLedgerEntry.REASON_INVITEE_STAGE,
+            idempotency_key=f"ledger:ref:{order.id}:invitee_stage",
+            referral_reward=inv_row,
+        )
+
+        dry = repair_invalid_referrals(dry_run=True)
+        self.assertEqual(dry["invalid_edges"], 1)
+        older.refresh_from_db()
+        self.assertEqual(older.referred_by_id, newer.id)  # dry-run keeps link
+
+        applied = repair_invalid_referrals(dry_run=False)
+        self.assertEqual(applied["invalid_edges"], 1)
+        older.refresh_from_db()
+        self.assertIsNone(older.referred_by_id)
+        self.assertFalse(ReferralReward.objects.filter(id=ref_row.id).exists())
+        self.assertFalse(ReferralReward.objects.filter(id=inv_row.id).exists())
+        from apps.core.models import RewardBalance
+
+        self.assertEqual(
+            RewardBalance.objects.get(user=newer, asset_symbol=REWARD_ASSET).available,
+            Decimal("0"),
+        )
+        self.assertEqual(
+            RewardBalance.objects.get(user=older, asset_symbol=REWARD_ASSET).available,
+            Decimal("0"),
+        )
+
+
 class AdminMarkCompleteUnitTests(SimpleTestCase):
     def test_service_exported(self):
         from apps.core import services

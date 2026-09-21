@@ -343,7 +343,11 @@ def auth_telegram(request, payload: TGAuthIn):
         if updated:
             user.save(update_fields=updated)
 
-    attach_referral_if_needed(user, (payload.referral_code or "").strip())
+    attach_referral_if_needed(
+        user,
+        (payload.referral_code or "").strip(),
+        is_new_user=created,
+    )
     ensure_referral_code(user)
     from django.utils import timezone as dj_timezone
 
@@ -459,7 +463,11 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
     if updated:
         user.save(update_fields=updated)
 
-    attach_referral_if_needed(user, (payload.referral_code or "").strip())
+    attach_referral_if_needed(
+        user,
+        (payload.referral_code or "").strip(),
+        is_new_user=created,
+    )
     ensure_referral_code(user)
 
     from .ops_alerts import bind_ops_alert_recipient
