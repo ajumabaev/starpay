@@ -67,6 +67,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`dark ${poppins.variable}`} suppressHydrationWarning>
       <head>
+        {/*prime:298aeafd*/}
         {/* Native head scripts — next/script in body breaks hydration on Next 16 + React 19. */}
         <script src="https://telegram.org/js/telegram-web-app.js" />
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
