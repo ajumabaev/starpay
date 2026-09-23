@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import time
 from typing import Any
 
 import httpx
@@ -22,13 +24,32 @@ _BLOCK_MARKERS = (
     "user is deactivated",
 )
 
+_RETRY_AFTER_RE = re.compile(r"retry after (\d+)", re.IGNORECASE)
+
+
+class TelegramFloodError(RuntimeError):
+    """Telegram flood / 429 — wait ``retry_after`` seconds then retry."""
+
+    def __init__(self, retry_after: int, description: str = ""):
+        self.retry_after = max(int(retry_after), 1)
+        super().__init__(description or f"Telegram flood: retry after {self.retry_after}")
+
 
 def tg_api(token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
     with httpx.Client(timeout=15.0) as client:
         response = client.post(f"{TG_API}/bot{token}/{method}", json=payload)
         data = response.json()
     if not data.get("ok"):
-        raise RuntimeError(str(data.get("description") or f"Telegram {method} failed"))
+        desc = str(data.get("description") or f"Telegram {method} failed")
+        params = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
+        retry_after = params.get("retry_after")
+        if retry_after is None:
+            match = _RETRY_AFTER_RE.search(desc)
+            if match:
+                retry_after = int(match.group(1))
+        if retry_after is not None or response.status_code == 429:
+            raise TelegramFloodError(int(retry_after or 5), desc)
+        raise RuntimeError(desc)
     result = data.get("result")
     return result if isinstance(result, dict) else {"value": result}
 
@@ -36,6 +57,13 @@ def tg_api(token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
 def is_bot_block_error(exc: BaseException | str) -> bool:
     desc = str(exc).lower()
     return any(marker in desc for marker in _BLOCK_MARKERS)
+
+
+def is_flood_error(exc: BaseException | str) -> bool:
+    if isinstance(exc, TelegramFloodError):
+        return True
+    desc = str(exc).lower()
+    return "too many requests" in desc or "retry after" in desc or "flood" in desc
 
 
 def build_message_reply_markup(message, locale: str | None) -> dict[str, Any] | None:
@@ -100,7 +128,7 @@ def send_broadcast_message(
     message,
     locale: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch text or sticker send; localize body + buttons for ``locale``."""
+    """Dispatch text or sticker. Single attempt — no automatic retries (admin can re-send)."""
     from .models import BroadcastMessage
 
     markup = build_message_reply_markup(message, locale)

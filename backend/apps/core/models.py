@@ -2909,7 +2909,10 @@ class BroadcastCampaign(models.Model):
 
     min_gap_seconds = models.PositiveIntegerField(
         default=1,
-        help_text="Pause between messages to the same user within one run.",
+        help_text=(
+            "Minimum pause between messages to the same user in one run. "
+            "Global send rate is also capped conservatively to reduce Telegram flood risk."
+        ),
     )
 
     created_at = models.DateTimeField(auto_now_add=True)

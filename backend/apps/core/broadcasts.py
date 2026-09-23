@@ -27,14 +27,20 @@ from .services import get_or_create_app_config
 logger = logging.getLogger(__name__)
 
 # Global gap between any two broadcasts to the same user (anti-flood across campaigns).
-USER_COOLDOWN_SECONDS = 60
+USER_COOLDOWN_SECONDS = 90
 USER_COOLDOWN_KEY = "starpay:bcast:cooldown:{user_id}"
 
-# Soft global rate: ~20 msg/s across workers via Redis incr window.
+# Conservative global rate for private-chat mass sends (Telegram ~30/s theoretical;
+# stay well below to reduce flood / account restrictions).
 RATE_KEY = "starpay:bcast:rate"
-RATE_LIMIT_PER_SEC = 20
+RATE_LIMIT_PER_SEC = 8
 
-DELIVERY_CHUNK = 50
+# Extra pacing for large audiences.
+BATCH_PAUSE_EVERY = 25
+BATCH_PAUSE_SECONDS = 2.5
+INTER_SEND_SLEEP = 0.08
+
+DELIVERY_CHUNK = 40
 
 
 def interval_timedelta(unit: str, value: int) -> timedelta:
@@ -354,9 +360,10 @@ def process_run(run_id: int) -> dict[str, Any]:
             run.save(update_fields=["status", "finished_at", "error_detail"])
             return {"ok": False, "reason": "no_bot_token"}
 
-        gap = max(int(campaign.min_gap_seconds or 0), 0)
+        gap = max(int(campaign.min_gap_seconds or 0), 1)
         sent = failed = skipped = 0
         last_user_id: int | None = None
+        sends_since_pause = 0
 
         while True:
             campaign.refresh_from_db(fields=["is_active"])
@@ -425,6 +432,8 @@ def process_run(run_id: int) -> dict[str, Any]:
                 last_user_id = user.pk
 
                 _acquire_rate_slot()
+                if INTER_SEND_SLEEP > 0:
+                    time.sleep(INTER_SEND_SLEEP)
                 try:
                     send_broadcast_message(
                         token=token,
@@ -458,6 +467,10 @@ def process_run(run_id: int) -> dict[str, Any]:
                 _mark_user_bot_blocked(user, blocked=False)
                 _set_user_cooldown(user.pk)
                 sent += 1
+                sends_since_pause += 1
+                if sends_since_pause >= BATCH_PAUSE_EVERY:
+                    time.sleep(BATCH_PAUSE_SECONDS)
+                    sends_since_pause = 0
 
         run.refresh_from_db()
         run.status = BroadcastRun.STATUS_COMPLETED
@@ -482,3 +495,113 @@ def process_run(run_id: int) -> dict[str, Any]:
             "failed": failed,
             "skipped": skipped,
         }
+
+
+def retry_delivery(delivery_id: int) -> dict[str, Any]:
+    """Manually re-send one delivery (single attempt). Updates ledger + run counters."""
+    delivery = (
+        BroadcastDelivery.objects.select_related("user", "message", "run", "campaign")
+        .filter(pk=delivery_id)
+        .first()
+    )
+    if delivery is None:
+        return {"ok": False, "reason": "not_found"}
+
+    user = delivery.user
+    msg = delivery.message
+    if not user.telegram_id:
+        delivery.status = BroadcastDelivery.STATUS_SKIPPED
+        delivery.error_code = "no_telegram_id"
+        delivery.error_detail = "user has no telegram_id"
+        delivery.save(update_fields=["status", "error_code", "error_detail"])
+        return {"ok": False, "reason": "no_telegram_id"}
+
+    cfg = get_or_create_app_config()
+    token = (cfg.bot_token or "").strip()
+    if not token:
+        return {"ok": False, "reason": "no_bot_token"}
+
+    prev_status = delivery.status
+    _acquire_rate_slot()
+    if INTER_SEND_SLEEP > 0:
+        time.sleep(INTER_SEND_SLEEP)
+
+    try:
+        send_broadcast_message(
+            token=token,
+            chat_id=int(user.telegram_id),
+            message=msg,
+            locale=user.locale or "en",
+        )
+    except Exception as exc:  # noqa: BLE001
+        detail = str(exc)[:255]
+        delivery.status = BroadcastDelivery.STATUS_FAILED
+        delivery.error_code = "send_failed"
+        delivery.error_detail = detail
+        delivery.sent_at = None
+        delivery.save(update_fields=["status", "error_code", "error_detail", "sent_at"])
+        if is_bot_block_error(exc):
+            _mark_user_bot_blocked(user, blocked=True)
+        run = delivery.run
+        run.refresh_from_db()
+        if prev_status == BroadcastDelivery.STATUS_SENT:
+            run.sent_count = max(int(run.sent_count or 0) - 1, 0)
+            run.failed_count = int(run.failed_count or 0) + 1
+            run.save(update_fields=["sent_count", "failed_count"])
+        elif prev_status == BroadcastDelivery.STATUS_SKIPPED:
+            run.skipped_count = max(int(run.skipped_count or 0) - 1, 0)
+            run.failed_count = int(run.failed_count or 0) + 1
+            run.save(update_fields=["skipped_count", "failed_count"])
+        elif prev_status == BroadcastDelivery.STATUS_QUEUED:
+            run.failed_count = int(run.failed_count or 0) + 1
+            run.save(update_fields=["failed_count"])
+        logger.warning("broadcast_retry_failed delivery=%s err=%s", delivery_id, detail[:120])
+        return {"ok": False, "reason": "send_failed", "error": detail[:200]}
+
+    now = timezone.now()
+    delivery.status = BroadcastDelivery.STATUS_SENT
+    delivery.sent_at = now
+    delivery.error_code = ""
+    delivery.error_detail = ""
+    delivery.save(update_fields=["status", "sent_at", "error_code", "error_detail"])
+    _mark_user_bot_blocked(user, blocked=False)
+    _set_user_cooldown(user.pk)
+
+    run = delivery.run
+    run.refresh_from_db()
+    if prev_status == BroadcastDelivery.STATUS_FAILED:
+        run.failed_count = max(int(run.failed_count or 0) - 1, 0)
+        run.sent_count = int(run.sent_count or 0) + 1
+        run.save(update_fields=["failed_count", "sent_count"])
+    elif prev_status == BroadcastDelivery.STATUS_SKIPPED:
+        run.skipped_count = max(int(run.skipped_count or 0) - 1, 0)
+        run.sent_count = int(run.sent_count or 0) + 1
+        run.save(update_fields=["skipped_count", "sent_count"])
+    elif prev_status == BroadcastDelivery.STATUS_QUEUED:
+        run.sent_count = int(run.sent_count or 0) + 1
+        run.save(update_fields=["sent_count"])
+
+    logger.info("broadcast_retry_ok delivery=%s user=%s", delivery_id, user.pk)
+    return {"ok": True, "delivery_id": delivery_id, "sent": True}
+
+
+def enqueue_retry_deliveries(delivery_ids: list[int]) -> dict[str, Any]:
+    ids = [int(x) for x in delivery_ids if x]
+    if not ids:
+        return {"ok": False, "reason": "empty"}
+    from .tasks import retry_broadcast_deliveries_task
+
+    retry_broadcast_deliveries_task.apply_async(args=[ids], queue="broadcasts")
+    return {"ok": True, "queued": len(ids)}
+
+
+def retry_failed_in_run(run_id: int) -> dict[str, Any]:
+    ids = list(
+        BroadcastDelivery.objects.filter(
+            run_id=run_id,
+            status=BroadcastDelivery.STATUS_FAILED,
+        ).values_list("id", flat=True)[:5000]
+    )
+    if not ids:
+        return {"ok": False, "reason": "no_failed"}
+    return enqueue_retry_deliveries(ids)

@@ -50,6 +50,16 @@ def admin_sidebar_navigation() -> list[dict]:
                     "icon": "sms",
                     "link": lambda request: _reverse_admin("admin:core_broadcastmessage_changelist"),
                 },
+                {
+                    "title": _("Broadcast runs"),
+                    "icon": "play_circle",
+                    "link": lambda request: _reverse_admin("admin:core_broadcastrun_changelist"),
+                },
+                {
+                    "title": _("Broadcast deliveries"),
+                    "icon": "outgoing_mail",
+                    "link": lambda request: _reverse_admin("admin:core_broadcastdelivery_changelist"),
+                },
             ],
         },
     ]

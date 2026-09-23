@@ -13,7 +13,7 @@ from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.admin import TabularInline
 from unfold.decorators import action
 
-from .admin_badges import BrowseOnlyMixin, status_badge
+from .admin_badges import status_badge
 from .admin_broadcast_widgets import LocaleTabsField
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
@@ -348,7 +348,7 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
 
 
 @admin.register(BroadcastRun, site=admin_site)
-class BroadcastRunAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+class BroadcastRunAdmin(UnfoldModelAdmin):
     list_display = (
         "id",
         "campaign",
@@ -361,8 +361,9 @@ class BroadcastRunAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "finished_at",
     )
     list_filter = ("status", "campaign")
-    search_fields = ("campaign__name",)
+    search_fields = ("campaign__name", "id")
     list_select_related = ("campaign",)
+    ordering = ("-id",)
     readonly_fields = (
         "campaign",
         "status",
@@ -375,14 +376,53 @@ class BroadcastRunAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "error_detail",
         "created_at",
     )
+    actions = ["retry_failed_action"]
+    actions_detail = ["retry_failed_detail"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     @admin.display(description=_("Status"))
     def status_display(self, obj: BroadcastRun):
         return status_badge(obj.status)
 
+    @admin.action(description=_("Retry failed deliveries"))
+    def retry_failed_action(self, request, queryset):
+        from .broadcasts import retry_failed_in_run
+
+        queued = 0
+        for run in queryset:
+            result = retry_failed_in_run(run.pk)
+            if result.get("ok"):
+                queued += int(result.get("queued") or 0)
+        if queued:
+            messages.success(request, _("Queued %(n)s failed deliveries for retry.") % {"n": queued})
+        else:
+            messages.warning(request, _("No failed deliveries to retry."))
+
+    @action(description=_("Retry failed"))
+    def retry_failed_detail(self, request, object_id):
+        from .broadcasts import retry_failed_in_run
+
+        result = retry_failed_in_run(int(object_id))
+        if result.get("ok"):
+            messages.success(
+                request,
+                _("Queued %(n)s failed deliveries for retry.") % {"n": result.get("queued")},
+            )
+        else:
+            messages.warning(
+                request,
+                _("Could not retry: %(reason)s") % {"reason": result.get("reason") or result},
+            )
+        return HttpResponseRedirect(reverse("admin:core_broadcastrun_change", args=[object_id]))
+
 
 @admin.register(BroadcastDelivery, site=admin_site)
-class BroadcastDeliveryAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+class BroadcastDeliveryAdmin(UnfoldModelAdmin):
     list_display = (
         "id",
         "run",
@@ -391,17 +431,73 @@ class BroadcastDeliveryAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "message",
         "status_display",
         "error_code",
+        "error_detail_short",
         "sent_at",
+        "created_at",
     )
-    list_filter = ("status", "campaign", "error_code")
+    list_filter = ("status", "campaign", "error_code", "message")
     search_fields = (
+        "id",
         "user__telegram_id",
         "user__telegram_username",
+        "user__username",
         "message__name",
         "error_code",
+        "error_detail",
     )
     list_select_related = ("run", "campaign", "user", "message")
+    ordering = ("-id",)
+    readonly_fields = (
+        "run",
+        "campaign",
+        "user",
+        "message",
+        "status",
+        "error_code",
+        "error_detail",
+        "sent_at",
+        "created_at",
+    )
+    actions = ["retry_selected"]
+    actions_detail = ["retry_one"]
+    date_hierarchy = "created_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     @admin.display(description=_("Status"))
     def status_display(self, obj: BroadcastDelivery):
         return status_badge(obj.status)
+
+    @admin.display(description=_("Error"))
+    def error_detail_short(self, obj: BroadcastDelivery) -> str:
+        detail = (obj.error_detail or "").strip()
+        return detail[:80] + ("…" if len(detail) > 80 else "")
+
+    @admin.action(description=_("Retry send (once)"))
+    def retry_selected(self, request, queryset):
+        from .broadcasts import enqueue_retry_deliveries
+
+        ids = list(queryset.values_list("id", flat=True)[:2000])
+        result = enqueue_retry_deliveries(ids)
+        if result.get("ok"):
+            messages.success(
+                request,
+                _("Queued %(n)s deliveries for one-shot retry.") % {"n": result.get("queued")},
+            )
+        else:
+            messages.warning(request, _("Nothing queued."))
+
+    @action(description=_("Retry send"))
+    def retry_one(self, request, object_id):
+        from .broadcasts import enqueue_retry_deliveries
+
+        result = enqueue_retry_deliveries([int(object_id)])
+        if result.get("ok"):
+            messages.success(request, _("Retry queued (single attempt)."))
+        else:
+            messages.warning(request, _("Could not queue retry."))
+        return HttpResponseRedirect(reverse("admin:core_broadcastdelivery_change", args=[object_id]))

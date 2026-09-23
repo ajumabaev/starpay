@@ -2,6 +2,7 @@ from celery import shared_task
 from datetime import timedelta
 from decimal import Decimal
 import logging
+import time
 
 from django.db.models import Sum
 from django.utils import timezone
@@ -434,9 +435,29 @@ def tick_broadcast_campaigns() -> dict:
     return tick_due_campaigns()
 
 
-@shared_task(acks_late=True, soft_time_limit=3500, time_limit=3600)
+@shared_task(acks_late=True, soft_time_limit=7100, time_limit=7200)
 def process_broadcast_run(run_id: int) -> dict:
-    """Process queued deliveries for one broadcast run."""
+    """Process queued deliveries for one broadcast run (paced for Telegram safety)."""
     from .broadcasts import process_run
 
     return process_run(int(run_id))
+
+
+@shared_task(acks_late=True, soft_time_limit=7100, time_limit=7200)
+def retry_broadcast_deliveries_task(delivery_ids: list[int]) -> dict:
+    """Re-send selected deliveries one-by-one (manual admin retry; paced inside retry_delivery)."""
+    from .broadcasts import BATCH_PAUSE_EVERY, BATCH_PAUSE_SECONDS, retry_delivery
+
+    sent = failed = 0
+    since_pause = 0
+    for did in delivery_ids:
+        result = retry_delivery(int(did))
+        if result.get("ok"):
+            sent += 1
+        else:
+            failed += 1
+        since_pause += 1
+        if since_pause >= BATCH_PAUSE_EVERY:
+            time.sleep(BATCH_PAUSE_SECONDS)
+            since_pause = 0
+    return {"ok": True, "sent": sent, "failed": failed, "total": len(delivery_ids)}

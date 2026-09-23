@@ -423,3 +423,80 @@ class BroadcastMessageButtonTests(TestCase):
         mock_text.assert_called_once()
         self.assertEqual(mock_text.call_args.kwargs["text"], "Привет")
         mock_sticker.assert_not_called()
+
+    def test_flood_fails_once_no_auto_retry(self):
+        from apps.core.broadcast_send import TelegramFloodError, send_broadcast_message
+
+        msg = BroadcastMessage.objects.create(name="flood", text_en="Hi")
+        with patch("apps.core.broadcast_send.send_broadcast_text") as mock_text:
+            mock_text.side_effect = TelegramFloodError(1, "Too Many Requests: retry after 1")
+            with self.assertRaises(TelegramFloodError):
+                send_broadcast_message(token="t", chat_id=1, message=msg, locale="en")
+        self.assertEqual(mock_text.call_count, 1)
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    DEBUG=True,
+)
+class BroadcastRetryTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        cfg = get_or_create_app_config()
+        cfg.set_bot_token("123:TESTTOKEN")
+        cfg.save()
+        self.user = User.objects.create_user(username="tg_bc_retry", telegram_id=930001)
+        self.msg = BroadcastMessage.objects.create(name="retry-msg", text_en="Retry me")
+        self.campaign = BroadcastCampaign.objects.create(
+            name="retry-campaign",
+            audience_mode=BroadcastCampaign.AUDIENCE_SINGLE,
+            is_active=True,
+        )
+        self.campaign.audience_users.add(self.user)
+        BroadcastCampaignMessage.objects.create(
+            campaign=self.campaign, message=self.msg, position=0
+        )
+        self.run = BroadcastRun.objects.create(
+            campaign=self.campaign,
+            status=BroadcastRun.STATUS_COMPLETED,
+            targeted_count=1,
+            sent_count=0,
+            failed_count=1,
+            skipped_count=0,
+        )
+        self.delivery = BroadcastDelivery.objects.create(
+            run=self.run,
+            campaign=self.campaign,
+            user=self.user,
+            message=self.msg,
+            status=BroadcastDelivery.STATUS_FAILED,
+            error_code="send_failed",
+            error_detail="boom",
+        )
+
+    @patch("apps.core.broadcasts.send_broadcast_message")
+    def test_retry_delivery_success_updates_counters(self, mock_send):
+        from apps.core.broadcasts import retry_delivery
+
+        mock_send.return_value = {"message_id": 1}
+        result = retry_delivery(self.delivery.pk)
+        self.assertTrue(result["ok"])
+        self.delivery.refresh_from_db()
+        self.run.refresh_from_db()
+        self.assertEqual(self.delivery.status, BroadcastDelivery.STATUS_SENT)
+        self.assertEqual(self.delivery.error_code, "")
+        self.assertEqual(self.run.failed_count, 0)
+        self.assertEqual(self.run.sent_count, 1)
+        mock_send.assert_called_once()
+
+    @patch("apps.core.broadcasts.send_broadcast_message")
+    def test_retry_delivery_fails_once(self, mock_send):
+        from apps.core.broadcasts import retry_delivery
+
+        mock_send.side_effect = RuntimeError("still broken")
+        result = retry_delivery(self.delivery.pk)
+        self.assertFalse(result["ok"])
+        self.delivery.refresh_from_db()
+        self.assertEqual(self.delivery.status, BroadcastDelivery.STATUS_FAILED)
+        self.assertIn("still broken", self.delivery.error_detail)
+        mock_send.assert_called_once()
