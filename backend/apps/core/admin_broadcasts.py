@@ -39,57 +39,43 @@ apply_admin_model_labels(
 
 
 class BroadcastMessageButtonAdminForm(forms.ModelForm):
-    labels = LocaleTabsField(
-        required=False,
-        textarea=False,
-        maxlength=64,
-        label=_("Button labels"),
-        help_text=_(
-            "Optional overrides. Leave empty to use bot defaults "
-            "(📱 Open StarPay / Открыть StarPay / StarPay ni ochish)."
-        ),
-    )
+    """Inline form — defaults look 'unchanged' to Django, so new rows must force has_changed."""
 
     class Meta:
         model = BroadcastMessageButton
-        fields = ("preset", "is_active")
+        fields = ("preset", "label_en", "label_ru", "label_uz", "is_active")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        inst = self.instance
-        self.fields["labels"].initial = {
-            "en": getattr(inst, "label_en", "") or "",
-            "ru": getattr(inst, "label_ru", "") or "",
-            "uz": getattr(inst, "label_uz", "") or "",
-        }
-        # New inline rows default to active Open StarPay.
-        if not getattr(inst, "pk", None):
+        for name in ("label_en", "label_ru", "label_uz"):
+            self.fields[name].required = False
+            self.fields[name].help_text = _("Optional. Empty → bot default for that locale.")
+        if not getattr(self.instance, "pk", None):
             self.fields["is_active"].initial = True
+            self.fields["preset"].initial = BroadcastMessageButton.PRESET_OPEN_STARPAY
 
-    def save(self, commit=True):
-        obj = super().save(commit=False)
-        labels = self.cleaned_data.get("labels") or {}
-        obj.label_en = (labels.get("en") or "")[:64]
-        obj.label_ru = (labels.get("ru") or "")[:64]
-        obj.label_uz = (labels.get("uz") or "")[:64]
-        if commit:
-            obj.save()
-        return obj
+    def has_changed(self) -> bool:
+        # New inline rows are pre-filled with model defaults (preset + is_active).
+        # Django then treats them as empty and drops them on save — force persist.
+        if self.instance.pk is None and self.is_bound:
+            if self.data.get(f"{self.prefix}-DELETE") in ("on", "True", "true", "1"):
+                return False
+            return True
+        return super().has_changed()
 
 
 class BroadcastMessageButtonInline(TabularInline):
     model = BroadcastMessageButton
     form = BroadcastMessageButtonAdminForm
-    # No phantom empty row — an unsaved "Open StarPay" line looked configured but never sent.
     extra = 0
     min_num = 0
     ordering = ("position", "id")
     ordering_field = "position"
     hide_ordering_field = True
-    fields = ("preset", "labels", "is_active")
+    fields = ("preset", "label_en", "label_ru", "label_uz", "is_active")
     verbose_name = _("Button")
     verbose_name_plural = _(
-        "Buttons (add Open StarPay here — without a saved row the message has no keyboard)"
+        "Buttons — click «Add another Button», then Save (Open StarPay URL comes from WEBAPP_ENTRY_URL)"
     )
 
 
@@ -211,22 +197,16 @@ class BroadcastMessageAdmin(UnfoldModelAdmin):
         super().save_related(request, form, formsets, change)
         msg = form.instance
         if msg.buttons.count() == 0:
-            if not change:
-                BroadcastMessageButton.objects.create(
-                    message=msg,
-                    preset=BroadcastMessageButton.PRESET_OPEN_STARPAY,
-                    position=0,
-                    is_active=True,
-                )
-                messages.info(request, _("Added default Open StarPay button."))
-            else:
-                messages.warning(
-                    request,
-                    _(
-                        "No buttons saved on this message — Telegram will get text/sticker "
-                        "without a keyboard. Click «Add another Button», then Save."
-                    ),
-                )
+            BroadcastMessageButton.objects.create(
+                message=msg,
+                preset=BroadcastMessageButton.PRESET_OPEN_STARPAY,
+                position=0,
+                is_active=True,
+            )
+            messages.info(
+                request,
+                _("No buttons were saved — added default Open StarPay button."),
+            )
         elif msg.buttons.filter(is_active=True).count() < 1:
             messages.warning(
                 request,
@@ -244,11 +224,12 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
         "audience_mode",
         "schedule_mode",
         "inactive_only",
+        "once_per_inactivity",
         "next_run_at",
         "last_run_at",
         "once_completed_at",
     )
-    list_filter = ("is_active", "audience_mode", "schedule_mode", "inactive_only")
+    list_filter = ("is_active", "audience_mode", "schedule_mode", "inactive_only", "once_per_inactivity")
     search_fields = ("name",)
     ordering = ("id",)
     filter_horizontal = ("audience_users",)
@@ -275,6 +256,12 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
                     "inactive_only",
                     "inactive_unit",
                     "inactive_value",
+                    "once_per_inactivity",
+                ),
+                "description": _(
+                    "Re-engage example: All users + Inactive only + 7 days + Once per inactivity "
+                    "+ Cyclic every 1 day. Each idle user is notified once; after they come back "
+                    "and go idle 7 days again, they can get the next notify."
                 ),
             },
         ),

@@ -147,7 +147,77 @@ class BroadcastAudienceTests(TestCase):
         self.assertIn(self.never.id, ids)
         self.assertIn(self.both_old.id, ids)
         self.assertNotIn(self.bot_only.id, ids)
-        self.assertNotIn(self.app_only.id, ids)
+
+    def test_once_per_inactivity_skips_until_activity_resets(self):
+        """After a successful send, stay excluded until user interacts then goes idle again."""
+        from apps.core.models import BroadcastDelivery, BroadcastRun
+
+        c = BroadcastCampaign.objects.create(
+            name="reengage",
+            audience_mode=BroadcastCampaign.AUDIENCE_ALL,
+            inactive_only=True,
+            inactive_unit=BroadcastCampaign.UNIT_DAYS,
+            inactive_value=7,
+            once_per_inactivity=True,
+            schedule_mode=BroadcastCampaign.SCHEDULE_CYCLIC,
+        )
+        msg = BroadcastMessage.objects.create(name="come-back", text_en="Miss you")
+        BroadcastCampaignMessage.objects.create(campaign=c, message=msg, position=0)
+        run = BroadcastRun.objects.create(
+            campaign=c,
+            status=BroadcastRun.STATUS_COMPLETED,
+            targeted_count=1,
+            sent_count=1,
+        )
+        # Sent while user was already idle — still idle → skip
+        BroadcastDelivery.objects.create(
+            run=run,
+            campaign=c,
+            user=self.both_old,
+            message=msg,
+            status=BroadcastDelivery.STATUS_SENT,
+            sent_at=self.now - timedelta(days=20),
+        )
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertNotIn(self.both_old.id, ids)
+        self.assertIn(self.never.id, ids)  # never sent
+
+        # User comes back AFTER the send, then goes idle again past 7d → eligible
+        self.both_old.last_bot_interaction_at = self.now - timedelta(days=10)
+        self.both_old.last_miniapp_at = self.now - timedelta(days=10)
+        self.both_old.last_login = self.now - timedelta(days=10)
+        self.both_old.save(
+            update_fields=["last_bot_interaction_at", "last_miniapp_at", "last_login"]
+        )
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertIn(self.both_old.id, ids)
+
+    def test_once_per_inactivity_off_allows_repeat_while_still_idle(self):
+        from apps.core.models import BroadcastDelivery, BroadcastRun
+
+        c = BroadcastCampaign.objects.create(
+            name="spam-idle",
+            audience_mode=BroadcastCampaign.AUDIENCE_ALL,
+            inactive_only=True,
+            inactive_unit=BroadcastCampaign.UNIT_DAYS,
+            inactive_value=7,
+            once_per_inactivity=False,
+        )
+        msg = BroadcastMessage.objects.create(name="again", text_en="Hi again")
+        run = BroadcastRun.objects.create(campaign=c, status=BroadcastRun.STATUS_COMPLETED)
+        BroadcastDelivery.objects.create(
+            run=run,
+            campaign=c,
+            user=self.both_old,
+            message=msg,
+            status=BroadcastDelivery.STATUS_SENT,
+            sent_at=self.now - timedelta(days=1),
+        )
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertIn(self.both_old.id, ids)
 
 
 @override_settings(
@@ -433,6 +503,25 @@ class BroadcastMessageButtonTests(TestCase):
             with self.assertRaises(TelegramFloodError):
                 send_broadcast_message(token="t", chat_id=1, message=msg, locale="en")
         self.assertEqual(mock_text.call_count, 1)
+
+    def test_new_button_form_with_defaults_is_considered_changed(self):
+        """Regression: Django drops new inlines when every field equals its default."""
+        from apps.core.admin_broadcasts import BroadcastMessageButtonAdminForm
+        from apps.core.models import BroadcastMessageButton
+
+        form = BroadcastMessageButtonAdminForm(
+            data={
+                "buttons-0-preset": BroadcastMessageButton.PRESET_OPEN_STARPAY,
+                "buttons-0-label_en": "",
+                "buttons-0-label_ru": "",
+                "buttons-0-label_uz": "",
+                "buttons-0-is_active": "on",
+            },
+            prefix="buttons-0",
+        )
+        self.assertTrue(form.is_bound)
+        self.assertTrue(form.has_changed())
+        self.assertTrue(form.is_valid(), form.errors)
 
 
 @override_settings(

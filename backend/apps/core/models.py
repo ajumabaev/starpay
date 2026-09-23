@@ -2886,6 +2886,14 @@ class BroadcastCampaign(models.Model):
         default=7,
         help_text="Strictly more than this many units of inactivity (e.g. 7 days → last seen before now−7d).",
     )
+    once_per_inactivity = models.BooleanField(
+        default=True,
+        help_text=(
+            "With inactive filter: each user gets at most one successful send per idle streak. "
+            "After a send they are skipped until they interact again, then stay idle past the "
+            "threshold again. Ignored when inactive_only is off."
+        ),
+    )
 
     schedule_mode = models.CharField(
         max_length=16,

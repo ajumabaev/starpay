@@ -9,7 +9,8 @@ from typing import Any
 
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from .broadcast_send import is_bot_block_error, send_broadcast_message
@@ -64,6 +65,8 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
     1. Must have telegram_id
     2. audience_mode: all | selected | single
     3. inactive_only (if enabled) — applied on top of (1)+(2), including when mode is ``all``
+    4. once_per_inactivity (if inactive_only) — skip users already sent this campaign
+       since their last bot/miniapp/login activity (one notify per idle streak)
     """
     qs = User.objects.filter(telegram_id__isnull=False).exclude(telegram_id=0)
     if campaign.audience_mode in (
@@ -86,6 +89,33 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
             Q(last_miniapp_at__isnull=True) | Q(last_miniapp_at__lt=threshold),
             Q(last_login__isnull=True) | Q(last_login__lt=threshold),
         )
+
+        if campaign.once_per_inactivity:
+            last_sent_sq = (
+                BroadcastDelivery.objects.filter(
+                    campaign_id=campaign.pk,
+                    user_id=OuterRef("pk"),
+                    status=BroadcastDelivery.STATUS_SENT,
+                )
+                .order_by("-sent_at", "-id")
+                .values("sent_at")[:1]
+            )
+            qs = qs.annotate(
+                _bcast_last_sent=Subquery(last_sent_sq),
+                _bcast_last_activity=Greatest(
+                    "last_bot_interaction_at",
+                    "last_miniapp_at",
+                    "last_login",
+                ),
+            ).filter(
+                # Never sent this campaign, OR user interacted after the last successful send
+                # (idle streak reset) and is again past the inactive threshold above.
+                Q(_bcast_last_sent__isnull=True)
+                | Q(
+                    _bcast_last_activity__isnull=False,
+                    _bcast_last_activity__gt=F("_bcast_last_sent"),
+                )
+            )
     return qs.order_by("id")
 
 
