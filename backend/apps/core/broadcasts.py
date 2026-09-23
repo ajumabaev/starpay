@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from .broadcast_send import build_message_reply_markup, is_bot_block_error, send_broadcast_text
+from .broadcast_send import is_bot_block_error, send_broadcast_message
 from .locks import try_named_lock
 from .models import (
     BroadcastCampaign,
@@ -405,12 +405,10 @@ def process_run(run_id: int) -> dict[str, Any]:
 
                 _acquire_rate_slot()
                 try:
-                    send_broadcast_text(
+                    send_broadcast_message(
                         token=token,
                         chat_id=int(user.telegram_id),
-                        text=msg.text,
-                        parse_mode=msg.parse_mode or "",
-                        reply_markup=build_message_reply_markup(msg),
+                        message=msg,
                     )
                 except Exception as exc:  # noqa: BLE001
                     detail = str(exc)[:255]

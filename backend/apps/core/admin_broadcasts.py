@@ -98,13 +98,57 @@ class BroadcastCampaignAdminForm(forms.ModelForm):
         return cleaned
 
 
+class BroadcastMessageAdminForm(forms.ModelForm):
+    class Meta:
+        model = BroadcastMessage
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        content_type = cleaned.get("content_type") or BroadcastMessage.CONTENT_TEXT
+        text = (cleaned.get("text") or "").strip()
+        sticker = (cleaned.get("sticker_file_id") or "").strip()
+        if content_type == BroadcastMessage.CONTENT_STICKER:
+            if not sticker:
+                raise ValidationError({"sticker_file_id": _("Sticker file_id is required.")})
+            cleaned["sticker_file_id"] = sticker
+            # Text is ignored for sticker messages.
+            cleaned["text"] = ""
+        else:
+            if not text:
+                raise ValidationError({"text": _("Message text is required.")})
+            cleaned["text"] = text
+            cleaned["sticker_file_id"] = ""
+        return cleaned
+
+
 @admin.register(BroadcastMessage, site=admin_site)
 class BroadcastMessageAdmin(UnfoldModelAdmin):
-    list_display = ("id", "name", "is_active", "parse_mode", "button_count", "updated_at")
-    list_filter = ("is_active", "parse_mode")
-    search_fields = ("name", "text")
+    form = BroadcastMessageAdminForm
+    list_display = ("id", "name", "content_type", "is_active", "parse_mode", "button_count", "updated_at")
+    list_filter = ("is_active", "content_type", "parse_mode")
+    search_fields = ("name", "text", "sticker_file_id")
     ordering = ("-updated_at",)
     inlines = (BroadcastMessageButtonInline,)
+    fieldsets = (
+        (None, {"fields": ("name", "is_active", "content_type")}),
+        (
+            _("Text"),
+            {
+                "fields": ("text", "parse_mode"),
+                "description": _("Used when content type is Text. Ignored for Stickers."),
+            },
+        ),
+        (
+            _("Sticker"),
+            {
+                "fields": ("sticker_file_id",),
+                "description": _(
+                    "Used when content type is Sticker. Paste Telegram sticker file_id; text is not sent."
+                ),
+            },
+        ),
+    )
 
     @admin.display(description=_("Buttons"))
     def button_count(self, obj: BroadcastMessage) -> int:

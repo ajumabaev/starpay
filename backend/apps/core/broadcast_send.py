@@ -85,3 +85,52 @@ def send_broadcast_text(
     if reply_markup:
         body["reply_markup"] = reply_markup
     return tg_api(token, "sendMessage", body)
+
+
+def send_broadcast_sticker(
+    *,
+    token: str,
+    chat_id: int,
+    sticker_file_id: str,
+    reply_markup: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Send one sticker by Telegram file_id. Raises RuntimeError on API failure."""
+    body: dict[str, Any] = {
+        "chat_id": int(chat_id),
+        "sticker": (sticker_file_id or "").strip(),
+    }
+    if reply_markup:
+        body["reply_markup"] = reply_markup
+    return tg_api(token, "sendSticker", body)
+
+
+def send_broadcast_message(
+    *,
+    token: str,
+    chat_id: int,
+    message,
+) -> dict[str, Any]:
+    """Dispatch text or sticker send based on BroadcastMessage.content_type."""
+    from .models import BroadcastMessage
+
+    markup = build_message_reply_markup(message)
+    if message.content_type == BroadcastMessage.CONTENT_STICKER:
+        file_id = (message.sticker_file_id or "").strip()
+        if not file_id:
+            raise RuntimeError("sticker message missing sticker_file_id")
+        return send_broadcast_sticker(
+            token=token,
+            chat_id=chat_id,
+            sticker_file_id=file_id,
+            reply_markup=markup,
+        )
+    text = (message.text or "").strip()
+    if not text:
+        raise RuntimeError("text message missing body")
+    return send_broadcast_text(
+        token=token,
+        chat_id=chat_id,
+        text=text,
+        parse_mode=message.parse_mode or "",
+        reply_markup=markup,
+    )

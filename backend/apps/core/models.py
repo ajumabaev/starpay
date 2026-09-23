@@ -2733,6 +2733,13 @@ class UserTaskProgress(models.Model):
 class BroadcastMessage(models.Model):
     """Reusable Telegram broadcast message body (library)."""
 
+    CONTENT_TEXT = "text"
+    CONTENT_STICKER = "sticker"
+    CONTENT_TYPE_CHOICES = [
+        (CONTENT_TEXT, _("Text")),
+        (CONTENT_STICKER, _("Sticker")),
+    ]
+
     PARSE_HTML = "HTML"
     PARSE_MARKDOWN = "Markdown"
     PARSE_MARKDOWN_V2 = "MarkdownV2"
@@ -2745,12 +2752,29 @@ class BroadcastMessage(models.Model):
     ]
 
     name = models.CharField(max_length=128)
-    text = models.TextField(help_text="Telegram message body (max ~4096 chars).")
+    content_type = models.CharField(
+        max_length=16,
+        choices=CONTENT_TYPE_CHOICES,
+        default=CONTENT_TEXT,
+        db_index=True,
+        help_text="Text: send body + buttons. Sticker: send only sticker_file_id (+ optional buttons).",
+    )
+    text = models.TextField(
+        blank=True,
+        default="",
+        help_text="Telegram message body (max ~4096 chars). Used when content type is Text.",
+    )
     parse_mode = models.CharField(
         max_length=16,
         choices=PARSE_MODE_CHOICES,
         default=PARSE_HTML,
         blank=True,
+    )
+    sticker_file_id = models.CharField(
+        max_length=256,
+        blank=True,
+        default="",
+        help_text="Telegram sticker file_id. Used when content type is Sticker (text is ignored).",
     )
     is_active = models.BooleanField(default=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)

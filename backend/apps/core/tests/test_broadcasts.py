@@ -200,7 +200,7 @@ class BroadcastSendTests(TestCase):
             campaign=self.campaign, message=self.msg2, position=1
         )
 
-    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.broadcasts.send_broadcast_message")
     @patch("apps.core.tasks.process_broadcast_run")
     def test_start_and_process_sends_both_clears_bot_blocked(self, mock_task, mock_send):
         mock_send.return_value = {"message_id": 1}
@@ -227,7 +227,7 @@ class BroadcastSendTests(TestCase):
         tick = tick_due_campaigns()
         self.assertEqual(tick["started"], 0)
 
-    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.broadcasts.send_broadcast_message")
     @patch("apps.core.tasks.process_broadcast_run")
     def test_bot_blocked_still_attempts_and_marks_flag(self, mock_task, mock_send):
         mock_task.apply_async = lambda *a, **k: None
@@ -261,7 +261,7 @@ class BroadcastSendTests(TestCase):
         self.assertEqual(tick["started"], 0)
         mock_task.apply_async.assert_not_called()
 
-    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.broadcasts.send_broadcast_message")
     @patch("apps.core.tasks.process_broadcast_run")
     def test_delivery_idempotent_unique_per_run(self, mock_task, mock_send):
         mock_task.apply_async = lambda *a, **k: None
@@ -328,9 +328,9 @@ class BroadcastMessageButtonTests(TestCase):
         msg = BroadcastMessage.objects.create(name="plain", text="Hi")
         self.assertIsNone(build_message_reply_markup(msg))
 
-    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.broadcasts.send_broadcast_message")
     @patch("apps.core.tasks.process_broadcast_run")
-    def test_send_passes_reply_markup(self, mock_task, mock_send):
+    def test_send_passes_message_with_buttons(self, mock_task, mock_send):
         from apps.core.models import BroadcastMessageButton
         from apps.core.services import get_or_create_app_config
 
@@ -364,17 +364,40 @@ class BroadcastMessageButtonTests(TestCase):
         self.assertTrue(result.get("ok"), result)
         process_run(result["run_id"])
         self.assertEqual(mock_send.call_count, 1)
-        kwargs = mock_send.call_args.kwargs
-        self.assertEqual(
-            kwargs["reply_markup"],
-            {
-                "inline_keyboard": [
-                    [
-                        {
-                            "text": "Открыть StarPay",
-                            "web_app": {"url": "https://starpay.example/ru"},
-                        }
-                    ]
-                ]
-            },
+        sent_msg = mock_send.call_args.kwargs["message"]
+        self.assertEqual(sent_msg.pk, msg.pk)
+        self.assertEqual(sent_msg.buttons.filter(is_active=True).count(), 1)
+
+    def test_send_broadcast_message_sticker_only(self):
+        from apps.core.broadcast_send import send_broadcast_message
+
+        msg = BroadcastMessage.objects.create(
+            name="sticker-msg",
+            content_type=BroadcastMessage.CONTENT_STICKER,
+            sticker_file_id="CAACAgIAAxkBAAStub",
+            text="ignored",
         )
+        with patch("apps.core.broadcast_send.send_broadcast_sticker") as mock_sticker:
+            with patch("apps.core.broadcast_send.send_broadcast_text") as mock_text:
+                mock_sticker.return_value = {"message_id": 9}
+                send_broadcast_message(token="t", chat_id=1, message=msg)
+        mock_sticker.assert_called_once()
+        self.assertEqual(mock_sticker.call_args.kwargs["sticker_file_id"], "CAACAgIAAxkBAAStub")
+        mock_text.assert_not_called()
+
+    def test_send_broadcast_message_text_ignores_sticker_id(self):
+        from apps.core.broadcast_send import send_broadcast_message
+
+        msg = BroadcastMessage.objects.create(
+            name="text-msg",
+            content_type=BroadcastMessage.CONTENT_TEXT,
+            text="Hello",
+            sticker_file_id="SHOULD_NOT_SEND",
+        )
+        with patch("apps.core.broadcast_send.send_broadcast_sticker") as mock_sticker:
+            with patch("apps.core.broadcast_send.send_broadcast_text") as mock_text:
+                mock_text.return_value = {"message_id": 9}
+                send_broadcast_message(token="t", chat_id=1, message=msg)
+        mock_text.assert_called_once()
+        self.assertEqual(mock_text.call_args.kwargs["text"], "Hello")
+        mock_sticker.assert_not_called()
