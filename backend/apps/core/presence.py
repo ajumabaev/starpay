@@ -127,3 +127,31 @@ def apply_analytics_presence(user_id: int | None, event_types: list[str]) -> Non
         return
     if types & PRESENCE_TOUCH_EVENTS:
         touch_presence(int(user_id), source="analytics")
+        _touch_miniapp_activity(int(user_id))
+
+
+# Persist durable last_miniapp_at at most once per this window (avoid write storms).
+_MINIAPP_DB_TOUCH_SECONDS = 300
+
+
+def _touch_miniapp_activity(user_id: int) -> None:
+    """Refresh User.last_miniapp_at from live Mini App sessions (throttled)."""
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return
+    from django.core.cache import cache
+    from django.utils import timezone
+
+    from .models import User
+
+    key = f"starpay:miniapp_db_touch:{uid}"
+    try:
+        if not cache.add(key, "1", timeout=_MINIAPP_DB_TOUCH_SECONDS):
+            return
+    except Exception:
+        # Cache down — still try a DB write; worst case more updates.
+        pass
+    try:
+        User.objects.filter(pk=uid).update(last_miniapp_at=timezone.now())
+    except Exception:
+        logger.debug("miniapp_activity_touch_failed", extra={"user_id": uid}, exc_info=True)

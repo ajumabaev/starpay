@@ -218,7 +218,7 @@ class User(AbstractUser):
     last_miniapp_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="Last Mini App / WebApp auth touch.",
+        help_text="Last Mini App / website activity (login, session, page view, heartbeat).",
     )
     money_ops_frozen = models.BooleanField(
         default=False,
@@ -2871,9 +2871,9 @@ class BroadcastCampaign(models.Model):
     inactive_only = models.BooleanField(
         default=False,
         help_text=(
-            "If enabled, further restrict the audience (including when mode is All users) "
-            "to those whose last bot AND Mini App activity is strictly older than the "
-            "threshold, or who never interacted."
+            "If enabled, only users with NO recent bot interaction AND NO recent website "
+            "activity (Mini App sessions / login) past the threshold — or who never "
+            "interacted. Anyone who used bot OR site within the window is skipped."
         ),
     )
     inactive_unit = models.CharField(

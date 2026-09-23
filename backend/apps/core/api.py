@@ -387,6 +387,12 @@ def auth_refresh(request):
         raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
     if user.is_blocked:
         raise ClientError("USER_BLOCKED", "User is blocked", 403)
+    from django.utils import timezone as dj_timezone
+
+    now = dj_timezone.now()
+    user.last_login = now
+    user.last_miniapp_at = now
+    user.save(update_fields=["last_login", "last_miniapp_at"])
     access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
     refresh = create_refresh_token(user_id=user.id)
     response = JsonResponse({"client_message": "Session refreshed", "user": _user_payload(user)})

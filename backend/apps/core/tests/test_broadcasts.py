@@ -70,6 +70,30 @@ class BroadcastAudienceTests(TestCase):
         self.assertNotIn(self.app_only.id, ids)
         self.assertNotIn(self.no_tg.id, ids)
 
+    def test_recent_analytics_session_excludes_even_if_fields_stale(self):
+        """Website sessions in AnalyticsEvent count as activity (bot OR site)."""
+        from apps.core.models import AnalyticsEvent
+
+        stale = User.objects.create_user(
+            username="tg_bc_stale_fields",
+            telegram_id=910020,
+            last_bot_interaction_at=self.now - timedelta(days=40),
+            last_miniapp_at=self.now - timedelta(days=40),
+            last_login=self.now - timedelta(days=40),
+        )
+        AnalyticsEvent.objects.create(
+            user=stale,
+            event_type="session_start",
+            session_id="s1",
+            source=AnalyticsEvent.SOURCE_WEB,
+        )
+        # auto_now_add bypass: force recent created_at
+        AnalyticsEvent.objects.filter(user=stale).update(created_at=self.now - timedelta(hours=2))
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(self.campaign).values_list("id", flat=True))
+        self.assertNotIn(stale.id, ids)
+        self.assertIn(self.never.id, ids)
+
     def test_inactive_is_strictly_more_than_n_days(self):
         """7 days means last seen < now−7d (more than 7 days), not exactly 7 days."""
         exactly_7d = User.objects.create_user(

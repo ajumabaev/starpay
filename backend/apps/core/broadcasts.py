@@ -9,7 +9,7 @@ from typing import Any
 
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
@@ -64,30 +64,35 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
     Filters stack:
     1. Must have telegram_id
     2. audience_mode: all | selected | single
-    3. inactive_only (if enabled) — applied on top of (1)+(2), including when mode is ``all``
-    4. once_per_inactivity (if inactive_only) — skip users already sent this campaign
-       since their last bot/miniapp/login activity (one notify per idle streak)
+    3. inactive_only — no recent bot AND no recent website activity
+       (last_bot_interaction_at / last_miniapp_at / last_login / AnalyticsEvent sessions)
+    4. once_per_inactivity — skip users already sent this campaign since last activity
     """
+    from .models import AnalyticsEvent
+
     qs = User.objects.filter(telegram_id__isnull=False).exclude(telegram_id=0)
     if campaign.audience_mode in (
         BroadcastCampaign.AUDIENCE_SELECTED,
         BroadcastCampaign.AUDIENCE_SINGLE,
     ):
         qs = qs.filter(pk__in=campaign.audience_users.values_list("pk", flat=True))
-    # audience_mode=all: no M2M filter — still subject to inactive_only below.
 
     if campaign.inactive_only:
-        # Strictly older than now−N: inactivity duration > N (not ≥ N / not “exactly N”).
-        # Example N=7 days: last_seen == now−7d → excluded; last_seen < now−7d → included.
+        # Active = at least one touch with bot OR website within the window.
+        # Inactive = none of those (or never interacted).
         threshold = timezone.now() - interval_timedelta(
             campaign.inactive_unit,
             campaign.inactive_value,
         )
-        qs = qs.filter(
-            Q(last_bot_interaction_at__isnull=True)
-            | Q(last_bot_interaction_at__lt=threshold),
-            Q(last_miniapp_at__isnull=True) | Q(last_miniapp_at__lt=threshold),
-            Q(last_login__isnull=True) | Q(last_login__lt=threshold),
+        recent_site_events = AnalyticsEvent.objects.filter(
+            user_id=OuterRef("pk"),
+            created_at__gte=threshold,
+        ).exclude(event_type="page_leave")
+        qs = qs.exclude(
+            Q(last_bot_interaction_at__gte=threshold)
+            | Q(last_miniapp_at__gte=threshold)
+            | Q(last_login__gte=threshold)
+            | Exists(recent_site_events)
         )
 
         if campaign.once_per_inactivity:
@@ -108,8 +113,6 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
                     "last_login",
                 ),
             ).filter(
-                # Never sent this campaign, OR user interacted after the last successful send
-                # (idle streak reset) and is again past the inactive threshold above.
                 Q(_bcast_last_sent__isnull=True)
                 | Q(
                     _bcast_last_activity__isnull=False,
