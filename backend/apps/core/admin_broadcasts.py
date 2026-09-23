@@ -44,7 +44,10 @@ class BroadcastMessageButtonAdminForm(forms.ModelForm):
         textarea=False,
         maxlength=64,
         label=_("Button labels"),
-        help_text=_("Optional overrides per locale. Empty → bot defaults (Open StarPay)."),
+        help_text=_(
+            "Optional overrides. Leave empty to use bot defaults "
+            "(📱 Open StarPay / Открыть StarPay / StarPay ni ochish)."
+        ),
     )
 
     class Meta:
@@ -59,6 +62,9 @@ class BroadcastMessageButtonAdminForm(forms.ModelForm):
             "ru": getattr(inst, "label_ru", "") or "",
             "uz": getattr(inst, "label_uz", "") or "",
         }
+        # New inline rows default to active Open StarPay.
+        if not getattr(inst, "pk", None):
+            self.fields["is_active"].initial = True
 
     def save(self, commit=True):
         obj = super().save(commit=False)
@@ -74,11 +80,17 @@ class BroadcastMessageButtonAdminForm(forms.ModelForm):
 class BroadcastMessageButtonInline(TabularInline):
     model = BroadcastMessageButton
     form = BroadcastMessageButtonAdminForm
-    extra = 1
+    # No phantom empty row — an unsaved "Open StarPay" line looked configured but never sent.
+    extra = 0
+    min_num = 0
     ordering = ("position", "id")
     ordering_field = "position"
     hide_ordering_field = True
     fields = ("preset", "labels", "is_active")
+    verbose_name = _("Button")
+    verbose_name_plural = _(
+        "Buttons (add Open StarPay here — without a saved row the message has no keyboard)"
+    )
 
 
 class BroadcastCampaignMessageInline(TabularInline):
@@ -194,6 +206,32 @@ class BroadcastMessageAdmin(UnfoldModelAdmin):
     @admin.display(description=_("Buttons"))
     def button_count(self, obj: BroadcastMessage) -> int:
         return obj.buttons.filter(is_active=True).count()
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        msg = form.instance
+        if msg.buttons.count() == 0:
+            if not change:
+                BroadcastMessageButton.objects.create(
+                    message=msg,
+                    preset=BroadcastMessageButton.PRESET_OPEN_STARPAY,
+                    position=0,
+                    is_active=True,
+                )
+                messages.info(request, _("Added default Open StarPay button."))
+            else:
+                messages.warning(
+                    request,
+                    _(
+                        "No buttons saved on this message — Telegram will get text/sticker "
+                        "without a keyboard. Click «Add another Button», then Save."
+                    ),
+                )
+        elif msg.buttons.filter(is_active=True).count() < 1:
+            messages.warning(
+                request,
+                _("All buttons are inactive — message will send without a keyboard."),
+            )
 
 
 @admin.register(BroadcastCampaign, site=admin_site)

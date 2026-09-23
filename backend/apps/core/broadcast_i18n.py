@@ -91,5 +91,10 @@ def resolve_button_cell(button, locale: str | None) -> dict | None:
         return None
     preset = (getattr(button, "preset", None) or PRESET_OPEN_STARPAY).strip()
     if preset == PRESET_OPEN_STARPAY:
-        return {"text": label, "web_app": {"url": webapp_page_url(locale, "home")}}
+        url = webapp_page_url(locale, "home")
+        if not (url or "").lower().startswith("https://"):
+            raise RuntimeError(
+                f"Open StarPay web_app URL must be https:// (WEBAPP_ENTRY_URL / PUBLIC_ORIGIN); got {url!r}"
+            )
+        return {"text": label, "web_app": {"url": url}}
     return None
