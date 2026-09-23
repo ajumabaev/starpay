@@ -1,0 +1,95 @@
+"""Locale helpers for Telegram broadcast messages / preset buttons."""
+
+from __future__ import annotations
+
+from django.conf import settings
+
+SUPPORTED_LOCALES = ("en", "ru", "uz")
+
+# Defaults match bot/i18n.py btn_open_app (keep in sync).
+PRESET_OPEN_STARPAY = "open_starpay"
+
+BUTTON_PRESET_CHOICES = [
+    (PRESET_OPEN_STARPAY, "Open StarPay"),
+]
+
+DEFAULT_BUTTON_LABELS: dict[str, dict[str, str]] = {
+    PRESET_OPEN_STARPAY: {
+        "en": "📱 Open StarPay",
+        "ru": "📱 Открыть StarPay",
+        "uz": "📱 StarPay ni ochish",
+    },
+}
+
+
+def normalize_locale(locale: str | None) -> str:
+    raw = (locale or "").strip().lower().replace("_", "-")
+    primary = raw.split("-", 1)[0] if raw else ""
+    return primary if primary in SUPPORTED_LOCALES else "en"
+
+
+def webapp_origin() -> str:
+    base = (getattr(settings, "WEBAPP_ENTRY_URL", None) or settings.PUBLIC_ORIGIN or "").rstrip("/")
+    for loc in SUPPORTED_LOCALES:
+        suffix = f"/{loc}"
+        if base.endswith(suffix):
+            return base[: -len(suffix)]
+    return base.rstrip("/")
+
+
+def webapp_page_url(locale: str, page_key: str = "home") -> str:
+    """Same path rules as bot/main.py WEBAPP_PAGES."""
+    loc = normalize_locale(locale)
+    paths = {"home": "", "stars": "/stars", "gifts": "/gifts"}
+    path = paths.get(page_key, "")
+    return f"{webapp_origin()}/{loc}{path}"
+
+
+def pick_locale_text(texts: dict[str, str], locale: str | None) -> str:
+    """Prefer user locale, then en, then any non-empty."""
+    loc = normalize_locale(locale)
+    for key in (loc, "en", "ru", "uz"):
+        val = (texts.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def message_texts(message) -> dict[str, str]:
+    return {
+        "en": (getattr(message, "text_en", None) or "").strip(),
+        "ru": (getattr(message, "text_ru", None) or "").strip(),
+        "uz": (getattr(message, "text_uz", None) or "").strip(),
+    }
+
+
+def resolve_message_text(message, locale: str | None) -> str:
+    return pick_locale_text(message_texts(message), locale)
+
+
+def button_label_texts(button) -> dict[str, str]:
+    return {
+        "en": (getattr(button, "label_en", None) or "").strip(),
+        "ru": (getattr(button, "label_ru", None) or "").strip(),
+        "uz": (getattr(button, "label_uz", None) or "").strip(),
+    }
+
+
+def resolve_button_label(button, locale: str | None) -> str:
+    custom = pick_locale_text(button_label_texts(button), locale)
+    if custom:
+        return custom[:64]
+    preset = (getattr(button, "preset", None) or PRESET_OPEN_STARPAY).strip()
+    defaults = DEFAULT_BUTTON_LABELS.get(preset) or DEFAULT_BUTTON_LABELS[PRESET_OPEN_STARPAY]
+    return pick_locale_text(defaults, locale)[:64]
+
+
+def resolve_button_cell(button, locale: str | None) -> dict | None:
+    """Telegram inline keyboard button dict for a preset."""
+    label = resolve_button_label(button, locale)
+    if not label:
+        return None
+    preset = (getattr(button, "preset", None) or PRESET_OPEN_STARPAY).strip()
+    if preset == PRESET_OPEN_STARPAY:
+        return {"text": label, "web_app": {"url": webapp_page_url(locale, "home")}}
+    return None

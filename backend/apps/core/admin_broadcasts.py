@@ -14,6 +14,7 @@ from unfold.admin import TabularInline
 from unfold.decorators import action
 
 from .admin_badges import BrowseOnlyMixin, status_badge
+from .admin_broadcast_widgets import LocaleTabsField
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .models import (
@@ -38,21 +39,36 @@ apply_admin_model_labels(
 
 
 class BroadcastMessageButtonAdminForm(forms.ModelForm):
+    labels = LocaleTabsField(
+        required=False,
+        textarea=False,
+        maxlength=64,
+        label=_("Button labels"),
+        help_text=_("Optional overrides per locale. Empty → bot defaults (Open StarPay)."),
+    )
+
     class Meta:
         model = BroadcastMessageButton
-        fields = "__all__"
+        fields = ("preset", "is_active")
 
-    def clean_url(self):
-        url = (self.cleaned_data.get("url") or "").strip()
-        if url and not url.lower().startswith("https://"):
-            raise ValidationError(_("Button URL must start with https://"))
-        return url
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        inst = self.instance
+        self.fields["labels"].initial = {
+            "en": getattr(inst, "label_en", "") or "",
+            "ru": getattr(inst, "label_ru", "") or "",
+            "uz": getattr(inst, "label_uz", "") or "",
+        }
 
-    def clean_text(self):
-        text = (self.cleaned_data.get("text") or "").strip()
-        if not text:
-            raise ValidationError(_("Button text is required."))
-        return text[:64]
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        labels = self.cleaned_data.get("labels") or {}
+        obj.label_en = (labels.get("en") or "")[:64]
+        obj.label_ru = (labels.get("ru") or "")[:64]
+        obj.label_uz = (labels.get("uz") or "")[:64]
+        if commit:
+            obj.save()
+        return obj
 
 
 class BroadcastMessageButtonInline(TabularInline):
@@ -62,7 +78,7 @@ class BroadcastMessageButtonInline(TabularInline):
     ordering = ("position", "id")
     ordering_field = "position"
     hide_ordering_field = True
-    fields = ("text", "url", "kind", "is_active")
+    fields = ("preset", "labels", "is_active")
 
 
 class BroadcastCampaignMessageInline(TabularInline):
@@ -99,27 +115,52 @@ class BroadcastCampaignAdminForm(forms.ModelForm):
 
 
 class BroadcastMessageAdminForm(forms.ModelForm):
+    body = LocaleTabsField(
+        required=False,
+        textarea=True,
+        rows=8,
+        label=_("Message text"),
+        help_text=_("Localized body (EN required for text messages). Ignored for stickers."),
+    )
+
     class Meta:
         model = BroadcastMessage
-        fields = "__all__"
+        fields = ("name", "is_active", "content_type", "parse_mode", "sticker_file_id")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        inst = self.instance
+        self.fields["body"].initial = {
+            "en": getattr(inst, "text_en", "") or "",
+            "ru": getattr(inst, "text_ru", "") or "",
+            "uz": getattr(inst, "text_uz", "") or "",
+        }
 
     def clean(self):
         cleaned = super().clean()
         content_type = cleaned.get("content_type") or BroadcastMessage.CONTENT_TEXT
-        text = (cleaned.get("text") or "").strip()
+        body = cleaned.get("body") or {}
         sticker = (cleaned.get("sticker_file_id") or "").strip()
         if content_type == BroadcastMessage.CONTENT_STICKER:
             if not sticker:
                 raise ValidationError({"sticker_file_id": _("Sticker file_id is required.")})
             cleaned["sticker_file_id"] = sticker
-            # Text is ignored for sticker messages.
-            cleaned["text"] = ""
+            cleaned["body"] = {"en": "", "ru": "", "uz": ""}
         else:
-            if not text:
-                raise ValidationError({"text": _("Message text is required.")})
-            cleaned["text"] = text
+            if not (body.get("en") or "").strip():
+                raise ValidationError({"body": _("English message text is required.")})
             cleaned["sticker_file_id"] = ""
         return cleaned
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        body = self.cleaned_data.get("body") or {}
+        obj.text_en = (body.get("en") or "").strip()
+        obj.text_ru = (body.get("ru") or "").strip()
+        obj.text_uz = (body.get("uz") or "").strip()
+        if commit:
+            obj.save()
+        return obj
 
 
 @admin.register(BroadcastMessage, site=admin_site)
@@ -127,7 +168,7 @@ class BroadcastMessageAdmin(UnfoldModelAdmin):
     form = BroadcastMessageAdminForm
     list_display = ("id", "name", "content_type", "is_active", "parse_mode", "button_count", "updated_at")
     list_filter = ("is_active", "content_type", "parse_mode")
-    search_fields = ("name", "text", "sticker_file_id")
+    search_fields = ("name", "text_en", "text_ru", "text_uz", "sticker_file_id")
     ordering = ("-updated_at",)
     inlines = (BroadcastMessageButtonInline,)
     fieldsets = (
@@ -135,8 +176,8 @@ class BroadcastMessageAdmin(UnfoldModelAdmin):
         (
             _("Text"),
             {
-                "fields": ("text", "parse_mode"),
-                "description": _("Used when content type is Text. Ignored for Stickers."),
+                "fields": ("body", "parse_mode"),
+                "description": _("Tabs: English / Русский / Oʻzbekcha. Used when content type is Text."),
             },
         ),
         (
@@ -179,7 +220,13 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
     fieldsets = (
         (
             None,
-            {"fields": ("name", "is_active")},
+            {
+                "fields": ("name", "is_active"),
+                "description": _(
+                    "Once campaigns auto-disable after a successful run. "
+                    "Turn Active on again and Save to re-arm (clears Once completed)."
+                ),
+            },
         ),
         (
             _("Audience"),
@@ -213,6 +260,23 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
         ),
     )
 
+    def save_model(self, request, obj: BroadcastCampaign, form, change):
+        """Re-arm once campaigns when Active is on but a previous once run already finished."""
+        rearmed = False
+        if obj.is_active and obj.schedule_mode == BroadcastCampaign.SCHEDULE_ONCE and obj.once_completed_at:
+            obj.once_completed_at = None
+            if obj.next_run_at is None:
+                obj.next_run_at = timezone.now()
+            rearmed = True
+        elif obj.is_active and obj.next_run_at is None:
+            obj.next_run_at = timezone.now()
+        super().save_model(request, obj, form, change)
+        if rearmed:
+            messages.info(
+                request,
+                _("Once campaign re-armed: Once completed cleared, next run scheduled now."),
+            )
+
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         campaign = form.instance
@@ -228,14 +292,17 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
             errors.append(str(_("Add at least one message to the campaign.")))
         for err in errors:
             messages.error(request, err)
-        if not errors and campaign.is_active and campaign.next_run_at is None:
-            if campaign.schedule_mode == BroadcastCampaign.SCHEDULE_ONCE:
-                if campaign.once_completed_at is None:
-                    campaign.next_run_at = timezone.now()
-                    campaign.save(update_fields=["next_run_at", "updated_at"])
-            else:
-                campaign.next_run_at = timezone.now()
-                campaign.save(update_fields=["next_run_at", "updated_at"])
+        if (
+            not errors
+            and campaign.is_active
+            and campaign.next_run_at is None
+            and (
+                campaign.schedule_mode != BroadcastCampaign.SCHEDULE_ONCE
+                or campaign.once_completed_at is None
+            )
+        ):
+            campaign.next_run_at = timezone.now()
+            campaign.save(update_fields=["next_run_at", "updated_at"])
 
     @action(description=_("Run now"))
     def run_now(self, request, object_id):

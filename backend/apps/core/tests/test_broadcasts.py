@@ -118,6 +118,37 @@ class BroadcastAudienceTests(TestCase):
         ids = list(resolve_audience(c).values_list("id", flat=True))
         self.assertEqual(ids, [self.app_only.id])
 
+    def test_all_without_inactive_includes_active_users(self):
+        c = BroadcastCampaign.objects.create(
+            name="all-plain",
+            audience_mode=BroadcastCampaign.AUDIENCE_ALL,
+            inactive_only=False,
+        )
+        ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertIn(self.never.id, ids)
+        self.assertIn(self.bot_only.id, ids)
+        self.assertIn(self.app_only.id, ids)
+        self.assertIn(self.both_old.id, ids)
+        self.assertNotIn(self.no_tg.id, ids)
+
+    def test_all_plus_inactive_still_filters_strictly(self):
+        """All users + inactive_only → inactive filter is AND, not ignored."""
+        c = BroadcastCampaign.objects.create(
+            name="all-inactive",
+            audience_mode=BroadcastCampaign.AUDIENCE_ALL,
+            inactive_only=True,
+            inactive_unit=BroadcastCampaign.UNIT_DAYS,
+            inactive_value=7,
+        )
+        # leftover M2M must not widen audience when mode is all
+        c.audience_users.add(self.bot_only)
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertIn(self.never.id, ids)
+        self.assertIn(self.both_old.id, ids)
+        self.assertNotIn(self.bot_only.id, ids)
+        self.assertNotIn(self.app_only.id, ids)
+
 
 @override_settings(
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
@@ -182,8 +213,8 @@ class BroadcastSendTests(TestCase):
             bot_blocked=True,
             bot_blocked_at=timezone.now(),
         )
-        self.msg1 = BroadcastMessage.objects.create(name="m1", text="Hello <b>1</b>")
-        self.msg2 = BroadcastMessage.objects.create(name="m2", text="Hello 2")
+        self.msg1 = BroadcastMessage.objects.create(name="m1", text_en="Hello <b>1</b>")
+        self.msg2 = BroadcastMessage.objects.create(name="m2", text_en="Hello 2")
         self.campaign = BroadcastCampaign.objects.create(
             name="send-camp",
             is_active=True,
@@ -284,49 +315,35 @@ class BroadcastSendTests(TestCase):
     DEBUG=True,
 )
 class BroadcastMessageButtonTests(TestCase):
-    def test_build_markup_web_app_and_url(self):
+    def test_build_markup_open_starpay_localized(self):
         from apps.core.broadcast_send import build_message_reply_markup
         from apps.core.models import BroadcastMessageButton
 
-        msg = BroadcastMessage.objects.create(name="with-btn", text="Hi")
+        msg = BroadcastMessage.objects.create(name="with-btn", text_en="Hi")
         BroadcastMessageButton.objects.create(
             message=msg,
-            text="Открыть StarPay",
-            url="https://example.com/ru",
-            kind=BroadcastMessageButton.KIND_WEB_APP,
+            preset=BroadcastMessageButton.PRESET_OPEN_STARPAY,
+            label_ru="📱 Открыть StarPay",
             position=0,
         )
         BroadcastMessageButton.objects.create(
             message=msg,
-            text="Support",
-            url="https://t.me/support",
-            kind=BroadcastMessageButton.KIND_URL,
+            preset=BroadcastMessageButton.PRESET_OPEN_STARPAY,
             position=1,
-        )
-        BroadcastMessageButton.objects.create(
-            message=msg,
-            text="Hidden",
-            url="https://example.com/x",
-            kind=BroadcastMessageButton.KIND_URL,
-            position=2,
             is_active=False,
         )
-        markup = build_message_reply_markup(msg)
-        self.assertEqual(
-            markup,
-            {
-                "inline_keyboard": [
-                    [{"text": "Открыть StarPay", "web_app": {"url": "https://example.com/ru"}}],
-                    [{"text": "Support", "url": "https://t.me/support"}],
-                ]
-            },
-        )
+        with override_settings(WEBAPP_ENTRY_URL="https://example.com/en", PUBLIC_ORIGIN="https://example.com"):
+            markup = build_message_reply_markup(msg, "ru")
+        self.assertEqual(len(markup["inline_keyboard"]), 1)
+        cell = markup["inline_keyboard"][0][0]
+        self.assertEqual(cell["text"], "📱 Открыть StarPay")
+        self.assertEqual(cell["web_app"]["url"], "https://example.com/ru")
 
     def test_no_buttons_means_no_markup(self):
         from apps.core.broadcast_send import build_message_reply_markup
 
-        msg = BroadcastMessage.objects.create(name="plain", text="Hi")
-        self.assertIsNone(build_message_reply_markup(msg))
+        msg = BroadcastMessage.objects.create(name="plain", text_en="Hi")
+        self.assertIsNone(build_message_reply_markup(msg, "en"))
 
     @patch("apps.core.broadcasts.send_broadcast_message")
     @patch("apps.core.tasks.process_broadcast_run")
@@ -341,13 +358,17 @@ class BroadcastMessageButtonTests(TestCase):
         mock_task.apply_async = lambda *a, **k: None
         mock_send.return_value = {"message_id": 1}
 
-        user = User.objects.create_user(username="tg_bc_btn", telegram_id=930001)
-        msg = BroadcastMessage.objects.create(name="btn-msg", text="Open app")
+        user = User.objects.create_user(
+            username="tg_bc_btn", telegram_id=930001, locale="uz"
+        )
+        msg = BroadcastMessage.objects.create(
+            name="btn-msg",
+            text_en="Open app",
+            text_uz="Ilovani oching",
+        )
         BroadcastMessageButton.objects.create(
             message=msg,
-            text="Открыть StarPay",
-            url="https://starpay.example/ru",
-            kind=BroadcastMessageButton.KIND_WEB_APP,
+            preset=BroadcastMessageButton.PRESET_OPEN_STARPAY,
             position=0,
         )
         campaign = BroadcastCampaign.objects.create(
@@ -364,9 +385,9 @@ class BroadcastMessageButtonTests(TestCase):
         self.assertTrue(result.get("ok"), result)
         process_run(result["run_id"])
         self.assertEqual(mock_send.call_count, 1)
-        sent_msg = mock_send.call_args.kwargs["message"]
-        self.assertEqual(sent_msg.pk, msg.pk)
-        self.assertEqual(sent_msg.buttons.filter(is_active=True).count(), 1)
+        kwargs = mock_send.call_args.kwargs
+        self.assertEqual(kwargs["message"].pk, msg.pk)
+        self.assertEqual(kwargs["locale"], "uz")
 
     def test_send_broadcast_message_sticker_only(self):
         from apps.core.broadcast_send import send_broadcast_message
@@ -375,29 +396,30 @@ class BroadcastMessageButtonTests(TestCase):
             name="sticker-msg",
             content_type=BroadcastMessage.CONTENT_STICKER,
             sticker_file_id="CAACAgIAAxkBAAStub",
-            text="ignored",
+            text_en="ignored",
         )
         with patch("apps.core.broadcast_send.send_broadcast_sticker") as mock_sticker:
             with patch("apps.core.broadcast_send.send_broadcast_text") as mock_text:
                 mock_sticker.return_value = {"message_id": 9}
-                send_broadcast_message(token="t", chat_id=1, message=msg)
+                send_broadcast_message(token="t", chat_id=1, message=msg, locale="ru")
         mock_sticker.assert_called_once()
         self.assertEqual(mock_sticker.call_args.kwargs["sticker_file_id"], "CAACAgIAAxkBAAStub")
         mock_text.assert_not_called()
 
-    def test_send_broadcast_message_text_ignores_sticker_id(self):
+    def test_send_broadcast_message_picks_locale_text(self):
         from apps.core.broadcast_send import send_broadcast_message
 
         msg = BroadcastMessage.objects.create(
             name="text-msg",
             content_type=BroadcastMessage.CONTENT_TEXT,
-            text="Hello",
+            text_en="Hello",
+            text_ru="Привет",
             sticker_file_id="SHOULD_NOT_SEND",
         )
         with patch("apps.core.broadcast_send.send_broadcast_sticker") as mock_sticker:
             with patch("apps.core.broadcast_send.send_broadcast_text") as mock_text:
                 mock_text.return_value = {"message_id": 9}
-                send_broadcast_message(token="t", chat_id=1, message=msg)
+                send_broadcast_message(token="t", chat_id=1, message=msg, locale="ru")
         mock_text.assert_called_once()
-        self.assertEqual(mock_text.call_args.kwargs["text"], "Hello")
+        self.assertEqual(mock_text.call_args.kwargs["text"], "Привет")
         mock_sticker.assert_not_called()

@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from .broadcast_i18n import resolve_button_cell, resolve_message_text
+
 logger = logging.getLogger(__name__)
 
 TG_API = "https://api.telegram.org"
@@ -36,10 +38,8 @@ def is_bot_block_error(exc: BaseException | str) -> bool:
     return any(marker in desc for marker in _BLOCK_MARKERS)
 
 
-def build_message_reply_markup(message) -> dict[str, Any] | None:
-    """Build Telegram InlineKeyboardMarkup from BroadcastMessage.buttons."""
-    from .models import BroadcastMessageButton
-
+def build_message_reply_markup(message, locale: str | None) -> dict[str, Any] | None:
+    """Build Telegram InlineKeyboardMarkup from preset buttons for a locale."""
     buttons = list(
         message.buttons.filter(is_active=True).order_by("position", "id")
     )
@@ -48,18 +48,9 @@ def build_message_reply_markup(message) -> dict[str, Any] | None:
 
     rows: list[list[dict[str, Any]]] = []
     for btn in buttons:
-        label = (btn.text or "").strip()[:64]
-        url = (btn.url or "").strip()
-        if not label or not url:
-            continue
-        cell: dict[str, Any] = {"text": label}
-        if btn.kind == BroadcastMessageButton.KIND_URL:
-            cell["url"] = url
-        else:
-            # Default / web_app — same pattern as bot start_keyboard Open StarPay.
-            cell["web_app"] = {"url": url}
-        rows.append([cell])
-
+        cell = resolve_button_cell(btn, locale)
+        if cell:
+            rows.append([cell])
     if not rows:
         return None
     return {"inline_keyboard": rows}
@@ -73,7 +64,6 @@ def send_broadcast_text(
     parse_mode: str = "HTML",
     reply_markup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Send one text message. Raises RuntimeError on Telegram API failure."""
     body: dict[str, Any] = {
         "chat_id": int(chat_id),
         "text": (text or "")[:4096],
@@ -94,7 +84,6 @@ def send_broadcast_sticker(
     sticker_file_id: str,
     reply_markup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Send one sticker by Telegram file_id. Raises RuntimeError on API failure."""
     body: dict[str, Any] = {
         "chat_id": int(chat_id),
         "sticker": (sticker_file_id or "").strip(),
@@ -109,11 +98,12 @@ def send_broadcast_message(
     token: str,
     chat_id: int,
     message,
+    locale: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch text or sticker send based on BroadcastMessage.content_type."""
+    """Dispatch text or sticker send; localize body + buttons for ``locale``."""
     from .models import BroadcastMessage
 
-    markup = build_message_reply_markup(message)
+    markup = build_message_reply_markup(message, locale)
     if message.content_type == BroadcastMessage.CONTENT_STICKER:
         file_id = (message.sticker_file_id or "").strip()
         if not file_id:
@@ -124,9 +114,9 @@ def send_broadcast_message(
             sticker_file_id=file_id,
             reply_markup=markup,
         )
-    text = (message.text or "").strip()
+    text = resolve_message_text(message, locale)
     if not text:
-        raise RuntimeError("text message missing body")
+        raise RuntimeError("text message missing localized body")
     return send_broadcast_text(
         token=token,
         chat_id=chat_id,

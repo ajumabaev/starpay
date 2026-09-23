@@ -52,12 +52,20 @@ def interval_timedelta(unit: str, value: int) -> timedelta:
 
 
 def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
+    """Resolve recipients.
+
+    Filters stack:
+    1. Must have telegram_id
+    2. audience_mode: all | selected | single
+    3. inactive_only (if enabled) — applied on top of (1)+(2), including when mode is ``all``
+    """
     qs = User.objects.filter(telegram_id__isnull=False).exclude(telegram_id=0)
     if campaign.audience_mode in (
         BroadcastCampaign.AUDIENCE_SELECTED,
         BroadcastCampaign.AUDIENCE_SINGLE,
     ):
         qs = qs.filter(pk__in=campaign.audience_users.values_list("pk", flat=True))
+    # audience_mode=all: no M2M filter — still subject to inactive_only below.
 
     if campaign.inactive_only:
         # Strictly older than now−N: inactivity duration > N (not ≥ N / not “exactly N”).
@@ -124,6 +132,16 @@ def _set_user_cooldown(user_id: int) -> None:
         "1",
         timeout=USER_COOLDOWN_SECONDS,
     )
+
+
+def _wait_user_cooldown(user_id: int) -> None:
+    """Block until per-user cooldown expires (do not drop once-run deliveries)."""
+    if not _user_on_cooldown(user_id):
+        return
+    for _ in range(USER_COOLDOWN_SECONDS + 5):
+        if not _user_on_cooldown(user_id):
+            return
+        time.sleep(1)
 
 
 def _acquire_rate_slot() -> None:
@@ -197,6 +215,14 @@ def start_campaign_run(
 
         users = list(resolve_audience(campaign).only("id", "telegram_id"))
         now = timezone.now()
+        logger.info(
+            "broadcast_run_enqueue campaign=%s mode=%s inactive_only=%s targeted=%s messages=%s",
+            campaign_id,
+            campaign.audience_mode,
+            campaign.inactive_only,
+            len(users),
+            len(messages),
+        )
         with transaction.atomic():
             run = BroadcastRun.objects.create(
                 campaign=campaign,
@@ -391,13 +417,8 @@ def process_run(run_id: int) -> dict[str, Any]:
                     skipped += 1
                     continue
 
-                if last_user_id != user.pk and _user_on_cooldown(user.pk):
-                    delivery.status = BroadcastDelivery.STATUS_SKIPPED
-                    delivery.error_code = "cooldown"
-                    delivery.error_detail = "per-user broadcast cooldown"
-                    delivery.save(update_fields=["status", "error_code", "error_detail"])
-                    skipped += 1
-                    continue
+                if last_user_id != user.pk:
+                    _wait_user_cooldown(user.pk)
 
                 if last_user_id == user.pk and gap > 0:
                     time.sleep(gap)
@@ -409,6 +430,7 @@ def process_run(run_id: int) -> dict[str, Any]:
                         token=token,
                         chat_id=int(user.telegram_id),
                         message=msg,
+                        locale=user.locale or "en",
                     )
                 except Exception as exc:  # noqa: BLE001
                     detail = str(exc)[:255]

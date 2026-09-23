@@ -2757,13 +2757,15 @@ class BroadcastMessage(models.Model):
         choices=CONTENT_TYPE_CHOICES,
         default=CONTENT_TEXT,
         db_index=True,
-        help_text="Text: send body + buttons. Sticker: send only sticker_file_id (+ optional buttons).",
+        help_text="Text: localized body + buttons. Sticker: sticker_file_id only (+ optional buttons).",
     )
-    text = models.TextField(
+    text_en = models.TextField(
         blank=True,
         default="",
-        help_text="Telegram message body (max ~4096 chars). Used when content type is Text.",
+        help_text="English body (required for text messages).",
     )
+    text_ru = models.TextField(blank=True, default="")
+    text_uz = models.TextField(blank=True, default="")
     parse_mode = models.CharField(
         max_length=16,
         choices=PARSE_MODE_CHOICES,
@@ -2788,13 +2790,11 @@ class BroadcastMessage(models.Model):
 
 
 class BroadcastMessageButton(models.Model):
-    """Inline button attached to a broadcast message (configured on the message, not the campaign)."""
+    """Preset inline button on a broadcast message (labels localized; URL from preset)."""
 
-    KIND_WEB_APP = "web_app"
-    KIND_URL = "url"
-    KIND_CHOICES = [
-        (KIND_WEB_APP, _("Mini App (web_app) — same as bot Open StarPay")),
-        (KIND_URL, _("URL — opens in browser")),
+    PRESET_OPEN_STARPAY = "open_starpay"
+    PRESET_CHOICES = [
+        (PRESET_OPEN_STARPAY, _("Open StarPay")),
     ]
 
     message = models.ForeignKey(
@@ -2802,20 +2802,15 @@ class BroadcastMessageButton(models.Model):
         on_delete=models.CASCADE,
         related_name="buttons",
     )
-    text = models.CharField(
-        max_length=64,
-        help_text='Button label, e.g. "Открыть StarPay".',
+    preset = models.CharField(
+        max_length=32,
+        choices=PRESET_CHOICES,
+        default=PRESET_OPEN_STARPAY,
+        help_text="Built-in button. Empty labels use bot defaults per locale.",
     )
-    url = models.URLField(
-        max_length=512,
-        help_text="HTTPS URL (Mini App entry or any link).",
-    )
-    kind = models.CharField(
-        max_length=16,
-        choices=KIND_CHOICES,
-        default=KIND_WEB_APP,
-        help_text="web_app opens inside Telegram like /start; url opens externally.",
-    )
+    label_en = models.CharField(max_length=64, blank=True, default="")
+    label_ru = models.CharField(max_length=64, blank=True, default="")
+    label_uz = models.CharField(max_length=64, blank=True, default="")
     position = models.PositiveIntegerField(default=0, db_index=True)
     is_active = models.BooleanField(default=True)
 
@@ -2823,7 +2818,7 @@ class BroadcastMessageButton(models.Model):
         ordering = ["position", "id"]
 
     def __str__(self) -> str:
-        return f"{self.text} ({self.kind})"
+        return f"{self.preset}@{self.position}"
 
 
 class BroadcastCampaign(models.Model):
@@ -2865,6 +2860,7 @@ class BroadcastCampaign(models.Model):
         max_length=16,
         choices=AUDIENCE_CHOICES,
         default=AUDIENCE_ALL,
+        help_text="Base set of recipients. Filters below (inactive_only) always apply on top.",
     )
     audience_users = models.ManyToManyField(
         User,
@@ -2875,8 +2871,9 @@ class BroadcastCampaign(models.Model):
     inactive_only = models.BooleanField(
         default=False,
         help_text=(
-            "Only users whose last bot AND Mini App activity is older than the "
-            "threshold (strictly more than N units ago), or who never interacted."
+            "If enabled, further restrict the audience (including when mode is All users) "
+            "to those whose last bot AND Mini App activity is strictly older than the "
+            "threshold, or who never interacted."
         ),
     )
     inactive_unit = models.CharField(
