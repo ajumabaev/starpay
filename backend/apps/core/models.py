@@ -2889,9 +2889,11 @@ class BroadcastCampaign(models.Model):
     once_per_inactivity = models.BooleanField(
         default=True,
         help_text=(
-            "With inactive filter: each user gets at most one successful send per idle streak. "
-            "After a send they are skipped until they interact again, then stay idle past the "
-            "threshold again. Ignored when inactive_only is off."
+            "With inactive filter: after a successful send, wait another full inactive "
+            "window before reminding the same still-idle user (e.g. every 7 days while "
+            "they stay inactive). If they come back and go idle again, they can be "
+            "notified as soon as they pass the inactive threshold. Ignored when "
+            "inactive_only is off."
         ),
     )
 

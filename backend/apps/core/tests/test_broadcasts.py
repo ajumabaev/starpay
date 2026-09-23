@@ -172,8 +172,8 @@ class BroadcastAudienceTests(TestCase):
         self.assertIn(self.both_old.id, ids)
         self.assertNotIn(self.bot_only.id, ids)
 
-    def test_once_per_inactivity_skips_until_activity_resets(self):
-        """After a successful send, stay excluded until user interacts then goes idle again."""
+    def test_once_per_inactivity_skips_recent_send_while_still_idle(self):
+        """Still idle after notify → skip until another full inactive window since last send."""
         from apps.core.models import BroadcastDelivery, BroadcastRun
 
         c = BroadcastCampaign.objects.create(
@@ -193,7 +193,42 @@ class BroadcastAudienceTests(TestCase):
             targeted_count=1,
             sent_count=1,
         )
-        # Sent while user was already idle — still idle → skip
+        # Sent 1 day ago, still idle → too soon to remind
+        BroadcastDelivery.objects.create(
+            run=run,
+            campaign=c,
+            user=self.both_old,
+            message=msg,
+            status=BroadcastDelivery.STATUS_SENT,
+            sent_at=self.now - timedelta(days=1),
+        )
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertNotIn(self.both_old.id, ids)
+        self.assertIn(self.never.id, ids)
+
+        # Same idle streak, but last send older than 7d → remind again
+        BroadcastDelivery.objects.filter(user=self.both_old, campaign=c).update(
+            sent_at=self.now - timedelta(days=8)
+        )
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertIn(self.both_old.id, ids)
+
+    def test_once_per_inactivity_activity_reset_allows_sooner(self):
+        """Came back after send, then idle 7d again → eligible even if last send was recent."""
+        from apps.core.models import BroadcastDelivery, BroadcastRun
+
+        c = BroadcastCampaign.objects.create(
+            name="reengage-reset",
+            audience_mode=BroadcastCampaign.AUDIENCE_ALL,
+            inactive_only=True,
+            inactive_unit=BroadcastCampaign.UNIT_DAYS,
+            inactive_value=7,
+            once_per_inactivity=True,
+        )
+        msg = BroadcastMessage.objects.create(name="reset-msg", text_en="Hi")
+        run = BroadcastRun.objects.create(campaign=c, status=BroadcastRun.STATUS_COMPLETED)
         BroadcastDelivery.objects.create(
             run=run,
             campaign=c,
@@ -202,12 +237,7 @@ class BroadcastAudienceTests(TestCase):
             status=BroadcastDelivery.STATUS_SENT,
             sent_at=self.now - timedelta(days=20),
         )
-        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
-            ids = set(resolve_audience(c).values_list("id", flat=True))
-        self.assertNotIn(self.both_old.id, ids)
-        self.assertIn(self.never.id, ids)  # never sent
-
-        # User comes back AFTER the send, then goes idle again past 7d → eligible
+        # Activity after that send, then idle >7d
         self.both_old.last_bot_interaction_at = self.now - timedelta(days=10)
         self.both_old.last_miniapp_at = self.now - timedelta(days=10)
         self.both_old.last_login = self.now - timedelta(days=10)

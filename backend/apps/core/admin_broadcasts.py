@@ -260,8 +260,8 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
                 ),
                 "description": _(
                     "Re-engage: All users + Inactive only + 7 days + Once per inactivity "
-                    "+ Cyclic 1 day. Inactive = no bot AND no website (sessions) past threshold. "
-                    "Recent bot OR Mini App → skipped."
+                    "+ Cyclic 1 day. Inactive = no bot AND no website past threshold. "
+                    "Still idle after a send → remind again after another 7 days."
                 ),
             },
         ),

@@ -66,7 +66,9 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
     2. audience_mode: all | selected | single
     3. inactive_only — no recent bot AND no recent website activity
        (last_bot_interaction_at / last_miniapp_at / last_login / AnalyticsEvent sessions)
-    4. once_per_inactivity — skip users already sent this campaign since last activity
+    4. once_per_inactivity — while still idle, re-notify only after another full
+       inactive window since the last successful send (or sooner if they came back
+       and went idle again)
     """
     from .models import AnalyticsEvent
 
@@ -113,7 +115,10 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
                     "last_login",
                 ),
             ).filter(
+                # Never sent, OR last send older than inactive window (still idle → remind),
+                # OR user interacted after last send (streak reset; inactive filter already applied).
                 Q(_bcast_last_sent__isnull=True)
+                | Q(_bcast_last_sent__lt=threshold)
                 | Q(
                     _bcast_last_activity__isnull=False,
                     _bcast_last_activity__gt=F("_bcast_last_sent"),
