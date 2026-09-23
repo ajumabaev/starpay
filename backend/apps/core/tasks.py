@@ -424,3 +424,19 @@ def decay_risk_profiles_task() -> dict:
     from .risk.engine import decay_risk_profiles
 
     return _run_sync_task("decay_risk_profiles", decay_risk_profiles)
+
+
+@shared_task(acks_late=True)
+def tick_broadcast_campaigns() -> dict:
+    """Celery Beat: start due Telegram broadcast campaigns."""
+    from .broadcasts import tick_due_campaigns
+
+    return tick_due_campaigns()
+
+
+@shared_task(acks_late=True, soft_time_limit=3500, time_limit=3600)
+def process_broadcast_run(run_id: int) -> dict:
+    """Process queued deliveries for one broadcast run."""
+    from .broadcasts import process_run
+
+    return process_run(int(run_id))

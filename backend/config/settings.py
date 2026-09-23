@@ -204,6 +204,15 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.reconcile_pending_inpay_task",
         "schedule": 60.0,
     },
+    "tick-broadcast-campaigns-every-30-sec": {
+        "task": "apps.core.tasks.tick_broadcast_campaigns",
+        "schedule": 30.0,
+        "options": {"queue": "broadcasts"},
+    },
+}
+CELERY_TASK_ROUTES = {
+    "apps.core.tasks.tick_broadcast_campaigns": {"queue": "broadcasts"},
+    "apps.core.tasks.process_broadcast_run": {"queue": "broadcasts"},
 }
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

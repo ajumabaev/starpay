@@ -1191,6 +1191,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "locale",
         "preferred_currency",
         "is_blocked",
+        "bot_blocked",
         "money_ops_frozen",
         "reward_balance_frozen",
         "nft_inventory_frozen",
@@ -1201,6 +1202,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     list_select_related = ("referred_by",)
     list_filter = (
         "is_blocked",
+        "bot_blocked",
         "money_ops_frozen",
         "reward_balance_frozen",
         "nft_inventory_frozen",
@@ -1229,6 +1231,10 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "preferred_currency",
         "date_joined",
         "last_login",
+        "bot_blocked",
+        "bot_blocked_at",
+        "last_bot_interaction_at",
+        "last_miniapp_at",
         "referred_by_display",
         "reward_balance_summary",
         "invitee_stages_summary",
@@ -1307,7 +1313,16 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 ),
             },
         ),
-        (_("Dates"), {"fields": ("last_login", "date_joined")}),
+        (_("Dates"), {
+            "fields": (
+                "last_login",
+                "last_bot_interaction_at",
+                "last_miniapp_at",
+                "bot_blocked",
+                "bot_blocked_at",
+                "date_joined",
+            ),
+        }),
     )
     actions_detail = [
         "adjust_reward",

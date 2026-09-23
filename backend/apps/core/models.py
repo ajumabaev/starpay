@@ -202,6 +202,24 @@ class User(AbstractUser):
         default=False,
         help_text="Mini App ban: blocks API mutations and money settlement/fulfillment.",
     )
+    bot_blocked = models.BooleanField(
+        default=False,
+        help_text=(
+            "User blocked the Telegram bot (or chat is inaccessible). "
+            "Broadcasts still attempt delivery; cleared on successful send or inbound touch."
+        ),
+    )
+    bot_blocked_at = models.DateTimeField(null=True, blank=True)
+    last_bot_interaction_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Last inbound contact with the Telegram bot (e.g. /start).",
+    )
+    last_miniapp_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Last Mini App / WebApp auth touch.",
+    )
     money_ops_frozen = models.BooleanField(
         default=False,
         help_text=(
@@ -2710,3 +2728,282 @@ class UserTaskProgress(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user_id}:{self.definition_id}:{self.period_key}={self.progress}"
+
+
+class BroadcastMessage(models.Model):
+    """Reusable Telegram broadcast message body (library)."""
+
+    PARSE_HTML = "HTML"
+    PARSE_MARKDOWN = "Markdown"
+    PARSE_MARKDOWN_V2 = "MarkdownV2"
+    PARSE_NONE = ""
+    PARSE_MODE_CHOICES = [
+        (PARSE_HTML, "HTML"),
+        (PARSE_MARKDOWN, "Markdown"),
+        (PARSE_MARKDOWN_V2, "MarkdownV2"),
+        (PARSE_NONE, _("Plain text")),
+    ]
+
+    name = models.CharField(max_length=128)
+    text = models.TextField(help_text="Telegram message body (max ~4096 chars).")
+    parse_mode = models.CharField(
+        max_length=16,
+        choices=PARSE_MODE_CHOICES,
+        default=PARSE_HTML,
+        blank=True,
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class BroadcastCampaign(models.Model):
+    """Configurable Telegram broadcast campaign (audience + schedule + message order)."""
+
+    AUDIENCE_ALL = "all"
+    AUDIENCE_SELECTED = "selected"
+    AUDIENCE_SINGLE = "single"
+    AUDIENCE_CHOICES = [
+        (AUDIENCE_ALL, _("All users")),
+        (AUDIENCE_SELECTED, _("Selected users")),
+        (AUDIENCE_SINGLE, _("Single user")),
+    ]
+
+    SCHEDULE_ONCE = "once"
+    SCHEDULE_CYCLIC = "cyclic"
+    SCHEDULE_CHOICES = [
+        (SCHEDULE_ONCE, _("Once")),
+        (SCHEDULE_CYCLIC, _("Cyclic")),
+    ]
+
+    UNIT_MINUTES = "minutes"
+    UNIT_HOURS = "hours"
+    UNIT_DAYS = "days"
+    UNIT_WEEKS = "weeks"
+    UNIT_MONTHS = "months"
+    INTERVAL_UNIT_CHOICES = [
+        (UNIT_MINUTES, _("Minutes")),
+        (UNIT_HOURS, _("Hours")),
+        (UNIT_DAYS, _("Days")),
+        (UNIT_WEEKS, _("Weeks")),
+        (UNIT_MONTHS, _("Months")),
+    ]
+
+    name = models.CharField(max_length=128)
+    is_active = models.BooleanField(default=False, db_index=True)
+
+    audience_mode = models.CharField(
+        max_length=16,
+        choices=AUDIENCE_CHOICES,
+        default=AUDIENCE_ALL,
+    )
+    audience_users = models.ManyToManyField(
+        User,
+        blank=True,
+        related_name="broadcast_campaigns",
+    )
+
+    inactive_only = models.BooleanField(
+        default=False,
+        help_text=(
+            "Only users whose last bot AND Mini App activity is older than the "
+            "threshold (strictly more than N units ago), or who never interacted."
+        ),
+    )
+    inactive_unit = models.CharField(
+        max_length=16,
+        choices=INTERVAL_UNIT_CHOICES,
+        default=UNIT_DAYS,
+        blank=True,
+    )
+    inactive_value = models.PositiveIntegerField(
+        default=7,
+        help_text="Strictly more than this many units of inactivity (e.g. 7 days → last seen before now−7d).",
+    )
+
+    schedule_mode = models.CharField(
+        max_length=16,
+        choices=SCHEDULE_CHOICES,
+        default=SCHEDULE_ONCE,
+    )
+    interval_unit = models.CharField(
+        max_length=16,
+        choices=INTERVAL_UNIT_CHOICES,
+        default=UNIT_DAYS,
+        blank=True,
+    )
+    interval_value = models.PositiveIntegerField(
+        default=1,
+        help_text="Required for cyclic campaigns.",
+    )
+
+    next_run_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    once_completed_at = models.DateTimeField(null=True, blank=True)
+
+    priority = models.IntegerField(
+        default=100,
+        help_text="Lower runs first when multiple campaigns are due.",
+    )
+    min_gap_seconds = models.PositiveIntegerField(
+        default=1,
+        help_text="Pause between messages to the same user within one run.",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["priority", "id"]
+        indexes = [
+            models.Index(fields=["is_active", "next_run_at"], name="bcast_active_nextrun_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class BroadcastCampaignMessage(models.Model):
+    """Ordered link of a library message into a campaign."""
+
+    campaign = models.ForeignKey(
+        BroadcastCampaign,
+        on_delete=models.CASCADE,
+        related_name="campaign_messages",
+    )
+    message = models.ForeignKey(
+        BroadcastMessage,
+        on_delete=models.PROTECT,
+        related_name="campaign_links",
+    )
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["campaign", "position"],
+                name="bcast_campaign_position_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=["campaign", "message"],
+                name="bcast_campaign_message_uniq",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.campaign_id}:{self.position}:{self.message_id}"
+
+
+class BroadcastRun(models.Model):
+    """One execution of a campaign."""
+
+    STATUS_PENDING = "pending"
+    STATUS_RUNNING = "running"
+    STATUS_COMPLETED = "completed"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_RUNNING, _("Running")),
+        (STATUS_COMPLETED, _("Completed")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_CANCELLED, _("Cancelled")),
+    ]
+
+    campaign = models.ForeignKey(
+        BroadcastCampaign,
+        on_delete=models.CASCADE,
+        related_name="runs",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    targeted_count = models.PositiveIntegerField(default=0)
+    sent_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    error_detail = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["campaign", "status"], name="bcast_run_campaign_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"run:{self.pk}:{self.campaign_id}:{self.status}"
+
+
+class BroadcastDelivery(models.Model):
+    """Per-user per-message delivery ledger within a run."""
+
+    STATUS_QUEUED = "queued"
+    STATUS_SENT = "sent"
+    STATUS_FAILED = "failed"
+    STATUS_SKIPPED = "skipped"
+    STATUS_CHOICES = [
+        (STATUS_QUEUED, _("Queued")),
+        (STATUS_SENT, _("Sent")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_SKIPPED, _("Skipped")),
+    ]
+
+    run = models.ForeignKey(
+        BroadcastRun,
+        on_delete=models.CASCADE,
+        related_name="deliveries",
+    )
+    campaign = models.ForeignKey(
+        BroadcastCampaign,
+        on_delete=models.CASCADE,
+        related_name="deliveries",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="broadcast_deliveries",
+    )
+    message = models.ForeignKey(
+        BroadcastMessage,
+        on_delete=models.PROTECT,
+        related_name="deliveries",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_QUEUED,
+        db_index=True,
+    )
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    error_detail = models.CharField(max_length=255, blank=True, default="")
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "user", "message"],
+                name="bcast_delivery_run_user_msg_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["run", "status"], name="bcast_delivery_run_status_idx"),
+            models.Index(fields=["user", "sent_at"], name="bcast_delivery_user_sent_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"delivery:{self.pk}:{self.status}"

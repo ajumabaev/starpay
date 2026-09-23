@@ -351,8 +351,10 @@ def auth_telegram(request, payload: TGAuthIn):
     ensure_referral_code(user)
     from django.utils import timezone as dj_timezone
 
-    user.last_login = dj_timezone.now()
-    user.save(update_fields=["last_login"])
+    now = dj_timezone.now()
+    user.last_login = now
+    user.last_miniapp_at = now
+    user.save(update_fields=["last_login", "last_miniapp_at"])
     from .risk.engine import get_or_create_risk_profile
     from .risk.fingerprint import KIND_LOGIN, persist_action_snapshot
 
@@ -360,7 +362,7 @@ def auth_telegram(request, payload: TGAuthIn):
     persist_action_snapshot(user=user, kind=KIND_LOGIN, snapshot=fp)
     try:
         profile = get_or_create_risk_profile(user)
-        profile.last_review_at = dj_timezone.now()
+        profile.last_review_at = now
         profile.save(update_fields=["last_review_at", "updated_at"])
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).exception("login_risk_profile_touch_failed")
@@ -460,8 +462,18 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
         locale=None if (user.locale or "").strip() else locale,
         timezone_name=timezone_name,
     )
+    from django.utils import timezone as dj_timezone
+
+    now = dj_timezone.now()
+    touch_fields = ["last_bot_interaction_at"]
+    user.last_bot_interaction_at = now
+    if user.bot_blocked:
+        user.bot_blocked = False
+        user.bot_blocked_at = None
+        touch_fields.extend(["bot_blocked", "bot_blocked_at"])
     if updated:
-        user.save(update_fields=updated)
+        touch_fields = list(dict.fromkeys([*updated, *touch_fields]))
+    user.save(update_fields=touch_fields)
 
     attach_referral_if_needed(
         user,

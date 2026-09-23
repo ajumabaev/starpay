@@ -1,0 +1,279 @@
+"""Tests for Telegram broadcast campaigns."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from apps.core.broadcasts import (
+    campaign_is_due,
+    finish_run_schedule,
+    process_run,
+    resolve_audience,
+    start_campaign_run,
+    tick_due_campaigns,
+)
+from apps.core.models import (
+    BroadcastCampaign,
+    BroadcastCampaignMessage,
+    BroadcastDelivery,
+    BroadcastMessage,
+    BroadcastRun,
+    User,
+)
+from apps.core.services import get_or_create_app_config
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    DEBUG=True,
+)
+class BroadcastAudienceTests(TestCase):
+    def setUp(self):
+        self.now = timezone.now()
+        self.never = User.objects.create_user(username="tg_bc_never", telegram_id=910001)
+        self.bot_only = User.objects.create_user(
+            username="tg_bc_bot",
+            telegram_id=910002,
+            last_bot_interaction_at=self.now - timedelta(hours=1),
+        )
+        self.app_only = User.objects.create_user(
+            username="tg_bc_app",
+            telegram_id=910003,
+            last_miniapp_at=self.now - timedelta(hours=1),
+        )
+        self.both_old = User.objects.create_user(
+            username="tg_bc_old",
+            telegram_id=910004,
+            last_bot_interaction_at=self.now - timedelta(days=40),
+            last_miniapp_at=self.now - timedelta(days=40),
+            last_login=self.now - timedelta(days=40),
+        )
+        self.no_tg = User.objects.create_user(username="tg_bc_notg", telegram_id=None)
+        self.campaign = BroadcastCampaign.objects.create(
+            name="inactive-filter",
+            audience_mode=BroadcastCampaign.AUDIENCE_ALL,
+            inactive_only=True,
+            inactive_unit=BroadcastCampaign.UNIT_DAYS,
+            inactive_value=7,
+        )
+
+    def test_inactive_includes_never_and_both_old(self):
+        ids = set(resolve_audience(self.campaign).values_list("id", flat=True))
+        self.assertIn(self.never.id, ids)
+        self.assertIn(self.both_old.id, ids)
+        self.assertNotIn(self.bot_only.id, ids)
+        self.assertNotIn(self.app_only.id, ids)
+        self.assertNotIn(self.no_tg.id, ids)
+
+    def test_inactive_is_strictly_more_than_n_days(self):
+        """7 days means last seen < now−7d (more than 7 days), not exactly 7 days."""
+        exactly_7d = User.objects.create_user(
+            username="tg_bc_exact7",
+            telegram_id=910010,
+            last_bot_interaction_at=self.now - timedelta(days=7),
+            last_miniapp_at=self.now - timedelta(days=7),
+            last_login=self.now - timedelta(days=7),
+        )
+        more_than_7d = User.objects.create_user(
+            username="tg_bc_over7",
+            telegram_id=910011,
+            last_bot_interaction_at=self.now - timedelta(days=7, seconds=1),
+            last_miniapp_at=self.now - timedelta(days=7, seconds=1),
+            last_login=self.now - timedelta(days=7, seconds=1),
+        )
+        almost_7d = User.objects.create_user(
+            username="tg_bc_under7",
+            telegram_id=910012,
+            last_bot_interaction_at=self.now - timedelta(days=7) + timedelta(seconds=1),
+            last_miniapp_at=self.now - timedelta(days=7) + timedelta(seconds=1),
+            last_login=self.now - timedelta(days=7) + timedelta(seconds=1),
+        )
+        with patch("apps.core.broadcasts.timezone.now", return_value=self.now):
+            ids = set(resolve_audience(self.campaign).values_list("id", flat=True))
+        self.assertNotIn(exactly_7d.id, ids)
+        self.assertIn(more_than_7d.id, ids)
+        self.assertNotIn(almost_7d.id, ids)
+
+    def test_selected_audience(self):
+        c = BroadcastCampaign.objects.create(
+            name="selected",
+            audience_mode=BroadcastCampaign.AUDIENCE_SELECTED,
+            inactive_only=False,
+        )
+        c.audience_users.add(self.bot_only, self.never)
+        ids = set(resolve_audience(c).values_list("id", flat=True))
+        self.assertEqual(ids, {self.bot_only.id, self.never.id})
+
+    def test_single_audience(self):
+        c = BroadcastCampaign.objects.create(
+            name="single",
+            audience_mode=BroadcastCampaign.AUDIENCE_SINGLE,
+        )
+        c.audience_users.add(self.app_only)
+        ids = list(resolve_audience(c).values_list("id", flat=True))
+        self.assertEqual(ids, [self.app_only.id])
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    DEBUG=True,
+)
+class BroadcastScheduleTests(TestCase):
+    def test_once_due_then_completed(self):
+        c = BroadcastCampaign.objects.create(
+            name="once",
+            is_active=True,
+            schedule_mode=BroadcastCampaign.SCHEDULE_ONCE,
+            next_run_at=None,
+        )
+        self.assertTrue(campaign_is_due(c))
+        finish_run_schedule(c)
+        c.refresh_from_db()
+        self.assertIsNotNone(c.once_completed_at)
+        self.assertIsNone(c.next_run_at)
+        self.assertFalse(c.is_active)
+        self.assertFalse(campaign_is_due(c))
+
+    def test_cyclic_sets_next_run(self):
+        c = BroadcastCampaign.objects.create(
+            name="cyclic",
+            is_active=True,
+            schedule_mode=BroadcastCampaign.SCHEDULE_CYCLIC,
+            interval_unit=BroadcastCampaign.UNIT_HOURS,
+            interval_value=6,
+            next_run_at=timezone.now() - timedelta(minutes=1),
+        )
+        self.assertTrue(campaign_is_due(c))
+        before = timezone.now()
+        finish_run_schedule(c)
+        c.refresh_from_db()
+        self.assertIsNotNone(c.next_run_at)
+        self.assertGreaterEqual(c.next_run_at, before + timedelta(hours=5, minutes=50))
+        self.assertFalse(campaign_is_due(c))
+
+    def test_inactive_campaign_not_due(self):
+        c = BroadcastCampaign.objects.create(
+            name="off",
+            is_active=False,
+            schedule_mode=BroadcastCampaign.SCHEDULE_ONCE,
+        )
+        self.assertFalse(campaign_is_due(c))
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    DEBUG=True,
+)
+class BroadcastSendTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        cfg = get_or_create_app_config()
+        cfg.set_bot_token("123:TESTTOKEN")
+        cfg.bot_enabled = True
+        cfg.save()
+        self.user = User.objects.create_user(
+            username="tg_bc_send",
+            telegram_id=920001,
+            bot_blocked=True,
+            bot_blocked_at=timezone.now(),
+        )
+        self.msg1 = BroadcastMessage.objects.create(name="m1", text="Hello <b>1</b>")
+        self.msg2 = BroadcastMessage.objects.create(name="m2", text="Hello 2")
+        self.campaign = BroadcastCampaign.objects.create(
+            name="send-camp",
+            is_active=True,
+            audience_mode=BroadcastCampaign.AUDIENCE_SINGLE,
+            schedule_mode=BroadcastCampaign.SCHEDULE_ONCE,
+            min_gap_seconds=0,
+            next_run_at=timezone.now() - timedelta(seconds=1),
+        )
+        self.campaign.audience_users.add(self.user)
+        BroadcastCampaignMessage.objects.create(
+            campaign=self.campaign, message=self.msg1, position=0
+        )
+        BroadcastCampaignMessage.objects.create(
+            campaign=self.campaign, message=self.msg2, position=1
+        )
+
+    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.tasks.process_broadcast_run")
+    def test_start_and_process_sends_both_clears_bot_blocked(self, mock_task, mock_send):
+        mock_send.return_value = {"message_id": 1}
+        mock_task.apply_async = lambda *a, **k: None
+        result = start_campaign_run(self.campaign.pk)
+        self.assertTrue(result.get("ok"), result)
+        run_id = result["run_id"]
+        out = process_run(run_id)
+        self.assertTrue(out.get("ok"), out)
+        self.assertEqual(out.get("sent"), 2)
+        self.assertEqual(mock_send.call_count, 2)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.bot_blocked)
+        self.assertIsNone(self.user.bot_blocked_at)
+        run = BroadcastRun.objects.get(pk=run_id)
+        self.assertEqual(run.status, BroadcastRun.STATUS_COMPLETED)
+        self.assertEqual(
+            BroadcastDelivery.objects.filter(run=run, status=BroadcastDelivery.STATUS_SENT).count(),
+            2,
+        )
+        self.campaign.refresh_from_db()
+        self.assertIsNotNone(self.campaign.once_completed_at)
+        self.assertFalse(self.campaign.is_active)
+        tick = tick_due_campaigns()
+        self.assertEqual(tick["started"], 0)
+
+    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.tasks.process_broadcast_run")
+    def test_bot_blocked_still_attempts_and_marks_flag(self, mock_task, mock_send):
+        mock_task.apply_async = lambda *a, **k: None
+        self.user.bot_blocked = False
+        self.user.bot_blocked_at = None
+        self.user.save(update_fields=["bot_blocked", "bot_blocked_at"])
+        mock_send.side_effect = RuntimeError("Forbidden: bot was blocked by the user")
+        result = start_campaign_run(self.campaign.pk, force=True)
+        self.assertTrue(result.get("ok"))
+        out = process_run(result["run_id"])
+        self.assertTrue(out.get("ok"))
+        self.assertEqual(out.get("failed"), 2)
+        self.assertEqual(mock_send.call_count, 2)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.bot_blocked)
+
+    @patch("apps.core.tasks.process_broadcast_run")
+    def test_inactive_hard_blocks_start_even_with_force(self, mock_task):
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        result = start_campaign_run(self.campaign.pk, force=True)
+        self.assertFalse(result.get("ok"))
+        self.assertEqual(result.get("reason"), "inactive")
+        mock_task.apply_async.assert_not_called()
+
+    @patch("apps.core.tasks.process_broadcast_run")
+    def test_disabled_campaign_skipped_by_tick(self, mock_task):
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        tick = tick_due_campaigns()
+        self.assertEqual(tick["started"], 0)
+        mock_task.apply_async.assert_not_called()
+
+    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.tasks.process_broadcast_run")
+    def test_delivery_idempotent_unique_per_run(self, mock_task, mock_send):
+        mock_task.apply_async = lambda *a, **k: None
+        mock_send.return_value = {"message_id": 1}
+        result = start_campaign_run(self.campaign.pk, force=True)
+        run_id = result["run_id"]
+        process_run(run_id)
+        # Second process is no-op
+        again = process_run(run_id)
+        self.assertTrue(again.get("skipped") or again.get("ok"))
+        self.assertEqual(mock_send.call_count, 2)
+        self.assertEqual(
+            BroadcastDelivery.objects.filter(run_id=run_id).count(),
+            2,
+        )

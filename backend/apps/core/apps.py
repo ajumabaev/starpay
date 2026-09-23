@@ -14,5 +14,6 @@ class CoreConfig(AppConfig):
         validate_production_secrets()
         # Import admin registrations before sidebar curation.
         from . import admin as _admin  # noqa: F401
+        from . import admin_broadcasts as _admin_broadcasts  # noqa: F401
 
         configure_admin_site()

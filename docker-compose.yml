@@ -108,7 +108,7 @@ services:
       - backend_media:/app/media
       - backend_sessions:/app/sessions
     # Cap prefork children so NFT sync + fulfill cannot exhaust DB connections.
-    command: celery -A config worker -l INFO --concurrency=2 -Ofair
+    command: celery -A config worker -l INFO --concurrency=2 -Ofair -Q celery,broadcasts
     restart: unless-stopped
 
   celery_beat:

@@ -14,9 +14,11 @@ _STATUS_COLORS: dict[str, str] = {
     "succeeded": "#16A34A",
     "confirmed": "#16A34A",
     "credit": "#16A34A",
+    "sent": "#16A34A",
     "pending": "#D97706",
     "pending_payment": "#D97706",
     "quote": "#D97706",
+    "queued": "#D97706",
     "listed": "#2563EB",
     "fulfilling": "#2563EB",
     "frozen": "#7C3AED",
@@ -24,6 +26,7 @@ _STATUS_COLORS: dict[str, str] = {
     "swapping": "#2563EB",
     "sending": "#2563EB",
     "submitted": "#2563EB",
+    "running": "#2563EB",
     "debit": "#DC2626",
     "failed": "#DC2626",
     "blocked": "#DC2626",
@@ -32,6 +35,7 @@ _STATUS_COLORS: dict[str, str] = {
     "cancelled": "#9CA3AF",
     "expired": "#9CA3AF",
     "dry_run": "#9CA3AF",
+    "skipped": "#9CA3AF",
 }
 
 

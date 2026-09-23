@@ -37,6 +37,11 @@ MODEL_LABELS = {
     "User": ("User", "Users"),
     "UserSubscription": ("User subscription", "User subscriptions"),
     "UserTaskProgress": ("Task progress", "Task progress"),
+    "BroadcastMessage": ("Broadcast message", "Broadcast messages"),
+    "BroadcastCampaign": ("Broadcast campaign", "Broadcast campaigns"),
+    "BroadcastCampaignMessage": ("Campaign message", "Campaign messages"),
+    "BroadcastRun": ("Broadcast run", "Broadcast runs"),
+    "BroadcastDelivery": ("Broadcast delivery", "Broadcast deliveries"),
     "Wallet": ("Wallet", "Wallet"),
     "WalletLedgerEntry": ("Wallet ledger entry", "Wallet ledger"),
 }
