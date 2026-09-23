@@ -38,6 +38,7 @@ MODEL_LABELS = {
     "UserSubscription": ("User subscription", "User subscriptions"),
     "UserTaskProgress": ("Task progress", "Task progress"),
     "BroadcastMessage": ("Broadcast message", "Broadcast messages"),
+    "BroadcastMessageButton": ("Broadcast button", "Broadcast buttons"),
     "BroadcastCampaign": ("Broadcast campaign", "Broadcast campaigns"),
     "BroadcastCampaignMessage": ("Campaign message", "Campaign messages"),
     "BroadcastRun": ("Broadcast run", "Broadcast runs"),

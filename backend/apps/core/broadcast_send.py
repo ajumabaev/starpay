@@ -36,12 +36,42 @@ def is_bot_block_error(exc: BaseException | str) -> bool:
     return any(marker in desc for marker in _BLOCK_MARKERS)
 
 
+def build_message_reply_markup(message) -> dict[str, Any] | None:
+    """Build Telegram InlineKeyboardMarkup from BroadcastMessage.buttons."""
+    from .models import BroadcastMessageButton
+
+    buttons = list(
+        message.buttons.filter(is_active=True).order_by("position", "id")
+    )
+    if not buttons:
+        return None
+
+    rows: list[list[dict[str, Any]]] = []
+    for btn in buttons:
+        label = (btn.text or "").strip()[:64]
+        url = (btn.url or "").strip()
+        if not label or not url:
+            continue
+        cell: dict[str, Any] = {"text": label}
+        if btn.kind == BroadcastMessageButton.KIND_URL:
+            cell["url"] = url
+        else:
+            # Default / web_app — same pattern as bot start_keyboard Open StarPay.
+            cell["web_app"] = {"url": url}
+        rows.append([cell])
+
+    if not rows:
+        return None
+    return {"inline_keyboard": rows}
+
+
 def send_broadcast_text(
     *,
     token: str,
     chat_id: int,
     text: str,
     parse_mode: str = "HTML",
+    reply_markup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Send one text message. Raises RuntimeError on Telegram API failure."""
     body: dict[str, Any] = {
@@ -52,4 +82,6 @@ def send_broadcast_text(
     mode = (parse_mode or "").strip()
     if mode:
         body["parse_mode"] = mode
+    if reply_markup:
+        body["reply_markup"] = reply_markup
     return tg_api(token, "sendMessage", body)

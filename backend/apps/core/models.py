@@ -2763,6 +2763,45 @@ class BroadcastMessage(models.Model):
         return self.name
 
 
+class BroadcastMessageButton(models.Model):
+    """Inline button attached to a broadcast message (configured on the message, not the campaign)."""
+
+    KIND_WEB_APP = "web_app"
+    KIND_URL = "url"
+    KIND_CHOICES = [
+        (KIND_WEB_APP, _("Mini App (web_app) — same as bot Open StarPay")),
+        (KIND_URL, _("URL — opens in browser")),
+    ]
+
+    message = models.ForeignKey(
+        BroadcastMessage,
+        on_delete=models.CASCADE,
+        related_name="buttons",
+    )
+    text = models.CharField(
+        max_length=64,
+        help_text='Button label, e.g. "Открыть StarPay".',
+    )
+    url = models.URLField(
+        max_length=512,
+        help_text="HTTPS URL (Mini App entry or any link).",
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=KIND_CHOICES,
+        default=KIND_WEB_APP,
+        help_text="web_app opens inside Telegram like /start; url opens externally.",
+    )
+    position = models.PositiveIntegerField(default=0, db_index=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.text} ({self.kind})"
+
+
 class BroadcastCampaign(models.Model):
     """Configurable Telegram broadcast campaign (audience + schedule + message order)."""
 
@@ -2847,10 +2886,6 @@ class BroadcastCampaign(models.Model):
     last_run_at = models.DateTimeField(null=True, blank=True)
     once_completed_at = models.DateTimeField(null=True, blank=True)
 
-    priority = models.IntegerField(
-        default=100,
-        help_text="Lower runs first when multiple campaigns are due.",
-    )
     min_gap_seconds = models.PositiveIntegerField(
         default=1,
         help_text="Pause between messages to the same user within one run.",
@@ -2860,7 +2895,7 @@ class BroadcastCampaign(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["priority", "id"]
+        ordering = ["id"]
         indexes = [
             models.Index(fields=["is_active", "next_run_at"], name="bcast_active_nextrun_idx"),
         ]
@@ -2882,15 +2917,11 @@ class BroadcastCampaignMessage(models.Model):
         on_delete=models.PROTECT,
         related_name="campaign_links",
     )
-    position = models.PositiveIntegerField(default=0)
+    position = models.PositiveIntegerField(default=0, db_index=True)
 
     class Meta:
         ordering = ["position", "id"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["campaign", "position"],
-                name="bcast_campaign_position_uniq",
-            ),
             models.UniqueConstraint(
                 fields=["campaign", "message"],
                 name="bcast_campaign_message_uniq",

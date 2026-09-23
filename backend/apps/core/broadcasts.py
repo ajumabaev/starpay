@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from .broadcast_send import is_bot_block_error, send_broadcast_text
+from .broadcast_send import build_message_reply_markup, is_bot_block_error, send_broadcast_text
 from .locks import try_named_lock
 from .models import (
     BroadcastCampaign,
@@ -245,7 +245,7 @@ def tick_due_campaigns() -> dict[str, Any]:
             schedule_mode=BroadcastCampaign.SCHEDULE_ONCE,
             once_completed_at__isnull=False,
         )
-        .order_by("priority", "id")
+        .order_by("id")
         .values_list("id", flat=True)[:50]
     )
     started: list[int] = []
@@ -374,6 +374,7 @@ def process_run(run_id: int) -> dict[str, Any]:
                     status=BroadcastDelivery.STATUS_QUEUED,
                 )
                 .select_related("user", "message")
+                .prefetch_related("message__buttons")
                 .order_by("id")[:DELIVERY_CHUNK]
             )
             if not chunk:
@@ -409,6 +410,7 @@ def process_run(run_id: int) -> dict[str, Any]:
                         chat_id=int(user.telegram_id),
                         text=msg.text,
                         parse_mode=msg.parse_mode or "",
+                        reply_markup=build_message_reply_markup(msg),
                     )
                 except Exception as exc:  # noqa: BLE001
                     detail = str(exc)[:255]

@@ -277,3 +277,104 @@ class BroadcastSendTests(TestCase):
             BroadcastDelivery.objects.filter(run_id=run_id).count(),
             2,
         )
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    DEBUG=True,
+)
+class BroadcastMessageButtonTests(TestCase):
+    def test_build_markup_web_app_and_url(self):
+        from apps.core.broadcast_send import build_message_reply_markup
+        from apps.core.models import BroadcastMessageButton
+
+        msg = BroadcastMessage.objects.create(name="with-btn", text="Hi")
+        BroadcastMessageButton.objects.create(
+            message=msg,
+            text="Открыть StarPay",
+            url="https://example.com/ru",
+            kind=BroadcastMessageButton.KIND_WEB_APP,
+            position=0,
+        )
+        BroadcastMessageButton.objects.create(
+            message=msg,
+            text="Support",
+            url="https://t.me/support",
+            kind=BroadcastMessageButton.KIND_URL,
+            position=1,
+        )
+        BroadcastMessageButton.objects.create(
+            message=msg,
+            text="Hidden",
+            url="https://example.com/x",
+            kind=BroadcastMessageButton.KIND_URL,
+            position=2,
+            is_active=False,
+        )
+        markup = build_message_reply_markup(msg)
+        self.assertEqual(
+            markup,
+            {
+                "inline_keyboard": [
+                    [{"text": "Открыть StarPay", "web_app": {"url": "https://example.com/ru"}}],
+                    [{"text": "Support", "url": "https://t.me/support"}],
+                ]
+            },
+        )
+
+    def test_no_buttons_means_no_markup(self):
+        from apps.core.broadcast_send import build_message_reply_markup
+
+        msg = BroadcastMessage.objects.create(name="plain", text="Hi")
+        self.assertIsNone(build_message_reply_markup(msg))
+
+    @patch("apps.core.broadcasts.send_broadcast_text")
+    @patch("apps.core.tasks.process_broadcast_run")
+    def test_send_passes_reply_markup(self, mock_task, mock_send):
+        from apps.core.models import BroadcastMessageButton
+        from apps.core.services import get_or_create_app_config
+
+        cache.clear()
+        cfg = get_or_create_app_config()
+        cfg.set_bot_token("123:TESTTOKEN")
+        cfg.save()
+        mock_task.apply_async = lambda *a, **k: None
+        mock_send.return_value = {"message_id": 1}
+
+        user = User.objects.create_user(username="tg_bc_btn", telegram_id=930001)
+        msg = BroadcastMessage.objects.create(name="btn-msg", text="Open app")
+        BroadcastMessageButton.objects.create(
+            message=msg,
+            text="Открыть StarPay",
+            url="https://starpay.example/ru",
+            kind=BroadcastMessageButton.KIND_WEB_APP,
+            position=0,
+        )
+        campaign = BroadcastCampaign.objects.create(
+            name="btn-camp",
+            is_active=True,
+            audience_mode=BroadcastCampaign.AUDIENCE_SINGLE,
+            schedule_mode=BroadcastCampaign.SCHEDULE_ONCE,
+            min_gap_seconds=0,
+        )
+        campaign.audience_users.add(user)
+        BroadcastCampaignMessage.objects.create(campaign=campaign, message=msg, position=0)
+
+        result = start_campaign_run(campaign.pk, force=True)
+        self.assertTrue(result.get("ok"), result)
+        process_run(result["run_id"])
+        self.assertEqual(mock_send.call_count, 1)
+        kwargs = mock_send.call_args.kwargs
+        self.assertEqual(
+            kwargs["reply_markup"],
+            {
+                "inline_keyboard": [
+                    [
+                        {
+                            "text": "Открыть StarPay",
+                            "web_app": {"url": "https://starpay.example/ru"},
+                        }
+                    ]
+                ]
+            },
+        )

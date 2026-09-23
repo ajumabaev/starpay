@@ -21,12 +21,14 @@ from .models import (
     BroadcastCampaignMessage,
     BroadcastDelivery,
     BroadcastMessage,
+    BroadcastMessageButton,
     BroadcastRun,
 )
 
 apply_admin_model_labels(
     (
         BroadcastMessage,
+        BroadcastMessageButton,
         BroadcastCampaign,
         BroadcastCampaignMessage,
         BroadcastRun,
@@ -35,12 +37,42 @@ apply_admin_model_labels(
 )
 
 
+class BroadcastMessageButtonAdminForm(forms.ModelForm):
+    class Meta:
+        model = BroadcastMessageButton
+        fields = "__all__"
+
+    def clean_url(self):
+        url = (self.cleaned_data.get("url") or "").strip()
+        if url and not url.lower().startswith("https://"):
+            raise ValidationError(_("Button URL must start with https://"))
+        return url
+
+    def clean_text(self):
+        text = (self.cleaned_data.get("text") or "").strip()
+        if not text:
+            raise ValidationError(_("Button text is required."))
+        return text[:64]
+
+
+class BroadcastMessageButtonInline(TabularInline):
+    model = BroadcastMessageButton
+    form = BroadcastMessageButtonAdminForm
+    extra = 1
+    ordering = ("position", "id")
+    ordering_field = "position"
+    hide_ordering_field = True
+    fields = ("text", "url", "kind", "is_active")
+
+
 class BroadcastCampaignMessageInline(TabularInline):
     model = BroadcastCampaignMessage
     extra = 1
-    ordering = ("position",)
+    ordering = ("position", "id")
+    ordering_field = "position"
+    hide_ordering_field = True
     autocomplete_fields = ("message",)
-    fields = ("position", "message")
+    fields = ("message",)
 
 
 class BroadcastCampaignAdminForm(forms.ModelForm):
@@ -62,17 +94,21 @@ class BroadcastCampaignAdminForm(forms.ModelForm):
         if inactive_only and inactive_value < 1:
             raise ValidationError({"inactive_value": _("Inactive threshold must be ≥ 1.")})
 
-        # M2M not available until instance is saved; validate count in ModelAdmin.save_related.
         self._audience_mode_for_m2m = mode
         return cleaned
 
 
 @admin.register(BroadcastMessage, site=admin_site)
 class BroadcastMessageAdmin(UnfoldModelAdmin):
-    list_display = ("id", "name", "is_active", "parse_mode", "updated_at")
+    list_display = ("id", "name", "is_active", "parse_mode", "button_count", "updated_at")
     list_filter = ("is_active", "parse_mode")
     search_fields = ("name", "text")
     ordering = ("-updated_at",)
+    inlines = (BroadcastMessageButtonInline,)
+
+    @admin.display(description=_("Buttons"))
+    def button_count(self, obj: BroadcastMessage) -> int:
+        return obj.buttons.filter(is_active=True).count()
 
 
 @admin.register(BroadcastCampaign, site=admin_site)
@@ -85,14 +121,13 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
         "audience_mode",
         "schedule_mode",
         "inactive_only",
-        "priority",
         "next_run_at",
         "last_run_at",
         "once_completed_at",
     )
     list_filter = ("is_active", "audience_mode", "schedule_mode", "inactive_only")
     search_fields = ("name",)
-    ordering = ("priority", "id")
+    ordering = ("id",)
     filter_horizontal = ("audience_users",)
     inlines = (BroadcastCampaignMessageInline,)
     readonly_fields = ("last_run_at", "once_completed_at", "created_at", "updated_at")
@@ -100,7 +135,7 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
     fieldsets = (
         (
             None,
-            {"fields": ("name", "is_active", "priority")},
+            {"fields": ("name", "is_active")},
         ),
         (
             _("Audience"),
