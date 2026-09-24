@@ -961,10 +961,12 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         if obj.pk:
             previous = AppConfigSingleton.objects.filter(pk=obj.pk).first()
         super().save_model(request, obj, form, change)
-        if "deposit_gift_guide_media" in form.cleaned_data:
+        # None = widget omitted from POST — keep existing frames (never wipe on accidental empty).
+        guide_rows = form.cleaned_data.get("deposit_gift_guide_media", None)
+        if guide_rows is not None:
             sync_deposit_gift_guide_frames(
                 obj,
-                form.cleaned_data["deposit_gift_guide_media"],
+                guide_rows,
                 uploaded_by=request.user if request.user.is_authenticated else None,
             )
         try:
@@ -2463,6 +2465,9 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         if not keep:
             return []
+        # Manual fulfill only: no system Process (would double-send with hand delivery).
+        if getattr(obj, "manual_fulfill_only", False):
+            keep = set(keep) - {"order_process"}
 
         actions = list(super().get_actions_detail(request, object_id))
         return [a for a in actions if _unfold_action_name(a) in keep]
@@ -2477,19 +2482,28 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             messages.error(request, _("Order not found"))
             return self._order_change_redirect(object_id)
         order.manual_fulfill_only = not bool(order.manual_fulfill_only)
-        order.save(update_fields=["manual_fulfill_only", "updated_at"])
+        update_fields = ["manual_fulfill_only", "updated_at"]
+        if order.manual_fulfill_only:
+            # Drop any pending system-fulfill intent so queued workers no-op cleanly.
+            meta = dict(order.metadata or {})
+            meta.pop("admin_fulfill_requested", None)
+            meta.pop("admin_fulfill_requested_at", None)
+            meta["manual_fulfill_only_at"] = timezone.now().isoformat()
+            order.metadata = meta
+            update_fields.append("metadata")
+        order.save(update_fields=update_fields)
         if order.manual_fulfill_only:
             messages.success(
                 request,
                 _(
-                    "Manual fulfill ON — auto Fragment send disabled. "
-                    "Use Process when ready (or Mark complete if Stars already sent)."
+                    "Manual fulfill ON — all system fulfill blocked "
+                    "(auto, Process, retries). Send Stars yourself, then Mark as complete only."
                 ),
             )
         else:
             messages.success(
                 request,
-                _("Manual fulfill OFF — automatic fulfill allowed again."),
+                _("Manual fulfill OFF — system fulfill and Process allowed again."),
             )
         return self._order_change_redirect(object_id)
 

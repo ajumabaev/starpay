@@ -21,14 +21,12 @@ class DepositGuideFrameRow(TypedDict, total=False):
     removed: bool
 
 
-def _media_file_missing(asset: MediaAsset) -> bool:
-    """True when the DB row points at a local file that is gone from storage."""
-    if (asset.external_url or "").strip() and not (asset.file and asset.file.name):
-        return False
+def _local_file_missing(asset: MediaAsset) -> bool:
+    """True when FileField name is set but bytes are gone from storage."""
     stored = getattr(asset, "file", None)
     name = getattr(stored, "name", None) if stored else None
     if not name:
-        return True
+        return False
     try:
         storage = stored.storage
         if hasattr(storage, "exists"):
@@ -36,6 +34,30 @@ def _media_file_missing(asset: MediaAsset) -> bool:
     except Exception:  # noqa: BLE001
         return True
     return False
+
+
+def _media_file_missing(asset: MediaAsset) -> bool:
+    """True when the asset has no usable URL (local file gone and no external_url)."""
+    external = (asset.external_url or "").strip()
+    stored = getattr(asset, "file", None)
+    name = getattr(stored, "name", None) if stored else None
+    if not name:
+        # External-only assets are fine; completely empty rows are missing.
+        return not bool(external)
+    if _local_file_missing(asset):
+        # Prefer CDN/external if local volume file vanished after deploy.
+        return not bool(external)
+    return False
+
+
+def _media_public_url(asset: MediaAsset) -> str:
+    """Working public URL: local file when present, else external_url."""
+    if getattr(asset, "file", None) and asset.file.name and not _local_file_missing(asset):
+        try:
+            return (asset.file.url or "").strip()
+        except ValueError:
+            pass
+    return (asset.external_url or "").strip()
 
 
 def _apply_upload_to_asset(
@@ -208,22 +230,24 @@ def deposit_gift_guide_frame_rows(app_config: AppConfigSingleton) -> list[dict[s
         if not frame.media_id or not frame.media:
             continue
         media = frame.media
+        local_gone = _local_file_missing(media)
         missing = _media_file_missing(media)
-        url = "" if missing else (media.url or "").strip()
-        if missing:
+        url = _media_public_url(media)
+        if local_gone:
             logger.warning(
-                "deposit_guide_media_missing media_id=%s name=%s",
+                "deposit_guide_media_missing media_id=%s name=%s has_external=%s",
                 frame.media_id,
                 getattr(media.file, "name", ""),
+                bool((media.external_url or "").strip()),
             )
-        if not url and not missing and not (media.external_url or "").strip():
+        if not url and not missing:
             continue
         out.append(
             {
                 "frame_id": str(frame.pk),
                 "media_id": str(frame.media_id),
                 "title": media.title if frame.media_id else "",
-                "url": url or ("" if missing else (media.external_url or "").strip()),
+                "url": url,
                 "file_missing": missing,
             }
         )

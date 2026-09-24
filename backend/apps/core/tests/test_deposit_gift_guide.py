@@ -66,6 +66,23 @@ class DepositGiftGuideSyncTests(TestCase):
         self.assertTrue(rows[0]["file_missing"])
         self.assertEqual(rows[0]["url"], "")
 
+    def test_missing_local_falls_back_to_external_url(self):
+        from unittest.mock import patch
+
+        media = MediaAsset.objects.create(
+            title="CDN",
+            external_url="https://cdn.example/guide.png",
+        )
+        media.file.name = "library/2026/09/gone.png"
+        media.save(update_fields=["file"])
+        DepositGiftGuideFrame.objects.create(app_config=self.cfg, media=media, sort_order=0)
+
+        with patch.object(media.file.storage, "exists", return_value=False):
+            rows = deposit_gift_guide_frame_rows(self.cfg)
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["file_missing"])
+        self.assertEqual(rows[0]["url"], "https://cdn.example/guide.png")
+
     def test_reupload_restores_missing_file_same_sha(self):
         from unittest.mock import patch
 

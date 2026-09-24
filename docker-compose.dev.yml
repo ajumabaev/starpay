@@ -8,6 +8,8 @@ services:
     command: sh -c "python manage.py makemigrations core && python manage.py migrate && python manage.py seed_assets && python manage.py sync_bot && (python manage.py sync_telegram_gifts || true) && python manage.py runserver 0.0.0.0:8000"
     volumes:
       - ./backend:/app
+      # Must come AFTER ./backend:/app or the bind mount hides /app/media.
+      - ${STARPAY_MEDIA_DIR:-./data/media}:/app/media
       - /var/run/docker.sock:/var/run/docker.sock
       - backend_sessions:/app/sessions
     ports:
@@ -18,7 +20,7 @@ services:
       ENVIRONMENT: development
     volumes:
       - ./backend:/app
-      - backend_media:/app/media
+      - ${STARPAY_MEDIA_DIR:-./data/media}:/app/media
       - backend_sessions:/app/sessions
 
   celery_beat:

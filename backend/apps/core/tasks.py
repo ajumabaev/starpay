@@ -83,6 +83,15 @@ def flush_analytics() -> dict:
 @shared_task(acks_late=True)
 def fulfill_buy_order(order_id: str) -> dict:
     """Fulfill is idempotent: swap/payout claims + committed tx hashes prevent double-sends."""
+    order = BuyOrder.objects.filter(id=order_id).only("manual_fulfill_only", "metadata").first()
+    if order is not None and getattr(order, "manual_fulfill_only", False):
+        logger.info("fulfill_task_skip_manual_only order=%s", order_id)
+        return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
+    if order is not None:
+        meta = order.metadata if isinstance(order.metadata, dict) else {}
+        if meta.get("admin_manual_complete"):
+            logger.info("fulfill_task_skip_admin_manual_complete order=%s", order_id)
+            return {"ok": False, "error": "admin_manual_complete", "skipped": True}
     return fulfill_order(order_id)
 
 

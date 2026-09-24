@@ -42,6 +42,20 @@ fi
 
 docker network inspect web-proxy >/dev/null 2>&1 || docker network create web-proxy
 
+# Persist uploaded media on the host (survives image recreate / down -v).
+MEDIA_DIR="${STARPAY_MEDIA_DIR:-$ROOT/data/media}"
+mkdir -p "$MEDIA_DIR"
+# One-time migrate from legacy named volume if host dir is empty.
+if [[ -z "$(ls -A "$MEDIA_DIR" 2>/dev/null || true)" ]]; then
+  if docker volume inspect starpay_backend_media >/dev/null 2>&1; then
+    echo "[vps-deploy] Migrating media from docker volume starpay_backend_media → ${MEDIA_DIR}"
+    docker run --rm \
+      -v starpay_backend_media:/from:ro \
+      -v "$MEDIA_DIR":/to \
+      alpine:3.20 sh -c "cp -a /from/. /to/ 2>/dev/null || true"
+  fi
+fi
+
 if [[ "${VPS_DEPLOY_SKIP_PULL:-}" == "1" ]]; then
   echo "[vps-deploy] Using local images only (--pull never)"
   docker compose "${COMPOSE_ENV[@]}" "${COMPOSE_FILES[@]}" up -d --no-build --pull never --wait

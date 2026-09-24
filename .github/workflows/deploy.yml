@@ -213,6 +213,18 @@ jobs:
             echo "[deploy] compose up"
             docker network inspect web-proxy >/dev/null 2>&1 || docker network create web-proxy
 
+            MEDIA_DIR="${STARPAY_MEDIA_DIR:-$APP_DIR/data/media}"
+            mkdir -p "$MEDIA_DIR"
+            if [ -z "$(ls -A "$MEDIA_DIR" 2>/dev/null || true)" ]; then
+              if docker volume inspect starpay_backend_media >/dev/null 2>&1; then
+                echo "[deploy] Migrating media from starpay_backend_media → ${MEDIA_DIR}"
+                docker run --rm \
+                  -v starpay_backend_media:/from:ro \
+                  -v "$MEDIA_DIR":/to \
+                  alpine:3.20 sh -c "cp -a /from/. /to/ 2>/dev/null || true"
+              fi
+            fi
+
             dc() {
               docker compose --env-file .env --env-file deploy/images.env \
                 -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.yml "$@"

@@ -1744,8 +1744,9 @@ class BuyOrder(models.Model):
         default=False,
         db_index=True,
         help_text=(
-            "When True, never auto-enqueue Fragment fulfill (payment settle, treasury "
-            "retry, stale requeue). Admin Process still runs fulfill once."
+            "When True: block ALL system fulfill (payment auto-queue, treasury retry, "
+            "stale requeue, admin Process, Unfreeze+Process). "
+            "Admin sends Stars outside the app, then Mark as complete only."
         ),
     )
 

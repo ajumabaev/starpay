@@ -19,6 +19,8 @@ deploy/images.env
 backend/staticfiles/
 backend/media/
 backend/sessions/
+data/media/
+data/
 *.session
 *.session-journal
 *.session-wal

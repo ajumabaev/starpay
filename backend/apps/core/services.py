@@ -2670,6 +2670,24 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
     if order.status == BuyOrder.STATUS_COMPLETED:
         return {"ok": True, "status": order.status, "queued": False, "already_done": True}
+
+    # Hard stop before any status mutation / enqueue — manual mode = no system send.
+    if getattr(order, "manual_fulfill_only", False):
+        raise ClientError(
+            "ORDER_MANUAL_FULFILL_ONLY",
+            "Manual fulfill only is ON — all system fulfill is blocked. "
+            "Send Stars yourself, then use Mark as complete.",
+            400,
+        )
+
+    meta = dict(order.metadata or {})
+    if meta.get("admin_manual_complete"):
+        raise ClientError(
+            "ORDER_ALREADY_MANUAL",
+            "Order was marked for manual complete — do not Process (would double-send).",
+            400,
+        )
+
     sent = _payout_already_sent(order)
     if sent:
         # Never re-broadcast — just reconcile completed if needed.
@@ -2720,8 +2738,18 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
     elif order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be processed in its current state", 400)
 
-    # Admin-requested fulfill (honours manual_fulfill_only; skips auto paths).
     meta = dict(order.metadata or {})
+
+    # Ambiguous: Fragment invoke may have already run without a recorded tx_hash.
+    empty_claim = _empty_submitted_payout_claim(order)
+    if empty_claim is not None and _payout_claim_fragment_invoked(empty_claim):
+        raise ClientError(
+            "ORDER_PAYOUT_AMBIGUOUS",
+            "Payout may already have been sent (invoke stamped, no tx_hash). "
+            "Do not Process again — verify on Fragment, then Mark as complete.",
+            409,
+        )
+
     meta["admin_fulfill_requested"] = True
     meta["admin_fulfill_requested_at"] = timezone.now().isoformat()
     order.metadata = meta
@@ -2867,6 +2895,13 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
     if order.status == BuyOrder.STATUS_COMPLETED:
         return {"ok": True, "status": order.status, "already_done": True}
 
+    # Stamp immediately under lock so a concurrent Celery fulfill cannot race-send.
+    meta = dict(order.metadata or {})
+    meta["admin_manual_complete"] = True
+    meta["admin_manual_complete_at"] = timezone.now().isoformat()
+    order.metadata = meta
+    order.save(update_fields=["metadata", "updated_at"])
+
     if order.status in {
         BuyOrder.STATUS_CANCELLED,
         BuyOrder.STATUS_EXPIRED,
@@ -2876,6 +2911,15 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
             "ORDER_NOT_COMPLETABLE",
             "Order cannot be marked complete in its current state",
             400,
+        )
+
+    empty_claim = _empty_submitted_payout_claim(order)
+    if empty_claim is not None and _payout_claim_fragment_invoked(empty_claim):
+        # System may already have sent — still allow complete, but surface the ambiguity.
+        logger.warning(
+            "admin_mark_complete_with_ambiguous_invoke order=%s number=%s",
+            order.id,
+            order.number,
         )
 
     sent = _payout_already_sent(order)
@@ -2952,8 +2996,20 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     - payout claim tx_hash = Fragment transaction id (idempotent resume)
     - COMPLETED only after a successful Fragment purchase result
     - Redis fulfill lock prevents two workers racing the same order
+    - manual_fulfill_only / admin_manual_complete never touch Fragment
     """
     from .locks import try_named_lock
+
+    # Cheap pre-lock gate so queued Celery jobs die immediately when manual ON.
+    order_gate = BuyOrder.objects.filter(id=order_id).only("manual_fulfill_only", "metadata").first()
+    if order_gate is not None:
+        if getattr(order_gate, "manual_fulfill_only", False):
+            logger.info("fulfill_skip_manual_only_early order=%s", order_id)
+            return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
+        meta_gate = order_gate.metadata if isinstance(order_gate.metadata, dict) else {}
+        if meta_gate.get("admin_manual_complete"):
+            logger.info("fulfill_skip_admin_manual_complete_early order=%s", order_id)
+            return {"ok": False, "error": "admin_manual_complete", "skipped": True}
 
     with try_named_lock(f"fulfill:{order_id}", ttl_seconds=900) as owned:
         if not owned:
@@ -3300,10 +3356,13 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
             return {"ok": False, "error": "frozen"}
 
         if getattr(order, "manual_fulfill_only", False):
-            meta_m = order.metadata if isinstance(order.metadata, dict) else {}
-            if not meta_m.get("admin_fulfill_requested"):
-                logger.info("fulfill_skip_manual_only order=%s", order.id)
-                return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
+            logger.info("fulfill_skip_manual_only order=%s", order.id)
+            return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
+
+        meta_gate0 = order.metadata if isinstance(order.metadata, dict) else {}
+        if meta_gate0.get("admin_manual_complete"):
+            logger.info("fulfill_skip_admin_manual_complete order=%s", order.id)
+            return {"ok": False, "error": "admin_manual_complete", "skipped": True}
 
         if getattr(order.user, "is_blocked", False):
             from .risk.freeze import FREEZE_SOURCE_SYSTEM, mark_order_frozen

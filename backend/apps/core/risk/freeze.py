@@ -708,6 +708,14 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
     if order.status != BuyOrder.STATUS_FROZEN:
         raise ClientError("ORDER_NOT_FROZEN", "Order is not frozen", 400)
 
+    if getattr(order, "manual_fulfill_only", False):
+        raise ClientError(
+            "ORDER_MANUAL_FULFILL_ONLY",
+            "Manual fulfill only is ON — Unfreeze+Process is blocked. "
+            "Unfreeze alone if needed, send Stars yourself, then Mark as complete.",
+            400,
+        )
+
     meta = dict(order.metadata or {})
     meta.pop("frozen_from_status", None)
     meta["risk_admin_approved"] = True

@@ -389,6 +389,10 @@ class DepositGiftGuideMediaWidget(forms.Widget):
                 if idx.isdigit():
                     indices.add(idx)
 
+        # No widget keys in POST → field not submitted (do not wipe frames on save).
+        if not indices:
+            return None
+
         rows: list[dict[str, object]] = []
         for idx in sorted(indices, key=lambda value: int(value)):
             removed = data.get(f"{name}_removed_{idx}") == "1"
@@ -514,6 +518,9 @@ class DepositGiftGuideMediaField(forms.Field):
         super().__init__(*args, **kwargs)
 
     def to_python(self, value):
+        # None = widget not in POST (skip sync). [] = explicit empty carousel.
+        if value is None:
+            return None
         if value in self.empty_values:
             return []
         if not isinstance(value, list):
@@ -522,7 +529,7 @@ class DepositGiftGuideMediaField(forms.Field):
 
     def validate(self, value):
         super().validate(value)
-        if not value:
+        if value is None or not value:
             return
         active = [row for row in value if not row.get("removed")]
         for row in active:
