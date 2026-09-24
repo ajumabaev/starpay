@@ -169,10 +169,67 @@ class BinanceTopupTests(TestCase):
         ):
             result = maybe_topup_fragment_usdt()
         self.assertEqual(result["reason"], "submitted")
-        # shortfall 25 + buffer (>= threshold 20) → net 45 (not inflated to admin 50).
+        # shortfall 25 + buffer max(threshold 20, 25% of 50) → net 45.
         self.assertEqual(Decimal(result["amount"]), Decimal("45"))
         ensure.assert_called_once()
         withdraw.assert_called_once()
+
+    def test_shrinks_oversized_buffer_to_fit_spot(self):
+        """Regression: Spot ~13.2 must still top up shortfall ~3.4 (was failing on +10 buffer)."""
+        from apps.core.binance_topup import NEED_USDT_KEY
+
+        cache.set(NEED_USDT_KEY, "5.775", timeout=600)
+        # First ensure call fails for buffered gross; second succeeds after shrink.
+        ensure_calls = {
+            "n": 0,
+            "asks": [],
+        }
+
+        def ensure_side_effect(gross):
+            ensure_calls["n"] += 1
+            ensure_calls["asks"].append(Decimal(gross))
+            spot = Decimal("13.20982066")
+            if Decimal(gross) > spot:
+                return {
+                    "ok": False,
+                    "usdt": spot,
+                    "need": Decimal(gross),
+                    "balances": {"USDT": spot, "TON": Decimal("0"), "UZS": Decimal("0")},
+                    "steps": [],
+                }
+            return {
+                "ok": True,
+                "usdt": spot,
+                "need": Decimal(gross),
+                "balances": {"USDT": spot},
+                "steps": [],
+            }
+
+        with (
+            patch("apps.core.binance_topup._fragment_usdt", return_value=Decimal("2.3372")),
+            patch("apps.core.binance_client.travel_rule_required", return_value=False),
+            patch(
+                "apps.core.binance_client.get_usdt_ton_network",
+                return_value=_net(free=Decimal("13.20982066"), withdraw_min=Decimal("10")),
+            ),
+            patch("apps.core.binance_client.ensure_spot_usdt", side_effect=ensure_side_effect),
+            patch(
+                "apps.core.binance_client.withdraw_usdt_ton",
+                return_value={"id": "wd-fit"},
+            ) as withdraw,
+            patch("apps.core.binance_topup._alert"),
+        ):
+            # Lower admin threshold so buffer isn't huge from threshold alone.
+            self.wallet.binance_usdt_min_threshold = Decimal("2")
+            self.wallet.binance_usdt_topup_amount = Decimal("50")
+            self.wallet.save(
+                update_fields=["binance_usdt_min_threshold", "binance_usdt_topup_amount"]
+            )
+            result = maybe_topup_fragment_usdt()
+        self.assertEqual(result["reason"], "submitted", result)
+        withdraw.assert_called_once()
+        # Gross must fit Spot (withdraw min 10 is fine).
+        self.assertLessEqual(Decimal(withdraw.call_args.kwargs["amount"]), Decimal("13.20982066"))
 
     def test_order_need_raises_effective_threshold(self):
         from apps.core.binance_topup import NEED_USDT_KEY

@@ -308,6 +308,13 @@ def after_buy_order_paid(
         return {"queued": False, "frozen": True, "reason": "user_blocked"}
 
     meta = order.metadata if isinstance(order.metadata, dict) else {}
+    if getattr(order, "manual_fulfill_only", False):
+        return {
+            "queued": False,
+            "frozen": False,
+            "reason": "manual_fulfill_only",
+            "manual": True,
+        }
     if meta.get("risk_admin_approved"):
         from ..tasks import fulfill_buy_order
 

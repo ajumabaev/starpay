@@ -130,6 +130,7 @@ def retry_stale_fulfillments() -> dict:
                 BuyOrder.STATUS_SENDING,
             ],
             updated_at__lte=cutoff,
+            manual_fulfill_only=False,
         )
         .exclude(id__in=sent_ids)
         .exclude(id__in=invoked_claim_ids)

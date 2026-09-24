@@ -2485,6 +2485,7 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
             status=BuyOrder.STATUS_FROZEN,
             freeze_code="TREASURY_NOT_FUNDED",
             freeze_source=FREEZE_SOURCE_SYSTEM,
+            manual_fulfill_only=False,
         )
         .exclude(id__in=ambiguous_ids)
         .exclude(user__is_blocked=True)
@@ -2713,16 +2714,66 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
     elif order.status == BuyOrder.STATUS_FROZEN:
         raise ClientError(
             "ORDER_FROZEN",
-            "Order is frozen — Unfreeze first, then Process.",
+            "Order is frozen — Unfreeze first, then Process (or use Mark complete if Stars already sent).",
             400,
         )
     elif order.status not in set(BuyOrder.ACTIVE_FULFILL_STATUSES):
         raise ClientError("ORDER_NOT_PAYABLE", "Order cannot be processed in its current state", 400)
 
+    # Admin-requested fulfill (honours manual_fulfill_only; skips auto paths).
+    meta = dict(order.metadata or {})
+    meta["admin_fulfill_requested"] = True
+    meta["admin_fulfill_requested_at"] = timezone.now().isoformat()
+    order.metadata = meta
+    order.save(update_fields=["metadata", "updated_at"])
+
+    # Avoid Unfreeze→Process→re-freeze loop when Fragment is still empty.
+    _admin_preflight_treasury(order)
+
     from .tasks import fulfill_buy_order
 
     fulfill_buy_order.delay(str(order.id))
     return {"ok": True, "status": order.status, "queued": True}
+
+
+def _admin_preflight_treasury(order: BuyOrder) -> None:
+    """If Fragment cannot pay yet, enqueue Binance top-up and refuse Process without re-freezing."""
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    last_code = str(meta.get("last_freeze_code") or "").strip()
+    # Always check when last freeze was treasury; also when cost known and no other freeze hint.
+    if last_code and last_code != "TREASURY_NOT_FUNDED":
+        return
+    need = Decimal(order.amount_usdt_cost or 0)
+    if need <= 0:
+        return
+    product = str(meta.get("product_type") or "").strip().lower()
+    if product in {"gifts", "nft"}:
+        return
+    try:
+        if product in {"premium", "tg_premium"}:
+            quote = fragment_client.get_premium_price_quote(order.quantity)
+        else:
+            quote = fragment_client.get_stars_price_quote(order.quantity)
+        fragment_client.payment_methods_to_try(
+            need_usdt=need,
+            need_ton=quote.get("ton"),
+        )
+    except ClientError as exc:
+        if (exc.code or "").strip() != "TREASURY_NOT_FUNDED":
+            raise
+        try:
+            from .binance_topup import enqueue_binance_usdt_topup
+
+            enqueue_binance_usdt_topup(urgent=True, need_usdt=need)
+        except Exception:  # noqa: BLE001
+            logger.exception("admin_process_topup_enqueue_failed order=%s", order.id)
+        raise ClientError(
+            "TREASURY_NOT_FUNDED",
+            "Fragment wallet still underfunded — Binance top-up queued. "
+            "Wait until Fragment has USDT/TON, then Process again. "
+            "Order was NOT re-frozen.",
+            400,
+        ) from exc
 
 
 @transaction.atomic
@@ -3247,6 +3298,12 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
 
         if order.status == BuyOrder.STATUS_FROZEN:
             return {"ok": False, "error": "frozen"}
+
+        if getattr(order, "manual_fulfill_only", False):
+            meta_m = order.metadata if isinstance(order.metadata, dict) else {}
+            if not meta_m.get("admin_fulfill_requested"):
+                logger.info("fulfill_skip_manual_only order=%s", order.id)
+                return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
 
         if getattr(order.user, "is_blocked", False):
             from .risk.freeze import FREEZE_SOURCE_SYSTEM, mark_order_frozen

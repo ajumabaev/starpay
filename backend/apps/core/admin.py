@@ -2260,10 +2260,11 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "amount_fiat",
         "fiat_currency",
         "colored_status",
+        "manual_fulfill_only",
         "dry_run",
         "created_at",
     )
-    list_filter = ("status", "asset", "fiat_currency", "dry_run")
+    list_filter = ("status", "freeze_code", "freeze_source", "manual_fulfill_only", "asset", "fiat_currency", "dry_run")
     search_fields = (
         "number",
         "id",
@@ -2279,6 +2280,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "order_mark_cancelled",
         "order_freeze",
         "order_unfreeze",
+        "toggle_manual_fulfill",
     ]
     readonly_fields = (
         "number",
@@ -2307,6 +2309,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "freeze_reason",
         "freeze_code",
         "freeze_source",
+        "manual_fulfill_only",
         "swap_tx_hash",
         "payout_tx_hash",
         "dry_run",
@@ -2339,6 +2342,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "subscription_plan",
                     "amount_fiat_before_discount",
                     "dry_run",
+                    "manual_fulfill_only",
                 )
             },
         ),
@@ -2374,6 +2378,24 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
     @admin.display(description=_("Status"))
     def colored_status(self, obj):
+        if obj.status == BuyOrder.STATUS_FROZEN:
+            code = (obj.freeze_code or "").strip().upper()
+            source = (obj.freeze_source or "").strip().lower()
+            if source == "risk_engine" or code in {
+                "RISK_HOLD",
+                "NEW_ACCOUNT",
+                "AMOUNT_HOLD",
+                "USER_BLOCKED",
+                "ACCOUNT_FROZEN",
+            }:
+                label = _("Frozen (Risk)")
+            elif code in {"TREASURY_NOT_FUNDED", "INSUFFICIENT_TREASURY", "LIVE_EXECUTION_REQUIRED"}:
+                label = _("Frozen (Funds)")
+            elif code:
+                label = _("Frozen (%(code)s)") % {"code": code}
+            else:
+                label = _("Frozen")
+            return status_badge(obj.status, label=label)
         return status_badge(obj.status, label=obj.get_status_display())
 
     @admin.display(description=_("Crypto amount"), ordering="amount_crypto")
@@ -2391,21 +2413,44 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                 "order_process",
                 "order_mark_complete",
                 "order_mark_cancelled",
+                "toggle_manual_fulfill",
             },
-            BuyOrder.STATUS_PAID: {"order_process", "order_mark_complete", "order_freeze"},
-            BuyOrder.STATUS_FULFILLING: {"order_process", "order_mark_complete", "order_freeze"},
-            BuyOrder.STATUS_SWAPPING: {"order_process", "order_mark_complete", "order_freeze"},
-            BuyOrder.STATUS_SENDING: {"order_process", "order_mark_complete", "order_freeze"},
+            BuyOrder.STATUS_PAID: {
+                "order_process",
+                "order_mark_complete",
+                "order_freeze",
+                "toggle_manual_fulfill",
+            },
+            BuyOrder.STATUS_FULFILLING: {
+                "order_process",
+                "order_mark_complete",
+                "order_freeze",
+                "toggle_manual_fulfill",
+            },
+            BuyOrder.STATUS_SWAPPING: {
+                "order_process",
+                "order_mark_complete",
+                "order_freeze",
+                "toggle_manual_fulfill",
+            },
+            BuyOrder.STATUS_SENDING: {
+                "order_process",
+                "order_mark_complete",
+                "order_freeze",
+                "toggle_manual_fulfill",
+            },
             BuyOrder.STATUS_FAILED: {
                 "order_process",
                 "order_mark_complete",
                 "order_mark_cancelled",
                 "order_freeze",
+                "toggle_manual_fulfill",
             },
             BuyOrder.STATUS_FROZEN: {
                 "order_unfreeze",
                 "order_mark_complete",
                 "order_mark_cancelled",
+                "toggle_manual_fulfill",
             },
             # Terminal / pre-pay: no detail actions.
             BuyOrder.STATUS_COMPLETED: set(),
@@ -2424,6 +2469,29 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
     def _order_change_redirect(self, object_id):
         return HttpResponseRedirect(reverse("admin:core_buyorder_change", args=[object_id]))
+
+    @action(description=_("Toggle manual fulfill only"))
+    def toggle_manual_fulfill(self, request, object_id):
+        order = BuyOrder.objects.filter(pk=object_id).first()
+        if not order:
+            messages.error(request, _("Order not found"))
+            return self._order_change_redirect(object_id)
+        order.manual_fulfill_only = not bool(order.manual_fulfill_only)
+        order.save(update_fields=["manual_fulfill_only", "updated_at"])
+        if order.manual_fulfill_only:
+            messages.success(
+                request,
+                _(
+                    "Manual fulfill ON — auto Fragment send disabled. "
+                    "Use Process when ready (or Mark complete if Stars already sent)."
+                ),
+            )
+        else:
+            messages.success(
+                request,
+                _("Manual fulfill OFF — automatic fulfill allowed again."),
+            )
+        return self._order_change_redirect(object_id)
 
     @action(description=_("Process"))
     def order_process(self, request, object_id):

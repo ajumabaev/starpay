@@ -1740,6 +1740,14 @@ class BuyOrder(models.Model):
         default="",
         help_text="risk_engine | system | admin",
     )
+    manual_fulfill_only = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "When True, never auto-enqueue Fragment fulfill (payment settle, treasury "
+            "retry, stale requeue). Admin Process still runs fulfill once."
+        ),
+    )
 
     swap_tx_hash = models.CharField(max_length=128, blank=True, default="")
     payout_tx_hash = models.CharField(max_length=128, blank=True, default="")

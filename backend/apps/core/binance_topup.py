@@ -321,6 +321,55 @@ def _underfunded_message(
     )
 
 
+def _shrink_net_to_fit_spot(
+    *,
+    shortfall: Decimal,
+    spot_free: Decimal,
+    fee: Decimal,
+    integer_multiple: Decimal,
+    withdraw_min: Decimal,
+) -> tuple[Decimal, Decimal] | None:
+    """If Spot can cover shortfall(+fee) but not the buffered ask, shrink net to fit.
+
+    Returns ``(net, gross)`` or None when Spot still cannot cover the order gap.
+    """
+    from . import binance_client
+
+    need = _dec(shortfall)
+    free = _dec(spot_free)
+    fee_d = _dec(fee)
+    if need <= 0 or free <= 0:
+        return None
+    # Largest net we can afford after fee (before Binance min bump).
+    max_net = free - fee_d
+    if max_net < need:
+        # Gross may still hit withdraw_min; try shortfall-sized gross against Spot.
+        try:
+            gross = binance_client.gross_withdraw_for_net(
+                net=need,
+                fee=fee_d,
+                integer_multiple=integer_multiple,
+                withdraw_min=withdraw_min,
+            )
+        except ClientError:
+            return None
+        if gross <= free:
+            return need, gross
+        return None
+    try:
+        gross = binance_client.gross_withdraw_for_net(
+            net=need,
+            fee=fee_d,
+            integer_multiple=integer_multiple,
+            withdraw_min=withdraw_min,
+        )
+    except ClientError:
+        return None
+    if gross > free:
+        return None
+    return need, gross
+
+
 def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False) -> dict[str, Any]:
     """Withdraw a USDT chunk from Binance to the Fragment TON wallet if needed."""
     from . import binance_client
@@ -383,10 +432,12 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
         threshold = _dec(wallet.binance_usdt_min_threshold)
         admin_net = _dec(wallet.binance_usdt_topup_amount)
         order_need = _dec(cache.get(NEED_USDT_KEY))
-        # Cover the stuck order + leave headroom (admin threshold or +25% of need).
+        # Cover the stuck order + modest headroom (admin threshold or +25% of need).
+        # Do NOT force a hard +10 USDT floor — that oversized asks and failed Spot
+        # checks when Binance almost had enough (e.g. Spot 13.2 vs gross 13.7).
         shortfall = max(Decimal("0"), order_need - usdt) if order_need > 0 else Decimal("0")
         order_buffer = (
-            max(threshold, (order_need * Decimal("0.25")).quantize(Decimal("0.01")), Decimal("10"))
+            max(threshold, (order_need * Decimal("0.25")).quantize(Decimal("0.01")))
             if order_need > 0
             else Decimal("0")
         )
@@ -486,6 +537,37 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
                 f"Binance convert/withdraw prep failed: {exc.client_message}",
                 extra={"code": exc.code},
             )
+
+        if not funded.get("ok") and shortfall > 0:
+            # Spot almost enough but buffer/fee overshot — shrink to cover shortfall only.
+            spot_free = _dec(funded.get("usdt"))
+            shrunk = _shrink_net_to_fit_spot(
+                shortfall=shortfall,
+                spot_free=spot_free,
+                fee=fee,
+                integer_multiple=net_info["withdraw_integer_multiple"],
+                withdraw_min=withdraw_min,
+            )
+            if shrunk is not None:
+                net, gross = shrunk
+                received = gross - fee
+                try:
+                    funded = binance_client.ensure_spot_usdt(gross)
+                except ClientError as exc:
+                    return _fail(
+                        wallet,
+                        "convert_failed",
+                        f"Binance convert/withdraw prep failed: {exc.client_message}",
+                        extra={"code": exc.code},
+                    )
+                if funded.get("ok"):
+                    logger.info(
+                        "binance_topup_shrunk_to_fit shortfall=%s net=%s gross=%s spot=%s",
+                        shortfall,
+                        net,
+                        gross,
+                        spot_free,
+                    )
 
         if not funded.get("ok"):
             msg = _underfunded_message(

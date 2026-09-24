@@ -402,6 +402,8 @@ def mark_order_frozen(
 
     meta = dict(order.metadata or {})
     meta["frozen_from_status"] = order.status
+    meta["last_freeze_code"] = (code or "RISK_HOLD")[:64]
+    meta["last_freeze_source"] = (source or FREEZE_SOURCE_SYSTEM)[:32]
     order.metadata = meta
     order.status = BuyOrder.STATUS_FROZEN
     order.frozen_at = timezone.now()
@@ -710,6 +712,8 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
     meta.pop("frozen_from_status", None)
     meta["risk_admin_approved"] = True
     meta["risk_admin_approved_at"] = timezone.now().isoformat()
+    meta["admin_fulfill_requested"] = True
+    meta["admin_fulfill_requested_at"] = timezone.now().isoformat()
     order.status = BuyOrder.STATUS_PAID
     order.frozen_at = None
     order.freeze_code = ""
@@ -738,6 +742,9 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
         ORDER_STATUS_CHANGED,
         data={"order_id": str(order.id), "status": order.status},
     )
+    from ..services import _admin_preflight_treasury
+
+    _admin_preflight_treasury(order)
     from ..tasks import fulfill_buy_order
 
     fulfill_buy_order.delay(str(order.id))
