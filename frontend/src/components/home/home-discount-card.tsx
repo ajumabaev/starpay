@@ -32,7 +32,7 @@ export function HomeDiscountCard() {
           prefetch
           className={cn(
             "inline-flex h-10 shrink-0 items-center justify-center rounded-full px-3",
-            "bg-primary text-sm font-semibold text-primary-foreground",
+            "bg-primary text-xs font-semibold text-primary-foreground",
             "transition hover:bg-primary-hover",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
