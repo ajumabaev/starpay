@@ -157,6 +157,13 @@ class RewardClaimIn(Schema):
     ids: list[int] = Field(default_factory=list)
 
 
+class SpendGiftClaimIn(Schema):
+    tier_id: str
+    recipient: str
+    anonymous: bool = False
+    message: str = ""
+
+
 class BalanceTopupIn(Schema):
     quantity: int
     idempotency_key: str
@@ -535,6 +542,7 @@ def public_config(request):
         "community_url": cfg.community_url or None,
         "bot_username": cfg.bot_username or None,
         "referral_enabled": bool(cfg.referral_enabled),
+        "spend_gifts_enabled": bool(getattr(cfg, "spend_gifts_enabled", False)),
         "reward_withdraw_enabled": bool(cfg.reward_withdraw_enabled),
         "nft_inventory_enabled": bool(getattr(cfg, "nft_inventory_enabled", False)),
         "nft_list_min_stars": nft_list_min,
@@ -1936,6 +1944,59 @@ def rewards_claim(request, payload: RewardClaimIn):
     from .rewards import claim_rewards
 
     return claim_rewards(user=user, ids=payload.ids or None)
+
+
+@router.get("/spend-gifts")
+def spend_gifts_list(request):
+    user = _require_user(request)
+    from .spend_gift_rewards import list_spend_gift_progress
+
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    return list_spend_gift_progress(user, locale=locale)
+
+
+@router.get("/spend-gifts/tiers/{tier_id}")
+def spend_gifts_tier_detail(request, tier_id: str):
+    user = _require_user(request)
+    from .spend_gift_rewards import get_tier_detail
+
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    return get_tier_detail(user, tier_id, locale=locale)
+
+
+@router.post("/spend-gifts/claim")
+def spend_gifts_claim(request, payload: SpendGiftClaimIn):
+    user = _require_user(request, mutation=True)
+    from .spend_gift_rewards import create_spend_gift_claim, serialize_claim
+    from .tasks import execute_spend_gift_claim_task
+
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    claim = create_spend_gift_claim(
+        user=user,
+        tier_id=(payload.tier_id or "").strip(),
+        recipient=(payload.recipient or "").strip(),
+        anonymous=bool(payload.anonymous),
+        message=(payload.message or "").strip(),
+    )
+    execute_spend_gift_claim_task.delay(str(claim.id))
+    return serialize_claim(claim, locale=locale)
+
+
+@router.get("/spend-gifts/claims/{claim_id}")
+def spend_gifts_claim_detail(request, claim_id: str):
+    user = _require_user(request)
+    from .models import SpendGiftClaim
+    from .spend_gift_rewards import serialize_claim
+
+    claim = (
+        SpendGiftClaim.objects.filter(id=claim_id, user=user)
+        .select_related("telegram_gift", "tier")
+        .first()
+    )
+    if not claim:
+        raise ClientError("SPEND_GIFT_NOT_FOUND", "Claim not found", 404)
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    return serialize_claim(claim, locale=locale)
 
 
 @router.get("/subscriptions/plans")

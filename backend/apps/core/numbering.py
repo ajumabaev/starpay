@@ -1,4 +1,4 @@
-"""Race-safe public sequential numbers (BuyOrder / SubscriptionOrder / CryptoOperation)."""
+"""Race-safe public sequential numbers (BuyOrder / SubscriptionOrder / CryptoOperation / SpendGiftClaim)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ T = TypeVar("T")
 LOCK_BUY_ORDER = 7_201_001
 LOCK_SUBSCRIPTION_ORDER = 7_201_002
 LOCK_CRYPTO_OPERATION = 7_201_003
+LOCK_SPEND_GIFT_CLAIM = 7_201_004
 
 _MAX_NUMBER_ATTEMPTS = 8
 

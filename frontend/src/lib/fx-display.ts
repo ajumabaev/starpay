@@ -36,3 +36,37 @@ export function formatUzsAsDisplay(
   const converted = convertUzsToDisplay(amountUzs, currency, rates);
   return `${formatFiat(converted, currency)} ${currency}`;
 }
+
+/** Convert a USD amount into the display currency. */
+export function convertUsdToDisplay(
+  amountUsd: string | number | null | undefined,
+  currency: AppCurrencyId,
+  rates: FxDisplayRates | null | undefined,
+): number {
+  const usd = Number(amountUsd ?? 0);
+  if (!Number.isFinite(usd)) return 0;
+  if (currency === "USD") return usd;
+
+  const usdUzs = Number(rates?.usd_uzs_rate);
+  if (currency === "UZS") {
+    if (!Number.isFinite(usdUzs) || usdUzs <= 0) return usd;
+    return usd * usdUzs;
+  }
+
+  const usdRub = Number(rates?.usd_rub_rate);
+  if (currency === "RUB") {
+    if (!Number.isFinite(usdRub) || usdRub <= 0) return usd;
+    return usd * usdRub;
+  }
+  return usd;
+}
+
+/** Format USD amount in the user's preferred display currency. */
+export function formatUsdAsDisplay(
+  amountUsd: string | number | null | undefined,
+  currency: AppCurrencyId,
+  rates: FxDisplayRates | null | undefined,
+): string {
+  const converted = convertUsdToDisplay(amountUsd, currency, rates);
+  return `${formatFiat(converted, currency)} ${currency}`;
+}

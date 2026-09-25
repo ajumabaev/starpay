@@ -40,6 +40,7 @@ export const REWARD_CLAIMED = "reward.claimed";
 export const SUBSCRIPTION_STATUS_CHANGED = "subscription.status_changed";
 export const CRYPTO_OPERATION_STATUS_CHANGED = "crypto.operation_status_changed";
 export const INVENTORY_CHANGED = "inventory.changed";
+export const SPEND_GIFT_CLAIM_STATUS_CHANGED = "spend_gift.claim_status_changed";
 /** Client-side: stream (re)opened — safe to soft-resync (no Redis backlog). */
 export const SSE_CONNECTED = "sse.connected";
 
@@ -60,8 +61,18 @@ export const SUBSCRIPTIONS_DOMAIN_EVENTS = [
   SSE_CONNECTED,
 ] as const;
 
-/** Events that mean the home buy flow may want a soft refresh. */
-export const HOME_DOMAIN_EVENTS = [ORDER_STATUS_CHANGED] as const;
+/** Events that mean the home buy flow / spend gifts may want a soft refresh. */
+export const HOME_DOMAIN_EVENTS = [
+  ORDER_STATUS_CHANGED,
+  SPEND_GIFT_CLAIM_STATUS_CHANGED,
+  SSE_CONNECTED,
+] as const;
+
+/** Events that mean spend-gifts list/detail may be stale. */
+export const SPEND_GIFTS_DOMAIN_EVENTS = [
+  SPEND_GIFT_CLAIM_STATUS_CHANGED,
+  SSE_CONNECTED,
+] as const;
 
 export const INVENTORY_DOMAIN_EVENTS = [INVENTORY_CHANGED, SSE_CONNECTED] as const;
 

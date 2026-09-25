@@ -18,6 +18,7 @@ import {
   ORDER_STATUS_CHANGED,
   REWARD_BALANCE_CHANGED,
   REWARD_CLAIMED,
+  SPEND_GIFT_CLAIM_STATUS_CHANGED,
   SSE_CONNECTED,
   SUBSCRIPTION_STATUS_CHANGED,
 } from "@/lib/domain-sync";
@@ -147,12 +148,18 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (evt.event === SPEND_GIFT_CLAIM_STATUS_CHANGED) {
+        markQueryCacheStale("spend-gifts:");
+        return;
+      }
+
       if (evt.event === SSE_CONNECTED) {
         markQueryCacheStale("orders:list:");
         markQueryCacheStale("orders:detail:");
         markQueryCacheStale("subscriptions:");
         markQueryCacheStale("inventory:");
         markQueryCacheStale("nfts:");
+        markQueryCacheStale("spend-gifts:");
         return;
       }
       if (evt.event === ORDER_STATUS_CHANGED) {

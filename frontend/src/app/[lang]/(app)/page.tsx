@@ -6,11 +6,12 @@ import { useCallback, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarIcon } from "@/components/icons/star-icon";
+import { HomeDiscountCard } from "@/components/home/home-discount-card";
 import { HomeLeaderboardCard } from "@/components/home/home-leaderboard-card";
+import { HomeSpendGiftsCarousel } from "@/components/home/home-spend-gifts-carousel";
 import { PageContainer } from "@/components/layout/page-section";
 import { Button } from "@/components/ui/button";
 import { LocalizedLink } from "@/components/ui/localized-link";
-import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { copyWithFeedback } from "@/lib/copy";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
@@ -98,28 +99,29 @@ export default function HomeHubPage() {
         ))}
       </div>
 
+      <HomeDiscountCard />
+
       <section className="rounded-[14px] bg-surface p-4" data-onboard="home-referral">
-        <div className="flex items-center gap-3">
+        <LocalizedLink
+          href="/referral"
+          prefetch
+          className={cn(
+            "flex items-center gap-3 rounded-[10px]",
+            "transition hover:opacity-90",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          )}
+        >
           <span
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
             aria-hidden
           >
             <UsersThree size={22} weight="fill" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-foreground">{t.referralInviteTitle}</p>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{inviteHint}</p>
           </div>
-        </div>
-        <div className="mt-3 rounded-[10px] bg-surface-elevated px-3 py-2.5">
-          {summaryBusy ? (
-            <Skeleton className="h-4 w-full" />
-          ) : (
-            <p className="truncate font-mono text-xs text-foreground">
-              {inviteLink || summary?.code || "—"}
-            </p>
-          )}
-        </div>
+        </LocalizedLink>
         <div className="mt-3 flex gap-2">
           <Button
             type="button"
@@ -142,6 +144,8 @@ export default function HomeHubPage() {
           </Button>
         </div>
       </section>
+
+      <HomeSpendGiftsCarousel />
 
       <HomeLeaderboardCard />
     </PageContainer>

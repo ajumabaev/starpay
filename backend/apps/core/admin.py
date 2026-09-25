@@ -61,6 +61,8 @@ from .models import (
     RewardLedgerEntry,
     RiskAssessment,
     StarsPackage,
+    SpendGiftClaim,
+    SpendGiftTier,
     SubscriptionOrder,
     SubscriptionPlan,
     TaskDefinition,
@@ -291,6 +293,7 @@ class AppConfigForm(forms.ModelForm):
             "ops_alert_telegram_username",
             "order_notify_chat",
             "referral_enabled",
+            "spend_gifts_enabled",
             "referral_referrer_percent",
             "referral_invitee_percent_1",
             "referral_invitee_percent_2",
@@ -861,6 +864,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             {
                 "fields": (
                     "referral_enabled",
+                    "spend_gifts_enabled",
                     "referral_referrer_percent",
                     "referral_invitee_percent_1",
                     "referral_invitee_percent_2",
@@ -871,7 +875,8 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "Percents are of purchased Stars. For Premium buys, "
                     "amount_usdt_charged is converted to a Stars equivalent. "
                     "Invitee bonuses apply only to the first 3 completed buys. "
-                    "Withdraw min/max follow the STARS asset buy limits."
+                    "Withdraw min/max follow the STARS asset buy limits. "
+                    "Spend gifts: daily USD spend unlocks admin-configured Telegram gifts."
                 ),
             },
         ),
@@ -2761,6 +2766,181 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
     def sync_gifts_list(self, request):
         self._run_gift_sync(request)
         return HttpResponseRedirect(reverse("admin:core_telegramgift_changelist"))
+
+
+@admin.register(SpendGiftTier, site=admin_site)
+class SpendGiftTierAdmin(UnfoldModelAdmin):
+    list_display = (
+        "telegram_gift",
+        "threshold_usd",
+        "sort_order",
+        "is_enabled",
+        "updated_at",
+    )
+    list_editable = ("threshold_usd", "sort_order", "is_enabled")
+    list_filter = ("is_enabled",)
+    search_fields = (
+        "telegram_gift__gift_id",
+        "telegram_gift__title_en",
+        "telegram_gift__title_ru",
+    )
+    autocomplete_fields = ("telegram_gift",)
+    ordering = ("sort_order", "threshold_usd")
+
+
+@admin.register(SpendGiftClaim, site=admin_site)
+class SpendGiftClaimAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "number",
+        "status_badge",
+        "user",
+        "tier",
+        "gift_title",
+        "claim_date",
+        "recipient",
+        "spent_usd_at_claim",
+        "failure_code",
+        "created_at",
+    )
+    list_filter = ("status", "claim_date")
+    search_fields = (
+        "number",
+        "recipient",
+        "user__username",
+        "user__telegram_username",
+        "user__telegram_id",
+        "id",
+        "provider_ref",
+        "failure_code",
+    )
+    date_hierarchy = "created_at"
+    readonly_fields = (
+        "id",
+        "number",
+        "user",
+        "tier",
+        "telegram_gift",
+        "claim_date",
+        "status",
+        "recipient",
+        "recipient_telegram_id",
+        "anonymous",
+        "message",
+        "spent_usd_at_claim",
+        "threshold_usd",
+        "failure_code",
+        "failure_reason",
+        "provider_ref",
+        "metadata",
+        "created_at",
+        "completed_at",
+        "updated_at",
+    )
+    actions_detail = [
+        "claim_process",
+        "claim_mark_complete",
+        "claim_cancel",
+    ]
+
+    @admin.display(description=_("Status"), ordering="status")
+    def status_badge(self, obj: SpendGiftClaim):
+        return status_badge(obj.status)
+
+    @admin.display(description=_("Gift"))
+    def gift_title(self, obj: SpendGiftClaim):
+        gift = obj.telegram_gift
+        if not gift:
+            return "—"
+        return (gift.title_en or gift.gift_id or "—")[:48]
+
+    def get_actions_detail(self, request, object_id):
+        obj = self.get_object(request, object_id)
+        if not obj:
+            return []
+        by_status: dict[str, set[str]] = {
+            SpendGiftClaim.STATUS_PENDING: {
+                "claim_process",
+                "claim_mark_complete",
+                "claim_cancel",
+            },
+            SpendGiftClaim.STATUS_SUBMITTING: {
+                "claim_process",
+                "claim_mark_complete",
+                "claim_cancel",
+            },
+            SpendGiftClaim.STATUS_FAILED: {
+                "claim_process",
+                "claim_mark_complete",
+                "claim_cancel",
+            },
+            SpendGiftClaim.STATUS_COMPLETED: set(),
+            SpendGiftClaim.STATUS_CANCELLED: set(),
+        }
+        keep = by_status.get(obj.status, set())
+        actions = list(super().get_actions_detail(request, object_id))
+        return [a for a in actions if _unfold_action_name(a) in keep]
+
+    def _claim_redirect(self, object_id):
+        opts = self.model._meta
+        return HttpResponseRedirect(
+            reverse(f"admin:{opts.app_label}_{opts.model_name}_change", args=[object_id])
+        )
+
+    @action(description=_("Process"))
+    def claim_process(self, request, object_id):
+        """Requeue Celery Telethon delivery."""
+        from .spend_gift_rewards import admin_process_spend_gift_claim
+
+        try:
+            result = admin_process_spend_gift_claim(claim_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Claim already completed."))
+            elif result.get("queued"):
+                messages.success(request, _("Claim queued for processing."))
+            else:
+                messages.success(request, _("Claim processed."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_process_spend_gift_claim failed claim=%s", object_id)
+            messages.error(request, _("Process failed: %(error)s") % {"error": exc})
+        return self._claim_redirect(object_id)
+
+    @action(description=_("Mark as complete"))
+    def claim_mark_complete(self, request, object_id):
+        """Force completed — admin already sent the gift manually (no Telethon)."""
+        from .spend_gift_rewards import admin_mark_spend_gift_claim_complete
+
+        try:
+            result = admin_mark_spend_gift_claim_complete(claim_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Claim already completed."))
+            else:
+                messages.success(request, _("Claim marked complete."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_mark_spend_gift_claim_complete failed claim=%s", object_id)
+            messages.error(request, _("Mark complete failed: %(error)s") % {"error": exc})
+        return self._claim_redirect(object_id)
+
+    @action(description=_("Cancel"))
+    def claim_cancel(self, request, object_id):
+        """Cancel claim and free the daily reward slot."""
+        from .spend_gift_rewards import admin_cancel_spend_gift_claim
+
+        try:
+            result = admin_cancel_spend_gift_claim(claim_id=str(object_id))
+            if result.get("already_done"):
+                messages.info(request, _("Claim already cancelled."))
+            else:
+                messages.success(request, _("Claim cancelled — user can claim again today."))
+        except ClientError as exc:
+            messages.error(request, exc.client_message or str(exc.code))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("admin_cancel_spend_gift_claim failed claim=%s", object_id)
+            messages.error(request, _("Cancel failed: %(error)s") % {"error": exc})
+        return self._claim_redirect(object_id)
 
 
 @admin.register(CollectibleGiftListing, site=admin_site)

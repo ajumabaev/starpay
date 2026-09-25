@@ -117,15 +117,6 @@ export default function ReferralPage() {
             </p>
           </div>
         </div>
-        <div className="mt-3 rounded-[10px] bg-surface-elevated px-3 py-2.5">
-          {summaryBusy ? (
-            <Skeleton className="h-4 w-full" />
-          ) : (
-            <p className="truncate font-mono text-xs text-foreground">
-              {inviteLink || summary?.code || "—"}
-            </p>
-          )}
-        </div>
       </div>
 
       {showInviteeBonus && inviteeBonus ? (

@@ -29,6 +29,8 @@ export function resolveAppHeaderTitle(
   }
   if (/^\/orders\/[^/]+\/pay$/.test(path)) return t.payTitle;
   if (/^\/orders\/[^/]+\/success$/.test(path)) return t.successTitle;
+  if (/^\/rewards\/spend-gifts\/claims\/[^/]+\/success$/.test(path)) return t.spendGiftSuccessHeader;
+  if (/^\/rewards\/spend-gifts\/[^/]+$/.test(path)) return t.spendGiftDetailTitle;
   if (/^\/orders\/[^/]+$/.test(path)) return t.orderDetailTitle;
   if (path === "/profile") return t.profileTitle;
   if (path === "/profile/settings") return t.profileSettings;

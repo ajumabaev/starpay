@@ -69,6 +69,9 @@ type MockBalanceTopup = {
 };
 
 let MOCK_PENDING_TOPUP: MockBalanceTopup | null = null;
+/** Spend-gift tiers claimed in this design-mode session. */
+const MOCK_SPEND_GIFT_CLAIMED = new Set<string>();
+let MOCK_SPEND_GIFT_LAST_CLAIM: Record<string, unknown> | null = null;
 
 function mockTopupExpiresAt(): string {
   return new Date(Date.now() + 30 * 60_000).toISOString();
@@ -100,6 +103,7 @@ const MOCK_CONFIG = {
   community_url: "https://t.me/starpay_news",
   bot_username: "starpay_bot",
   referral_enabled: true,
+  spend_gifts_enabled: true,
   reward_withdraw_enabled: true,
   nft_inventory_enabled: true,
   nft_list_min_stars: 1,
@@ -1292,6 +1296,201 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         "/inventory/deposit-guide/step-4.svg",
       ],
       instructions: ["Send a gift to @starpay_bot to deposit into your inventory."],
+    } as T;
+  }
+
+  if (pathname === "/spend-gifts" && method === "GET") {
+    const baseGift = {
+      star_count: 50,
+      is_animated: false,
+      preview_url: "",
+      thumb_url: "",
+      animated_url: "",
+    };
+    const items = [
+      {
+        id: "tier-1",
+        threshold_usd: "10.00",
+        spent_usd: "4.50",
+        progress: 0.45,
+        unlocked: false,
+        claimed_today: MOCK_SPEND_GIFT_CLAIMED.has("tier-1"),
+        sort_order: 0,
+        gift: {
+          ...baseGift,
+          id: "mock-gift-1",
+          gift_id: "mock-gift-1",
+          title: "Rose",
+          title_en: "Rose",
+          title_ru: "Роза",
+          title_uz: "Atirgul",
+        },
+      },
+      {
+        id: "tier-2",
+        threshold_usd: "5.00",
+        spent_usd: "4.50",
+        progress: 0.9,
+        unlocked: false,
+        claimed_today: MOCK_SPEND_GIFT_CLAIMED.has("tier-2"),
+        sort_order: 1,
+        gift: {
+          ...baseGift,
+          id: "mock-gift-2",
+          gift_id: "mock-gift-2",
+          title: "Heart",
+          title_en: "Heart",
+          title_ru: "Сердце",
+          title_uz: "Yurak",
+        },
+      },
+      {
+        id: "tier-3",
+        threshold_usd: "3.00",
+        spent_usd: "4.50",
+        progress: 1,
+        unlocked: true,
+        claimed_today: true,
+        sort_order: 2,
+        gift: {
+          ...baseGift,
+          id: "mock-gift-3",
+          gift_id: "mock-gift-3",
+          title: "Bear",
+          title_en: "Bear",
+          title_ru: "Мишка",
+          title_uz: "Ayiq",
+        },
+      },
+      {
+        id: "tier-claimable",
+        threshold_usd: "2.00",
+        spent_usd: "4.50",
+        progress: 1,
+        unlocked: true,
+        claimed_today: MOCK_SPEND_GIFT_CLAIMED.has("tier-claimable"),
+        sort_order: 3,
+        gift: {
+          ...baseGift,
+          id: "mock-gift-claimable",
+          gift_id: "mock-gift-claimable",
+          title: "Gift box",
+          title_en: "Gift box",
+          title_ru: "Подарок",
+          title_uz: "Sovg‘a",
+        },
+      },
+    ];
+    return {
+      enabled: true,
+      spent_usd: "4.50",
+      resets_at: new Date(Date.now() + 86_400_000).toISOString(),
+      items,
+    } as T;
+  }
+
+  if (pathname.startsWith("/spend-gifts/tiers/") && method === "GET") {
+    const tierId = pathname.split("/").pop() || "tier-1";
+    const claimable = tierId === "tier-claimable" || tierId === "tier-3";
+    const claimed =
+      tierId === "tier-3" || MOCK_SPEND_GIFT_CLAIMED.has(tierId);
+    return {
+      id: tierId,
+      threshold_usd: claimable ? (tierId === "tier-claimable" ? "2.00" : "3.00") : "5.00",
+      spent_usd: "4.50",
+      progress: claimable ? 1 : 0.45,
+      unlocked: claimable,
+      claimed_today: claimed,
+      sort_order: 0,
+      resets_at: new Date(Date.now() + 86_400_000).toISOString(),
+      gift: {
+        id: `mock-gift-${tierId}`,
+        gift_id: `mock-gift-${tierId}`,
+        star_count: 50,
+        is_animated: false,
+        title: tierId === "tier-claimable" ? "Gift box" : "Rose",
+        title_en: tierId === "tier-claimable" ? "Gift box" : "Rose",
+        title_ru: tierId === "tier-claimable" ? "Подарок" : "Роза",
+        title_uz: tierId === "tier-claimable" ? "Sovg‘a" : "Atirgul",
+        preview_url: "",
+        thumb_url: "",
+        animated_url: "",
+      },
+    } as T;
+  }
+
+  if (pathname === "/spend-gifts/claim" && method === "POST") {
+    const tierId = String(body.tier_id || "tier-claimable");
+    if (tierId === "tier-3" || MOCK_SPEND_GIFT_CLAIMED.has(tierId)) {
+      throw new MockApiError("SPEND_GIFT_CLAIMED", "Already claimed today", 409);
+    }
+    if (tierId !== "tier-claimable") {
+      throw new MockApiError("SPEND_GIFT_LOCKED", "Spend more today to unlock this gift", 400);
+    }
+    MOCK_SPEND_GIFT_CLAIMED.add(tierId);
+    const claim = {
+      id: `claim-mock-${tierId}`,
+      number: 1001 + MOCK_SPEND_GIFT_CLAIMED.size,
+      status: "pending",
+      claim_date: new Date().toISOString().slice(0, 10),
+      recipient: String(body.recipient || "friend").replace(/^@/, ""),
+      anonymous: Boolean(body.anonymous),
+      message: String(body.message || ""),
+      spent_usd: "4.50",
+      threshold_usd: "2.00",
+      tier_id: tierId,
+      gift: {
+        id: "mock-gift-claimable",
+        gift_id: "mock-gift-claimable",
+        star_count: 50,
+        is_animated: false,
+        title: "Gift box",
+        title_en: "Gift box",
+        title_ru: "Подарок",
+        title_uz: "Sovg‘a",
+        preview_url: "",
+        thumb_url: "",
+        animated_url: "",
+      },
+      completed_at: null,
+      created_at: new Date().toISOString(),
+    };
+    MOCK_SPEND_GIFT_LAST_CLAIM = claim;
+    // Design mode: treat pending as claimed for list (optimistic slot).
+    return claim as T;
+  }
+
+  if (pathname.startsWith("/spend-gifts/claims/") && method === "GET") {
+    const claimId = pathname.split("/").pop() || "claim-mock-1";
+    if (MOCK_SPEND_GIFT_LAST_CLAIM && String(MOCK_SPEND_GIFT_LAST_CLAIM.id) === claimId) {
+      return MOCK_SPEND_GIFT_LAST_CLAIM as T;
+    }
+    return {
+      id: claimId,
+      number: 1001,
+      status: "completed",
+      claim_date: new Date().toISOString().slice(0, 10),
+      recipient: "friend",
+      anonymous: false,
+      message: "",
+      spent_usd: "4.50",
+      threshold_usd: "2.00",
+      tier_id: "tier-claimable",
+      gift: {
+        id: "mock-gift-claimable",
+        gift_id: "mock-gift-claimable",
+        star_count: 50,
+        is_animated: false,
+        title: "Gift box",
+        title_en: "Gift box",
+        title_ru: "Подарок",
+        title_uz: "Sovg‘a",
+        preview_url: "",
+        thumb_url: "",
+        animated_url: "",
+      },
+      completed_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
     } as T;
   }
 

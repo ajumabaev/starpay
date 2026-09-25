@@ -496,6 +496,10 @@ class AppConfigSingleton(models.Model):
 
     # Referral rewards (% of purchased Stars → STARS reward balance).
     referral_enabled = models.BooleanField(default=True)
+    spend_gifts_enabled = models.BooleanField(
+        default=False,
+        help_text="When True, Mini App home shows daily spend→gift reward carousel.",
+    )
     referral_referrer_percent = models.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -961,6 +965,121 @@ class TelegramGift(models.Model):
 
     def __str__(self) -> str:
         return self.resolve_title("en") or self.gift_id
+
+
+class SpendGiftTier(models.Model):
+    """Daily spend→gift reward tier configured in admin."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    telegram_gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.PROTECT,
+        related_name="spend_gift_tiers",
+    )
+    threshold_usd = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        help_text="Required lifetime-today spend in USD (Sum amount_usdt_charged).",
+    )
+    sort_order = models.PositiveIntegerField(default=0, db_index=True)
+    is_enabled = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "threshold_usd", "pk"]
+        verbose_name = "Spend gift tier"
+        verbose_name_plural = "Spend gift tiers"
+
+    def __str__(self) -> str:
+        gift = self.telegram_gift.resolve_title("en") if self.telegram_gift_id else "?"
+        return f"{gift} @ ${self.threshold_usd}"
+
+
+class SpendGiftClaim(models.Model):
+    """Operation ledger for claiming a daily spend gift (not a BuyOrder)."""
+
+    STATUS_PENDING = "pending"
+    STATUS_SUBMITTING = "submitting"
+    STATUS_COMPLETED = "completed"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_SUBMITTING, _("Submitting")),
+        (STATUS_COMPLETED, _("Completed")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_CANCELLED, _("Cancelled")),
+    ]
+    # Holds the daily claim slot (home shows "Получено").
+    ACTIVE_STATUSES = (STATUS_PENDING, STATUS_SUBMITTING, STATUS_COMPLETED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Public sequential number for users/admin search; UUID stays the PK / API path id.
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="spend_gift_claims",
+    )
+    tier = models.ForeignKey(
+        SpendGiftTier,
+        on_delete=models.PROTECT,
+        related_name="claims",
+    )
+    telegram_gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.PROTECT,
+        related_name="spend_gift_claims",
+    )
+    claim_date = models.DateField(db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    recipient = models.CharField(max_length=64, blank=True, default="")
+    recipient_telegram_id = models.BigIntegerField(default=0)
+    anonymous = models.BooleanField(default=False)
+    message = models.CharField(max_length=200, blank=True, default="")
+    spent_usd_at_claim = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+    )
+    threshold_usd = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+    )
+    failure_code = models.CharField(max_length=64, blank=True, default="")
+    failure_reason = models.CharField(max_length=255, blank=True, default="")
+    provider_ref = models.CharField(max_length=128, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Spend gift claim"
+        verbose_name_plural = "Spend gift claims"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "tier", "claim_date"],
+                condition=models.Q(
+                    status__in=["pending", "submitting", "completed"]
+                ),
+                name="core_spendgiftclaim_active_day",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "claim_date"], name="spend_gift_claim_user_day"),
+        ]
+
+    def __str__(self) -> str:
+        return f"SpendGiftClaim №{self.number} · {self.status}"
 
 
 class GiftMediaRevision(models.Model):

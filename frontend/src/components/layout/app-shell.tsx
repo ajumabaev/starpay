@@ -23,6 +23,7 @@ function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
   if (pathname === "/") return true;
   if (pathname === "/stars" || pathname === "/premium") return true;
   if (pathname === "/gifts" || pathname.startsWith("/gifts/")) return true;
+  if (pathname.startsWith("/rewards/spend-gifts")) return true;
   if (pathname === "/nfts" || pathname.startsWith("/nfts/")) return true;
   if (pathname === "/inventory" || pathname.startsWith("/inventory/")) return true;
   if (ORDERS_LIST.has(pathname)) return true;

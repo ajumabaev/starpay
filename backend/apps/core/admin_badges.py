@@ -23,6 +23,7 @@ _STATUS_COLORS: dict[str, str] = {
     "fulfilling": "#2563EB",
     "frozen": "#7C3AED",
     "processing": "#2563EB",
+    "submitting": "#2563EB",
     "swapping": "#2563EB",
     "sending": "#2563EB",
     "submitted": "#2563EB",

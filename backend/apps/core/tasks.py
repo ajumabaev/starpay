@@ -276,6 +276,30 @@ def execute_crypto_operation_task(self, operation_id: str) -> dict:
     return result
 
 
+@shared_task(acks_late=True, bind=True, max_retries=8, default_retry_delay=45)
+def execute_spend_gift_claim_task(self, claim_id: str) -> dict:
+    from .exceptions import ClientError
+    from .spend_gift_rewards import execute_spend_gift_claim
+
+    try:
+        result = execute_spend_gift_claim(claim_id)
+    except ClientError as exc:
+        logger.warning(
+            "spend_gift_claim_task_client_error claim=%s code=%s msg=%s",
+            claim_id,
+            exc.code,
+            exc.client_message,
+        )
+        return {"ok": False, "error": exc.code, "message": exc.client_message}
+    except Exception:  # noqa: BLE001
+        logger.exception("spend_gift_claim_task_crashed claim=%s", claim_id)
+        return {"ok": False, "error": "internal"}
+
+    if result.get("retry"):
+        raise self.retry()
+    return result
+
+
 @shared_task
 def expire_subscriptions_task() -> dict:
     from .subscriptions import expire_pending_subscription_orders, expire_subscriptions

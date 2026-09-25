@@ -16,6 +16,8 @@ export const TELEGRAM_BACK_ROUTES: BackRouteEntry[] = [
   { pattern: "/stars", mode: "target", target: "/" },
   { pattern: "/premium", mode: "target", target: "/" },
   { pattern: "/gifts/:id", mode: "history", fallback: "/gifts" },
+  { pattern: "/rewards/spend-gifts/claims/:claimId/success", mode: "target", target: "/" },
+  { pattern: "/rewards/spend-gifts/:tierId", mode: "history", fallback: "/" },
   { pattern: "/nfts/:id", mode: "history", fallback: "/nfts" },
   { pattern: "/inventory/owned", mode: "target", target: "/profile" },
   { pattern: "/inventory/history", mode: "target", target: "/profile" },

@@ -56,6 +56,7 @@ export type PublicConfig = {
   community_url?: string;
   bot_username?: string;
   referral_enabled?: boolean;
+  spend_gifts_enabled?: boolean;
   reward_withdraw_enabled?: boolean;
   nft_inventory_enabled?: boolean;
   /** Min/max Stars when listing an NFT (defaults 1 … 1_000_000). */
