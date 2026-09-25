@@ -979,10 +979,18 @@ class SpendGiftTier(models.Model):
     threshold_usd = models.DecimalField(
         max_digits=18,
         decimal_places=2,
-        help_text="Required lifetime-today spend in USD (Sum amount_usdt_charged).",
+        help_text="Required today spend in USD (sum amount_usdt_charged). Admin can enter UZS; stored as USD.",
     )
     sort_order = models.PositiveIntegerField(default=0, db_index=True)
-    is_enabled = models.BooleanField(default=True, db_index=True)
+    is_enabled = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Active",
+        help_text=(
+            "When off, hidden from Mini App. "
+            "If the linked gift is unavailable, the tier is also hidden even when Active."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

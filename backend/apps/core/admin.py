@@ -2768,16 +2768,101 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
         return HttpResponseRedirect(reverse("admin:core_telegramgift_changelist"))
 
 
+class SpendGiftTierForm(forms.ModelForm):
+    """Edit threshold in USD or UZS; only ``threshold_usd`` is persisted."""
+
+    threshold_uzs = forms.DecimalField(
+        label=_("Threshold (UZS)"),
+        required=False,
+        min_value=Decimal("0"),
+        decimal_places=2,
+        max_digits=18,
+        help_text=_(
+            "Optional. Edit USD or UZS — the other side syncs via FX. "
+            "Stored value is always USD."
+        ),
+    )
+    fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
+    fx_last_threshold = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+
+    class Meta:
+        model = SpendGiftTier
+        fields = (
+            "telegram_gift",
+            "threshold_usd",
+            "sort_order",
+            "is_enabled",
+        )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .fx import get_usd_uzs_rate
+        from .services import get_or_create_app_config
+
+        self.fields["is_enabled"].label = _("Active")
+        self.fields["is_enabled"].help_text = _(
+            "Admin toggle for this reward. Mini App also requires the linked gift to be available."
+        )
+        self.fields["threshold_usd"].help_text = _(
+            "Required daily spend in USD (sum of completed order USDT). "
+            "Edit USD or UZS — the other side syncs via FX rate."
+        )
+        rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
+        self.fields["fx_usd_uzs_rate"].initial = rate
+        if self.instance and self.instance.pk and not self.is_bound:
+            usd = Decimal(self.instance.threshold_usd or 0)
+            if usd > 0 and rate > 0:
+                self.initial["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+
+    def clean(self):
+        cleaned = super().clean()
+        from .fx import get_usd_uzs_rate
+        from .services import get_or_create_app_config
+
+        rate = cleaned.get("fx_usd_uzs_rate")
+        try:
+            rate = Decimal(rate) if rate is not None else Decimal("0")
+        except Exception:  # noqa: BLE001
+            rate = Decimal("0")
+        if rate <= 0:
+            rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
+
+        last = (cleaned.get("fx_last_threshold") or "").strip().lower()
+        try:
+            usd = Decimal(cleaned.get("threshold_usd") if cleaned.get("threshold_usd") is not None else 0)
+        except Exception:  # noqa: BLE001
+            usd = Decimal("0")
+        try:
+            uzs = Decimal(cleaned.get("threshold_uzs") if cleaned.get("threshold_uzs") is not None else 0)
+        except Exception:  # noqa: BLE001
+            uzs = Decimal("0")
+
+        if last == "uzs":
+            if uzs > 0 and rate > 0:
+                cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.01"))
+        elif last == "usd" or (usd > 0 and uzs <= 0 and rate > 0):
+            cleaned["threshold_usd"] = usd.quantize(Decimal("0.01"))
+        elif usd <= 0 and uzs > 0 and rate > 0:
+            cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.01"))
+
+        if Decimal(cleaned.get("threshold_usd") or 0) <= 0:
+            self.add_error("threshold_usd", _("Threshold must be greater than zero."))
+        return cleaned
+
+
 @admin.register(SpendGiftTier, site=admin_site)
 class SpendGiftTierAdmin(UnfoldModelAdmin):
+    form = SpendGiftTierForm
     list_display = (
         "telegram_gift",
         "threshold_usd",
-        "sort_order",
+        "threshold_uzs_display",
         "is_enabled",
+        "in_mini_app",
+        "sort_order",
         "updated_at",
     )
-    list_editable = ("threshold_usd", "sort_order", "is_enabled")
+    list_editable = ("sort_order", "is_enabled")
     list_filter = ("is_enabled",)
     search_fields = (
         "telegram_gift__gift_id",
@@ -2786,6 +2871,37 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
     )
     autocomplete_fields = ("telegram_gift",)
     ordering = ("sort_order", "threshold_usd")
+    fields = (
+        "telegram_gift",
+        "threshold_usd",
+        "threshold_uzs",
+        "fx_usd_uzs_rate",
+        "fx_last_threshold",
+        "is_enabled",
+        "sort_order",
+    )
+
+    class Media:
+        js = ("core/js/admin_fixed_price_fx.js",)
+
+    @admin.display(description=_("Threshold (UZS)"))
+    def threshold_uzs_display(self, obj: SpendGiftTier):
+        from .fx import get_usd_uzs_rate
+        from .services import get_or_create_app_config
+
+        usd = Decimal(obj.threshold_usd or 0)
+        if usd <= 0:
+            return "—"
+        rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
+        if rate <= 0:
+            return "—"
+        return (usd * rate).quantize(Decimal("0.01"))
+
+    @admin.display(description=_("In Mini App"), boolean=True)
+    def in_mini_app(self, obj: SpendGiftTier):
+        from .spend_gift_rewards import tier_is_active_for_app
+
+        return tier_is_active_for_app(obj)
 
 
 @admin.register(SpendGiftClaim, site=admin_site)

@@ -67,6 +67,8 @@ export default function SpendGiftClaimSuccessPage() {
     copyWithFeedback(value, t.copied, t.actionFailed);
   };
 
+  const sentAt = claim?.completed_at || claim?.created_at || null;
+
   return (
     <PageContainer className="flex-1 flex justify-center flex-col gap-[var(--space-section)]">
       {loading && !claim ? (
@@ -117,11 +119,9 @@ export default function SpendGiftClaimSuccessPage() {
             />
             <DetailRow
               label={t.spendGiftSentAt}
-              value={formatDateTimeNoSeconds(
-                claim.completed_at || claim.created_at,
-                locale,
-                user?.timezone,
-              )}
+              value={
+                sentAt ? formatDateTimeNoSeconds(sentAt, locale, user?.timezone) : "—"
+              }
             />
             <DetailRow
               label={t.recipient}

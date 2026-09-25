@@ -77,6 +77,11 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "cryptooperation"),
             },
             {
+                "title": _("Spend gift claims"),
+                "icon": "redeem",
+                "link": _admin_link("core", "spendgiftclaim"),
+            },
+            {
                 "title": _("Frozen orders"),
                 "icon": "ac_unit",
                 "link": _admin_link("core", "buyorder", query="?status__exact=frozen"),
@@ -178,6 +183,11 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "title": _("Gifts"),
                 "icon": "card_giftcard",
                 "link": _admin_link("core", "telegramgift"),
+            },
+            {
+                "title": _("Spend gift tiers"),
+                "icon": "featured_seasonal_and_gifts",
+                "link": _admin_link("core", "spendgifttier"),
             },
             {
                 "title": _("Subscription plans"),

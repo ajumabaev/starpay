@@ -1,5 +1,5 @@
 /**
- * Bidirectional USD ↔ UZS sync for App Config fixed prices.
+ * Bidirectional USD ↔ UZS sync for App Config fixed prices and Spend gift tiers.
  * Editing USD keeps USD exact and updates UZS; editing UZS keeps UZS exact and updates USD.
  */
 (function () {
@@ -11,6 +11,8 @@
     { usd: "id_premium_usd_price_3", uzs: "id_premium_uzs_price_3", last: "id_fx_last_premium_3" },
     { usd: "id_premium_usd_price_6", uzs: "id_premium_uzs_price_6", last: "id_fx_last_premium_6" },
     { usd: "id_premium_usd_price_12", uzs: "id_premium_uzs_price_12", last: "id_fx_last_premium_12" },
+    // Spend gift tier change form (threshold stored as USD).
+    { usd: "id_threshold_usd", uzs: "id_threshold_uzs", last: "id_fx_last_threshold" },
   ];
 
   function rate() {

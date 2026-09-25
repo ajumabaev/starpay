@@ -35,7 +35,10 @@ export function HomeSpendGiftsCarousel() {
   const { data, loading } = useSpendGifts(enabled);
   const [index, setIndex] = useState(0);
 
-  const items = data?.items ?? [];
+  const items = useMemo(
+    () => (data?.items ?? []).filter((item) => Boolean(item?.id && item?.gift)),
+    [data?.items],
+  );
   const safeIndex = items.length ? Math.min(index, items.length - 1) : 0;
   const current = items[safeIndex] ?? null;
   const showNav = items.length > 1;

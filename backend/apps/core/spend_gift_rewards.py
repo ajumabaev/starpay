@@ -84,12 +84,30 @@ def spend_gifts_enabled() -> bool:
     return bool(getattr(cfg, "spend_gifts_enabled", False))
 
 
-def enabled_tiers() -> list[SpendGiftTier]:
-    return list(
-        SpendGiftTier.objects.filter(is_enabled=True, telegram_gift__is_available=True)
+def active_spend_gift_tiers_qs():
+    """Tiers visible in Mini App: admin Active + gift still available for storefront.
+
+    Admin ``is_enabled`` is independent — turning a gift unavailable hides the tier
+    without flipping the toggle; admin can still enable/disable Active manually.
+    """
+    return (
+        SpendGiftTier.objects.filter(
+            is_enabled=True,
+            telegram_gift__isnull=False,
+            telegram_gift__is_available=True,
+        )
         .select_related("telegram_gift")
         .order_by("sort_order", "threshold_usd", "pk")
     )
+
+
+def enabled_tiers() -> list[SpendGiftTier]:
+    return list(active_spend_gift_tiers_qs())
+
+
+def tier_is_active_for_app(tier: SpendGiftTier) -> bool:
+    gift = getattr(tier, "telegram_gift", None)
+    return bool(tier.is_enabled and gift is not None and gift.is_available)
 
 
 def serialize_tier_progress(
@@ -152,7 +170,12 @@ def get_tier_detail(user: User, tier_id: str, *, locale: str = "en") -> dict[str
     if not spend_gifts_enabled():
         raise ClientError("SPEND_GIFTS_DISABLED", "Spend rewards are disabled", 403)
     tier = (
-        SpendGiftTier.objects.filter(id=tier_id, is_enabled=True, telegram_gift__is_available=True)
+        SpendGiftTier.objects.filter(id=tier_id)
+        .filter(
+            is_enabled=True,
+            telegram_gift__isnull=False,
+            telegram_gift__is_available=True,
+        )
         .select_related("telegram_gift")
         .first()
     )
@@ -224,15 +247,18 @@ def create_spend_gift_claim(
 
     tier = (
         SpendGiftTier.objects.select_for_update()
-        .filter(id=tier_id, is_enabled=True)
+        .filter(
+            id=tier_id,
+            is_enabled=True,
+            telegram_gift__isnull=False,
+            telegram_gift__is_available=True,
+        )
         .select_related("telegram_gift")
         .first()
     )
     if not tier or not tier.telegram_gift_id:
         raise ClientError("SPEND_GIFT_NOT_FOUND", "Reward not found", 404)
     gift: TelegramGift = tier.telegram_gift
-    if not gift.is_available:
-        raise ClientError("SPEND_GIFT_NOT_FOUND", "Reward gift is unavailable", 404)
 
     today = local_today()
     spent = user_daily_spend_usd(user, today)

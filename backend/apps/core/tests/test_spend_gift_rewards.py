@@ -275,3 +275,23 @@ class SpendGiftRewardsTests(TestCase):
         self._complete_order(usdt="50.00", completed_at=yesterday)
         data = list_spend_gift_progress(self.user)
         self.assertFalse(data["items"][0]["unlocked"])
+
+    def test_disabled_tier_hidden_from_api(self):
+        self.tier.is_enabled = False
+        self.tier.save(update_fields=["is_enabled", "updated_at"])
+        data = list_spend_gift_progress(self.user)
+        self.assertEqual(data["items"], [])
+
+    def test_unavailable_gift_hides_tier_even_when_active(self):
+        self.gift.is_available = False
+        self.gift.save(update_fields=["is_available", "updated_at"])
+        self.assertTrue(self.tier.is_enabled)
+        data = list_spend_gift_progress(self.user)
+        self.assertEqual(data["items"], [])
+        with self.assertRaises(ClientError) as ctx:
+            create_spend_gift_claim(
+                user=self.user,
+                tier_id=str(self.tier.id),
+                recipient="friend",
+            )
+        self.assertEqual(ctx.exception.code, "SPEND_GIFT_NOT_FOUND")
