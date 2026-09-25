@@ -70,3 +70,19 @@ export function formatUsdAsDisplay(
   const converted = convertUsdToDisplay(amountUsd, currency, rates);
   return `${formatFiat(converted, currency)} ${currency}`;
 }
+
+/** Format spend-gift threshold: prefer exact UZS when user displays UZS (admin entry). */
+export function formatSpendThresholdAsDisplay(
+  thresholdUsd: string | number | null | undefined,
+  thresholdUzs: string | number | null | undefined,
+  currency: AppCurrencyId,
+  rates: FxDisplayRates | null | undefined,
+): string {
+  if (currency === "UZS") {
+    const uzs = Number(thresholdUzs ?? 0);
+    if (Number.isFinite(uzs) && uzs > 0) {
+      return `${formatFiat(uzs, "UZS")} UZS`;
+    }
+  }
+  return formatUsdAsDisplay(thresholdUsd, currency, rates);
+}

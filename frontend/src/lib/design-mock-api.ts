@@ -1311,6 +1311,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       {
         id: "tier-1",
         threshold_usd: "10.00",
+        threshold_uzs: "125000",
         spent_usd: "4.50",
         progress: 0.45,
         unlocked: false,
@@ -1329,6 +1330,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       {
         id: "tier-2",
         threshold_usd: "5.00",
+        threshold_uzs: "62500",
         spent_usd: "4.50",
         progress: 0.9,
         unlocked: false,
@@ -1347,6 +1349,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       {
         id: "tier-3",
         threshold_usd: "3.00",
+        threshold_uzs: "37500",
         spent_usd: "4.50",
         progress: 1,
         unlocked: true,
@@ -1365,6 +1368,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       {
         id: "tier-claimable",
         threshold_usd: "2.00",
+        threshold_uzs: "100000",
         spent_usd: "4.50",
         progress: 1,
         unlocked: true,
@@ -1381,6 +1385,11 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         },
       },
     ];
+    items.sort(
+      (a, b) =>
+        Number(a.threshold_usd) - Number(b.threshold_usd) ||
+        (a.sort_order ?? 0) - (b.sort_order ?? 0),
+    );
     return {
       enabled: true,
       spent_usd: "4.50",

@@ -95,7 +95,31 @@ class SpendGiftRewardsTests(TestCase):
         item = data["items"][0]
         self.assertTrue(item["unlocked"])
         self.assertFalse(item["claimed_today"])
-        self.assertEqual(item["threshold_usd"], "10.00")
+        self.assertEqual(item["threshold_usd"], "10")
+
+    def test_tiers_ordered_lowest_threshold_first(self):
+        high = self.tier
+        high.threshold_usd = Decimal("20")
+        high.sort_order = 0
+        high.save(update_fields=["threshold_usd", "sort_order", "updated_at"])
+        gift2 = TelegramGift.objects.create(
+            gift_id="gift-spend-low",
+            star_count=25,
+            title_en="Low",
+            title_ru="Низ",
+            title_uz="Past",
+            is_available=True,
+            telegram_present=True,
+        )
+        SpendGiftTier.objects.create(
+            telegram_gift=gift2,
+            threshold_usd=Decimal("5"),
+            sort_order=99,
+            is_enabled=True,
+        )
+        data = list_spend_gift_progress(self.user)
+        thresholds = [item["threshold_usd"] for item in data["items"]]
+        self.assertEqual(thresholds, ["5", "20"])
 
     def test_disabled_flag_hides_items(self):
         cfg = get_or_create_app_config()
@@ -295,3 +319,33 @@ class SpendGiftRewardsTests(TestCase):
                 recipient="friend",
             )
         self.assertEqual(ctx.exception.code, "SPEND_GIFT_NOT_FOUND")
+
+    def test_daily_window_follows_user_timezone(self):
+        """Spend after UTC midnight still counts on the user's local calendar day."""
+        from datetime import datetime, timezone as dt_timezone
+        from zoneinfo import ZoneInfo
+
+        from apps.core.spend_gift_rewards import user_local_today
+
+        self.user.timezone = "Asia/Tashkent"
+        self.user.save(update_fields=["timezone"])
+        # 2026-08-04 22:30 UTC == 2026-08-05 03:30 Asia/Tashkent
+        now = datetime(2026, 8, 4, 22, 30, tzinfo=dt_timezone.utc)
+        # Completed earlier same Tashkent day (00:30 local = Aug 4 19:30 UTC)
+        same_local_day = datetime(2026, 8, 4, 19, 30, tzinfo=dt_timezone.utc)
+        prev_local_day = datetime(2026, 8, 4, 18, 0, tzinfo=dt_timezone.utc)  # Aug 4 23:00 Tashkent
+        self._complete_order(usdt="3.00", completed_at=same_local_day)
+        self._complete_order(usdt="9.00", completed_at=prev_local_day)
+
+        with patch("apps.core.spend_gift_rewards.timezone.now", return_value=now):
+            today = user_local_today(self.user)
+            self.assertEqual(today.isoformat(), "2026-08-05")
+            spent = user_daily_spend_usd(self.user)
+            self.assertEqual(spent, Decimal("3.00"))
+            data = list_spend_gift_progress(self.user)
+            resets = datetime.fromisoformat(data["resets_at"])
+            # End of Aug 5 Tashkent = Aug 5 19:00 UTC
+            expected_end = datetime(2026, 8, 5, 0, 0, tzinfo=ZoneInfo("Asia/Tashkent")) + timedelta(
+                days=1
+            )
+            self.assertEqual(resets.astimezone(dt_timezone.utc), expected_end.astimezone(dt_timezone.utc))

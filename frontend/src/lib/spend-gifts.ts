@@ -3,6 +3,8 @@ import type { TelegramGift } from "@/lib/gifts";
 export type SpendGiftTierProgress = {
   id: string;
   threshold_usd: string;
+  /** Exact UZS mirror when admin entered UZS (optional for older payloads). */
+  threshold_uzs?: string;
   spent_usd: string;
   progress: number;
   unlocked: boolean;

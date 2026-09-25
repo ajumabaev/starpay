@@ -978,8 +978,17 @@ class SpendGiftTier(models.Model):
     )
     threshold_usd = models.DecimalField(
         max_digits=18,
+        decimal_places=6,
+        help_text=(
+            "Required today spend in USD (sum amount_usdt_charged). "
+            "Admin may enter UZS; both sides sync via FX like fixed Stars prices."
+        ),
+    )
+    threshold_uzs = models.DecimalField(
+        max_digits=18,
         decimal_places=2,
-        help_text="Required today spend in USD (sum amount_usdt_charged). Admin can enter UZS; stored as USD.",
+        default=Decimal("0"),
+        help_text="UZS display/entry mirror of threshold_usd (synced via FX; USD is canonical for unlock).",
     )
     sort_order = models.PositiveIntegerField(default=0, db_index=True)
     is_enabled = models.BooleanField(
@@ -995,7 +1004,7 @@ class SpendGiftTier(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["sort_order", "threshold_usd", "pk"]
+        ordering = ["threshold_usd", "sort_order", "pk"]
         verbose_name = "Spend gift tier"
         verbose_name_plural = "Spend gift tiers"
 
@@ -1058,7 +1067,7 @@ class SpendGiftClaim(models.Model):
     )
     threshold_usd = models.DecimalField(
         max_digits=18,
-        decimal_places=2,
+        decimal_places=6,
         default=Decimal("0"),
     )
     failure_code = models.CharField(max_length=64, blank=True, default="")

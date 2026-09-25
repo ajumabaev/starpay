@@ -2769,7 +2769,7 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
 
 
 class SpendGiftTierForm(forms.ModelForm):
-    """Edit threshold in USD or UZS; only ``threshold_usd`` is persisted."""
+    """Edit threshold in USD or UZS; unlock uses ``threshold_usd`` (6dp), UZS is the display mirror."""
 
     threshold_uzs = forms.DecimalField(
         label=_("Threshold (UZS)"),
@@ -2778,8 +2778,8 @@ class SpendGiftTierForm(forms.ModelForm):
         decimal_places=2,
         max_digits=18,
         help_text=_(
-            "Optional. Edit USD or UZS — the other side syncs via FX. "
-            "Stored value is always USD."
+            "Edit USD or UZS — the other side syncs via FX (same as fixed Stars prices). "
+            "Unlock math uses USD; UZS is kept exact when you type UZS."
         ),
     )
     fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
@@ -2790,6 +2790,7 @@ class SpendGiftTierForm(forms.ModelForm):
         fields = (
             "telegram_gift",
             "threshold_usd",
+            "threshold_uzs",
             "sort_order",
             "is_enabled",
         )
@@ -2805,13 +2806,16 @@ class SpendGiftTierForm(forms.ModelForm):
         )
         self.fields["threshold_usd"].help_text = _(
             "Required daily spend in USD (sum of completed order USDT). "
-            "Edit USD or UZS — the other side syncs via FX rate."
+            "Edit USD or UZS — they stay in sync via FX like Stars fixed prices."
         )
         rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
         self.fields["fx_usd_uzs_rate"].initial = rate
         if self.instance and self.instance.pk and not self.is_bound:
             usd = Decimal(self.instance.threshold_usd or 0)
-            if usd > 0 and rate > 0:
+            uzs = Decimal(self.instance.threshold_uzs or 0)
+            if uzs > 0:
+                self.initial["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
+            elif usd > 0 and rate > 0:
                 self.initial["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
 
     def clean(self):
@@ -2826,6 +2830,8 @@ class SpendGiftTierForm(forms.ModelForm):
             rate = Decimal("0")
         if rate <= 0:
             rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
+        if rate <= 0:
+            rate = Decimal("12500")
 
         last = (cleaned.get("fx_last_threshold") or "").strip().lower()
         try:
@@ -2837,13 +2843,24 @@ class SpendGiftTierForm(forms.ModelForm):
         except Exception:  # noqa: BLE001
             uzs = Decimal("0")
 
+        # Same sync rules as AppConfig fixed Stars prices (6dp USD, 2dp UZS).
         if last == "uzs":
-            if uzs > 0 and rate > 0:
-                cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.01"))
-        elif last == "usd" or (usd > 0 and uzs <= 0 and rate > 0):
-            cleaned["threshold_usd"] = usd.quantize(Decimal("0.01"))
-        elif usd <= 0 and uzs > 0 and rate > 0:
-            cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.01"))
+            if uzs > 0:
+                cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.000001"))
+                cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
+        elif last == "usd":
+            if usd > 0:
+                cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
+                cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+        elif usd <= 0 and uzs > 0:
+            cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.000001"))
+            cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
+        elif usd > 0:
+            cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
+            if uzs <= 0:
+                cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+            else:
+                cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
 
         if Decimal(cleaned.get("threshold_usd") or 0) <= 0:
             self.add_error("threshold_usd", _("Threshold must be greater than zero."))
@@ -2856,7 +2873,7 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
     list_display = (
         "telegram_gift",
         "threshold_usd",
-        "threshold_uzs_display",
+        "threshold_uzs",
         "is_enabled",
         "in_mini_app",
         "sort_order",
@@ -2870,7 +2887,7 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
         "telegram_gift__title_ru",
     )
     autocomplete_fields = ("telegram_gift",)
-    ordering = ("sort_order", "threshold_usd")
+    ordering = ("threshold_usd", "sort_order")
     fields = (
         "telegram_gift",
         "threshold_usd",
@@ -2883,19 +2900,6 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
 
     class Media:
         js = ("core/js/admin_fixed_price_fx.js",)
-
-    @admin.display(description=_("Threshold (UZS)"))
-    def threshold_uzs_display(self, obj: SpendGiftTier):
-        from .fx import get_usd_uzs_rate
-        from .services import get_or_create_app_config
-
-        usd = Decimal(obj.threshold_usd or 0)
-        if usd <= 0:
-            return "—"
-        rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
-        if rate <= 0:
-            return "—"
-        return (usd * rate).quantize(Decimal("0.01"))
 
     @admin.display(description=_("In Mini App"), boolean=True)
     def in_mini_app(self, obj: SpendGiftTier):

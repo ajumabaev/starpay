@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -21,6 +20,8 @@ from .models import BuyOrder, SpendGiftClaim, SpendGiftTier, TelegramGift, User
 logger = logging.getLogger(__name__)
 
 MESSAGE_MAX = 200
+_USD_Q = Decimal("0.000001")
+_UZS_Q = Decimal("0.01")
 
 # Transient Telethon / ops errors — Celery retries; slot stays held (submitting).
 _RETRYABLE_CLAIM_CODES = frozenset(
@@ -34,36 +35,46 @@ _RETRYABLE_CLAIM_CODES = frozenset(
 )
 
 
-def _app_tz() -> ZoneInfo:
-    name = getattr(settings, "TIME_ZONE", None) or "UTC"
+def resolve_user_tz(user: User | None) -> ZoneInfo:
+    """User preferred IANA timezone (Mini App); fall back to UTC."""
+    name = ((user.timezone if user else "") or "UTC").strip() or "UTC"
     try:
         return ZoneInfo(name)
-    except Exception:  # noqa: BLE001
+    except ZoneInfoNotFoundError:
         return ZoneInfo("UTC")
 
 
-def local_today() -> date:
-    return timezone.now().astimezone(_app_tz()).date()
+def user_local_today(user: User, *, now: datetime | None = None) -> date:
+    """Calendar date in the user's preferred timezone."""
+    aware = now or timezone.now()
+    if timezone.is_naive(aware):
+        aware = timezone.make_aware(aware, dt_timezone.utc)
+    return aware.astimezone(resolve_user_tz(user)).date()
 
 
-def day_bounds(day: date) -> tuple[datetime, datetime]:
-    """Inclusive start / exclusive end of `day` in app TZ, as aware datetimes."""
-    tz = _app_tz()
-    start = datetime.combine(day, time.min, tzinfo=tz)
-    end = start + timedelta(days=1)
-    return start, end
+def day_bounds_utc(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    """Local calendar day in ``tz`` → aware UTC half-open interval [start, end)."""
+    start_local = datetime.combine(day, time.min, tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    return start_local.astimezone(dt_timezone.utc), end_local.astimezone(dt_timezone.utc)
 
 
-def day_resets_at(day: date | None = None) -> datetime:
-    d = day or local_today()
-    _, end = day_bounds(d)
+def day_resets_at(user: User, day: date | None = None) -> datetime:
+    """Instant (UTC) when the user's local day ends — for FE countdown."""
+    tz = resolve_user_tz(user)
+    d = day or user_local_today(user)
+    _, end = day_bounds_utc(d, tz)
     return end
 
 
 def user_daily_spend_usd(user: User, day: date | None = None) -> Decimal:
-    """Sum completed BuyOrder.amount_usdt_charged for the calendar day (≈ USD)."""
-    d = day or local_today()
-    start, end = day_bounds(d)
+    """Sum completed BuyOrder.amount_usdt_charged for the user's local calendar day.
+
+    Bounds are computed in the user timezone, then queried as UTC timestamps.
+    """
+    tz = resolve_user_tz(user)
+    d = day or user_local_today(user)
+    start, end = day_bounds_utc(d, tz)
     total = (
         BuyOrder.objects.filter(
             user=user,
@@ -97,7 +108,7 @@ def active_spend_gift_tiers_qs():
             telegram_gift__is_available=True,
         )
         .select_related("telegram_gift")
-        .order_by("sort_order", "threshold_usd", "pk")
+        .order_by("threshold_usd", "sort_order", "pk")
     )
 
 
@@ -108,6 +119,29 @@ def enabled_tiers() -> list[SpendGiftTier]:
 def tier_is_active_for_app(tier: SpendGiftTier) -> bool:
     gift = getattr(tier, "telegram_gift", None)
     return bool(tier.is_enabled and gift is not None and gift.is_available)
+
+
+def _dec_str(value: Decimal) -> str:
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _threshold_uzs_value(tier: SpendGiftTier) -> Decimal:
+    uzs = Decimal(tier.threshold_uzs or 0)
+    if uzs > 0:
+        return uzs.quantize(_UZS_Q)
+    usd = Decimal(tier.threshold_usd or 0)
+    if usd <= 0:
+        return Decimal("0")
+    from .fx import get_usd_uzs_rate
+    from .services import get_or_create_app_config
+
+    rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
+    if rate <= 0:
+        return Decimal("0")
+    return (usd * rate).quantize(_UZS_Q)
 
 
 def serialize_tier_progress(
@@ -125,8 +159,9 @@ def serialize_tier_progress(
     progress = float(min(Decimal("1"), (spent / threshold) if threshold > 0 else Decimal("0")))
     return {
         "id": str(tier.id),
-        "threshold_usd": str(threshold),
-        "spent_usd": str(spent),
+        "threshold_usd": _dec_str(threshold),
+        "threshold_uzs": _dec_str(_threshold_uzs_value(tier)),
+        "spent_usd": _dec_str(spent),
         "progress": progress,
         "unlocked": unlocked,
         "claimed_today": claimed,
@@ -140,10 +175,10 @@ def list_spend_gift_progress(user: User, *, locale: str = "en") -> dict[str, Any
         return {
             "enabled": False,
             "spent_usd": "0",
-            "resets_at": day_resets_at().isoformat(),
+            "resets_at": day_resets_at(user).isoformat(),
             "items": [],
         }
-    today = local_today()
+    today = user_local_today(user)
     spent = user_daily_spend_usd(user, today)
     tiers = enabled_tiers()
     claimed_ids = set(
@@ -160,8 +195,8 @@ def list_spend_gift_progress(user: User, *, locale: str = "en") -> dict[str, Any
     ]
     return {
         "enabled": True,
-        "spent_usd": str(spent),
-        "resets_at": day_resets_at(today).isoformat(),
+        "spent_usd": _dec_str(spent),
+        "resets_at": day_resets_at(user, today).isoformat(),
         "items": items,
     }
 
@@ -181,7 +216,7 @@ def get_tier_detail(user: User, tier_id: str, *, locale: str = "en") -> dict[str
     )
     if not tier:
         raise ClientError("SPEND_GIFT_NOT_FOUND", "Reward not found", 404)
-    today = local_today()
+    today = user_local_today(user)
     spent = user_daily_spend_usd(user, today)
     claimed = SpendGiftClaim.objects.filter(
         user=user,
@@ -192,7 +227,7 @@ def get_tier_detail(user: User, tier_id: str, *, locale: str = "en") -> dict[str
     row = serialize_tier_progress(
         tier, spent=spent, claimed_ids={tier.id} if claimed else set(), locale=locale
     )
-    row["resets_at"] = day_resets_at(today).isoformat()
+    row["resets_at"] = day_resets_at(user, today).isoformat()
     return row
 
 
@@ -260,7 +295,7 @@ def create_spend_gift_claim(
         raise ClientError("SPEND_GIFT_NOT_FOUND", "Reward not found", 404)
     gift: TelegramGift = tier.telegram_gift
 
-    today = local_today()
+    today = user_local_today(user)
     spent = user_daily_spend_usd(user, today)
     threshold = Decimal(tier.threshold_usd or 0)
     if threshold <= 0 or spent < threshold:
@@ -572,8 +607,8 @@ def serialize_claim(claim: SpendGiftClaim, *, locale: str = "en") -> dict[str, A
         "recipient": claim.recipient,
         "anonymous": bool(claim.anonymous),
         "message": claim.message or "",
-        "spent_usd": str(claim.spent_usd_at_claim),
-        "threshold_usd": str(claim.threshold_usd),
+        "spent_usd": _dec_str(Decimal(claim.spent_usd_at_claim or 0)),
+        "threshold_usd": _dec_str(Decimal(claim.threshold_usd or 0)),
         "tier_id": str(claim.tier_id),
         "gift": _serialize_gift(claim.telegram_gift, locale=locale),
         "completed_at": claim.completed_at.isoformat() if claim.completed_at else None,

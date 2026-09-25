@@ -9,7 +9,7 @@ import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
-import { formatUsdAsDisplay } from "@/lib/fx-display";
+import { formatSpendThresholdAsDisplay, formatUsdAsDisplay } from "@/lib/fx-display";
 import { giftDisplayTitle } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useSpendGifts } from "@/lib/hooks/use-spend-gifts";
@@ -35,10 +35,16 @@ export function HomeSpendGiftsCarousel() {
   const { data, loading } = useSpendGifts(enabled);
   const [index, setIndex] = useState(0);
 
-  const items = useMemo(
-    () => (data?.items ?? []).filter((item) => Boolean(item?.id && item?.gift)),
-    [data?.items],
-  );
+  const items = useMemo(() => {
+    const rows = (data?.items ?? []).filter((item) => Boolean(item?.id && item?.gift));
+    // Lowest threshold first (API already orders this way; keep FE stable).
+    return [...rows].sort((a, b) => {
+      const ta = Number(a.threshold_usd) || 0;
+      const tb = Number(b.threshold_usd) || 0;
+      if (ta !== tb) return ta - tb;
+      return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+    });
+  }, [data?.items]);
   const safeIndex = items.length ? Math.min(index, items.length - 1) : 0;
   const current = items[safeIndex] ?? null;
   const showNav = items.length > 1;
@@ -50,7 +56,12 @@ export function HomeSpendGiftsCarousel() {
 
   const thresholdLabel = useMemo(() => {
     if (!current) return "";
-    return formatUsdAsDisplay(current.threshold_usd, currencyId, publicConfig);
+    return formatSpendThresholdAsDisplay(
+      current.threshold_usd,
+      current.threshold_uzs,
+      currencyId,
+      publicConfig,
+    );
   }, [currencyId, current, publicConfig]);
 
   if (!enabled) return null;
