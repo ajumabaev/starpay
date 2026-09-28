@@ -318,6 +318,7 @@ def record_successful_money_settle(
             profile.refresh_from_db()
         profile.successful_money_settles = int(profile.successful_money_settles or 0) + 1
         fields = ["successful_money_settles", "updated_at"]
+        rehab_finished = False
         if getattr(profile, "rehab_required", False) and not profile.risk_hold_active:
             target = int(getattr(profile, "rehab_until_settles", 0) or 0)
             if target <= 0:
@@ -328,7 +329,22 @@ def record_successful_money_settle(
                 profile.rehab_required = False
                 profile.rehab_until_settles = 0
                 fields.extend(["rehab_required", "rehab_until_settles"])
+                rehab_finished = True
         profile.save(update_fields=fields)
+        if rehab_finished:
+            from .events import record_risk_event
+
+            record_risk_event(
+                user=user,
+                event_type="rehab_cleared",
+                source="system",
+                code="REHAB_DONE",
+                reason="Trust rehab finished after successful settles",
+                metadata={
+                    "settles": int(profile.successful_money_settles),
+                    "limit_penalty_bp": int(profile.limit_penalty_bp or 0),
+                },
+            )
         try:
             from .personal import note_clean_settle_limit_bump
 

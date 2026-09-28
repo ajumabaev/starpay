@@ -335,6 +335,27 @@ def assess_and_decide(
         if payment is not None:
             profile.last_payment_at = timezone.now()
             profile.save(update_fields=["last_payment_at", "updated_at"])
+        if assessment is not None and decision in {DECISION_HOLD, DECISION_REJECT}:
+            from .events import record_risk_event
+
+            record_risk_event(
+                user=user,
+                event_type="decision_hold" if decision == DECISION_HOLD else "decision_reject",
+                source="risk_engine",
+                code=(list(engine.reason_codes or ()) or [""])[0],
+                reason=reason,
+                order=order,
+                crypto_operation=crypto_operation,
+                assessment=assessment,
+                metadata={
+                    "kind": kind,
+                    "reason_codes": list(engine.reason_codes or ()),
+                    "limit_stage": getattr(engine, "limit_stage", "") or "",
+                    "arm_account_hold": bool(getattr(engine, "arm_account_hold", False)),
+                    "amount_uzs": str(amount_uzs) if amount_uzs is not None else None,
+                    "amount_stars": str(amount_stars) if amount_stars is not None else None,
+                },
+            )
 
     return Decision(
         decision=decision,

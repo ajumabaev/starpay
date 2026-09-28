@@ -14,6 +14,18 @@ class StarPayAdminSite(UnfoldAdminSite):
     index_title = _("Dashboard")
     index_template = "admin/dashboard.html"
 
+    def admin_view(self, view, cacheable=False):
+        from functools import wraps
+
+        from apps.core.risk.events import risk_event_actor
+
+        @wraps(view)
+        def with_actor(request, *args, **kwargs):
+            with risk_event_actor(getattr(request, "user", None)):
+                return view(request, *args, **kwargs)
+
+        return super().admin_view(with_actor, cacheable)
+
     def get_urls(self):
         return [
             path("i18n/setlang/", set_language, name="set_language"),

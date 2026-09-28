@@ -144,6 +144,27 @@ def activate_account_risk_hold(
     except Exception:  # noqa: BLE001
         logger.exception("emergency_limit_penalty_failed user=%s", getattr(user, "id", None))
 
+    from .events import current_actor, record_risk_event
+
+    source = (
+        getattr(order, "freeze_source", "")
+        or getattr(op, "freeze_source", "")
+        or (FREEZE_SOURCE_ADMIN if current_actor() is not None else FREEZE_SOURCE_RISK)
+    )
+    record_risk_event(
+        user=user,
+        event_type="account_hold_armed",
+        source=source,
+        code=profile.risk_hold_code,
+        reason=profile.risk_hold_reason,
+        order=order,
+        crypto_operation=op,
+        metadata={
+            "limit_penalty_bp": int(profile.limit_penalty_bp or 0),
+            "alert_context": (alert_context or "")[:255],
+        },
+    )
+
     # Order/op frozen alerts already cover the same moment — skip duplicate.
     if alert and order is None and op is None:
         try:
@@ -175,6 +196,15 @@ def clear_account_risk_hold(user, *, reason: str = "") -> dict[str, Any]:
     profile = get_or_create_risk_profile(user)
     if not profile.risk_hold_active:
         return {"ok": True, "cleared": False, "already_clear": True}
+    previous = {
+        "hold_code": profile.risk_hold_code,
+        "hold_reason": profile.risk_hold_reason,
+        "hold_at": profile.risk_hold_at.isoformat() if profile.risk_hold_at else None,
+        "trigger_order_id": str(profile.risk_hold_trigger_order_id or "") or None,
+        "trigger_op_id": str(profile.risk_hold_trigger_op_id or "") or None,
+    }
+    trigger_order = profile.risk_hold_trigger_order
+    trigger_op = profile.risk_hold_trigger_op
     profile.risk_hold_active = False
     profile.risk_hold_at = None
     profile.risk_hold_code = ""
@@ -208,6 +238,23 @@ def clear_account_risk_hold(user, *, reason: str = "") -> dict[str, Any]:
         ]
     )
     cleared_subjects = _clear_inherited_hold_flags(user)
+    from .events import record_risk_event
+
+    record_risk_event(
+        user=user,
+        event_type="account_hold_cleared",
+        source=FREEZE_SOURCE_ADMIN,
+        code=previous["hold_code"] or "",
+        reason=profile.risk_hold_reason,
+        order=trigger_order,
+        crypto_operation=trigger_op,
+        link_assessment=False,
+        metadata={
+            **previous,
+            "rehab_until_settles": target,
+            "cleared_inherited_subjects": cleared_subjects,
+        },
+    )
     try:
         from .features import invalidate_user_risk_features
 
@@ -348,6 +395,33 @@ def freeze_active_money_ops_for_user(user, *, code: str = "ACCOUNT_FROZEN", reas
     return {"orders": orders, "ops": ops}
 
 
+def _apply_hard_limit_penalty(user, *, code: str, order=None, op=None) -> None:
+    try:
+        from .engine import get_or_create_risk_profile
+        from .events import record_risk_event
+        from .personal import note_hard_limit_penalty
+
+        profile = get_or_create_risk_profile(user)
+        before = int(profile.limit_penalty_bp or 0)
+        if note_hard_limit_penalty(profile):
+            record_risk_event(
+                user=user,
+                event_type="limit_penalty",
+                source=FREEZE_SOURCE_RISK,
+                code=code,
+                reason="Personal limits shrunk after hard limit freeze",
+                order=order,
+                crypto_operation=op,
+                metadata={"penalty_bp_before": before, "penalty_bp_after": int(profile.limit_penalty_bp or 0)},
+            )
+    except Exception:  # noqa: BLE001
+        logger.exception(
+            "hard_limit_penalty_failed order=%s op=%s",
+            getattr(order, "id", None),
+            getattr(op, "id", None),
+        )
+
+
 def mark_order_frozen(
     order: BuyOrder,
     *,
@@ -428,6 +502,21 @@ def mark_order_frozen(
             "updated_at",
         ]
     )
+    from .events import record_risk_event
+
+    record_risk_event(
+        user=order.user,
+        event_type="order_frozen",
+        source=order.freeze_source,
+        code=order.freeze_code,
+        reason=order.freeze_reason,
+        order=order,
+        metadata={
+            "frozen_from_status": meta.get("frozen_from_status"),
+            "arm_account_hold": should_arm,
+            "amount_fiat": str(getattr(order, "amount_fiat", "") or ""),
+        },
+    )
     if should_arm:
         try:
             activate_account_risk_hold(
@@ -437,13 +526,7 @@ def mark_order_frozen(
             logger.exception("activate_risk_hold_failed order=%s", order.id)
     elif apply_limit_penalty:
         # Only LIMIT_HARD / LIMIT_EMERGENCY shrink personal ceilings — not velocity/treasury.
-        try:
-            from .personal import note_hard_limit_penalty
-            from .engine import get_or_create_risk_profile
-
-            note_hard_limit_penalty(get_or_create_risk_profile(order.user))
-        except Exception:  # noqa: BLE001
-            logger.exception("hard_limit_penalty_failed order=%s", order.id)
+        _apply_hard_limit_penalty(order.user, code=order.freeze_code, order=order)
     if publish:
         data = {
             "order_id": str(order.id),
@@ -531,6 +614,22 @@ def mark_op_frozen(
             "updated_at",
         ]
     )
+    from .events import record_risk_event
+
+    record_risk_event(
+        user=op.user,
+        event_type="op_frozen",
+        source=op.freeze_source,
+        code=op.freeze_code,
+        reason=op.freeze_reason,
+        crypto_operation=op,
+        metadata={
+            "frozen_from_status": meta.get("frozen_from_status"),
+            "arm_account_hold": should_arm,
+            "op_type": op.op_type,
+            "amount": str(op.amount),
+        },
+    )
     if should_arm:
         try:
             activate_account_risk_hold(
@@ -539,13 +638,7 @@ def mark_op_frozen(
         except Exception:  # noqa: BLE001
             logger.exception("activate_risk_hold_failed op=%s", op.id)
     elif apply_limit_penalty:
-        try:
-            from .personal import note_hard_limit_penalty
-            from .engine import get_or_create_risk_profile
-
-            note_hard_limit_penalty(get_or_create_risk_profile(op.user))
-        except Exception:  # noqa: BLE001
-            logger.exception("hard_limit_penalty_failed op=%s", op.id)
+        _apply_hard_limit_penalty(op.user, code=op.freeze_code, op=op)
     if publish:
         data = {
             "operation_id": str(op.id),
@@ -584,6 +677,37 @@ def mark_op_frozen(
         except Exception:  # noqa: BLE001
             logger.exception("op_frozen_alert_failed op=%s", op.id)
     return op
+
+
+def _record_release(
+    user,
+    event_type: str,
+    *,
+    code: str,
+    reason: str,
+    source: str,
+    frozen_at,
+    resume: str,
+    order=None,
+    op=None,
+) -> None:
+    from .events import record_risk_event
+
+    record_risk_event(
+        user=user,
+        event_type=event_type,
+        source=FREEZE_SOURCE_ADMIN,
+        code=code or "",
+        reason=reason or "",
+        order=order,
+        crypto_operation=op,
+        link_assessment=False,
+        metadata={
+            "freeze_source": source or "",
+            "frozen_at": frozen_at.isoformat() if frozen_at else None,
+            "resume_status": resume,
+        },
+    )
 
 
 @transaction.atomic
@@ -663,6 +787,16 @@ def admin_unfreeze_order(*, order_id: str) -> dict[str, Any]:
     if resume not in allowed_resume:
         resume = BuyOrder.STATUS_PAID
 
+    _record_release(
+        order.user,
+        "order_unfrozen",
+        order=order,
+        code=order.freeze_code,
+        reason=order.freeze_reason,
+        source=order.freeze_source,
+        frozen_at=order.frozen_at,
+        resume=resume,
+    )
     order.status = resume
     order.frozen_at = None
     order.freeze_code = ""
@@ -716,6 +850,16 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
             400,
         )
 
+    _record_release(
+        order.user,
+        "order_approved",
+        order=order,
+        code=order.freeze_code,
+        reason=order.freeze_reason,
+        source=order.freeze_source,
+        frozen_at=order.frozen_at,
+        resume=BuyOrder.STATUS_PAID,
+    )
     meta = dict(order.metadata or {})
     meta.pop("frozen_from_status", None)
     meta["risk_admin_approved"] = True
@@ -782,6 +926,16 @@ def admin_unfreeze_op(*, operation_id: str) -> dict[str, Any]:
     }:
         resume = CryptoOperation.STATUS_PENDING
 
+    _record_release(
+        op.user,
+        "op_unfrozen",
+        op=op,
+        code=op.freeze_code,
+        reason=op.freeze_reason,
+        source=op.freeze_source,
+        frozen_at=op.frozen_at,
+        resume=resume,
+    )
     op.status = resume
     op.frozen_at = None
     op.freeze_code = ""
@@ -912,6 +1066,16 @@ def admin_unfreeze_op_and_process(*, operation_id: str) -> dict[str, Any]:
     if op.status != CryptoOperation.STATUS_FROZEN:
         raise ClientError("OPERATION_NOT_FROZEN", "Operation is not frozen", 400)
 
+    _record_release(
+        op.user,
+        "op_approved",
+        op=op,
+        code=op.freeze_code,
+        reason=op.freeze_reason,
+        source=op.freeze_source,
+        frozen_at=op.frozen_at,
+        resume=CryptoOperation.STATUS_PENDING,
+    )
     if op.op_type == CryptoOperation.OP_BALANCE_TOPUP:
         # Resume credit path via complete helper (payment already succeeded).
         payment = op.payments.filter(status=Payment.STATUS_SUCCEEDED).order_by("-created_at").first()

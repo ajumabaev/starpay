@@ -60,6 +60,7 @@ from .models import (
     RewardBalance,
     RewardLedgerEntry,
     RiskAssessment,
+    RiskEvent,
     StarsPackage,
     SpendGiftClaim,
     SpendGiftTier,
@@ -108,6 +109,7 @@ apply_admin_model_labels(
         RewardBalance,
         RewardLedgerEntry,
         RiskAssessment,
+        RiskEvent,
         ActionSnapshot,
         SubscriptionOrder,
         SubscriptionPlan,
@@ -1252,6 +1254,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "recent_sessions_html",
         "risk_summary_html",
         "risk_incentives_html",
+        "risk_history_html",
         "risk_assessments_html",
         "risk_fingerprints_html",
     )
@@ -1305,6 +1308,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 "fields": (
                     "risk_summary_html",
                     "risk_incentives_html",
+                    "risk_history_html",
                     "risk_assessments_html",
                     "risk_fingerprints_html",
                 ),
@@ -1637,6 +1641,48 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             ),
         )
 
+    @admin.display(description=_("Freeze / hold history"))
+    def risk_history_html(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        from django.utils.formats import localize
+
+        rows = list(
+            RiskEvent.objects.filter(user_id=obj.pk)
+            .select_related("actor")
+            .order_by("-created_at", "-id")[:20]
+        )
+        full_link = f"{reverse('admin:core_riskevent_changelist')}?user__id__exact={obj.pk}"
+        if not rows:
+            return format_html(
+                "<div>{}</div><div><a href='{}'>{}</a></div>",
+                _("No freezes, holds or blocks recorded."),
+                full_link,
+                _("Open risk history"),
+            )
+        body = format_html_join(
+            "",
+            "<div>{} · <a href='{}'><strong>{}</strong></a> · {} · <code>{}</code> · {}{}</div>",
+            (
+                (
+                    localize(row.created_at.astimezone()),
+                    reverse("admin:core_riskevent_change", args=[row.pk]),
+                    row.get_event_type_display(),
+                    row.source or "—",
+                    row.code or "—",
+                    (row.reason or "—")[:80],
+                    f" · by {row.actor.username}" if row.actor_id and row.actor else "",
+                )
+                for row in rows
+            ),
+        )
+        return format_html(
+            "{}<div style='margin-top:6px'><a href='{}'>{}</a></div>",
+            body,
+            full_link,
+            _("Open full risk history"),
+        )
+
     @admin.display(description=_("Recent fingerprints / devices"))
     def risk_fingerprints_html(self, obj: User | None = None):
         if obj is None:
@@ -1802,17 +1848,27 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         return form
 
     def save_model(self, request, obj, form, change):
+        from .risk.events import USER_FLAG_EVENTS, record_user_flag_changes
+
         previous_frozen = False
+        previous_flags: dict[str, bool] = {}
         if change and obj.pk:
-            previous = User.objects.filter(pk=obj.pk).only("is_superuser", "money_ops_frozen").first()
+            previous = (
+                User.objects.filter(pk=obj.pk)
+                .only("is_superuser", *USER_FLAG_EVENTS.keys())
+                .first()
+            )
             if previous is not None:
                 # Keep existing superuser bit; admin UI cannot grant/revoke it.
                 obj.is_superuser = previous.is_superuser
                 previous_frozen = bool(previous.money_ops_frozen)
+                previous_flags = {f: bool(getattr(previous, f, False)) for f in USER_FLAG_EVENTS}
         else:
             obj.is_superuser = False
             previous = None
         super().save_model(request, obj, form, change)
+        if previous_flags:
+            record_user_flag_changes(obj, previous_flags)
         # Soft freeze newly armed: pin in-flight money subjects so beat cannot fulfill.
         if bool(obj.money_ops_frozen) and not previous_frozen:
             try:
@@ -4502,6 +4558,208 @@ class RiskAssessmentAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     search_fields = ("user__telegram_id", "reason", "id", "engine_version", "policy_version")
     date_hierarchy = "created_at"
     readonly_fields = [f.name for f in RiskAssessment._meta.fields]
+
+
+RISK_EVENT_CATEGORIES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "restrictions": (
+        _("Freezes / holds / blocks"),
+        (
+            RiskEvent.TYPE_ACCOUNT_HOLD_ARMED,
+            RiskEvent.TYPE_ORDER_FROZEN,
+            RiskEvent.TYPE_OP_FROZEN,
+            RiskEvent.TYPE_USER_BLOCKED,
+            RiskEvent.TYPE_MONEY_OPS_FROZEN,
+            RiskEvent.TYPE_REWARD_BALANCE_FROZEN,
+            RiskEvent.TYPE_NFT_INVENTORY_FROZEN,
+            RiskEvent.TYPE_LIMIT_PENALTY,
+        ),
+    ),
+    "releases": (
+        _("Releases / clears"),
+        (
+            RiskEvent.TYPE_ACCOUNT_HOLD_CLEARED,
+            RiskEvent.TYPE_REHAB_CLEARED,
+            RiskEvent.TYPE_ORDER_UNFROZEN,
+            RiskEvent.TYPE_ORDER_APPROVED,
+            RiskEvent.TYPE_OP_UNFROZEN,
+            RiskEvent.TYPE_OP_APPROVED,
+            RiskEvent.TYPE_USER_UNBLOCKED,
+            RiskEvent.TYPE_MONEY_OPS_UNFROZEN,
+            RiskEvent.TYPE_REWARD_BALANCE_UNFROZEN,
+            RiskEvent.TYPE_NFT_INVENTORY_UNFROZEN,
+        ),
+    ),
+    "decisions": (
+        _("Engine decisions"),
+        (RiskEvent.TYPE_DECISION_HOLD, RiskEvent.TYPE_DECISION_REJECT),
+    ),
+    "attempts": (
+        _("Blocked attempts"),
+        (RiskEvent.TYPE_ATTEMPT_BLOCKED,),
+    ),
+}
+
+_RISK_EVENT_COLORS: dict[str, str] = {
+    **{t: "#DC2626" for t in RISK_EVENT_CATEGORIES["restrictions"][1]},
+    **{t: "#16A34A" for t in RISK_EVENT_CATEGORIES["releases"][1]},
+    **{t: "#D97706" for t in RISK_EVENT_CATEGORIES["decisions"][1]},
+    RiskEvent.TYPE_ATTEMPT_BLOCKED: "#7C3AED",
+}
+
+
+class RiskEventCategoryFilter(admin.SimpleListFilter):
+    title = _("Category")
+    parameter_name = "category"
+
+    def lookups(self, request, model_admin):
+        return [(key, label) for key, (label, _types) in RISK_EVENT_CATEGORIES.items()]
+
+    def queryset(self, request, queryset):
+        entry = RISK_EVENT_CATEGORIES.get(self.value() or "")
+        if entry is None:
+            return queryset
+        return queryset.filter(event_type__in=entry[1])
+
+
+class BlockedAttemptOperationFilter(admin.SimpleListFilter):
+    title = _("Blocked operation")
+    parameter_name = "operation"
+
+    def lookups(self, request, model_admin):
+        from .risk.events import _OPERATION_PATTERNS
+
+        labels = [label for _p, label in _OPERATION_PATTERNS] + ["other"]
+        return [(label, label) for label in dict.fromkeys(labels)]
+
+    def queryset(self, request, queryset):
+        value = self.value()
+        if not value:
+            return queryset
+        return queryset.filter(event_type=RiskEvent.TYPE_ATTEMPT_BLOCKED, metadata__operation=value)
+
+
+@admin.register(RiskEvent, site=admin_site)
+class RiskEventAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "created_at",
+        "event_badge",
+        "user_link",
+        "source",
+        "code",
+        "reason_short",
+        "subject_link",
+        "attempts_count",
+        "risk_score",
+        "risk_level",
+        "actor",
+    )
+    list_display_links = ("created_at",)
+    list_filter = (
+        RiskEventCategoryFilter,
+        BlockedAttemptOperationFilter,
+        "event_type",
+        "code",
+        "source",
+        "risk_level",
+    )
+    list_select_related = ("user", "actor", "order", "crypto_operation")
+    search_fields = (
+        "user__telegram_id",
+        "user__username",
+        "user__telegram_username",
+        "code",
+        "reason",
+    )
+    date_hierarchy = "created_at"
+    list_per_page = 50
+    fields = (
+        "created_at",
+        "event_type",
+        "user",
+        "source",
+        "actor",
+        "code",
+        "reason",
+        "risk_score",
+        "risk_level",
+        "order",
+        "crypto_operation",
+        "assessment",
+        "assessment_factors_html",
+        "metadata",
+    )
+    readonly_fields = [f.name for f in RiskEvent._meta.fields] + ["assessment_factors_html"]
+
+    @admin.display(description=_("Event"), ordering="event_type")
+    def event_badge(self, obj: RiskEvent):
+        return status_badge(
+            obj.event_type,
+            label=obj.get_event_type_display(),
+            colors=_RISK_EVENT_COLORS,
+        )
+
+    @admin.display(description=_("User"), ordering="user__telegram_id")
+    def user_link(self, obj: RiskEvent):
+        user = obj.user
+        return format_html(
+            "<a href='{}'>{}</a>",
+            reverse("admin:core_user_change", args=[obj.user_id]),
+            user.telegram_username or user.username or user.telegram_id or obj.user_id,
+        )
+
+    @admin.display(description=_("Reason"))
+    def reason_short(self, obj: RiskEvent):
+        text = obj.reason or "—"
+        return text if len(text) <= 70 else f"{text[:70]}…"
+
+    @admin.display(description=_("Attempts"))
+    def attempts_count(self, obj: RiskEvent):
+        if obj.event_type != RiskEvent.TYPE_ATTEMPT_BLOCKED:
+            return "—"
+        return (obj.metadata or {}).get("attempts") or 1
+
+    @admin.display(description=_("Subject"))
+    def subject_link(self, obj: RiskEvent):
+        if obj.event_type == RiskEvent.TYPE_ATTEMPT_BLOCKED:
+            return (obj.metadata or {}).get("operation") or "—"
+        if obj.order_id:
+            return format_html(
+                "<a href='{}'>{} #{}</a>",
+                reverse("admin:core_buyorder_change", args=[obj.order_id]),
+                _("Order"),
+                getattr(obj.order, "number", None) or str(obj.order_id)[:8],
+            )
+        if obj.crypto_operation_id:
+            return format_html(
+                "<a href='{}'>{} #{}</a>",
+                reverse("admin:core_cryptooperation_change", args=[obj.crypto_operation_id]),
+                _("Operation"),
+                getattr(obj.crypto_operation, "number", None) or str(obj.crypto_operation_id)[:8],
+            )
+        return "—"
+
+    @admin.display(description=_("Score breakdown at decision"))
+    def assessment_factors_html(self, obj: RiskEvent | None = None):
+        if obj is None or not obj.assessment_id:
+            return "—"
+        factors = obj.assessment.factors or []
+        rows = [
+            (
+                f.get("module") or "—",
+                f.get("score") or 0,
+                f.get("level") or "—",
+                "; ".join(str(r) for r in (f.get("reasons") or [])[:4]) or "—",
+            )
+            for f in factors
+            if isinstance(f, dict)
+        ]
+        if not rows:
+            return "—"
+        return format_html_join(
+            "",
+            "<div><code>{}</code> · {} · {} · {}</div>",
+            rows,
+        )
 
 
 class SubscriptionPlanForm(forms.ModelForm):

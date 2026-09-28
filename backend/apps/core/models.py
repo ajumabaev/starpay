@@ -6,6 +6,7 @@ import uuid
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils import timezone as django_timezone
 from django.utils.translation import gettext_lazy as _
 
 from .crypto import decrypt_text, encrypt_text
@@ -2477,6 +2478,97 @@ class RiskAssessment(models.Model):
 
     def __str__(self) -> str:
         return f"RiskAssess {self.decision} score={self.risk_score} ({self.kind})"
+
+
+class RiskEvent(models.Model):
+    """Append-only history of freezes, holds, releases and account restrictions."""
+
+    TYPE_ACCOUNT_HOLD_ARMED = "account_hold_armed"
+    TYPE_ACCOUNT_HOLD_CLEARED = "account_hold_cleared"
+    TYPE_REHAB_CLEARED = "rehab_cleared"
+    TYPE_ORDER_FROZEN = "order_frozen"
+    TYPE_ORDER_UNFROZEN = "order_unfrozen"
+    TYPE_ORDER_APPROVED = "order_approved"
+    TYPE_OP_FROZEN = "op_frozen"
+    TYPE_OP_UNFROZEN = "op_unfrozen"
+    TYPE_OP_APPROVED = "op_approved"
+    TYPE_DECISION_HOLD = "decision_hold"
+    TYPE_DECISION_REJECT = "decision_reject"
+    TYPE_LIMIT_PENALTY = "limit_penalty"
+    TYPE_USER_BLOCKED = "user_blocked"
+    TYPE_USER_UNBLOCKED = "user_unblocked"
+    TYPE_MONEY_OPS_FROZEN = "money_ops_frozen"
+    TYPE_MONEY_OPS_UNFROZEN = "money_ops_unfrozen"
+    TYPE_REWARD_BALANCE_FROZEN = "reward_balance_frozen"
+    TYPE_REWARD_BALANCE_UNFROZEN = "reward_balance_unfrozen"
+    TYPE_NFT_INVENTORY_FROZEN = "nft_inventory_frozen"
+    TYPE_NFT_INVENTORY_UNFROZEN = "nft_inventory_unfrozen"
+    TYPE_ATTEMPT_BLOCKED = "attempt_blocked"
+    TYPE_CHOICES = [
+        (TYPE_ACCOUNT_HOLD_ARMED, _("Account hold armed")),
+        (TYPE_ACCOUNT_HOLD_CLEARED, _("Account hold cleared")),
+        (TYPE_REHAB_CLEARED, _("Rehab finished")),
+        (TYPE_ORDER_FROZEN, _("Order frozen")),
+        (TYPE_ORDER_UNFROZEN, _("Order unfrozen")),
+        (TYPE_ORDER_APPROVED, _("Order unfrozen + processed")),
+        (TYPE_OP_FROZEN, _("Operation frozen")),
+        (TYPE_OP_UNFROZEN, _("Operation unfrozen")),
+        (TYPE_OP_APPROVED, _("Operation unfrozen + processed")),
+        (TYPE_DECISION_HOLD, _("Engine decision: hold")),
+        (TYPE_DECISION_REJECT, _("Engine decision: reject")),
+        (TYPE_LIMIT_PENALTY, _("Personal limit penalty")),
+        (TYPE_USER_BLOCKED, _("User blocked")),
+        (TYPE_USER_UNBLOCKED, _("User unblocked")),
+        (TYPE_MONEY_OPS_FROZEN, _("Money ops frozen")),
+        (TYPE_MONEY_OPS_UNFROZEN, _("Money ops unfrozen")),
+        (TYPE_REWARD_BALANCE_FROZEN, _("Reward balance frozen")),
+        (TYPE_REWARD_BALANCE_UNFROZEN, _("Reward balance unfrozen")),
+        (TYPE_NFT_INVENTORY_FROZEN, _("NFT inventory frozen")),
+        (TYPE_NFT_INVENTORY_UNFROZEN, _("NFT inventory unfrozen")),
+        (TYPE_ATTEMPT_BLOCKED, _("Blocked attempt")),
+    ]
+
+    SOURCE_RISK_ENGINE = "risk_engine"
+    SOURCE_ADMIN = "admin"
+    SOURCE_SYSTEM = "system"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="risk_events")
+    event_type = models.CharField(max_length=32, choices=TYPE_CHOICES, db_index=True)
+    source = models.CharField(max_length=32, blank=True, default="", db_index=True)
+    code = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    reason = models.CharField(max_length=255, blank=True, default="")
+    order = models.ForeignKey(
+        BuyOrder, null=True, blank=True, on_delete=models.SET_NULL, related_name="risk_events"
+    )
+    crypto_operation = models.ForeignKey(
+        CryptoOperation,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="risk_events",
+    )
+    assessment = models.ForeignKey(
+        RiskAssessment, null=True, blank=True, on_delete=models.SET_NULL, related_name="events"
+    )
+    actor = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    risk_score = models.PositiveSmallIntegerField(null=True, blank=True)
+    risk_level = models.CharField(max_length=16, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=django_timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Risk event"
+        verbose_name_plural = "Risk history"
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="risk_event_user_created_idx"),
+            models.Index(fields=["event_type", "created_at"], name="risk_event_type_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"RiskEvent {self.event_type} user={self.user_id} {self.code}"
 
 
 class ActionSnapshot(models.Model):

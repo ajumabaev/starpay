@@ -87,6 +87,16 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "buyorder", query="?status__exact=frozen"),
             },
             {
+                "title": _("Risk history"),
+                "icon": "history",
+                "link": _admin_link("core", "riskevent", query="?category=restrictions"),
+            },
+            {
+                "title": _("Blocked attempts"),
+                "icon": "block",
+                "link": _admin_link("core", "riskevent", query="?category=attempts"),
+            },
+            {
                 "title": _("Risk profiles"),
                 "icon": "health_and_safety",
                 "link": _admin_link("core", "userriskprofile"),

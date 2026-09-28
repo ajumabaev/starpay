@@ -25,6 +25,12 @@
 		respond "ok" 200
 	}
 
+	# The frontend has no Server Actions; any Next-Action request is a scanner probe.
+	@server_action header Next-Action *
+	handle @server_action {
+		respond 404
+	}
+
 	header {
 		-Server
 		X-Content-Type-Options "nosniff"

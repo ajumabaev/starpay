@@ -213,6 +213,7 @@ def _require_user(request, *, mutation: bool = False):
     user = User.objects.filter(id=payload.get("user_id")).first()
     if not user:
         raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+    request.starpay_user = user
     enforce_client_access(user=user, path=request.path, method=request.method)
     if mutation and request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
         raise ClientError("METHOD_NOT_ALLOWED", "Method not allowed", 405)
@@ -343,6 +344,7 @@ def auth_telegram(request, payload: TGAuthIn):
         },
     )
     if user.is_blocked:
+        request.starpay_user = user
         raise ClientError("USER_BLOCKED", "User is blocked", 403)
 
     if not created:
@@ -393,6 +395,7 @@ def auth_refresh(request):
     if not user:
         raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
     if user.is_blocked:
+        request.starpay_user = user
         raise ClientError("USER_BLOCKED", "User is blocked", 403)
     from django.utils import timezone as dj_timezone
 
@@ -2553,6 +2556,17 @@ def client_error_handler(request, exc: ClientError):
         )
     except Exception:  # noqa: BLE001
         logger.exception("client_ops_alert_hook_failed")
+    try:
+        from .risk.events import record_blocked_attempt
+
+        record_blocked_attempt(
+            request,
+            code=exc.code,
+            message=exc.client_message,
+            status_code=exc.status_code,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("blocked_attempt_hook_failed")
     return api.create_response(
         request,
         {"code": exc.code, "client_message": exc.client_message, "meta_safe": {}},

@@ -1,0 +1,13 @@
+# Dependencies come from `npm ci` in the deps stage; host copies would override them.
+node_modules
+.next
+.next-*
+out
+coverage
+*.tsbuildinfo
+npm-debug.log*
+.env*
+!.env.example
+.git
+Dockerfile
+.dockerignore
