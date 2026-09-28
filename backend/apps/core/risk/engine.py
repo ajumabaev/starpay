@@ -20,7 +20,7 @@ from .constants import (
 )
 from .decision import decide as decision_engine_decide
 from .features import get_user_risk_features, invalidate_user_risk_features
-from .modules import composite_from_modules, run_all_modules
+from .modules import composite_from_modules, run_all_modules, soften_level
 from .scoring import level_from_score
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,8 @@ def refresh_user_risk(
     level = level_from_score(score)
     if profile.manual_override_level:
         level = profile.manual_override_level
+    else:
+        level, score = soften_level(level, score, assessments)
 
     profile.risk_score = score
     profile.risk_level = level
@@ -289,7 +291,7 @@ def assess_and_decide(
     )
 
     level = profile.risk_level or level_from_score(total)
-    score = profile.risk_score if profile.manual_override_level else total
+    score = int(profile.risk_score)
     factors = [a.to_factor() for a in assessments]
 
     engine = decision_engine_decide(

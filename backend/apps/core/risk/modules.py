@@ -13,11 +13,14 @@ from ..models import BuyOrder, CryptoOperation, Payment, User
 from .constants import (
     DEFAULT_HOLD_AMOUNT_UZS,
     DEFAULT_NEW_ACCOUNT_HOURS,
+    LEVEL_HIGH,
+    LEVEL_MEDIUM,
     MODULE_CLEAR,
     MODULE_CRITICAL,
     MODULE_HIGH,
     MODULE_LOW,
     MODULE_MEDIUM,
+    SCORE_MEDIUM_MAX,
 )
 from .velocity import VelocitySnapshot, collect_velocity, velocity_score
 
@@ -124,9 +127,8 @@ def evaluate_account(
         score += 10
         reasons.append("Probation: first money operations")
 
+    # Rehab is scored once, in the trust_rehab module — not here as well.
     if profile is not None and getattr(profile, "rehab_required", False):
-        score += 25
-        reasons.append("Trust rehab after prior risk hold")
         signals["rehab_required"] = True
 
     score = max(0, min(100, score))
@@ -258,10 +260,11 @@ def evaluate_device(*, fingerprint: dict | None = None) -> ModuleAssessment:
     score = 0
     reasons: list[str] = []
     if fp.get("unusual_device"):
-        score += 40
+        score += 30
         reasons.append("Device changed vs history")
     if fp.get("new_ip"):
-        score += 25
+        # Mobile carriers / VPNs rotate IPs constantly — weak signal on its own.
+        score += 10
         reasons.append("New IP vs history")
     score = max(0, min(100, score))
     if not reasons:
@@ -424,6 +427,22 @@ def run_all_modules(
         ),
         evaluate_trust_rehab(profile=profile),
     ]
+
+
+def soften_level(
+    level: str,
+    score: int,
+    assessments: list[ModuleAssessment],
+    *,
+    manual_override: bool = False,
+) -> tuple[str, int]:
+    """A HIGH total built only from mild signals (no single module at HIGH) is not
+    evidence of fraud — report and treat it as MEDIUM. BLOCKED (90+) is untouched."""
+    if manual_override or level != LEVEL_HIGH:
+        return level, score
+    if any(a.level in (MODULE_HIGH, MODULE_CRITICAL) for a in assessments):
+        return level, score
+    return LEVEL_MEDIUM, min(int(score), SCORE_MEDIUM_MAX)
 
 
 def composite_from_modules(assessments: list[ModuleAssessment]) -> tuple[int, dict[str, int]]:

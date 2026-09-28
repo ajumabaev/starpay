@@ -6,6 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -31,6 +32,7 @@ from apps.core.services import get_or_create_app_config, serialize_order
 )
 class MultiDimensionalRiskTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.user = User.objects.create_user(
             username="tg_md_risk",
             telegram_id=940001,

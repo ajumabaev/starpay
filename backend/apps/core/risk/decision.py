@@ -37,7 +37,7 @@ from .constants import (
     VELOCITY_WITHDRAWS_24H_HOLD,
 )
 from .limits import effective_limits, trust_tier_for
-from .modules import ModuleAssessment, _cfg_hold_uzs, _cfg_new_hours
+from .modules import ModuleAssessment, _cfg_hold_uzs, _cfg_new_hours, soften_level
 from .stages import amount_stage, should_arm_account_hold, usage_stage, worse_stage
 
 
@@ -231,6 +231,13 @@ def decide(
                 arm_account_hold=True,
             )
         )
+
+    level, score = soften_level(
+        level,
+        score,
+        assessments,
+        manual_override=bool(profile is not None and getattr(profile, "manual_override_level", "")),
+    )
 
     feat = features or {}
     settles = int(feat.get("successful_settles") or 0)

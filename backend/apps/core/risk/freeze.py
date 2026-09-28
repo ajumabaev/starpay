@@ -271,6 +271,59 @@ def clear_account_risk_hold(user, *, reason: str = "") -> dict[str, Any]:
     }
 
 
+def reset_risk_profile(user, *, reason: str = "") -> dict[str, Any]:
+    """Admin verdict "false positive": drop hold, rehab, score floor and limit penalty."""
+    from ..models import UserRiskProfile
+    from .engine import get_or_create_risk_profile
+    from .events import record_risk_event
+    from .features import invalidate_user_risk_features
+
+    profile = get_or_create_risk_profile(user)
+    before = {
+        "risk_score": int(profile.risk_score or 0),
+        "risk_level": profile.risk_level,
+        "hold_active": bool(profile.risk_hold_active),
+        "hold_code": profile.risk_hold_code,
+        "hold_reason": profile.risk_hold_reason,
+        "rehab_required": bool(profile.rehab_required),
+        "limit_penalty_bp": int(profile.limit_penalty_bp or 0),
+    }
+    profile.risk_hold_active = False
+    profile.risk_hold_at = None
+    profile.risk_hold_code = ""
+    profile.risk_hold_reason = (reason or "Risk reset by admin (false positive)")[:255]
+    profile.risk_hold_trigger_order = None
+    profile.risk_hold_trigger_op = None
+    profile.rehab_required = False
+    profile.rehab_until_settles = 0
+    profile.limit_penalty_bp = 10000
+    profile.risk_score = 0
+    if not profile.manual_override_level:
+        profile.risk_level = UserRiskProfile.LEVEL_LOW
+    for field in (
+        "velocity_score",
+        "payment_score",
+        "account_score",
+        "device_score",
+        "behavior_score",
+        "amount_score",
+    ):
+        setattr(profile, field, 0)
+    profile.last_review_at = timezone.now()
+    profile.save()
+    cleared_subjects = _clear_inherited_hold_flags(user)
+    invalidate_user_risk_features(user.id)
+    record_risk_event(
+        user=user,
+        event_type="risk_reset",
+        source=FREEZE_SOURCE_ADMIN,
+        code=before["hold_code"] or "",
+        reason=profile.risk_hold_reason,
+        metadata={**before, "cleared_inherited_subjects": cleared_subjects},
+    )
+    return {"ok": True, "before": before, "cleared_inherited_subjects": cleared_subjects}
+
+
 def _clear_inherited_hold_flags(user) -> int:
     """Remove risk_hold_inherited from open orders/ops so settle does not re-freeze."""
     from ..models import BuyOrder, CryptoOperation, SubscriptionOrder

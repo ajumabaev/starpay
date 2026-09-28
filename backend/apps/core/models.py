@@ -2504,6 +2504,7 @@ class RiskEvent(models.Model):
     TYPE_NFT_INVENTORY_FROZEN = "nft_inventory_frozen"
     TYPE_NFT_INVENTORY_UNFROZEN = "nft_inventory_unfrozen"
     TYPE_ATTEMPT_BLOCKED = "attempt_blocked"
+    TYPE_RISK_RESET = "risk_reset"
     TYPE_CHOICES = [
         (TYPE_ACCOUNT_HOLD_ARMED, _("Account hold armed")),
         (TYPE_ACCOUNT_HOLD_CLEARED, _("Account hold cleared")),
@@ -2526,6 +2527,7 @@ class RiskEvent(models.Model):
         (TYPE_NFT_INVENTORY_FROZEN, _("NFT inventory frozen")),
         (TYPE_NFT_INVENTORY_UNFROZEN, _("NFT inventory unfrozen")),
         (TYPE_ATTEMPT_BLOCKED, _("Blocked attempt")),
+        (TYPE_RISK_RESET, _("Risk reset (false positive)")),
     ]
 
     SOURCE_RISK_ENGINE = "risk_engine"

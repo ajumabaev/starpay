@@ -1340,6 +1340,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "manage_subscription",
         "grant_nft_inventory",
         "clear_user_risk_hold",
+        "reset_user_risk",
     ]
     change_form_template = "admin/core/user/change_form.html"
 
@@ -1728,6 +1729,24 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             )
         else:
             messages.warning(request, _("No active risk hold on this account"))
+        return HttpResponseRedirect("../")
+
+    @action(description=_("Reset risk (false positive)"), url_path="reset-user-risk")
+    def reset_user_risk(self, request, object_id):
+        from .risk.freeze import reset_risk_profile
+
+        user = User.objects.filter(pk=object_id).first()
+        if not user:
+            messages.error(request, _("User not found"))
+            return HttpResponseRedirect("../")
+        reset_risk_profile(user, reason="Risk reset by admin from user page (false positive)")
+        messages.success(
+            request,
+            _(
+                "Risk reset: hold, rehab and limit penalty removed, score → 0. "
+                "Frozen orders stay frozen — use Unfreeze + Process on each."
+            ),
+        )
         return HttpResponseRedirect("../")
 
     @admin.display(description=_("Online / last seen"))
@@ -4429,7 +4448,7 @@ class UserRiskProfileAdmin(UnfoldModelAdmin):
     )
     list_filter = ("risk_level", "manual_override_level", "risk_hold_active", "rehab_required")
     search_fields = ("user__telegram_id", "user__username", "user__telegram_username")
-    actions_detail = ["clear_risk_hold"]
+    actions_detail = ["clear_risk_hold", "reset_risk"]
     readonly_fields = (
         "user",
         "risk_score",
@@ -4511,6 +4530,21 @@ class UserRiskProfileAdmin(UnfoldModelAdmin):
             messages.warning(request, _("No active risk hold"))
         return HttpResponseRedirect("../")
 
+    @action(description=_("Reset risk (false positive)"), url_path="reset-risk")
+    def reset_risk(self, request, object_id):
+        from .risk.freeze import reset_risk_profile
+
+        profile = UserRiskProfile.objects.select_related("user").filter(pk=object_id).first()
+        if not profile:
+            messages.error(request, _("Profile not found"))
+            return HttpResponseRedirect("../")
+        reset_risk_profile(profile.user, reason="Risk reset by admin (false positive)")
+        messages.success(
+            request,
+            _("Risk reset: hold, rehab and limit penalty removed, score → 0."),
+        )
+        return HttpResponseRedirect("../")
+
 
 @admin.register(ActionSnapshot, site=admin_site)
 class ActionSnapshotAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
@@ -4578,6 +4612,7 @@ RISK_EVENT_CATEGORIES: dict[str, tuple[str, tuple[str, ...]]] = {
         _("Releases / clears"),
         (
             RiskEvent.TYPE_ACCOUNT_HOLD_CLEARED,
+            RiskEvent.TYPE_RISK_RESET,
             RiskEvent.TYPE_REHAB_CLEARED,
             RiskEvent.TYPE_ORDER_UNFROZEN,
             RiskEvent.TYPE_ORDER_APPROVED,

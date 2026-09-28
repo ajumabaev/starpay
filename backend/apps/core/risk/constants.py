@@ -131,7 +131,7 @@ FREEZE_CODE_NEW_ACCOUNT = "NEW_ACCOUNT_HOLD"
 FREEZE_CODE_AMOUNT_HOLD = "AMOUNT_HOLD"
 
 # Immutable assessment provenance.
-ENGINE_VERSION = "1.5.0"
+ENGINE_VERSION = "1.6.0"
 POLICY_VERSION = "uzb_staged_v1"
 
 # Staged daily/order limits (fractions of the user's personal ceiling).
@@ -155,6 +155,7 @@ LIMIT_PENALTY_BP_MAX = 10000
 LIMIT_BONUS_STEP_BP = 100  # +1% on clean settle (capped once/day)
 LIMIT_PENALTY_STEP_BP = 500  # -5% on hard transaction freeze
 LIMIT_PENALTY_EMERGENCY_BP = 5000
+LIMIT_PENALTY_RECOVER_STEP_BP = 1000  # +10% back per clean-settle day (≤5 days from emergency)
 
 # Reason codes that arm sticky account hold (block subsequent money creates).
 # Ordinary limit/velocity HOLDs are transaction-scoped only.

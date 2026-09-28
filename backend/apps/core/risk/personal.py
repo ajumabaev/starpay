@@ -16,6 +16,7 @@ from .constants import (
     LIMIT_PENALTY_BP_MAX,
     LIMIT_PENALTY_BP_MIN,
     LIMIT_PENALTY_EMERGENCY_BP,
+    LIMIT_PENALTY_RECOVER_STEP_BP,
     LIMIT_PENALTY_STEP_BP,
 )
 
@@ -63,12 +64,18 @@ def note_clean_settle_limit_bump(profile) -> bool:
 
     bonus = int(getattr(profile, "limit_bonus_bp", LIMIT_BP_UNIT) or LIMIT_BP_UNIT)
     new_bonus = _clamp_bp(bonus + LIMIT_BONUS_STEP_BP, LIMIT_BONUS_BP_MIN, LIMIT_BONUS_BP_MAX)
-    if new_bonus == bonus:
+    # Penalties heal on clean days too — otherwise one old hold shrinks limits forever.
+    penalty = int(getattr(profile, "limit_penalty_bp", LIMIT_BP_UNIT) or LIMIT_BP_UNIT)
+    new_penalty = _clamp_bp(penalty + LIMIT_PENALTY_RECOVER_STEP_BP, LIMIT_PENALTY_BP_MIN, LIMIT_PENALTY_BP_MAX)
+    if new_bonus == bonus and new_penalty == penalty:
         return False
     profile.limit_bonus_bp = new_bonus
+    profile.limit_penalty_bp = new_penalty
     profile.last_limit_adjust_on = timezone.localdate()
     try:
-        profile.save(update_fields=["limit_bonus_bp", "last_limit_adjust_on", "updated_at"])
+        profile.save(
+            update_fields=["limit_bonus_bp", "limit_penalty_bp", "last_limit_adjust_on", "updated_at"]
+        )
     except Exception:  # noqa: BLE001
         logger.exception("limit_bonus_bump_failed user=%s", user_id)
         return False
