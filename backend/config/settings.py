@@ -168,6 +168,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.retry_stale_fulfillments",
         "schedule": 90.0,
     },
+    "verify-ambiguous-payouts-every-2-min": {
+        "task": "apps.core.tasks.verify_ambiguous_payouts_task",
+        "schedule": 120.0,
+    },
     "refresh-central-bank-fx-hourly": {
         "task": "apps.core.tasks.refresh_fx_rates",
         "schedule": 3600.0,

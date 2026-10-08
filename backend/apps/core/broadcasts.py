@@ -73,6 +73,8 @@ def resolve_audience(campaign: BroadcastCampaign) -> QuerySet[User]:
     from .models import AnalyticsEvent
 
     qs = User.objects.filter(telegram_id__isnull=False).exclude(telegram_id=0)
+    if campaign.audience_mode != BroadcastCampaign.AUDIENCE_SINGLE:
+        qs = qs.exclude(bot_blocked=True)
     if campaign.audience_mode in (
         BroadcastCampaign.AUDIENCE_SELECTED,
         BroadcastCampaign.AUDIENCE_SINGLE,
@@ -402,6 +404,7 @@ def process_run(run_id: int) -> dict[str, Any]:
         sent = failed = skipped = 0
         last_user_id: int | None = None
         sends_since_pause = 0
+        blocked_user_ids: set[int] = set()
 
         while True:
             campaign.refresh_from_db(fields=["is_active"])
@@ -455,6 +458,9 @@ def process_run(run_id: int) -> dict[str, Any]:
                 user = delivery.user
                 msg = delivery.message
 
+                if user.pk in blocked_user_ids:
+                    continue
+
                 if not user.telegram_id:
                     delivery.status = BroadcastDelivery.STATUS_SKIPPED
                     delivery.error_code = "no_telegram_id"
@@ -488,6 +494,15 @@ def process_run(run_id: int) -> dict[str, Any]:
                     failed += 1
                     if is_bot_block_error(exc):
                         _mark_user_bot_blocked(user, blocked=True)
+                        blocked_user_ids.add(user.pk)
+                        skipped += BroadcastDelivery.objects.filter(
+                            run=run,
+                            user_id=user.pk,
+                            status=BroadcastDelivery.STATUS_QUEUED,
+                        ).update(
+                            status=BroadcastDelivery.STATUS_SKIPPED,
+                            error_code="bot_blocked",
+                        )
                     logger.warning(
                         "broadcast_send_failed run=%s user=%s err=%s",
                         run_id,

@@ -384,7 +384,7 @@ class BroadcastSendTests(TestCase):
 
     @patch("apps.core.broadcasts.send_broadcast_message")
     @patch("apps.core.tasks.process_broadcast_run")
-    def test_bot_blocked_still_attempts_and_marks_flag(self, mock_task, mock_send):
+    def test_bot_blocked_marks_flag_and_skips_remaining_messages(self, mock_task, mock_send):
         mock_task.apply_async = lambda *a, **k: None
         self.user.bot_blocked = False
         self.user.bot_blocked_at = None
@@ -394,10 +394,23 @@ class BroadcastSendTests(TestCase):
         self.assertTrue(result.get("ok"))
         out = process_run(result["run_id"])
         self.assertTrue(out.get("ok"))
-        self.assertEqual(out.get("failed"), 2)
-        self.assertEqual(mock_send.call_count, 2)
+        self.assertEqual(out.get("failed"), 1)
+        self.assertEqual(out.get("skipped"), 1)
+        self.assertEqual(mock_send.call_count, 1)
         self.user.refresh_from_db()
         self.assertTrue(self.user.bot_blocked)
+        skipped = BroadcastDelivery.objects.get(
+            run_id=result["run_id"], status=BroadcastDelivery.STATUS_SKIPPED
+        )
+        self.assertEqual(skipped.error_code, "bot_blocked")
+
+    def test_all_audience_excludes_bot_blocked(self):
+        self.campaign.audience_mode = BroadcastCampaign.AUDIENCE_ALL
+        self.campaign.save(update_fields=["audience_mode"])
+        reachable = User.objects.create_user(username="tg_bc_ok", telegram_id=920002)
+        ids = set(resolve_audience(self.campaign).values_list("pk", flat=True))
+        self.assertIn(reachable.pk, ids)
+        self.assertNotIn(self.user.pk, ids)
 
     @patch("apps.core.tasks.process_broadcast_run")
     def test_inactive_hard_blocks_start_even_with_force(self, mock_task):

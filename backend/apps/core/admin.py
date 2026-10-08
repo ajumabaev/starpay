@@ -128,6 +128,17 @@ apply_admin_model_labels(
 )
 
 
+def _usdt_balance_label(balances: dict) -> str:
+    """USDT with its source — an unreadable balance must not look like a real zero."""
+    source = str(balances.get("usdt_source") or "")
+    if balances.get("usdt_reliable") is False:
+        if source == "last_good":
+            age_min = int(balances.get("usdt_age_sec") or 0) // 60
+            return f"~{balances.get('balance_usdt')} (last good, {age_min} min ago — chain unreadable)"
+        return "UNKNOWN (TonAPI/toncenter unreadable)"
+    return f"{balances.get('balance_usdt')} ({source})" if source else str(balances.get("balance_usdt"))
+
+
 def _unfold_action_name(action) -> str:
     """Resolve Unfold detail-action name (UnfoldAction.path / bound method)."""
     path = getattr(action, "path", None)
@@ -2358,6 +2369,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     )
     actions_detail = [
         "order_process",
+        "order_check_payout",
         "order_mark_complete",
         "order_mark_cancelled",
         "order_freeze",
@@ -2545,6 +2557,8 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return []
         if not keep:
             return []
+        if obj.status != BuyOrder.STATUS_PENDING_PAYMENT:
+            keep = set(keep) | {"order_check_payout"}
         # Manual fulfill only: no system Process (would double-send with hand delivery).
         if getattr(obj, "manual_fulfill_only", False):
             keep = set(keep) - {"order_process"}
@@ -2601,6 +2615,12 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             result = admin_process_order(order_id=str(object_id))
             if result.get("already_done"):
                 messages.info(request, _("Order already completed."))
+            elif result.get("chain_check"):
+                messages.success(
+                    request,
+                    _("Payment was already on chain — order completed: %(reason)s")
+                    % {"reason": result["chain_check"].get("reason") or ""},
+                )
             elif result.get("queued"):
                 messages.success(
                     request,
@@ -2613,6 +2633,46 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         except Exception as exc:  # noqa: BLE001
             logger.exception("admin_process_order failed order=%s", object_id)
             messages.error(request, _("Process failed: %(error)s") % {"error": exc})
+        return self._order_change_redirect(object_id)
+
+    @action(description=_("Check payout on chain"))
+    def order_check_payout(self, request, object_id):
+        """Match the Fragment payment journal against the wallet history.
+
+        Found → completes the order; provably not sent → releases the claim (and re-queues
+        active orders). Anything else only records the verdict and candidate transactions.
+        """
+        from .payout_verify import VERDICT_NOT_SENT, VERDICT_SENT, resolve_ambiguous_payout
+
+        try:
+            result = resolve_ambiguous_payout(str(object_id), apply=True, source="admin")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("order_check_payout failed order=%s", object_id)
+            messages.error(request, _("Chain check failed: %(error)s") % {"error": exc})
+            return self._order_change_redirect(object_id)
+
+        verdict = result.get("verdict") or "unknown"
+        text = f"{verdict}: {result.get('reason') or ''}"
+        if result.get("tx_hashes"):
+            text += " · " + ", ".join(
+                f"https://tonviewer.com/transaction/{h}" for h in result["tx_hashes"][:3]
+            )
+        for cand in (result.get("candidates") or [])[:5]:
+            text += f" · candidate {cand.get('amount_nano', 0) / 1e9:.4f} TON {cand.get('url')}"
+        if verdict == VERDICT_SENT:
+            messages.success(request, text)
+        elif verdict == VERDICT_NOT_SENT and result.get("applied"):
+            messages.success(
+                request,
+                text
+                + (
+                    " · re-queued"
+                    if result.get("requeued")
+                    else " · claim released — Unfreeze/Process to retry"
+                ),
+            )
+        else:
+            messages.warning(request, text)
         return self._order_change_redirect(object_id)
 
     @action(description=_("Mark as complete"))
@@ -3809,7 +3869,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
             balances_html = format_html(
                 "<br>USDT: <b>{}</b> · TON: <b>{}</b><br>TonAPI key: <b>{}</b>",
-                balances.get("balance_usdt"),
+                _usdt_balance_label(balances),
                 balances.get("balance_gram") or balances.get("balance_ton"),
                 tonapi,
             )
@@ -3870,7 +3930,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             except Exception:  # noqa: BLE001
                 balances = None
             tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
-            usdt = balances.get("balance_usdt") if balances else "n/a"
+            usdt = _usdt_balance_label(balances) if balances else "n/a"
             ton = (
                 (balances.get("balance_gram") or balances.get("balance_ton"))
                 if balances

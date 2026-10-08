@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
 import threading
+import time
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -27,23 +29,23 @@ TON_GAS_RESERVE = Decimal("0.05")
 STARS_MIN = 50
 STARS_MAX = 10_000_000
 PREMIUM_MONTHS = frozenset({3, 6, 12})
-# Official Tether USDT jetton on TON (TonAPI raw form). FragmentAPI matches
-# symbol.upper()=="USDT" and misses TonAPI's "USD₮" (U+20AE), reporting 0.
-USDT_JETTON_MASTER_RAW = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
-
 # Redis TTL for live Fragment quotes / wallet probes (seconds).
 STARS_PRICE_CACHE_TTL = 300
 STARS_PRICE_LAST_GOOD_TTL = 24 * 60 * 60
 PREMIUM_PRICE_CACHE_TTL = 300
 PREMIUM_PRICE_LAST_GOOD_TTL = 24 * 60 * 60
 WALLET_BALANCE_CACHE_TTL = 90
-TONAPI_USDT_CACHE_TTL = 120
+# Unreliable reads (TonAPI/toncenter down) are cached briefly so callers don't stampede.
+WALLET_BALANCE_UNRELIABLE_TTL = 20
+USDT_LAST_GOOD_KEY = "fragment:usdt_last_good_v1"
+USDT_LAST_GOOD_TTL = 6 * 3600
+# A last-good USDT value older than this is not trusted for spending decisions.
+USDT_LAST_GOOD_TRUST_SEC = 30 * 60
 STARS_PRICE_CACHE_KEY = "fragment:stars_price_v1:{qty}"
 STARS_PRICE_LAST_GOOD_KEY = "fragment:stars_price_last_good_v1:{qty}"
 PREMIUM_PRICE_CACHE_KEY = "fragment:premium_price_v1:{months}"
 PREMIUM_PRICE_LAST_GOOD_KEY = "fragment:premium_price_last_good_v1:{months}"
-WALLET_BALANCE_CACHE_KEY = "fragment:wallet_balances_v2"
-TONAPI_USDT_CACHE_KEY = "fragment:tonapi_usdt_v1:{addr}"
+WALLET_BALANCE_CACHE_KEY = "fragment:wallet_balances_v3"
 AUTH_LOCK_KEY = "fragment:authenticate_lock"
 AUTH_LOCK_TTL = 90
 AUTH_POLL_TIMEOUT_SEC = 45
@@ -81,10 +83,12 @@ def _run(coro):
 
     result: dict[str, Any] = {}
     error: list[BaseException] = []
+    # Carry contextvars (fragment_broadcast guard) into the helper thread.
+    ctx = contextvars.copy_context()
 
     def _target() -> None:
         try:
-            result["value"] = asyncio.run(coro)
+            result["value"] = ctx.run(asyncio.run, coro)
         except BaseException as exc:  # noqa: BLE001
             error.append(exc)
 
@@ -248,9 +252,38 @@ async def _fragment_hash_cached(cookies, headers, page_url, timeout) -> str:
     return fragment_hash or ""
 
 
+def _is_post_broadcast_failure(exc: BaseException) -> bool:
+    """Library errors raised after signing/sending — money may have left the wallet."""
+    current: BaseException | None = exc
+    for _ in range(10):
+        if current is None:
+            break
+        name = current.__class__.__name__
+        message = (str(current) or "").lower()
+        if name in {"ConfirmationTimeout", "SeqnoError"}:
+            return True
+        if "ton may have been sent" in message or "transaction broadcast failed" in message:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def _map_fragment_error(exc: BaseException) -> ClientError:
+    from .fragment_broadcast import find_client_error
+
+    nested = find_client_error(exc)
+    if nested is not None:
+        return nested
     name = exc.__class__.__name__
     message = str(exc) or name
+    # Must win over the transient check: "timed out" here means "sent, unconfirmed",
+    # not a Cloudflare blip — falling back to another method would pay twice.
+    if _is_post_broadcast_failure(exc):
+        return ClientError(
+            "FRAGMENT_TX_UNCONFIRMED",
+            f"Fragment payment broadcast not confirmed — verifying on chain: {message[:160]}",
+            502,
+        )
     if _is_premium_already_subscribed_message(message):
         return ClientError(
             "PREMIUM_ALREADY_SUBSCRIBED",
@@ -449,10 +482,13 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
             async with FragmentClient(**client_kwargs) as client:
                 return await fn(client)
 
+    from .fragment_broadcast import broadcast_started
+
     try:
         return await _run_once()
     except Exception as exc:  # noqa: BLE001
-        if not proxy_wanted:
+        # Re-running the whole flow after a broadcast could pay Fragment twice.
+        if not proxy_wanted or broadcast_started():
             raise
         transport = is_proxy_transport_failure(exc)
         waf = _is_fragment_waf_block(exc)
@@ -599,10 +635,12 @@ def _run_with_client(fn, *, require_cookies: bool = False, allow_auto_auth: bool
     def _call(client_kwargs: dict[str, Any]):
         return _run(_with_client(fn, client_kwargs=client_kwargs))
 
+    from .fragment_broadcast import broadcast_started
+
     try:
         return _call(kwargs)
     except Exception as exc:  # noqa: BLE001
-        if not allow_auth_retry or not _is_fragment_auth_expiry(exc):
+        if not allow_auth_retry or broadcast_started() or not _is_fragment_auth_expiry(exc):
             if isinstance(exc, ClientError):
                 raise
             raise _map_fragment_error(exc) from exc
@@ -868,136 +906,143 @@ def clear_fragment_session() -> None:
         pass
 
 
-def _jetton_master_raw(address: str | None) -> str:
-    value = (address or "").strip().lower()
-    if value.startswith("0:"):
-        return value
-    return value
+def _read_usdt_onchain(address: str) -> tuple[Decimal | None, str]:
+    """``(usdt, source)``; ``usdt`` is None when no source could be read reliably.
+
+    fragment-api-py matches symbol ``"USDT"`` and misses TonAPI's ``"USD₮"``, and it
+    swallows jetton errors as 0 — its value is never used. A TonAPI zero is only
+    believed when toncenter independently agrees (indexer glitches report 0 too).
+    """
+    from . import ton_chain
+
+    primary: Decimal | None = None
+    try:
+        primary = ton_chain.tonapi_usdt_balance(address)
+    except ton_chain.ChainUnavailable as exc:
+        logger.warning("fragment_usdt_tonapi_unavailable err=%s", str(exc)[:160])
+    if primary is not None and primary > 0:
+        return primary, "tonapi"
+
+    secondary: Decimal | None = None
+    try:
+        secondary = ton_chain.toncenter_usdt_balance(address)
+    except ton_chain.ChainUnavailable as exc:
+        logger.warning("fragment_usdt_toncenter_unavailable err=%s", str(exc)[:160])
+    if secondary is not None and secondary > 0:
+        if primary is not None:
+            logger.warning("fragment_usdt_tonapi_zero_contradicted toncenter=%s", secondary)
+        return secondary, "toncenter"
+    if primary is not None and secondary is not None:
+        return Decimal("0"), "tonapi+toncenter"
+    return None, "unavailable"
 
 
-def _tonapi_official_usdt_balance(wallet_address: str) -> Decimal | None:
-    """Read official Tether USDT jetton balance via TonAPI (by master address)."""
-    addr = (wallet_address or "").strip()
-    api_key = (getattr(settings, "TONAPI_KEY", None) or "").strip()
-    if not addr or not api_key:
-        return None
-
+def _remember_usdt(value: Decimal) -> None:
     from django.core.cache import cache
 
-    cache_key = TONAPI_USDT_CACHE_KEY.format(addr=addr[:48])
-    cached = cache.get(cache_key)
-    if cached is not None:
-        try:
-            return Decimal(str(cached))
-        except (InvalidOperation, ValueError, TypeError):
-            pass
+    cache.set(
+        USDT_LAST_GOOD_KEY,
+        {"usdt": str(value), "at": int(time.time())},
+        timeout=USDT_LAST_GOOD_TTL,
+    )
 
+
+def _last_good_usdt() -> tuple[Decimal, int] | None:
+    from django.core.cache import cache
+
+    row = cache.get(USDT_LAST_GOOD_KEY)
+    if not isinstance(row, dict):
+        return None
     try:
-        import httpx
-    except ImportError:  # pragma: no cover
+        return Decimal(str(row.get("usdt") or 0)), max(0, int(time.time()) - int(row.get("at") or 0))
+    except (InvalidOperation, ValueError, TypeError):
         return None
 
-    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
-    url = f"https://tonapi.io/v2/accounts/{addr}/jettons"
-    try:
-        from .outbound_proxy import direct_httpx_client
 
-        with direct_httpx_client(timeout=20.0, headers=headers) as http:
-            response = http.get(url)
-            if response.status_code == 429:
-                logger.warning("tonapi usdt balance HTTP 429 for %s", addr[:12])
-                return None
-            if response.status_code != 200:
-                logger.warning(
-                    "tonapi usdt balance HTTP %s for %s",
-                    response.status_code,
-                    addr[:12],
-                )
-                return None
-            payload = response.json()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("tonapi usdt balance failed: %s", exc)
-        return None
-
-    target = USDT_JETTON_MASTER_RAW.lower()
-    result: Decimal | None = None
-    for item in payload.get("balances") or []:
-        jetton = item.get("jetton") or {}
-        master = _jetton_master_raw(jetton.get("address"))
-        if master != target:
-            continue
-        try:
-            raw_bal = Decimal(str(item.get("balance") or 0))
-            decimals = int(jetton.get("decimals") or 6)
-        except (InvalidOperation, ValueError, TypeError):
-            continue
-        result = (raw_bal / (Decimal(10) ** decimals)).quantize(Decimal("0.0001"))
-        break
-    if result is None:
-        result = Decimal("0")
-    cache.set(cache_key, str(result), timeout=TONAPI_USDT_CACHE_TTL)
-    return result
+def usdt_balance_reliable(balances: dict[str, Any] | None) -> bool:
+    """False when ``balance_usdt`` is a fallback guess, not a fresh on-chain read."""
+    return bool((balances or {}).get("usdt_reliable", True))
 
 
-def get_wallet_balances() -> dict[str, Decimal]:
+def _decode_balances(cached: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "balance_ton": Decimal(str(cached.get("balance_ton") or 0)),
+        "balance_gram": Decimal(str(cached.get("balance_gram") or cached.get("balance_ton") or 0)),
+        "balance_usdt": Decimal(str(cached.get("balance_usdt") or 0)),
+        "address": str(cached.get("address") or ""),
+        "usdt_reliable": bool(cached.get("usdt_reliable", True)),
+        "usdt_source": str(cached.get("usdt_source") or ""),
+        "usdt_age_sec": int(cached.get("usdt_age_sec") or 0),
+    }
+
+
+def get_wallet_balances() -> dict[str, Any]:
     """Live Fragment wallet balances.
 
     ``balance_ton`` / ``balance_gram`` are the same native coin (TON rebranded to GRAM).
     ``balance_usdt`` is the official USDT jetton on that wallet (not ledger).
+    ``usdt_reliable`` is False when on-chain sources failed and ``balance_usdt`` is the
+    last good value (``usdt_source="last_good"``) or unknown (``"unavailable"``, 0).
+    Never act on an unreliable zero — see ``usdt_balance_reliable``.
     """
     from django.core.cache import cache
 
     cached = cache.get(WALLET_BALANCE_CACHE_KEY)
     if isinstance(cached, dict) and "balance_usdt" in cached:
         try:
-            return {
-                "balance_ton": Decimal(str(cached.get("balance_ton") or 0)),
-                "balance_gram": Decimal(str(cached.get("balance_gram") or cached.get("balance_ton") or 0)),
-                "balance_usdt": Decimal(str(cached.get("balance_usdt") or 0)),
-                "address": str(cached.get("address") or ""),
-            }
+            return _decode_balances(cached)
         except (InvalidOperation, ValueError, TypeError):
             pass
 
     async def _fn(client):
         info = await client.get_wallet()
-        native = Decimal(str(getattr(info, "balance_ton", 0) or 0))
-        usdt = Decimal(str(getattr(info, "balance_usdt", 0) or 0))
-        address = str(getattr(info, "address", "") or "").strip()
-        # fragment-api-py only accepts symbol=="USDT"; TonAPI returns "USD₮".
-        corrected = _tonapi_official_usdt_balance(address) if address else None
-        if corrected is not None:
-            if corrected != usdt:
-                logger.info(
-                    "fragment usdt balance corrected via TonAPI master: lib=%s tonapi=%s",
-                    usdt,
-                    corrected,
-                )
-            usdt = corrected
         return {
-            "balance_ton": native,
-            "balance_gram": native,  # alias after TON→GRAM rebrand
-            "balance_usdt": usdt,
-            "address": address,
+            "balance_ton": Decimal(str(getattr(info, "balance_ton", 0) or 0)),
+            "address": str(getattr(info, "address", "") or "").strip(),
         }
 
     try:
         _note_fragment_http("balance")
-        result = _run_with_client(_fn, require_cookies=False)
+        native_info = _run_with_client(_fn, require_cookies=False)
     except ClientError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise _map_fragment_error(exc) from exc
 
+    native = native_info["balance_ton"]
+    address = native_info["address"]
+    usdt, source = _read_usdt_onchain(address) if address else (None, "unavailable")
+    reliable = usdt is not None
+    age = 0
+    if reliable:
+        _remember_usdt(usdt)
+    else:
+        last_good = _last_good_usdt()
+        if last_good is not None:
+            usdt, age = last_good
+            source = "last_good"
+        else:
+            usdt = Decimal("0")
+        logger.warning(
+            "fragment_usdt_unreliable source=%s fallback=%s age=%ss",
+            source,
+            usdt,
+            age,
+        )
+
+    result = {
+        "balance_ton": native,
+        "balance_gram": native,  # alias after TON→GRAM rebrand
+        "balance_usdt": usdt,
+        "address": address,
+        "usdt_reliable": reliable,
+        "usdt_source": source,
+        "usdt_age_sec": age,
+    }
     cache.set(
         WALLET_BALANCE_CACHE_KEY,
-        {
-            "balance_ton": str(result["balance_ton"]),
-            "balance_gram": str(result["balance_gram"]),
-            "balance_usdt": str(result["balance_usdt"]),
-            "address": result.get("address") or "",
-        },
-        timeout=WALLET_BALANCE_CACHE_TTL,
+        {**result, **{k: str(result[k]) for k in ("balance_ton", "balance_gram", "balance_usdt")}},
+        timeout=WALLET_BALANCE_CACHE_TTL if reliable else WALLET_BALANCE_UNRELIABLE_TTL,
     )
     return result
 
@@ -1318,11 +1363,74 @@ def get_stars_usd_price(quantity: int) -> Decimal:
     return get_stars_price_quote(quantity)["usd"]
 
 
+def get_wallet_balances_for_payment() -> dict[str, Any]:
+    """``get_wallet_balances`` where a transient read failure is "unknown", not "empty"."""
+    try:
+        return get_wallet_balances()
+    except ClientError as exc:
+        if exc.code in {"FRAGMENT_BLOCKED", "FRAGMENT_ERROR"}:
+            raise ClientError(
+                "TREASURY_BALANCE_UNKNOWN",
+                f"Fragment wallet balance unreadable: {(exc.client_message or exc.code)[:200]}",
+                503,
+            ) from exc
+        raise
+
+
+def _methods_when_usdt_unknown(
+    bal: dict[str, Any],
+    *,
+    usdt: Decimal,
+    ton: Decimal,
+    need_u: Decimal,
+    need_t: Decimal,
+) -> list[str]:
+    """USDT could not be read on-chain: never report "underfunded" on a guess.
+
+    A USDT jetton transfer over the real balance bounces after broadcast, so USDT is
+    only used when a recent last-good read covers the order with margin. Otherwise pay
+    in native TON when it covers, else raise a retryable code that does not trigger
+    a Binance top-up.
+    """
+    age = int(bal.get("usdt_age_sec") or 0)
+    trusted_last_good = (
+        str(bal.get("usdt_source") or "") == "last_good"
+        and age <= USDT_LAST_GOOD_TRUST_SEC
+        and need_u > 0
+        and usdt >= need_u * Decimal("1.05")
+        and ton >= TON_GAS_RESERVE
+    )
+    methods: list[str] = []
+    if trusted_last_good:
+        methods.append(FRAGMENT_PAYMENT_USDT)
+    if need_t > 0 and ton >= need_t + TON_GAS_RESERVE:
+        methods.append(FRAGMENT_PAYMENT_TON)
+    if not methods:
+        raise ClientError(
+            "TREASURY_BALANCE_UNKNOWN",
+            (
+                "Fragment USDT balance could not be read (TonAPI/toncenter unavailable); "
+                f"last known USDT={usdt} ({age}s old), GRAM/TON={ton}. Retrying shortly."
+            ),
+            503,
+        )
+    logger.warning(
+        "payment_methods_usdt_unknown methods=%s last_good=%s age=%ss ton=%s need_usdt=%s need_ton=%s",
+        methods,
+        usdt,
+        age,
+        ton,
+        need_u,
+        need_t,
+    )
+    return methods
+
+
 def payment_methods_to_try(
     *,
     need_usdt: Decimal,
     need_ton: Decimal | None = None,
-    balances: dict[str, Decimal] | None = None,
+    balances: dict[str, Any] | None = None,
 ) -> list[str]:
     """Ordered Fragment payment methods based on live wallet balances.
 
@@ -1330,12 +1438,15 @@ def payment_methods_to_try(
     GRAM/TON remains for gas). Otherwise spend native ``ton`` (same coin wallets
     show as GRAM after the rebrand).
     """
-    bal = balances if balances is not None else get_wallet_balances()
+    bal = balances if balances is not None else get_wallet_balances_for_payment()
     usdt = Decimal(str(bal.get("balance_usdt") or 0))
     # Native coin: FragmentAPI still exposes balance_ton; UI may label it GRAM.
     ton = Decimal(str(bal.get("balance_ton") or bal.get("balance_gram") or 0))
     need_u = Decimal(need_usdt or 0)
     need_t = Decimal(need_ton or 0)
+
+    if not usdt_balance_reliable(bal):
+        return _methods_when_usdt_unknown(bal, usdt=usdt, ton=ton, need_u=need_u, need_t=need_t)
 
     methods: list[str] = []
     can_usdt = need_u > 0 and usdt >= need_u and ton >= TON_GAS_RESERVE
@@ -1543,8 +1654,19 @@ _NO_FALLBACK_CODES = frozenset(
         "AMOUNT_OUT_OF_RANGE",
         "QUOTE_UNAVAILABLE",
         "TREASURY_NOT_FUNDED",
+        "TREASURY_BALANCE_UNKNOWN",
+        "FRAGMENT_TX_UNCONFIRMED",
+        "FRAGMENT_TX_ALREADY_BROADCAST",
+        "FRAGMENT_TX_NO_CLAIM",
     }
 )
+
+
+def _fallback_unsafe() -> bool:
+    """A broadcast happened in this attempt — another payment method could pay twice."""
+    from .fragment_broadcast import broadcast_started
+
+    return broadcast_started()
 
 
 def fragment_show_sender() -> bool:
@@ -1583,6 +1705,9 @@ def _purchase_stars_once(
             "raw_type": result.__class__.__name__,
         }
 
+    from . import fragment_broadcast
+
+    fragment_broadcast.install()
     try:
         return _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
     except ClientError:
@@ -1635,7 +1760,7 @@ def purchase_stars(
             return result
         except ClientError as exc:
             last_exc = exc
-            if exc.code in _NO_FALLBACK_CODES:
+            if exc.code in _NO_FALLBACK_CODES or _fallback_unsafe():
                 raise
             if method == methods[-1]:
                 raise
@@ -1883,6 +2008,9 @@ def _purchase_premium_once(
             "raw_type": result.__class__.__name__,
         }
 
+    from . import fragment_broadcast
+
+    fragment_broadcast.install()
     try:
         return _run_with_client(_fn, require_cookies=True, allow_auto_auth=True)
     except ClientError:
@@ -1929,7 +2057,7 @@ def purchase_premium(
             return result
         except ClientError as exc:
             last_exc = exc
-            if exc.code in _NO_FALLBACK_CODES:
+            if exc.code in _NO_FALLBACK_CODES or _fallback_unsafe():
                 raise
             if method == methods[-1]:
                 raise

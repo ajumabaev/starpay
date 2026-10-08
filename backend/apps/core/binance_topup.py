@@ -191,9 +191,20 @@ def _fail(
 
 
 def _fragment_usdt() -> Decimal:
+    """Fresh on-chain USDT; raises ``FRAGMENT_BALANCE_UNKNOWN`` instead of a guessed 0."""
     from . import fragment_client
 
     balances = fragment_client.get_wallet_balances()
+    if not fragment_client.usdt_balance_reliable(balances):
+        raise ClientError(
+            "FRAGMENT_BALANCE_UNKNOWN",
+            (
+                "Fragment USDT unreadable on-chain "
+                f"(source={balances.get('usdt_source') or '?'}, "
+                f"last known={balances.get('balance_usdt')}) — top-up skipped"
+            ),
+            503,
+        )
     return _dec(balances.get("balance_usdt"))
 
 
@@ -423,6 +434,11 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
         try:
             usdt = _fragment_usdt()
         except ClientError as exc:
+            if exc.code == "FRAGMENT_BALANCE_UNKNOWN":
+                # Never withdraw on a guess; the 3-min beat re-checks once chain reads recover.
+                _set_status(wallet, exc.client_message[:STATUS_MAX])
+                logger.warning("binance_topup_balance_unknown %s", exc.client_message)
+                return {"ok": True, "reason": "balance_unknown"}
             return _fail(
                 wallet,
                 "fragment_balance",

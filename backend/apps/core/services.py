@@ -30,7 +30,7 @@ from .models import (
     Wallet,
     WalletLedgerEntry,
 )
-from . import fragment_client
+from . import fragment_broadcast, fragment_client
 
 logger = logging.getLogger(__name__)
 
@@ -2290,16 +2290,42 @@ def _empty_submitted_payout_claim(order: BuyOrder) -> OnChainTransfer | None:
 
 
 def _payout_claim_fragment_invoked(claim: OnChainTransfer | None) -> bool:
+    """True when money/product may already have left for this claim.
+
+    Journal-tracked claims (Stars/Premium) know exactly whether a broadcast happened;
+    legacy/Telethon claims only know that the call started.
+    """
     if claim is None:
         return False
-    meta = claim.metadata if isinstance(claim.metadata, dict) else {}
+    return payout_meta_invoked(claim.metadata)
+
+
+def payout_meta_invoked(meta: Any) -> bool:
+    meta = meta if isinstance(meta, dict) else {}
+    if meta.get("fragment_tx_tracking"):
+        from .fragment_broadcast import may_have_sent
+
+        return may_have_sent(meta)
     return bool(meta.get("fragment_invoke_started") or meta.get("fragment_invoke_started_at"))
 
 
-def _stamp_payout_claim_invoke_started(order_id: str) -> None:
+def _enqueue_payout_verify(order_id: str, *, countdown: int = 180) -> None:
+    try:
+        from .tasks import verify_ambiguous_payout_task
+
+        transaction.on_commit(
+            lambda: verify_ambiguous_payout_task.apply_async(args=[str(order_id)], countdown=countdown)
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("payout_verify_enqueue_failed order=%s", order_id)
+
+
+def _stamp_payout_claim_invoke_started(order_id: str, *, tracked: bool = False) -> None:
     """Mark empty payout claim immediately before Fragment/Telethon send.
 
     Claims without this stamp are safe to retry (worker died before any send).
+    ``tracked`` claims additionally get a pre-broadcast journal (Stars/Premium), so
+    "invoked" for them means "a broadcast may have happened", not "the call started".
     """
     with transaction.atomic():
         claim = (
@@ -2315,10 +2341,12 @@ def _stamp_payout_claim_invoke_started(order_id: str) -> None:
         if claim is None:
             return
         meta = dict(claim.metadata or {})
-        if meta.get("fragment_invoke_started"):
+        if meta.get("fragment_invoke_started") and (meta.get("fragment_tx_tracking") or not tracked):
             return
+        if tracked:
+            meta["fragment_tx_tracking"] = True
         meta["fragment_invoke_started"] = True
-        meta["fragment_invoke_started_at"] = timezone.now().isoformat()
+        meta["fragment_invoke_started_at"] = meta.get("fragment_invoke_started_at") or timezone.now().isoformat()
         claim.metadata = meta
         claim.save(update_fields=["metadata", "updated_at"])
 
@@ -2346,6 +2374,63 @@ def _release_empty_payout_claim_for_retry(order: BuyOrder, *, reason: str = "") 
         tx_hash="",
     ).update(status=OnChainTransfer.STATUS_FAILED, updated_at=timezone.now())
     return True
+
+
+def _block_on_ambiguous_claim(order: BuyOrder) -> dict[str, Any]:
+    """Payout may already be on chain — never re-buy; let the chain verifier decide."""
+    _enqueue_payout_verify(str(order.id), countdown=5)
+    try:
+        from .ops_alerts import enqueue_ops_loss_alert
+
+        enqueue_ops_loss_alert(
+            kind=f"fulfill_claim_no_hash:{order.id}",
+            text=(
+                "⚠️ Fulfill paused — payout claim exists without tx_hash\n"
+                f"Order №{order.number or order.id}\n"
+                "A Fragment payment may already be on chain. Checking the wallet history: "
+                "found → order completes, not found → claim released and retried. "
+                "Manual: admin «Check payout on chain»."
+            ),
+            ttl_sec=60 * 60,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("fulfill_claim_alert_failed order=%s", order.id)
+    return {"ok": False, "error": "fulfill_claim_no_hash", "partial": True}
+
+
+BALANCE_UNKNOWN_DEFER_SEC = 60
+BALANCE_UNKNOWN_MAX_DEFERS = 15
+
+
+def _defer_on_unknown_balance(order: BuyOrder, *, exc: ClientError) -> dict[str, Any] | None:
+    """Fragment balance unreadable (TonAPI/toncenter down) → retry later, don't freeze.
+
+    Returns None once the defer budget is spent; the caller then freezes as usual.
+    """
+    from .tasks import fulfill_buy_order
+
+    meta = dict(order.metadata or {})
+    defers = int(meta.get("balance_unknown_defers") or 0)
+    if defers >= BALANCE_UNKNOWN_MAX_DEFERS:
+        return None
+    meta["balance_unknown_defers"] = defers + 1
+    meta["balance_unknown_last_at"] = timezone.now().isoformat()
+    order.metadata = meta
+    order.save(update_fields=["metadata", "updated_at"])
+    claim = _empty_submitted_payout_claim(order)
+    if claim is not None and not _payout_claim_fragment_invoked(claim):
+        _release_empty_payout_claim_for_retry(order, reason=f"client_error:{exc.code}")
+    order_id = str(order.id)
+    transaction.on_commit(
+        lambda: fulfill_buy_order.apply_async(args=[order_id], countdown=BALANCE_UNKNOWN_DEFER_SEC)
+    )
+    logger.warning(
+        "fulfill_deferred_balance_unknown order=%s defer=%s/%s",
+        order_id,
+        defers + 1,
+        BALANCE_UNKNOWN_MAX_DEFERS,
+    )
+    return {"ok": False, "error": exc.code, "deferred": True}
 
 
 # Errors where Fragment/Telethon almost certainly did not deliver product.
@@ -2423,11 +2508,21 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
     )
     # Allow a later Process retry to call Fragment again — empty SUBMITTED claims mean
     # "may have sent" only when we leave them SUBMITTED after a crash mid-call.
-    OnChainTransfer.objects.filter(
-        order=order,
-        tx_hash="",
-        status=OnChainTransfer.STATUS_SUBMITTED,
-    ).update(status=OnChainTransfer.STATUS_FAILED, updated_at=timezone.now())
+    # Journal says a broadcast may have landed → keep SUBMITTED until verified on chain.
+    from .fragment_broadcast import may_have_sent
+
+    payout_claim = _empty_submitted_payout_claim(order)
+    payout_meta = payout_claim.metadata if payout_claim is not None else None
+    if payout_claim is not None and isinstance(payout_meta, dict) and (
+        payout_meta.get("fragment_tx_tracking") and may_have_sent(payout_meta)
+    ):
+        _enqueue_payout_verify(str(order.id))
+    else:
+        OnChainTransfer.objects.filter(
+            order=order,
+            tx_hash="",
+            status=OnChainTransfer.STATUS_SUBMITTED,
+        ).update(status=OnChainTransfer.STATUS_FAILED, updated_at=timezone.now())
     try:
         release_nft_reservation(order=order, restore=True)
     except Exception:
@@ -2476,8 +2571,7 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
         status=OnChainTransfer.STATUS_SUBMITTED,
         tx_hash="",
     ).values_list("order_id", "metadata"):
-        row_meta = meta if isinstance(meta, dict) else {}
-        if row_meta.get("fragment_invoke_started") or row_meta.get("fragment_invoke_started_at"):
+        if payout_meta_invoked(meta):
             ambiguous_ids.add(oid)
 
     qs = (
@@ -2743,12 +2837,28 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
     # Ambiguous: Fragment invoke may have already run without a recorded tx_hash.
     empty_claim = _empty_submitted_payout_claim(order)
     if empty_claim is not None and _payout_claim_fragment_invoked(empty_claim):
-        raise ClientError(
-            "ORDER_PAYOUT_AMBIGUOUS",
-            "Payout may already have been sent (invoke stamped, no tx_hash). "
-            "Do not Process again — verify on Fragment, then Mark as complete.",
-            409,
+        from .payout_verify import VERDICT_NOT_SENT, VERDICT_SENT, resolve_ambiguous_payout
+
+        check = resolve_ambiguous_payout(
+            str(order.id), apply=True, source="admin_process", requeue=False
         )
+        if check.get("verdict") == VERDICT_SENT and check.get("applied"):
+            order.refresh_from_db()
+            return {
+                "ok": True,
+                "status": order.status,
+                "queued": False,
+                "chain_check": check,
+            }
+        if not (check.get("verdict") == VERDICT_NOT_SENT and check.get("applied")):
+            raise ClientError(
+                "ORDER_PAYOUT_AMBIGUOUS",
+                f"Payout may already have been sent — chain check: {check.get('verdict')} "
+                f"({(check.get('reason') or '')[:160]}). Not retrying; "
+                "use «Check payout on chain» later or Mark as complete after verifying.",
+                409,
+            )
+        order.refresh_from_db()
 
     meta["admin_fulfill_requested"] = True
     meta["admin_fulfill_requested_at"] = timezone.now().isoformat()
@@ -3061,7 +3171,9 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                 need_ton=quote.get("ton"),
             )
 
-        _stamp_payout_claim_invoke_started(order_id_str)
+        _stamp_payout_claim_invoke_started(
+            order_id_str, tracked=product in {PRODUCT_STARS, PRODUCT_PREMIUM}
+        )
 
         if product == PRODUCT_GIFTS:
             from .gift_fulfillment import fulfill_gift_order
@@ -3096,17 +3208,19 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                 "nft": nft_result,
             }
         elif product == PRODUCT_PREMIUM:
-            result = fragment_client.purchase_premium(
-                username=username,
-                months=quantity,
-                need_usdt=need_usdt,
-            )
+            with fragment_broadcast.guard_order(order_id_str):
+                result = fragment_client.purchase_premium(
+                    username=username,
+                    months=quantity,
+                    need_usdt=need_usdt,
+                )
         else:
-            result = fragment_client.purchase_stars(
-                username=username,
-                quantity=quantity,
-                need_usdt=need_usdt,
-            )
+            with fragment_broadcast.guard_order(order_id_str):
+                result = fragment_client.purchase_stars(
+                    username=username,
+                    quantity=quantity,
+                    need_usdt=need_usdt,
+                )
         tx_id = (result.get("transaction_id") or "").strip()
         if not tx_id:
             raise ClientError("FRAGMENT_FULFILL_FAILED", "Fragment returned no transaction id", 502)
@@ -3168,9 +3282,21 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                             reason=exc.client_message or "",
                         )
                         return {"ok": False, "error": exc.code, "gift_refunded": True}
+                if exc.code == "TREASURY_BALANCE_UNKNOWN" and not _payout_claim_fragment_invoked(
+                    empty_claim
+                ):
+                    deferred = _defer_on_unknown_balance(order, exc=exc)
+                    if deferred is not None:
+                        return deferred
+                journal_may_have_sent = bool(
+                    empty_claim is not None
+                    and (empty_claim.metadata or {}).get("fragment_tx_tracking")
+                    and _payout_claim_fragment_invoked(empty_claim)
+                )
                 # Underfunded/config OR claim never stamped → safe to release + freeze/retry.
                 safe_retry = (
                     empty_claim is not None
+                    and not journal_may_have_sent
                     and (
                         exc.code in _FULFILL_SAFE_RETRY_CODES
                         or not _payout_claim_fragment_invoked(empty_claim)
@@ -3188,19 +3314,28 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                     )
                     return {"ok": False, "error": exc.code}
                 if empty_claim is not None:
+                    logger.warning(
+                        "fulfill_claim_ambiguous order=%s number=%s code=%s reason=%s",
+                        order.id,
+                        order.number,
+                        exc.code,
+                        (exc.client_message or "")[:300],
+                    )
+                    _enqueue_payout_verify(str(order.id))
                     try:
                         from .ops_alerts import enqueue_ops_loss_alert
 
                         enqueue_ops_loss_alert(
                             kind=f"fulfill_claim_ambiguous:{order.id}",
                             text=(
-                                "⚠️ Fulfill error after payout claim — do not auto-retry\n"
+                                "⚠️ Fulfill error after payout claim — verifying on chain\n"
                                 f"Order №{order.number or order.id}\n"
                                 f"Status: {order.status}\n"
                                 f"Code: {exc.code}\n"
                                 f"Reason: {(exc.client_message or '')[:240]}\n"
-                                "Product may already be sent. Verify then Mark complete; "
-                                "do not Process purchase blindly."
+                                "Auto chain check in ~3 min: found → order completes, "
+                                "not found → claim released and retried. "
+                                "Manual: admin «Check payout on chain»."
                             ),
                             ttl_sec=60 * 60,
                         )
@@ -3242,16 +3377,17 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                     )
                     return {"ok": False, "error": "internal"}
                 if empty_claim is not None:
+                    _enqueue_payout_verify(str(order.id))
                     try:
                         from .ops_alerts import enqueue_ops_loss_alert
 
                         enqueue_ops_loss_alert(
                             kind=f"fulfill_claim_ambiguous:{order.id}",
                             text=(
-                                "⚠️ Fulfill crash after payout claim — do not auto-retry\n"
+                                "⚠️ Fulfill crash after payout claim — verifying on chain\n"
                                 f"Order №{order.number or order.id}\n"
                                 f"Status: {order.status}\n"
-                                "Product may already be sent. Verify then Mark complete."
+                                "Auto chain check in ~3 min; manual: admin «Check payout on chain»."
                             ),
                             ttl_sec=60 * 60,
                         )
@@ -3584,7 +3720,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     and _payout_claim_fragment_invoked(existing_payout)
                 )
                 if not skip_preflight:
-                    balances = fragment_client.get_wallet_balances()
+                    balances = fragment_client.get_wallet_balances_for_payment()
                     methods = fragment_client.payment_methods_to_try(
                         need_usdt=need_usdt,
                         balances=balances,
@@ -3595,6 +3731,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                         "payment_methods": methods,
                         "preflight_balances": {
                             "usdt": str(balances.get("balance_usdt") or 0),
+                            "usdt_source": str(balances.get("usdt_source") or ""),
                             "ton": str(
                                 balances.get("balance_ton")
                                 or balances.get("balance_gram")
@@ -3677,25 +3814,17 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                     )
                     payout_claim.refresh_from_db()
                 else:
-                    try:
-                        from .ops_alerts import enqueue_ops_loss_alert
+                    return _block_on_ambiguous_claim(order)
 
-                        enqueue_ops_loss_alert(
-                            kind=f"fulfill_claim_no_hash:{order.id}",
-                            text=(
-                                "⚠️ Fulfill blocked — payout claim exists without tx_hash\n"
-                                f"Order №{order.number or order.id}\n"
-                                "Fragment invoke already started; product may be sent. "
-                                "Do not retry purchase automatically — use admin Mark complete "
-                                "after verifying Fragment/Telegram, or reconcile manually."
-                            ),
-                            ttl_sec=60 * 60,
-                        )
-                    except Exception:  # noqa: BLE001
-                        logger.exception("fulfill_claim_alert_failed order=%s", order.id)
-                    return {"ok": False, "error": "fulfill_claim_no_hash", "partial": True}
-
-            # FAILED empty claim from a recorded error — allow a fresh attempt.
+            # FAILED empty claim from a recorded error — allow a fresh attempt,
+            # unless the broadcast journal says money may already be on chain.
+            if (
+                payout_claim.status == OnChainTransfer.STATUS_FAILED
+                and not (payout_claim.tx_hash or "").strip()
+                and (payout_claim.metadata or {}).get("fragment_tx_tracking")
+                and _payout_claim_fragment_invoked(payout_claim)
+            ):
+                return _block_on_ambiguous_claim(order)
             if payout_claim.status == OnChainTransfer.STATUS_FAILED and not (
                 payout_claim.tx_hash or ""
             ).strip():
@@ -3724,6 +3853,10 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 "product_type": product,
             }
         except ClientError as exc:
+            if exc.code == "TREASURY_BALANCE_UNKNOWN":
+                deferred = _defer_on_unknown_balance(order, exc=exc)
+                if deferred is not None:
+                    return deferred
             _mark_order_failed(order, code=exc.code, reason=exc.client_message)
             logger.warning("fulfill_prepare_failed order=%s code=%s", order.id, exc.code)
             return {"ok": False, "error": exc.code}

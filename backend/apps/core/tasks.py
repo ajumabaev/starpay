@@ -10,7 +10,7 @@ from django.utils import timezone
 from .analytics import flush_analytics_queue
 from .exceptions import ClientError
 from .models import BuyOrder, OnChainTransfer, TreasuryLedgerEntry
-from .services import fulfill_order, treasury_balance
+from .services import fulfill_order, payout_meta_invoked, treasury_balance
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +95,58 @@ def fulfill_buy_order(order_id: str) -> dict:
     return fulfill_order(order_id)
 
 
+VERIFY_AMBIGUOUS_BATCH = 20
+VERIFY_AMBIGUOUS_MAX_AGE = timedelta(days=3)
+
+
+@shared_task
+def verify_ambiguous_payout_task(order_id: str) -> dict:
+    """Chain-check one empty payout claim; completes or releases it on a definite verdict."""
+    from .payout_verify import resolve_ambiguous_payout
+
+    return _run_sync_task(
+        "verify_ambiguous_payout",
+        lambda: resolve_ambiguous_payout(str(order_id), apply=True, source="task"),
+    )
+
+
+@shared_task
+def verify_ambiguous_payouts_task() -> dict:
+    """Beat: re-check every recent payout claim whose Fragment payment may have landed."""
+    from .payout_verify import resolve_ambiguous_payout
+
+    since = timezone.now() - VERIFY_AMBIGUOUS_MAX_AGE
+    order_ids: list[str] = []
+    for oid, status, meta in (
+        OnChainTransfer.objects.filter(
+            kind=OnChainTransfer.KIND_PAYOUT,
+            status__in=[OnChainTransfer.STATUS_SUBMITTED, OnChainTransfer.STATUS_FAILED],
+            tx_hash="",
+            created_at__gte=since,
+        )
+        .exclude(order__status=BuyOrder.STATUS_COMPLETED)
+        .order_by("updated_at")
+        .values_list("order_id", "status", "metadata")
+    ):
+        row_meta = meta if isinstance(meta, dict) else {}
+        # Only journal-tracked claims auto-resolve; legacy ones stay manual (candidates only).
+        if not row_meta.get("fragment_tx_tracking") or not payout_meta_invoked(row_meta):
+            continue
+        order_ids.append(str(oid))
+        if len(order_ids) >= VERIFY_AMBIGUOUS_BATCH:
+            break
+
+    results: dict[str, str] = {}
+    for oid in order_ids:
+        try:
+            outcome = resolve_ambiguous_payout(oid, apply=True, source="beat")
+            results[oid] = str(outcome.get("verdict") or "")
+        except Exception:  # noqa: BLE001
+            logger.exception("verify_ambiguous_payouts_failed order=%s", oid)
+            results[oid] = "error"
+    return {"ok": True, "checked": len(order_ids), "results": results}
+
+
 @shared_task
 def retry_stale_fulfillments() -> dict:
     """Re-enqueue paid/swapping/sending orders that never finished (lost Celery jobs).
@@ -124,8 +176,7 @@ def retry_stale_fulfillments() -> dict:
         status=OnChainTransfer.STATUS_SUBMITTED,
         tx_hash="",
     ).values_list("order_id", "metadata"):
-        row_meta = meta if isinstance(meta, dict) else {}
-        if row_meta.get("fragment_invoke_started") or row_meta.get("fragment_invoke_started_at"):
+        if payout_meta_invoked(meta):
             invoked_claim_ids.add(oid)
         else:
             uninvoked_claim_ids.add(oid)
