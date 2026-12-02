@@ -1,0 +1,68 @@
+name: VPS ops
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_ssh_ip:
+        description: "Public IP/CIDR to allow for SSH (e.g. 1.2.3.4 or 1.2.3.4/32). Empty = skip."
+        required: false
+        default: ""
+      recover_stack:
+        description: "Run deploy/recover-vps-stack.sh (Redis/Postgres emergency)."
+        type: boolean
+        required: false
+        default: false
+      install_disk_cron:
+        description: "Install daily disk maintenance cron for /opt/apps/starpay."
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ops:
+    runs-on: [self-hosted, vps]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        if: ${{ inputs.allow_ssh_ip != '' || inputs.recover_stack == true || inputs.install_disk_cron == true }}
+
+      - name: Update UFW home SSH allowlist
+        if: ${{ inputs.allow_ssh_ip != '' }}
+        env:
+          NEW_IP: ${{ inputs.allow_ssh_ip }}
+        run: |
+          set -euo pipefail
+          cidr="$NEW_IP"
+          if [[ "$cidr" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            cidr="${cidr}/32"
+          fi
+          echo "[ufw] allow SSH from ${cidr}"
+          docker run --rm --privileged --pid=host --net=host alpine:3.20 \
+            nsenter -t 1 -m -u -n -i -- \
+            sh -c "command -v ufw >/dev/null && ufw allow from '${cidr}' to any port 22 proto tcp comment 'home-ssh-starpay' && ufw status | head -25"
+          echo UFW_OK
+
+      - name: Recover stack
+        if: ${{ inputs.recover_stack == true }}
+        env:
+          APP_DIR: ${{ secrets.VPS_APP_PATH }}
+        run: |
+          set -euo pipefail
+          APP_DIR="${APP_DIR:-/opt/apps/starpay}"
+          rsync -a "${GITHUB_WORKSPACE}/deploy/" "${APP_DIR}/deploy/"
+          chmod +x "${APP_DIR}/deploy/recover-vps-stack.sh"
+          bash "${APP_DIR}/deploy/recover-vps-stack.sh"
+
+      - name: Install disk maintenance cron
+        if: ${{ inputs.install_disk_cron == true }}
+        env:
+          APP_DIR: ${{ secrets.VPS_APP_PATH }}
+        run: |
+          set -euo pipefail
+          APP_DIR="${APP_DIR:-/opt/apps/starpay}"
+          rsync -a "${GITHUB_WORKSPACE}/deploy/" "${APP_DIR}/deploy/"
+          chmod +x "${APP_DIR}/deploy/install-vps-disk-cron.sh" "${APP_DIR}/deploy/vps-disk-maintenance.sh"
+          bash "${APP_DIR}/deploy/install-vps-disk-cron.sh" "$APP_DIR"

@@ -67,81 +67,28 @@ CADDY_SITE_ADDRESS=:80
 
 ---
 
-## CI/CD — GitHub → GHCR → VPS
+## CI/CD — GitHub → GHCR → VPS (same pattern as ds-store)
 
-Push to `main` runs CI, then builds/pushes images and deploys. Manual: Actions → Deploy.
+Push to `main`: **CI** (tests + docker-smoke) → **Deploy** (build/push on `ubuntu-latest`, pull + `scripts/vps-deploy.sh` on self-hosted runner `vps`).
 
-### GitHub secrets / variables (environment `production`)
+Manual redeploy: **Actions → Deploy**. Ops (SSH UFW, recover stack): **Actions → VPS ops**. See [deploy/VPS.md](deploy/VPS.md).
+
+### GitHub Environment `production`
 
 | Name | Type | Required | Purpose |
 |------|------|----------|---------|
-| `VPS_HOST` | secret | yes (for deploy) | VPS hostname/IP |
-| `VPS_USER` | secret | yes (for deploy) | SSH user |
-| `SSH_PRIVATE_KEY` | secret | yes (for deploy) | Private key for GitHub Actions → VPS |
-| `VPS_APP_PATH` | secret | no | App dir on VPS; default `~/starpay` |
-| `PUBLIC_ORIGIN` | **variable** (or secret) | no | Baked into frontend image for SEO only. Runtime always uses VPS `.env`. |
+| `PUBLIC_ORIGIN` | variable (or secret) | recommended | `https://market.jumabaev.com` — baked into frontend image SEO |
+| `VPS_APP_PATH` | secret | no | Default `/opt/apps/starpay` |
 
-Image **build** does not SSH to the VPS. Deploy SSHs in, logs into GHCR with `GITHUB_TOKEN`, **`docker pull`s on the VPS**, then `compose up`. (We do not pipe `docker save` over SSH — that often hangs with no logs.)
+Deploy does **not** use inbound SSH from GitHub-hosted runners. A self-hosted runner on the VPS (`deploy/setup-runner-starpay.sh`) or the existing `ds-store-vps` runner (label `vps`) runs the deploy job.
 
 ## GHCR on the VPS
 
-Packages are private. CI logs in with `GITHUB_TOKEN` during deploy. Manual `docker pull` /
-`compose up` without `--pull never` needs a PAT:
+Packages are private. Deploy logs in with `GITHUB_TOKEN` on the runner. Manual pull needs a PAT with `read:packages`:
 
 ```bash
-# GitHub → Settings → Developer settings → PAT (classic) with read:packages
 echo YOUR_PAT | docker login ghcr.io -u ajumabaev --password-stdin
 ```
-
-Or avoid registry entirely when the image is already on the host:
-
-```bash
-docker compose ... up -d --force-recreate --pull never backend
-docker images | grep starpay-bot
-docker tag ghcr.io/ajumabaev/starpay-bot:<sha> starpay-bot:local
-```
-
-
-### How to create `SSH_PRIVATE_KEY`
-
-On your **local machine** (once):
-
-```bash
-# Dedicated deploy key (no passphrase — Actions cannot type one)
-ssh-keygen -t ed25519 -C "starpay-github-deploy" -f ./starpay_deploy_ed25519 -N ""
-```
-
-On the **VPS**:
-
-```bash
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-# paste contents of starpay_deploy_ed25519.pub:
-echo "ssh-ed25519 AAAA… starpay-github-deploy" >> ~/.ssh/authorized_keys
-chmod 600 ~/.ssh/authorized_keys
-```
-
-In **GitHub → Settings → Environments → production → Secrets**:
-
-- `SSH_PRIVATE_KEY` = full contents of `starpay_deploy_ed25519` (the **private** file, including `-----BEGIN … KEY-----` lines)
-- `VPS_HOST` = `1.2.3.4` or `vps.example.com`
-- `VPS_USER` = e.g. `root` or `ubuntu`
-
-Then delete the local private key file after uploading (or store it in a password manager). Do **not** commit it to the repo.
-
-Test from your PC:
-
-```bash
-ssh -i ./starpay_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"
-```
-
-Optional: set Environment **Variable** `PUBLIC_ORIGIN=https://your-domain` so the frontend image has correct SEO metadata (not required for the app to work).
-
-If deploy later fails with `Permission denied (publickey)`:
-
-1. Secret must be the **private** file (`starpay_deploy_ed25519`), not `.pub`
-2. Matching `.pub` line must be in VPS `~/.ssh/authorized_keys` for `VPS_USER`
-3. Paste the whole key including `BEGIN`/`END` lines; no extra quotes
-4. Test: `ssh -i ./starpay_deploy_ed25519 -o IdentitiesOnly=yes $VPS_USER@$VPS_HOST "echo ok"`
 
 ### Image contract
 

@@ -1,0 +1,28 @@
+# StarPay — production (market.jumabaev.com).
+market.jumabaev.com, www.market.jumabaev.com {
+	tls internal
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+	}
+
+	reverse_proxy starpay-caddy:80 {
+		header_up Host {host}
+		header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		header_up X-Forwarded-Host {host}
+		health_uri /.caddy-health
+		health_interval 20s
+		health_timeout 5s
+		health_fails 3
+		fail_duration 10s
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 120s
+		}
+	}
+}
