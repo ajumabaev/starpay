@@ -128,7 +128,7 @@ jobs:
           WORKSPACE="${GITHUB_WORKSPACE:-}"
           if [ -n "$WORKSPACE" ] && [ "$WORKSPACE" != "$APP_DIR" ]; then
             echo "[deploy] sync compose + deploy scripts from workspace"
-            rsync -a --delete \
+            rsync -a --no-owner --no-group --delete \
               --exclude '.env' \
               --exclude 'deploy/images.env' \
               --exclude '.git' \
@@ -137,12 +137,12 @@ jobs:
               "$WORKSPACE"/docker-compose.proxy.yml \
               "$APP_DIR"/ 2>/dev/null || true
             mkdir -p "$APP_DIR/deploy" "$APP_DIR/scripts" "$APP_DIR/deploy/caddy" "$APP_DIR/deploy/caddy-proxy/sites"
-            rsync -a "$WORKSPACE/deploy/caddy/" "$APP_DIR/deploy/caddy/" 2>/dev/null || true
-            rsync -a "$WORKSPACE/deploy/caddy-proxy/" "$APP_DIR/deploy/caddy-proxy/" 2>/dev/null || true
+            rsync -a --no-owner --no-group "$WORKSPACE/deploy/caddy/" "$APP_DIR/deploy/caddy/" 2>/dev/null || true
+            rsync -a --no-owner --no-group "$WORKSPACE/deploy/caddy-proxy/" "$APP_DIR/deploy/caddy-proxy/" 2>/dev/null || true
             rsync -a "$WORKSPACE/scripts/vps-deploy.sh" "$APP_DIR/scripts/vps-deploy.sh"
             rsync -a "$WORKSPACE/scripts/docker-pull-retry.sh" "$APP_DIR/scripts/docker-pull-retry.sh" 2>/dev/null || true
             chmod +x "$APP_DIR/scripts/vps-deploy.sh" "$APP_DIR/scripts/docker-pull-retry.sh"
-            rsync -a \
+            rsync -a --no-owner --no-group \
               --exclude '.env' \
               --exclude 'deploy/images.env' \
               --exclude '.git' \
@@ -150,7 +150,14 @@ jobs:
               --exclude 'frontend/.next' \
               --exclude 'backend/.venv' \
               --exclude 'data' \
-              "$WORKSPACE"/ "$APP_DIR"/
+              "$WORKSPACE"/ "$APP_DIR"/ || {
+                rc=$?
+                if [ "$rc" -eq 23 ]; then
+                  echo "[deploy] rsync partial transfer (attrs) — continuing"
+                else
+                  exit "$rc"
+                fi
+              }
           fi
 
           export STARPAY_BACKEND_IMAGE="ghcr.io/${IMAGE_OWNER}/starpay-backend:${IMAGE_TAG}"
