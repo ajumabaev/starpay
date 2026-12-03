@@ -171,7 +171,7 @@ export function HomeLeaderboardCard({
                   </span>
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.name}</span>
                   <span className="shrink-0 text-sm font-semibold tabular-nums">
-                    {formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig)}
+                    {formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale)}
                   </span>
                 </div>
               );

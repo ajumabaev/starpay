@@ -11,6 +11,7 @@ import {
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
+import { DiscountBadge } from "@/components/ui/discount-badge";
 import { BuyFormSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
@@ -186,9 +187,9 @@ export function BuyStarsForm({
         volumePct,
         subscriptionPercent,
       );
-      return formatUzsAsDisplay(uzs, currencyId, fxRates);
+      return formatUzsAsDisplay(uzs, currencyId, fxRates, locale);
     },
-    [retailUzsPerStar, volumeTiers, subscriptionPercent, currencyId, fxRates],
+    [retailUzsPerStar, volumeTiers, subscriptionPercent, currencyId, fxRates, locale],
   );
 
   /** Volume badge only — subscription discount is shown elsewhere; prices still stack both. */
@@ -229,7 +230,7 @@ export function BuyStarsForm({
     if (customQtyPending || !committedCustomQty.trim()) return "";
     if (!quantityValid) return "";
     if (matchingQuote) {
-      return formatUzsAsDisplay(matchingQuote.amount_fiat, currencyId, fxRates);
+      return formatUzsAsDisplay(matchingQuote.amount_fiat, currencyId, fxRates, locale);
     }
     if (retailUzsPerStar != null) {
       const volumePct = resolveVolumeDiscountPercent(volumeTiers, quantity);
@@ -238,7 +239,7 @@ export function BuyStarsForm({
         volumePct,
         subscriptionPercent,
       );
-      return formatUzsAsDisplay(uzs, currencyId, fxRates);
+      return formatUzsAsDisplay(uzs, currencyId, fxRates, locale);
     }
     return "";
   }, [
@@ -467,16 +468,7 @@ export function BuyStarsForm({
               <Skeleton className="h-3.5 w-16 rounded-full" />
             ) : customPriceLabel ? (
               <>
-                {customDiscountBadge ? (
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
-                      "text-[11px] font-semibold tabular-nums leading-none text-white",
-                    )}
-                  >
-                    {customDiscountBadge}
-                  </span>
-                ) : null}
+                {customDiscountBadge ? <DiscountBadge label={customDiscountBadge} /> : null}
                 <span className="max-w-[5.5rem] truncate text-right text-[12.5px] font-medium text-muted">
                   {customPriceLabel}
                 </span>
@@ -560,16 +552,7 @@ export function BuyStarsForm({
                   <Skeleton className="h-5 w-20 shrink-0 rounded-full" />
                 ) : (
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {badge ? (
-                      <span
-                        className={cn(
-                          "shrink-0 rounded-full bg-red-600 px-2 py-0.5",
-                          "text-[11px] font-semibold tabular-nums leading-none text-white",
-                        )}
-                      >
-                        {badge}
-                      </span>
-                    ) : null}
+                    {badge ? <DiscountBadge label={badge} /> : null}
                     <span
                       className={cn(
                         "text-[13px] font-medium",

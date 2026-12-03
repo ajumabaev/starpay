@@ -2,12 +2,15 @@
 
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { ExternalLandingPage } from "@/components/landing/external-landing-page";
 import { SplashScreen } from "@/components/splash-screen";
 import { StatusPage } from "@/components/status-page";
 import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
+import { isLandingDev } from "@/lib/landing-dev";
+import { isLandingPublicPath } from "@/lib/landing-public-path";
 import { type Locale } from "@/lib/i18n";
 import { getLocaleFromPathname, isKnownLanguage } from "@/lib/i18n/locale";
 import { useLocaleContext } from "@/components/locale-provider";
@@ -238,6 +241,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        if (isLandingDev()) {
+          try {
+            const config = await apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true });
+            if (!cancelled) setPublicConfig(config);
+          } catch {
+            // Landing works without backend (static CTA URL fallback).
+          }
+          if (!cancelled) setBoot("denied");
+          return;
+        }
+
         // Telegram poll + config in parallel — splash is gate-only.
         const [tg, config] = await Promise.all([
           ensureTelegramReady(),
@@ -449,6 +463,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe],
   );
 
+  const guestValue = useMemo(
+    () => ({
+      user: null as Me | null,
+      locale,
+      setLocale,
+      photoUrl: null as string | null,
+      publicConfig,
+      refreshMe: async () => {},
+      updateMe: () => {},
+    }),
+    [locale, setLocale, publicConfig],
+  );
+
   const runtimeSessionExpired = useSyncExternalStore(
     subscribeSessionExpired,
     isSessionExpired,
@@ -471,12 +498,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
   if (boot === "denied") {
+    if (isLandingPublicPath(pathname)) {
+      return <AuthContext.Provider value={guestValue}>{children}</AuthContext.Provider>;
+    }
     return (
-      <StatusPage
-        kind="denied"
-        locale={locale}
-        botUsername={publicConfig?.bot_username}
-      />
+      <AuthContext.Provider value={guestValue}>
+        <ExternalLandingPage
+          locale={locale}
+          botUsername={publicConfig?.bot_username}
+          communityUrl={publicConfig?.community_url}
+          supportUrl={publicConfig?.support_url}
+          usdUzsRate={publicConfig?.usd_uzs_rate}
+          starsVolumeDiscounts={publicConfig?.stars_volume_discounts}
+        />
+      </AuthContext.Provider>
     );
   }
   if (boot === "session_expired" || runtimeSessionExpired) {

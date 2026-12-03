@@ -249,7 +249,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
           {monthsOptions.map((months) => {
             const active = selectedMonths === months;
             const fiat = priceByMonths[months];
-            const price = fiat ? formatUzsAsDisplay(fiat, currencyId, fxRates) : null;
+            const price = fiat ? formatUzsAsDisplay(fiat, currencyId, fxRates, locale) : null;
             const badge = monthDiscountBadge(months);
             return (
               <button

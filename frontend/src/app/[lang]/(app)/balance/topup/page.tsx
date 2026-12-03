@@ -24,6 +24,7 @@ import {
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
+import { formatFiatWithShortLabel } from "@/lib/currency-labels";
 import { formatCrypto, formatFiat } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
@@ -432,14 +433,14 @@ export default function BalanceTopupPage() {
                 value={
                   pendingLocked ? (
                     lockedQuoteFiat ? (
-                      `${formatFiat(lockedQuoteFiat, lockedCurrency)} ${lockedCurrency}`
+                      formatFiatWithShortLabel(locale, lockedQuoteFiat, lockedCurrency)
                     ) : (
                       "—"
                     )
                   ) : payLabelLoading ? (
                     <Skeleton className="ml-auto h-3.5 w-24 rounded-full" />
                   ) : estimatedFiat ? (
-                    `${formatFiat(estimatedFiat, "UZS")} UZS`
+                    formatFiatWithShortLabel(locale, estimatedFiat, "UZS")
                   ) : (
                     "—"
                   )

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 
 import {
   configureTelegramCompactViewport,
+  isTelegramMiniApp,
   syncTelegramSafeArea,
 } from "@/lib/telegram-webapp";
 
@@ -13,25 +14,30 @@ const TELEGRAM_COLORS = {
   bottomBar: "#080808",
 } as const;
 
-/** Block pinch / gesture zoom without killing vertical scroll. */
+/** Block pinch / gesture zoom without killing vertical scroll (Telegram only). */
 function preventZoomGesture(event: Event) {
+  if (!isTelegramMiniApp()) return;
   event.preventDefault();
 }
 
 function preventMultiTouchZoom(event: TouchEvent) {
+  if (!isTelegramMiniApp()) return;
   if (event.touches.length > 1) event.preventDefault();
 }
 
 function preventGestureZoom(event: TouchEvent) {
+  if (!isTelegramMiniApp()) return;
   const scale = (event as TouchEvent & { scale?: number }).scale;
   if (typeof scale === "number" && scale !== 1) event.preventDefault();
 }
 
 function preventCtrlWheelZoom(event: WheelEvent) {
+  if (!isTelegramMiniApp()) return;
   if (event.ctrlKey) event.preventDefault();
 }
 
 function preventKeyboardZoom(event: KeyboardEvent) {
+  if (!isTelegramMiniApp()) return;
   if (!(event.ctrlKey || event.metaKey)) return;
   if (event.key === "+" || event.key === "=" || event.key === "-" || event.key === "_" || event.key === "0") {
     event.preventDefault();
@@ -45,7 +51,7 @@ export function TelegramThemeProvider() {
 
     const applyTheme = () => {
       const webApp = window.Telegram?.WebApp;
-      if (!webApp) return false;
+      if (!webApp || !isTelegramMiniApp(webApp)) return false;
 
       document.documentElement.classList.add("tg-webapp");
       document.documentElement.style.colorScheme = "dark";
@@ -95,7 +101,7 @@ export function TelegramThemeProvider() {
 
     const vv = window.visualViewport;
     const pinViewportScale = () => {
-      if (!vv || vv.scale === 1) return;
+      if (!isTelegramMiniApp() || !vv || vv.scale === 1) return;
       window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
     };
     vv?.addEventListener("resize", pinViewportScale);

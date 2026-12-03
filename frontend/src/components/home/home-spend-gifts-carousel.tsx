@@ -51,8 +51,8 @@ export function HomeSpendGiftsCarousel() {
 
   const spentLabel = useMemo(() => {
     if (!current) return "";
-    return formatUsdAsDisplay(current.spent_usd, currencyId, publicConfig);
-  }, [currencyId, current, publicConfig]);
+    return formatUsdAsDisplay(current.spent_usd, currencyId, publicConfig, locale);
+  }, [currencyId, current, locale, publicConfig]);
 
   const thresholdLabel = useMemo(() => {
     if (!current) return "";
@@ -61,8 +61,9 @@ export function HomeSpendGiftsCarousel() {
       current.threshold_uzs,
       currencyId,
       publicConfig,
+      locale,
     );
-  }, [currencyId, current, publicConfig]);
+  }, [currencyId, current, locale, publicConfig]);
 
   if (!enabled) return null;
   // No tiers configured → hide the whole card (also while loading).

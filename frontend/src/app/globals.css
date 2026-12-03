@@ -16,12 +16,8 @@
   html {
     color-scheme: dark;
     -webkit-tap-highlight-color: transparent;
-    /* Scroll ok; block pinch / double-tap zoom in WebKit & Telegram WebView. */
-    touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
-    -webkit-user-select: none;
-    user-select: none;
   }
 
   body {
@@ -33,15 +29,29 @@
     font-family: var(--font-poppins), "Poppins", system-ui, sans-serif;
     letter-spacing: 0.02em;
     -webkit-font-smoothing: antialiased;
-    touch-action: manipulation;
     overscroll-behavior: none;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+
+  /* Browser / landing — normal text selection. */
+  html:not(.tg-webapp),
+  html:not(.tg-webapp) body {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* Telegram Mini App — no drag-select (native-app feel); block pinch / double-tap zoom. */
+  html.tg-webapp,
+  html.tg-webapp body {
+    height: 100%;
+    overscroll-behavior: none;
+    touch-action: manipulation;
     -webkit-user-select: none;
     user-select: none;
   }
 
-  /* Keep typing/selection working in fields. */
+  /* Keep typing/selection working in fields inside Telegram. */
   input,
   textarea,
   [contenteditable="true"] {
@@ -49,11 +59,104 @@
     user-select: text;
   }
 
-  /* Telegram sheet: keep layout pinned; prevent rubber-band resize feel. */
-  html.tg-webapp,
-  html.tg-webapp body {
-    height: 100%;
-    overscroll-behavior: none;
+  /* Marketing site — full viewport width (outside tg-webapp shell). */
+  .landing-shell {
+    width: 100%;
+    max-width: none;
+    margin-inline: auto;
+    font-family: var(--font-landing), "Inter", system-ui, sans-serif;
+    letter-spacing: normal;
+    -webkit-user-select: text;
+    user-select: text;
+    --landing-header-height: 72px;
+  }
+
+  /* Fixed landing header — one offset for anchors + scrollIntoView (not scroll-margin on targets). */
+  html:has(.landing-shell) {
+    scroll-padding-top: var(--landing-header-height);
+  }
+
+  /* Landing: no hover / press transitions (flat marketing chrome). */
+  .landing-shell *,
+  .landing-shell *::before,
+  .landing-shell *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .landing-shell :is(a, button):active {
+    transform: none !important;
+  }
+
+  .landing-shell :is(.landing-price-tab, .landing-price-card-link) {
+    transition: background-color 150ms ease-out !important;
+  }
+
+  /* Scroll-reveal (framer-motion) — keep transforms, no CSS keyframe fights. */
+  .landing-shell :is(.landing-reveal, .landing-reveal-group, .landing-reveal-item, .landing-hero-enter) {
+    animation: revert !important;
+  }
+
+  /* Landing header: transparent at top → solid while scrolling (no blur). */
+  .landing-shell .landing-header-scroll-bg {
+    --header-scroll-progress: 0;
+    border-bottom: 1px solid transparent;
+    background-color: transparent;
+    animation: landing-header-bg-scroll linear both !important;
+    animation-timeline: scroll(root) !important;
+    animation-range: 0 140px !important;
+    transition: transform 300ms ease-out !important;
+  }
+
+  @keyframes landing-header-bg-scroll {
+    from {
+      background-color: transparent;
+      border-bottom-color: transparent;
+    }
+    to {
+      background-color: var(--header);
+      border-bottom-color: var(--border-subtle);
+    }
+  }
+
+  @supports not (animation-timeline: scroll(root)) {
+    .landing-shell .landing-header-scroll-bg {
+      animation: none !important;
+      border-bottom-color: color-mix(
+        in srgb,
+        var(--border-subtle) calc(var(--header-scroll-progress) * 100%),
+        transparent
+      );
+      background-color: color-mix(
+        in srgb,
+        var(--header) calc(var(--header-scroll-progress) * 100%),
+        transparent
+      );
+    }
+  }
+
+  .landing-shell .landing-header-scroll-bg.landing-header-is-hidden {
+    animation: none !important;
+    background-color: transparent !important;
+    border-bottom-color: transparent !important;
+    --header-scroll-progress: 0 !important;
+  }
+
+  .landing-shell .landing-header-scroll-bg.landing-header-menu-open {
+    animation: none !important;
+    background-color: var(--header) !important;
+    border-bottom-color: var(--border-subtle) !important;
+    --header-scroll-progress: 1 !important;
+  }
+
+  .landing-hero,
+  .landing-hero *,
+  .landing-features,
+  .landing-features *,
+  .landing-steps,
+  .landing-steps * {
+    box-shadow: none !important;
+    text-shadow: none !important;
   }
 
   /* Centered phone-width frame (phones + Telegram WebApp). */

@@ -1,4 +1,5 @@
 # StarPay — production (market.jumabaev.com).
+# Origin: tls internal (Caddy). Cloudflare SSL/TLS must be Full (NOT Full strict), same as ds-store.uz.
 market.jumabaev.com, www.market.jumabaev.com {
 	tls internal
 	encode zstd gzip

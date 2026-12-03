@@ -66,39 +66,17 @@ def _display_name(user: User) -> str:
 
 
 def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
-    """Aggregate completed spend; respect privacy_show_leaderboard + per-product flags."""
+    """Aggregate completed spend (all buyers; no privacy opt-out)."""
     qs = (
         BuyOrder.objects.filter(status=BuyOrder.STATUS_COMPLETED)
         .annotate(spent_at=Coalesce("completed_at", "updated_at"))
         .filter(spent_at__gte=starts_at, spent_at__lt=ends_at)
-        .filter(user__privacy_transparent=True, user__privacy_show_leaderboard=True)
         .select_related("user", "asset")
     )
-    # Sum per user with product privacy filters applied in Python (metadata-driven).
     totals: dict[int, Decimal] = {}
     for order in qs.iterator(chunk_size=500):
         user = order.user
-        if not user or not getattr(user, "privacy_transparent", True):
-            continue
-        if not getattr(user, "privacy_show_leaderboard", True):
-            continue
-        meta = order.metadata if isinstance(order.metadata, dict) else {}
-        product = str(meta.get("product_type") or "").strip().lower()
-        if not product:
-            from .services import asset_product_type
-
-            try:
-                product = asset_product_type(order.asset)
-            except Exception:  # noqa: BLE001
-                product = "stars"
-        flag_map = {
-            "stars": "privacy_show_purchases_stars",
-            "premium": "privacy_show_purchases_premium",
-            "gifts": "privacy_show_purchases_gifts",
-            "nft": "privacy_show_purchases_nft",
-        }
-        flag = flag_map.get(product)
-        if flag and not bool(getattr(user, flag, True)):
+        if not user:
             continue
         totals[user.id] = totals.get(user.id, Decimal("0")) + Decimal(order.amount_fiat or 0)
 

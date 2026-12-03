@@ -176,7 +176,7 @@ function PlanOption({
 }) {
   const t = dictionaries[locale];
   const { title, description } = localizedPlanCopy(locale, plan);
-  const price = formatUzsAsDisplay(plan.price_uzs, currencyId, fxRates);
+  const price = formatUzsAsDisplay(plan.price_uzs, currencyId, fxRates, locale);
 
   return (
     <button

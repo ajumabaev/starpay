@@ -4,6 +4,13 @@ Host: `86.107.197.220`. App path: `/opt/apps/starpay`. Domain: `market.jumabaev.
 
 Edge proxy: `/opt/caddy-proxy` (`deploy/caddy-proxy/sites/starpay.caddy` → `starpay-caddy:80`). Docker network: `web-proxy`.
 
+## Cloudflare (zone `jumabaev.com`)
+
+- `A` `market` (and `www.market` if used) → `86.107.197.220`, **proxied** (orange cloud).
+- **SSL/TLS → Overview: encryption mode `Full`** (not *Full (strict)*). Origin uses Caddy `tls internal`, like `ds-store.uz`.
+- Error **526** with origin up → almost always *Full (strict)* on this zone while the origin serves Caddy internal CA.
+- Alternative for strict: [Cloudflare Origin CA](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/) cert mounted on `/opt/caddy-proxy`.
+
 ## One-time bootstrap (root SSH)
 
 ```bash
@@ -36,3 +43,24 @@ SSH from home: `deploy/allow-ssh-from-here.ps1` or **Actions → VPS ops** → `
 Push `main` → CI (tests + docker-smoke) → **Deploy** workflow: GHCR build on `ubuntu-latest`, pull + `scripts/vps-deploy.sh` on runner `[self-hosted, vps]`.
 
 Manual: **Actions → Deploy** (workflow_dispatch).
+
+## Fragment on production VPS
+
+Cloudflare often returns **403** to datacenter IPs. StarPay stays on **`fragment-api-py==8.1.0`** (code uses `FragmentAPI` 8.x). Do **not** bump to 14.x without a migration — API renamed (`FragmentClient` async, cookies required, etc.). **Never** install `fragment-api-py==14.4.2` (compromised PyPI release).
+
+**Required on VPS `.env`:**
+
+```bash
+DATAIMPULSE_LOGIN=...
+DATAIMPULSE_PASSWORD=...   # each $ → $$ in .env for Compose
+TONAPI_KEY=...             # tonconsole.com — wallet balances
+FRAGMENT_PROXY_ENABLED=1   # optional if login+password set (auto-enables proxy)
+```
+
+Then in Django admin → **Wallet**: treasury mnemonic, Fragment phone login, complete Fragment auth (cookies). Restart after `.env` change:
+
+```bash
+cd /opt/apps/starpay && docker compose ... restart backend celery_worker celery_beat
+```
+
+Logs should show `fragment_curl_cffi_http ... mode=proxy`, not only `mode=direct`. Quick check from VPS: `curl -sI -o /dev/null -w '%{http_code}' https://fragment.com/` → often **403** direct (expected).

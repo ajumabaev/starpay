@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { isOrderScopedEvent, ORDERS_DOMAIN_EVENTS } from "@/lib/domain-sync";
+import { getFiatShortLabel } from "@/lib/currency-labels";
 import { formatFiat } from "@/lib/format";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
@@ -111,7 +112,9 @@ export default function OrderPayPage() {
                 <Copy size={24} weight="bold" className="shrink-0 text-primary" aria-hidden />
                 <span className="text-4xl font-bold tracking-tight text-foreground">
                   {formatFiat(amountToPay, currency)}{" "}
-                  <span className="text-xl font-semibold text-muted-foreground">{currency}</span>
+                  <span className="text-xl font-semibold text-muted-foreground">
+                    {getFiatShortLabel(locale, currency)}
+                  </span>
                 </span>
               </button>
             </div>

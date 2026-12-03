@@ -14,6 +14,7 @@ import {
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
+import { getFiatShortLabel } from "@/lib/currency-labels";
 import { formatCrypto, formatFiat } from "@/lib/format";
 import { usePaymentExpiryReload } from "@/lib/hooks/use-payment-expiry-reload";
 import { dictionaries } from "@/lib/i18n";
@@ -123,7 +124,7 @@ export function PendingBalanceTopupCard({
             </span>
             <span aria-hidden>·</span>
             <span>
-              {formatFiat(amountToPay, currency)} {currency}
+              {formatFiat(amountToPay, currency)} {getFiatShortLabel(locale, currency)}
             </span>
           </p>
           <div className="mt-3">{actionRow}</div>
@@ -151,7 +152,7 @@ export function PendingBalanceTopupCard({
             <StarsMark className="h-8 w-8" aria-hidden />
           </p>
           <p className="text-sm text-muted-foreground">
-            {formatFiat(amountToPay, currency)} {currency}
+            {formatFiat(amountToPay, currency)} {getFiatShortLabel(locale, currency)}
           </p>
         </div>
         {actionRow}

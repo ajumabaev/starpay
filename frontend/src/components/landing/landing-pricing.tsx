@@ -1,0 +1,465 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import { LandingStarsCalculator } from "@/components/landing/landing-stars-calculator";
+import { StarIcon } from "@/components/icons/star-icon";
+import {
+  buildLandingTiers,
+  defaultUzsPerStar,
+  LANDING_PRICE_TABS,
+  type LandingPriceTab,
+  type LandingPriceTier,
+} from "@/components/landing/landing-pricing-data";
+import { landingContainerClass } from "@/components/landing/landing-layout";
+import { LandingReveal, LandingRevealGroup, LandingRevealItem } from "@/components/landing/landing-reveal";
+import {
+  landingPriceBannerLabelClassName,
+  landingPriceBannerLinkClassName,
+  landingPriceCardLinkClassName,
+  landingPriceTabActiveClassName,
+  landingPriceTabClassName,
+  landingPriceTabInactiveClassName,
+} from "@/components/landing/landing-button-class";
+import { useAuth } from "@/components/auth-provider";
+import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { DiscountBadge } from "@/components/ui/discount-badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/cn";
+import { formatFiatWithShortLabel } from "@/lib/currency-labels";
+import { formatCrypto } from "@/lib/format";
+import { dictionaries, premiumPeriodLabel, type Locale } from "@/lib/i18n";
+import {
+  fetchLandingGiftsPricing,
+  peekLandingGiftsPricing,
+  type LandingGiftsPricingPayload,
+} from "@/lib/landing-gifts-pricing";
+import {
+  fetchLandingPremiumPricing,
+  fetchLandingStarsPricing,
+  landingPremiumTierMonths,
+  landingStarsTierQuantities,
+  landingTierFiatDisplay,
+  retailUzsPerStarFromPricing,
+  type LandingStarsPriceRow,
+  type LandingStarsPricingPayload,
+  type LandingPremiumPricingPayload,
+} from "@/lib/landing-stars-pricing";
+import { giftDisplayTitle, type TelegramGift } from "@/lib/gifts";
+import { type VolumeDiscountTier } from "@/lib/orders";
+
+function tierTitle(t: Record<string, string>, tier: LandingPriceTier): string {
+  const raw = t[tier.titleKey] ?? tier.titleKey;
+  if (tier.titleKey === "landingPriceStarsAmount") {
+    return raw.replace("{count}", formatCrypto(tier.quantity));
+  }
+  if (tier.subtitleKey) {
+    return `${raw} · ${t[tier.subtitleKey]}`;
+  }
+  return raw;
+}
+
+function parseUsdUzsRate(value: string | undefined | null): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function LandingPricing({
+  locale,
+  shopUrl,
+  usdUzsRate,
+  starsVolumeDiscounts,
+  className,
+}: {
+  locale: Locale;
+  shopUrl: string;
+  usdUzsRate?: string | null;
+  starsVolumeDiscounts?: VolumeDiscountTier;
+  className?: string;
+}) {
+  const t = dictionaries[locale];
+  const { publicConfig } = useAuth();
+  const [tab, setTab] = useState<LandingPriceTab>("stars");
+  const [calcStars, setCalcStars] = useState("1000");
+  const [starsPricing, setStarsPricing] = useState<LandingStarsPricingPayload | null>(null);
+  const [premiumPricing, setPremiumPricing] = useState<LandingPremiumPricingPayload | null>(null);
+  const [starsPricingLoading, setStarsPricingLoading] = useState(true);
+  const [premiumPricingLoading, setPremiumPricingLoading] = useState(true);
+  const [giftsPricing, setGiftsPricing] = useState<LandingGiftsPricingPayload | null>(() =>
+    peekLandingGiftsPricing(locale) ?? null,
+  );
+  const [giftsPricingLoading, setGiftsPricingLoading] = useState(() => !peekLandingGiftsPricing(locale));
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      fetchLandingStarsPricing().catch(() => null),
+      fetchLandingPremiumPricing().catch(() => null),
+      fetchLandingGiftsPricing(locale).catch(() => null),
+    ]).then(([stars, premium, gifts]) => {
+      if (cancelled) return;
+      if (stars) setStarsPricing(stars);
+      if (premium) setPremiumPricing(premium);
+      if (gifts) setGiftsPricing(gifts);
+    }).finally(() => {
+      if (!cancelled) {
+        setStarsPricingLoading(false);
+        setPremiumPricingLoading(false);
+        setGiftsPricingLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
+
+  const retailUzsPerStar = useMemo(() => {
+    return (
+      retailUzsPerStarFromPricing(starsPricing?.items ?? [], starsPricing?.uzs_per_star) ??
+      defaultUzsPerStar(parseUsdUzsRate(usdUzsRate))
+    );
+  }, [starsPricing, usdUzsRate]);
+
+  const tiersByTab = useMemo(() => buildLandingTiers(retailUzsPerStar), [retailUzsPerStar]);
+
+  const starsVolumeTiers = useMemo(
+    () =>
+      starsVolumeDiscounts ??
+      starsPricing?.volume_discounts ??
+      publicConfig?.stars_volume_discounts,
+    [starsVolumeDiscounts, starsPricing?.volume_discounts, publicConfig?.stars_volume_discounts],
+  );
+
+  const premiumVolumeTiers = useMemo(
+    () =>
+      premiumPricing?.volume_discounts ?? publicConfig?.premium_volume_discounts,
+    [premiumPricing?.volume_discounts, publicConfig?.premium_volume_discounts],
+  );
+
+  const starsPriceByQty = useMemo(() => {
+    const map = new Map<number, LandingStarsPriceRow>();
+    for (const row of starsPricing?.items ?? []) {
+      map.set(row.quantity, row);
+    }
+    return map;
+  }, [starsPricing]);
+
+  const premiumPriceByMonths = useMemo(() => {
+    const map = new Map<number, LandingStarsPriceRow>();
+    for (const row of premiumPricing?.items ?? []) {
+      map.set(row.quantity, row);
+    }
+    return map;
+  }, [premiumPricing]);
+
+  const tiers = useMemo(() => {
+    if (tab === "stars") {
+      const qtys = landingStarsTierQuantities(starsPricing?.items ?? []);
+      return qtys.map((quantity) => ({
+        id: `stars-${quantity}`,
+        titleKey: "landingPriceStarsAmount",
+        quantity,
+        uzs: Math.round(quantity * retailUzsPerStar),
+      })) satisfies LandingPriceTier[];
+    }
+    if (tab === "premium") {
+      const monthsList = landingPremiumTierMonths(premiumPricing?.items ?? []);
+      return monthsList.map((months) => {
+        const fallback = tiersByTab.premium.find((x) => x.quantity === months);
+        return {
+          id: `premium-${months}`,
+          titleKey: "landingPricePremium3",
+          quantity: months,
+          uzs: fallback?.uzs ?? 0,
+        } satisfies LandingPriceTier;
+      });
+    }
+    return [];
+  }, [tab, tiersByTab, starsPricing, premiumPricing, retailUzsPerStar]);
+
+  const giftItems = giftsPricing?.items ?? [];
+
+  const activeVolumeTiers = tab === "premium" ? premiumVolumeTiers : starsVolumeTiers;
+  const catalogLoading =
+    tab === "stars" ? starsPricingLoading : tab === "premium" ? premiumPricingLoading : giftsPricingLoading;
+
+
+  return (
+    <section
+      id="landing-pricing"
+      className={cn(
+        "landing-pricing flex min-h-dvh flex-col justify-start bg-header py-14 sm:py-16 lg:py-20",
+        className,
+      )}
+    >
+      <div className={landingContainerClass}>
+        <LandingReveal className="mb-8 sm:mb-10">
+          <h2 className="text-2xl font-bold uppercase tracking-tight text-foreground sm:text-[32px]">
+            {t.landingPriceSectionTitle}
+          </h2>
+        </LandingReveal>
+
+        <LandingReveal className="mb-6">
+          <div
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+            role="tablist"
+            aria-label={t.landingPriceTabsAria}
+          >
+          {LANDING_PRICE_TABS.map(({ id, labelKey }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={cn(
+                  landingPriceTabClassName,
+                  active ? landingPriceTabActiveClassName : landingPriceTabInactiveClassName,
+                )}
+                onClick={() => setTab(id)}
+              >
+                {t[labelKey]}
+              </button>
+            );
+          })}
+          </div>
+        </LandingReveal>
+
+        <div
+          className={cn(
+            "grid gap-6",
+            tab === "stars" &&
+              "lg:grid-cols-[minmax(0,1fr)_minmax(17.5rem,22rem)] lg:items-start lg:gap-8",
+          )}
+        >
+          <PriceTierGrid
+            tab={tab}
+            role="tabpanel"
+            aria-label={t[LANDING_PRICE_TABS.find((x) => x.id === tab)!.labelKey]}
+          >
+            {tab === "gifts" ? (
+              giftsPricingLoading && !giftItems.length ? (
+                Array.from({ length: 4 }, (_, i) => (
+                  <LandingRevealItem key={`gift-skel-${i}`}>
+                    <GiftLandingPriceCardSkeleton />
+                  </LandingRevealItem>
+                ))
+              ) : (
+                giftItems.map((gift) => (
+                  <LandingRevealItem key={gift.gift_id}>
+                    <GiftLandingPriceCard
+                      locale={locale}
+                      gift={gift}
+                      shopUrl={shopUrl}
+                      loadingPrice={giftsPricingLoading}
+                    />
+                  </LandingRevealItem>
+                ))
+              )
+            ) : (
+              tiers.map((tier) => (
+                <LandingRevealItem key={tier.id}>
+                  <PriceCard
+                    locale={locale}
+                    tier={tier}
+                    tab={tab}
+                    title={
+                      tab === "premium"
+                        ? premiumPeriodLabel(t, tier.quantity)
+                        : tierTitle(t, tier)
+                    }
+                    volumeTiers={activeVolumeTiers}
+                    productPriceRow={
+                      tab === "stars"
+                        ? starsPriceByQty.get(tier.quantity)
+                        : tab === "premium"
+                          ? premiumPriceByMonths.get(tier.quantity)
+                          : undefined
+                    }
+                    retailUzsPerStar={retailUzsPerStar}
+                    fallbackRetailTotal={tab === "premium" ? tier.uzs : undefined}
+                    catalogLoading={catalogLoading}
+                    shopUrl={shopUrl}
+                  />
+                </LandingRevealItem>
+              ))
+            )}
+          </PriceTierGrid>
+
+          {tab === "stars" ? (
+            <LandingReveal className="min-w-0">
+            <LandingStarsCalculator
+              locale={locale}
+              title={t.landingPriceCalcTitle}
+              inputAria={t.landingPriceCalcInputAria}
+              volumeTiers={starsVolumeTiers}
+              configVersion={publicConfig?.config_version}
+              seedRows={starsPricing?.items ?? []}
+              minQuantity={starsPricing?.min_quantity ?? 50}
+              maxQuantity={starsPricing?.max_quantity ?? 3_000}
+              value={calcStars}
+              onValueChange={setCalcStars}
+            />
+            </LandingReveal>
+          ) : null}
+        </div>
+
+        <LandingReveal>
+        <a href={shopUrl} className={landingPriceBannerLinkClassName}>
+          <span className="min-w-0 flex-1 [text-wrap:balance] text-left text-base font-semibold text-background sm:text-lg sm:text-xl">
+            {t.landingPriceCtaTitle}
+          </span>
+          <span className={cn(landingPriceBannerLabelClassName, "w-full sm:w-auto")}>
+            {t.landingCta}
+          </span>
+        </a>
+        </LandingReveal>
+      </div>
+    </section>
+  );
+}
+
+function PriceTierGrid({
+  children,
+  tab,
+  className,
+  role,
+  "aria-label": ariaLabel,
+}: {
+  children: React.ReactNode;
+  tab: LandingPriceTab;
+  className?: string;
+  role?: React.AriaRole;
+  "aria-label"?: string;
+}) {
+  return (
+    <LandingRevealGroup
+      className={cn(
+        "grid grid-cols-2 gap-3",
+        tab === "stars" && "lg:grid-cols-4",
+        tab === "gifts" && "lg:grid-cols-4",
+        tab === "premium" && "lg:grid-cols-3",
+        className,
+      )}
+      role={role}
+      aria-label={ariaLabel}
+    >
+      {children}
+    </LandingRevealGroup>
+  );
+}
+
+function PriceCard({
+  locale,
+  tier,
+  tab,
+  title,
+  volumeTiers,
+  productPriceRow,
+  retailUzsPerStar,
+  fallbackRetailTotal,
+  catalogLoading,
+  shopUrl,
+}: {
+  locale: Locale;
+  tier: LandingPriceTier;
+  tab: LandingPriceTab;
+  title: string;
+  volumeTiers?: VolumeDiscountTier;
+  productPriceRow?: LandingStarsPriceRow;
+  retailUzsPerStar: number;
+  fallbackRetailTotal?: number;
+  catalogLoading?: boolean;
+  shopUrl: string;
+}) {
+  const isStars = tab === "stars";
+  const isPremium = tab === "premium";
+
+  const tierPricing = landingTierFiatDisplay(tier.quantity, volumeTiers, productPriceRow, {
+    retailUzsPerUnit: isStars ? retailUzsPerStar : undefined,
+    fallbackRetailTotal: isPremium ? fallbackRetailTotal : undefined,
+  });
+
+  return (
+    <a href={shopUrl} className={landingPriceCardLinkClassName}>
+      {isStars ? (
+        <div className="mb-0 flex w-full flex-row items-center justify-center gap-2">
+          <StarIcon className="h-5 w-5 shrink-0 text-primary" color="currentColor" />
+          <span className="text-sm font-semibold tabular-nums text-foreground">
+            {formatCrypto(tier.quantity)}
+          </span>
+        </div>
+      ) : (
+        <div className="mb-0 flex w-full justify-center">
+          <span className="text-center text-sm font-semibold text-foreground">{title}</span>
+        </div>
+      )}
+
+      <div className="flex flex-col items-center gap-1.5">
+        {catalogLoading ? (
+          <Skeleton className="h-5 w-24 rounded-full" />
+        ) : tierPricing ? (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <DiscountBadge label={tierPricing.badge} />
+            <p className="text-center text-sm font-semibold tabular-nums text-primary">
+              {formatFiatWithShortLabel(locale, tierPricing.saleUzs, "UZS")}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </a>
+  );
+}
+
+function GiftLandingPriceCardSkeleton() {
+  return (
+    <div className={cn(landingPriceCardLinkClassName, "pointer-events-none hover:bg-surface")} aria-hidden>
+      <Skeleton className="h-16 w-16 rounded-lg" />
+      <Skeleton className="h-4 w-20 rounded-full" />
+      <Skeleton className="h-5 w-24 rounded-full" />
+    </div>
+  );
+}
+
+function GiftLandingPriceCard({
+  locale,
+  gift,
+  shopUrl,
+  loadingPrice,
+}: {
+  locale: Locale;
+  gift: TelegramGift;
+  shopUrl: string;
+  loadingPrice: boolean;
+}) {
+  const thumb = gift.thumb_url || gift.preview_url || "";
+  const title = giftDisplayTitle(gift, locale) || gift.gift_id;
+  const priceLabel =
+    gift.amount_fiat != null && String(gift.amount_fiat).trim() !== ""
+      ? formatFiatWithShortLabel(locale, Number(gift.amount_fiat), "UZS")
+      : null;
+
+  return (
+    <a href={shopUrl} className={landingPriceCardLinkClassName}>
+      <div className="flex h-16 w-full items-center justify-center">
+        <CatalogMediaImage
+          src={thumb}
+          variant="gift"
+          fit="contain"
+          surface={false}
+          className="h-16 w-16 rounded-lg bg-transparent"
+          loading="lazy"
+        />
+      </div>
+      <span className="w-full truncate text-center text-sm font-medium text-muted-foreground">{title}</span>
+      {loadingPrice && !priceLabel ? (
+        <Skeleton className="h-5 w-24 rounded-full" />
+      ) : priceLabel ? (
+        <p className="text-center text-sm font-semibold tabular-nums text-primary">{priceLabel}</p>
+      ) : (
+        <Skeleton className="h-5 w-24 rounded-full" />
+      )}
+    </a>
+  );
+}

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
+import { useAuth } from "@/components/auth-provider";
 import { AppHeader } from "@/components/layout/app-header";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
@@ -45,8 +46,14 @@ export function AppShell({
   initialLanguage: Locale;
 }) {
   const pathname = stripLocale(usePathname() || "/");
+  const { user } = useAuth();
   const pageCta = useBottomCtaState();
   const bottomPad = needsBottomClearance(pathname, Boolean(pageCta));
+  const bareLegal = pathname.startsWith("/legal/") && !user;
+
+  if (bareLegal) {
+    return <div className="min-h-dvh bg-background">{children}</div>;
+  }
 
   return (
     <div className="starpay-app-shell flex flex-col bg-background">

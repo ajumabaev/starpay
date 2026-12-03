@@ -1,5 +1,7 @@
 import type { RewardLedgerEntry } from "@/lib/balance";
-import { formatCrypto } from "@/lib/format";
+import { appCurrencyFromString, getFiatShortLabel } from "@/lib/currency-labels";
+import { formatCrypto, formatFiat } from "@/lib/format";
+import type { Locale } from "@/lib/i18n";
 
 export type LedgerCategory =
   | "topup"
@@ -170,7 +172,7 @@ function parseLegacyDetail(
   }
 }
 
-export function ledgerDetailRows(entry: RewardLedgerEntry): LedgerDetailRow[] {
+export function ledgerDetailRows(entry: RewardLedgerEntry, locale?: Locale): LedgerDetailRow[] {
   const meta = entry.metadata || {};
   const category = ledgerCategory(entry.reason);
 
@@ -188,11 +190,10 @@ export function ledgerDetailRows(entry: RewardLedgerEntry): LedgerDetailRow[] {
   if (category === "topup") {
     const fiat = metaString(meta, "amount_fiat");
     if (fiat) {
-      appendDetailRow(
-        rows,
-        "balanceOpDetail_payment",
-        `${fiat} ${metaString(meta, "fiat_currency") || "UZS"}`,
-      );
+      const currencyCode = metaString(meta, "fiat_currency") || "UZS";
+      const currencyId = appCurrencyFromString(currencyCode);
+      const suffix = locale ? getFiatShortLabel(locale, currencyCode) : currencyCode;
+      appendDetailRow(rows, "balanceOpDetail_payment", `${formatFiat(fiat, currencyId)} ${suffix}`);
     }
   }
 

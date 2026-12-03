@@ -5,6 +5,12 @@ export function getTelegramWebApp(): TelegramWebApp | null {
   return window.Telegram?.WebApp ?? null;
 }
 
+/** True when the page runs inside Telegram with a signed initData payload (mini app). */
+export function isTelegramMiniApp(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()): boolean {
+  if (!webApp) return false;
+  return Boolean(String(webApp.initData || "").trim());
+}
+
 export function tgVersionAtLeast(webApp: TelegramWebApp | null | undefined, version: string): boolean {
   if (!webApp) return false;
   try {
