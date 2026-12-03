@@ -23,6 +23,7 @@ import {
   saveGiftsListScroll,
 } from "@/lib/gifts-scroll";
 import { type TelegramGift } from "@/lib/gifts";
+import type { Locale } from "@/lib/i18n";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { useInfinitePagedQuery } from "@/lib/hooks/use-infinite-paged-query";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
@@ -149,7 +150,7 @@ function GiftCard({
   onboard = false,
 }: {
   gift: TelegramGift;
-  locale: string;
+  locale: Locale;
   userId?: number | null;
   onboard?: boolean;
 }) {
@@ -161,7 +162,7 @@ function GiftCard({
   // amount_fiat is post-discount; no badge on the list (detail shows -N%).
   const price =
     gift.amount_fiat != null
-      ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
+      ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig, locale)
       : null;
 
   const warmDetail = () => {

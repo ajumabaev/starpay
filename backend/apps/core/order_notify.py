@@ -257,30 +257,12 @@ def catalog_product_type(order: BuyOrder) -> str:
     return product if product in _NOTIFY_PRODUCTS else ""
 
 
-_PRODUCT_PRIVACY_ATTR = {
-    "stars": "privacy_show_purchases_stars",
-    "premium": "privacy_show_purchases_premium",
-    "gifts": "privacy_show_purchases_gifts",
-    "nft": "privacy_show_purchases_nft",
-}
-
-
 def is_order_notify_eligible(order: BuyOrder) -> bool:
-    """True only for completed non-dry catalog buys when the buyer allows channel logs."""
+    """True for completed non-dry catalog buys (purchase logs are always public)."""
     if order.status != BuyOrder.STATUS_COMPLETED or order.dry_run:
         return False
     product = catalog_product_type(order)
-    if product not in _NOTIFY_PRODUCTS:
-        return False
-    attr = _PRODUCT_PRIVACY_ATTR.get(product)
-    user = getattr(order, "user", None)
-    if user is not None and not bool(getattr(user, "privacy_transparent", True)):
-        return False
-    if user is not None and not bool(getattr(user, "privacy_show_channel", True)):
-        return False
-    if attr and user is not None and not bool(getattr(user, attr, True)):
-        return False
-    return True
+    return product in _NOTIFY_PRODUCTS
 
 
 def _order_quantity(order: BuyOrder) -> int:
@@ -332,6 +314,14 @@ def _product_lines(order: BuyOrder) -> tuple[str, str, str]:
     return "Звёзды ⭐", "Количество", f"{qty} {stars_word}"
 
 
+def _fiat_currency_display(currency: str | None) -> str:
+    """Human suffix for order totals (admin notify is Russian)."""
+    code = (currency or "UZS").upper()
+    if code == "UZS":
+        return "сум"
+    return code
+
+
 def format_order_completed_message(order: BuyOrder) -> str:
     """Russian plaintext for a completed buy order (Tashkent time)."""
     user = order.user
@@ -349,7 +339,7 @@ def format_order_completed_message(order: BuyOrder) -> str:
     )
     pay_label = payment_method_label_ru(payment.provider if payment else None)
 
-    currency = (order.fiat_currency or "UZS").upper()
+    currency_label = _fiat_currency_display(order.fiat_currency)
     total = _format_uzs_amount(order.amount_fiat)
 
     number = order.number if order.number is not None else order.id
@@ -361,7 +351,7 @@ def format_order_completed_message(order: BuyOrder) -> str:
             f"Тип: {type_line}",
             f"{amount_label}: {amount_value}",
             f"Способ оплаты: {pay_label}",
-            f"Итого: {total} {currency} 🏷️",
+            f"Итого: {total} {currency_label} 🏷️",
         ]
     )
 

@@ -100,7 +100,7 @@ class LeaderboardTests(TestCase):
 
         self.assertEqual(data["daily"][0]["name"], "Alice Johnson")
 
-    def test_privacy_hide_leaderboard(self):
+    def test_legacy_privacy_flags_do_not_hide_leaderboard(self):
         visible = self._user(9301, "Visible")
         hidden = self._user(9302, "Hidden")
         hidden.privacy_show_leaderboard = False
@@ -114,9 +114,9 @@ class LeaderboardTests(TestCase):
 
         names = [row["name"] for row in data["daily"]]
         self.assertIn("Visible", names)
-        self.assertNotIn("Hidden", names)
+        self.assertIn("Hidden", names)
 
-    def test_privacy_hide_product_spend(self):
+    def test_legacy_product_privacy_flags_still_count_spend(self):
         user = self._user(9401, "Partial")
         user.privacy_show_purchases_stars = False
         user.save(update_fields=["privacy_show_purchases_stars"])
@@ -128,4 +128,5 @@ class LeaderboardTests(TestCase):
         with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now_utc):
             data = build_leaderboards(viewer=self.viewer)
 
-        self.assertEqual(data["daily"], [])
+        self.assertEqual(len(data["daily"]), 1)
+        self.assertEqual(data["daily"][0]["name"], "Partial")

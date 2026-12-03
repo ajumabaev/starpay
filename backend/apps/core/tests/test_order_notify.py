@@ -65,7 +65,7 @@ class OrderNotifyFormatTests(SimpleTestCase):
         self.assertIn("Тип: Звёзды ⭐", text)
         self.assertIn("Количество: 50 звёзд", text)
         self.assertIn("Способ оплаты: Карта 💳", text)
-        self.assertIn("Итого: 11 550 UZS 🏷️", text)
+        self.assertIn("Итого: 11 550 сум 🏷️", text)
 
     @patch("apps.core.order_notify.Payment.objects")
     def test_premium_message(self, payment_qs):
@@ -84,7 +84,7 @@ class OrderNotifyFormatTests(SimpleTestCase):
         self.assertIn("Период: 1 год", text)
         self.assertNotIn("Количество:", text)
         self.assertIn("Способ оплаты: Click", text)
-        self.assertIn("Итого: 250 000 UZS 🏷️", text)
+        self.assertIn("Итого: 250 000 сум 🏷️", text)
 
     @patch("apps.core.order_notify.Payment.objects")
     def test_gift_message_no_gift_details(self, payment_qs):
@@ -124,7 +124,7 @@ class OrderNotifyFormatTests(SimpleTestCase):
         self.assertNotIn("Secret Rose", text)
         self.assertNotIn("555", text)
         self.assertNotIn("Период:", text)
-        self.assertIn("Итого: 99 000 UZS 🏷️", text)
+        self.assertIn("Итого: 99 000 сум 🏷️", text)
 
     @patch("apps.core.order_notify.Payment.objects")
     def test_buyer_falls_back_to_username(self, payment_qs):
@@ -204,7 +204,7 @@ class OrderNotifyFormatTests(SimpleTestCase):
             asset=SimpleNamespace(symbol="STARS"),
             user=SimpleNamespace(privacy_show_purchases_stars=False),
         )
-        self.assertFalse(is_order_notify_eligible(private))
+        self.assertTrue(is_order_notify_eligible(private))
 
 
 class OrderNotifyVerifyTests(SimpleTestCase):

@@ -7,7 +7,6 @@ import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
 import { ProfileCurrencyList } from "@/components/profile/profile-currency-list";
 import { ProfileLanguageList } from "@/components/profile/profile-language-list";
-import { ProfilePrivacySettingsGroup } from "@/components/profile/profile-privacy-settings";
 import { ActionSheet } from "@/components/ui/action-sheet";
 import { cn } from "@/lib/cn";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
@@ -77,8 +76,6 @@ export default function ProfileSettingsPage() {
           onClick={() => setSheet("currency")}
         />
       </div>
-
-      <ProfilePrivacySettingsGroup />
 
       <ActionSheet
         open={sheet === "language"}

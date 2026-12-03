@@ -65,7 +65,7 @@ function OrderGiftDetail({
   const costAmount = order.amount_fiat;
   const costLabel =
     costAmount != null && String(costAmount).length > 0
-      ? formatUzsAsDisplay(costAmount, currencyId, publicConfig)
+      ? formatUzsAsDisplay(costAmount, currencyId, publicConfig, locale)
       : "—";
 
   const content = (
@@ -133,7 +133,7 @@ function OrderNftDetail({
   const costAmount = order.amount_fiat;
   const costLabel =
     costAmount != null && String(costAmount).length > 0
-      ? formatUzsAsDisplay(costAmount, currencyId, publicConfig)
+      ? formatUzsAsDisplay(costAmount, currencyId, publicConfig, locale)
       : "—";
 
   const content = (
@@ -242,7 +242,7 @@ export function OrderListItem({
   const totalAmount = order.amount_fiat;
   const totalDisplay =
     totalAmount != null && String(totalAmount).length > 0
-      ? formatUzsAsDisplay(totalAmount, currencyId, publicConfig)
+      ? formatUzsAsDisplay(totalAmount, currencyId, publicConfig, locale)
       : "—";
   const gift = isGiftOrder(order);
   const nft = isNftOrder(order);

@@ -191,6 +191,7 @@ function formatDetailRowValue(
   entry: RewardLedgerEntry,
   currencyId: AppCurrencyId,
   publicConfig: PublicConfig | null | undefined,
+  locale: Locale,
   t: Record<string, string>,
 ): string {
   if (row.labelKey === "period") {
@@ -199,7 +200,7 @@ function formatDetailRowValue(
   }
   if (row.labelKey === "balanceOpDetail_payment") {
     const fiat = String(entry.metadata?.amount_fiat ?? "").trim();
-    if (fiat) return formatUzsAsDisplay(fiat, currencyId, publicConfig);
+    if (fiat) return formatUzsAsDisplay(fiat, currencyId, publicConfig, locale);
   }
   return row.value;
 }
@@ -281,7 +282,7 @@ export function BalanceLedgerDetailSheet({
   const category = ledgerCategory(entry.reason);
   const title = t[ledgerCategoryLabelKey(category)] || category;
   const status = ledgerEntryStatus(entry);
-  const detailRows = ledgerDetailRows(entry);
+  const detailRows = ledgerDetailRows(entry, locale);
   const operationTypeKey = ledgerOperationTypeLabelKey(entry);
   const operationId = String(entry.id);
   const amountValue = formatLedgerSheetAmount(entry, t.starsUnit);
@@ -314,7 +315,7 @@ export function BalanceLedgerDetailSheet({
           {recipientRow ? <RecipientDetailRow recipient={recipientRow.value} t={t} /> : null}
           {otherDetailRows.map((row) => {
             const rowLabel = t[row.labelKey] || row.labelKey;
-            const rowValue = formatDetailRowValue(row, entry, currencyId, publicConfig, t);
+            const rowValue = formatDetailRowValue(row, entry, currencyId, publicConfig, locale, t);
             return (
               <DetailRow
                 key={row.labelKey}

@@ -1,6 +1,6 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
-import { Poppins } from "next/font/google";
+import { Inter, Poppins } from "next/font/google";
 import { ReactNode } from "react";
 
 import { LocaleProvider } from "@/components/locale-provider";
@@ -14,13 +14,22 @@ import {
   STARPay_LOCALE_BOOT,
   STARPay_POINTER_BOOT,
   STARPay_TG_SHELL,
+  STARPay_VIEWPORT_BOOT,
 } from "@/lib/boot-scripts";
 import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const poppins = Poppins({
   subsets: ["latin", "latin-ext"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["400", "500", "600", "700", "800"],
   variable: "--font-poppins",
+  display: "swap",
+});
+
+/** Landing / browser marketing — Cyrillic + Latin (Poppins has no cyrillic subset). */
+const landingInter = Inter({
+  subsets: ["latin", "cyrillic"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-landing",
   display: "swap",
 });
 
@@ -52,12 +61,10 @@ export const metadata: Metadata = {
   },
 };
 
+/** Browser / landing may pinch-zoom; Telegram boot script locks scale when initData is present. */
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  minimumScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   colorScheme: "dark",
   themeColor: "#080808",
   viewportFit: "cover",
@@ -65,12 +72,13 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`dark ${poppins.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`dark ${poppins.variable} ${landingInter.variable}`} suppressHydrationWarning>
       <head>
         {/*prime:298aeafd*/}
         <meta name="lava-verify" content="18f3e45394c0299d" />
         {/* Native head scripts — next/script in body breaks hydration on Next 16 + React 19. */}
         <script src="https://telegram.org/js/telegram-web-app.js" />
+        <script dangerouslySetInnerHTML={{ __html: STARPay_VIEWPORT_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_LOCALE_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_SHELL }} />

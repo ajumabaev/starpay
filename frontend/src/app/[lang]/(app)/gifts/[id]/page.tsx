@@ -122,7 +122,7 @@ export default function GiftDetailPage() {
 
   const price =
     gift?.amount_fiat != null
-      ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig)
+      ? formatUzsAsDisplay(gift.amount_fiat, currencyId, publicConfig, locale)
       : null;
   const hasPrice = gift?.amount_fiat != null && String(gift.amount_fiat).length > 0;
   const discountBadge = formatDiscountBadge(gift?.subscription_discount_percent);

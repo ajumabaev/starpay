@@ -6,6 +6,7 @@ import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
+import { telegramBotUrl } from "@/lib/telegram-bot-link";
 
 export type StatusKind =
   | "offline"
@@ -14,12 +15,6 @@ export type StatusKind =
   | "blocked"
   | "denied"
   | "session_expired";
-
-function telegramBotUrl(botUsername?: string | null): string | null {
-  const bot = (botUsername || "").trim().replace(/^@/, "");
-  if (!bot) return null;
-  return `https://t.me/${bot}`;
-}
 
 function reopenTelegramMiniApp(botUsername?: string | null) {
   const openUrl = telegramBotUrl(botUsername);

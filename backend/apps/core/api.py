@@ -1,6 +1,7 @@
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 import logging
+import random
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -228,6 +229,7 @@ def _client_fingerprint(request, *, user=None, kind: str = "", extra: dict | Non
 
 def _user_payload(user) -> dict:
     """Only fields the Mini App reads (auth, locale, timezone, currency, username)."""
+    from .privacy import user_privacy_payload
     from .rewards import get_or_create_reward_balance
 
     link = ensure_referral_code(user)
@@ -241,13 +243,7 @@ def _user_payload(user) -> dict:
         "locale": user.locale,
         "timezone": user.timezone,
         "preferred_currency": user.preferred_currency,
-        "privacy_transparent": user.privacy_transparent,
-        "privacy_show_channel": user.privacy_show_channel,
-        "privacy_show_leaderboard": user.privacy_show_leaderboard,
-        "privacy_show_purchases_stars": user.privacy_show_purchases_stars,
-        "privacy_show_purchases_premium": user.privacy_show_purchases_premium,
-        "privacy_show_purchases_gifts": user.privacy_show_purchases_gifts,
-        "privacy_show_purchases_nft": user.privacy_show_purchases_nft,
+        **user_privacy_payload(),
         "onboarding_pages_visited": list(user.onboarding_pages_visited or []),
         "onboarding_elements_seen": list(user.onboarding_elements_seen or []),
         "referral_code": link.code,
@@ -567,6 +563,158 @@ def public_config(request):
     }
 
 
+_LANDING_STAR_QUANTITIES = (500, 1000, 2500, 5000)
+
+
+@router.get("/public/stars-pricing")
+def public_stars_pricing(request):
+    """Guest-safe Stars package rows for the marketing landing (matches /orders/quote UZS)."""
+    cfg = get_or_create_app_config()
+    packages = list_stars_packages()
+    package_qtys = [int(p["quantity"]) for p in packages]
+    quantities = [q for q in package_qtys if q in _LANDING_STAR_QUANTITIES]
+    if not quantities:
+        quantities = [q for q in _LANDING_STAR_QUANTITIES if q in package_qtys]
+    if not quantities:
+        quantities = package_qtys[:4] or list(_LANDING_STAR_QUANTITIES)
+
+    items: list[dict[str, Any]] = []
+    uzs_per_star: Decimal | None = None
+    for qty in quantities:
+        try:
+            quote = build_quote(
+                asset_symbol="STARS",
+                fiat_currency="UZS",
+                quantity=int(qty),
+                user=None,
+            )
+            pub = serialize_quote_public(quote)
+        except ClientError:
+            continue
+        items.append(_landing_quote_row(pub, qty))
+        if uzs_per_star is None:
+            before = Decimal(str(pub.get("amount_fiat_before_discount") or pub["amount_fiat"]))
+            if before > 0 and qty > 0:
+                uzs_per_star = (before / Decimal(qty)).quantize(Decimal("0.01"))
+
+    out: dict[str, Any] = {
+        "items": items,
+        "volume_discounts": [
+            {"min_qty": min_qty, "percent": str(percent)}
+            for min_qty, percent in stars_volume_tiers_for_config(cfg)
+        ],
+    }
+    if uzs_per_star is not None and uzs_per_star > 0:
+        out["uzs_per_star"] = str(uzs_per_star)
+    lo, hi = stars_bounds()
+    out["min_quantity"] = lo
+    out["max_quantity"] = hi
+    return out
+
+
+_LANDING_PREMIUM_MONTHS = (3, 6, 12)
+
+
+def _landing_quote_row(pub: dict[str, Any], qty: int) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "quantity": int(qty),
+        "amount_fiat": pub["amount_fiat"],
+    }
+    if pub.get("amount_fiat_before_discount") is not None:
+        row["amount_fiat_before_discount"] = pub["amount_fiat_before_discount"]
+    vol_raw = pub.get("volume_discount_percent")
+    if vol_raw is not None and str(vol_raw).strip() != "":
+        row["volume_discount_percent"] = str(vol_raw)
+    return row
+
+
+@router.get("/public/premium-pricing")
+def public_premium_pricing(request):
+    """Guest-safe Premium month plans for the marketing landing."""
+    cfg = get_or_create_app_config()
+    items: list[dict[str, Any]] = []
+    for months in _LANDING_PREMIUM_MONTHS:
+        try:
+            quote = build_quote(
+                asset_symbol="PREMIUM",
+                fiat_currency="UZS",
+                quantity=int(months),
+                user=None,
+            )
+            pub = serialize_quote_public(quote)
+        except ClientError:
+            continue
+        items.append(_landing_quote_row(pub, months))
+
+    return {
+        "items": items,
+        "volume_discounts": [
+            {"min_qty": min_qty, "percent": str(percent)}
+            for min_qty, percent in parse_volume_discount_tiers(getattr(cfg, "premium_volume_discounts", None))
+        ],
+    }
+
+
+_LANDING_GIFTS_COUNT = 4
+
+
+@router.get("/public/gifts-pricing")
+def public_gifts_pricing(request, locale: str = "en"):
+    """Guest-safe random gift sample for the marketing landing (title, media, UZS)."""
+    qs = (
+        TelegramGift.objects.filter(is_available=True, telegram_present=True)
+        .select_related(
+            "media_revision",
+            "media_revision__preview",
+            "media_revision__thumb",
+            "media_revision__animated",
+        )
+        .order_by("sort_order", "star_count", "gift_id")
+    )
+    eligible = [g for g in qs if g.titles_complete()]
+    if not eligible:
+        return {"items": []}
+    pick = random.sample(eligible, k=min(_LANDING_GIFTS_COUNT, len(eligible)))
+    items = [_serialize_gift(g, locale=locale) for g in pick]
+    _attach_gift_prices(items, pick, user=None)
+    return {"items": items}
+
+
+@router.get("/public/stars-quote")
+def public_stars_quote(request, quantity: int):
+    """Single-qty Stars UZS row for the landing calculator (guest-safe)."""
+    cfg = get_or_create_app_config()
+    lo, hi = stars_bounds()
+    qty = int(quantity or 0)
+    if qty < lo or qty > hi:
+        raise ClientError(
+            "INVALID_AMOUNT",
+            f"Stars amount must be between {lo} and {hi}",
+            400,
+        )
+    quote = build_quote(
+        asset_symbol="STARS",
+        fiat_currency="UZS",
+        quantity=qty,
+        user=None,
+    )
+    pub = serialize_quote_public(quote)
+    row: dict[str, Any] = {
+        "quantity": qty,
+        "amount_fiat": pub["amount_fiat"],
+        "volume_discounts": [
+            {"min_qty": min_qty, "percent": str(percent)}
+            for min_qty, percent in stars_volume_tiers_for_config(cfg)
+        ],
+    }
+    if pub.get("amount_fiat_before_discount") is not None:
+        row["amount_fiat_before_discount"] = pub["amount_fiat_before_discount"]
+    vol_raw = pub.get("volume_discount_percent")
+    if vol_raw is not None and str(vol_raw).strip() != "":
+        row["volume_discount_percent"] = str(vol_raw)
+    return row
+
+
 @router.get("/public/channel-photo")
 def public_channel_photo(request):
     """Stream community channel avatar (Bot API file) without exposing the bot token."""
@@ -659,19 +807,6 @@ def update_me(request, payload: ProfileUpdateIn):
                     updated.append("preferred_currency")
             user.timezone = tz
             updated.append("timezone")
-    for field in (
-        "privacy_transparent",
-        "privacy_show_channel",
-        "privacy_show_leaderboard",
-        "privacy_show_purchases_stars",
-        "privacy_show_purchases_premium",
-        "privacy_show_purchases_gifts",
-        "privacy_show_purchases_nft",
-    ):
-        value = getattr(payload, field)
-        if value is not None and value != getattr(user, field):
-            setattr(user, field, value)
-            updated.append(field)
     if updated:
         user.save(update_fields=updated)
     return _user_payload(user)
