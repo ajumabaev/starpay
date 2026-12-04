@@ -103,10 +103,10 @@ export default function SpendGiftDetailPage() {
 
   useEffect(() => {
     if (!tierId || isNotFoundError(error) || (!loading && !tier && error)) {
-      router.replace("/");
+      router.replace("/shop");
       return;
     }
-    if (!loading && !tier && !error) router.replace("/");
+    if (!loading && !tier && !error) router.replace("/shop");
   }, [error, loading, router, tier, tierId]);
 
   const gift = tier?.gift;

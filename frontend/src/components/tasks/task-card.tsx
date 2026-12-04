@@ -140,7 +140,7 @@ export function TaskCard({ task, onChanged }: Props) {
         }
         if (task.metric === "buy_count") {
           showToast(t.taskIncompleteBuy, "info", 3200, `task-incomplete:${task.code}`);
-          router.push("/");
+          router.push("/shop");
           return;
         }
         showToast(t.taskIncompleteDefault, "info", 3200, `task-incomplete:${task.code}`);

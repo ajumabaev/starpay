@@ -108,11 +108,11 @@ export default function GiftDetailPage() {
 
   useEffect(() => {
     if (!giftId || isNotFoundError(error) || (!loading && !gift && error)) {
-      router.replace("/");
+      router.replace("/shop");
       return;
     }
     if (!loading && !gift && !error) {
-      router.replace("/");
+      router.replace("/shop");
     }
   }, [error, gift, giftId, loading, router]);
 

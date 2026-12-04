@@ -22,7 +22,7 @@ export function NotFoundView() {
   const miniApp = useSyncExternalStore(subscribeNever, () => isTelegramMiniApp(), () => false);
 
   useEffect(() => {
-    if (miniApp) router.replace("/");
+    if (miniApp) router.replace("/shop");
   }, [miniApp, router]);
 
   if (miniApp) return null;

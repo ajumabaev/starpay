@@ -79,7 +79,7 @@ export default function InventoryNftWithdrawPage() {
   useEffect(() => {
     if (!slug || isNotFoundError(error) || (!loading && !nft && error)) {
       invalidateQueryCache("inventory:");
-      router.replace("/");
+      router.replace("/shop");
     }
   }, [slug, error, loading, nft, router]);
 

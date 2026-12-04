@@ -207,7 +207,7 @@ export default function NftDetailPage() {
 
   useEffect(() => {
     if (!slug) {
-      router.replace("/");
+      router.replace("/shop");
       return;
     }
     if (isNotFoundError(error) || (!loading && !nft && error)) {
@@ -215,7 +215,7 @@ export default function NftDetailPage() {
       invalidateQueryCache("nfts:");
       invalidateQueryCache("inventory:");
       // Unavailable NFT → same as app 404 (home).
-      router.replace("/");
+      router.replace("/shop");
     }
   }, [slug, error, loading, nft, router]);
 

@@ -25,18 +25,21 @@ export function NetworkGuard({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
 
-  if (offline) {
-    return (
-      <StatusPage
-        kind="offline"
-        locale={locale}
-        onRetry={() => {
-          refresh();
-          if (navigator.onLine) window.location.reload();
-        }}
-      />
-    );
-  }
-
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      {offline ? (
+        <div className="fixed inset-0 z-50 bg-background">
+          <StatusPage
+            kind="offline"
+            locale={locale}
+            onRetry={() => {
+              refresh();
+              if (navigator.onLine) window.location.reload();
+            }}
+          />
+        </div>
+      ) : null}
+    </>
+  );
 }

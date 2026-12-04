@@ -57,7 +57,7 @@ export default function SpendGiftClaimSuccessPage() {
 
   useEffect(() => {
     if (!claimId || isNotFoundError(error)) {
-      router.replace("/");
+      router.replace("/shop");
       return;
     }
     if (error && !claim) showApiErrorToast(error, locale);

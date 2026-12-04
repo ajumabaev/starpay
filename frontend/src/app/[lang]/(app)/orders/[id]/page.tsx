@@ -34,11 +34,11 @@ export default function OrderDetailRedirectPage() {
 
   useEffect(() => {
     if (!orderId || isNotFoundError(error)) {
-      router.replace("/");
+      router.replace("/shop");
       return;
     }
     if (error) {
-      router.replace("/");
+      router.replace("/shop");
       return;
     }
     if (!order) return;
