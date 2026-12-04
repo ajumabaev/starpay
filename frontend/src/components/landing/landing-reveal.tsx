@@ -4,7 +4,6 @@ import { motion, useReducedMotion } from "framer-motion";
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 
 import {
-  landingHeroEnterContainer,
   landingRevealContainer,
   landingRevealItem,
   landingRevealViewport,
@@ -129,41 +128,18 @@ export function LandingRevealItem({
   );
 }
 
-/** First screen — play once on mount (after splash), not on scroll. */
+/**
+ * First screen — CSS-only enter animation (`.landing-hero-enter-item` in globals.css).
+ * It must not wait for hydration: the H1 is the LCP element and has to be visible in the SSR HTML.
+ */
 export function LandingHeroEnter({ children, className, style }: CommonProps) {
-  const reduceMotion = useReducedMotion();
-
-  if (reduceMotion) {
-    return (
-      <div className={cn("landing-hero-enter", className)} style={style}>
-        {children}
-      </div>
-    );
-  }
-
   return (
-    <motion.div
-      className={cn("landing-hero-enter", className)}
-      style={style}
-      initial="hidden"
-      animate="visible"
-      variants={landingHeroEnterContainer}
-    >
+    <div className={cn("landing-hero-enter", className)} style={style}>
       {children}
-    </motion.div>
+    </div>
   );
 }
 
 export function LandingHeroEnterItem({ children, className }: CommonProps) {
-  const reduceMotion = useReducedMotion();
-
-  if (reduceMotion) {
-    return <div className={className}>{children}</div>;
-  }
-
-  return (
-    <motion.div className={className} variants={landingRevealItem}>
-      {children}
-    </motion.div>
-  );
+  return <div className={cn("landing-hero-enter-item", className)}>{children}</div>;
 }

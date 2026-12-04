@@ -54,12 +54,16 @@ export function resolveBootLocale(pathname?: string): Locale {
     return persisted;
   }
 
-  const detected = localeFromTelegramOrBrowser();
-  setCurrentLocale(detected);
-  if (detected !== DEFAULT_LOCALE) {
-    return detected;
+  // Telegram profile language beats the URL (Mini App entry is always /en/shop).
+  const tgLang = (window as unknown as { Telegram?: { WebApp?: { initDataUnsafe?: { user?: { language_code?: string } } } } })
+    .Telegram?.WebApp?.initDataUnsafe?.user?.language_code?.slice(0, 2);
+  if (isKnownLanguage(tgLang)) {
+    setCurrentLocale(tgLang);
+    return tgLang;
   }
 
+  // An explicit URL locale wins over the browser language (same order as the inline boot
+  // script) — crawlers and shared links must stay on the language they point to.
   const path = pathname ?? window.location.pathname;
   const fromUrl = getLocaleFromPathname(path);
   if (fromUrl) {
@@ -67,8 +71,9 @@ export function resolveBootLocale(pathname?: string): Locale {
     return fromUrl;
   }
 
-  setCurrentLocale(DEFAULT_LOCALE);
-  return DEFAULT_LOCALE;
+  const detected = localeFromTelegramOrBrowser();
+  setCurrentLocale(detected);
+  return detected;
 }
 
 export function writeStoredLocale(next: Locale): void {

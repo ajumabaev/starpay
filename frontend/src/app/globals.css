@@ -93,8 +93,37 @@
   }
 
   /* Scroll-reveal (framer-motion) — keep transforms, no CSS keyframe fights. */
-  .landing-shell :is(.landing-reveal, .landing-reveal-group, .landing-reveal-item, .landing-hero-enter) {
+  .landing-shell :is(.landing-reveal, .landing-reveal-group, .landing-reveal-item) {
     animation: revert !important;
+  }
+
+  /* First-screen enter: pure CSS so the H1 (LCP) paints from the SSR HTML, not after hydration. */
+  .landing-shell .landing-hero-enter-item {
+    animation: landing-hero-enter 0.5s cubic-bezier(0, 0, 0.2, 1) both !important;
+  }
+  .landing-shell .landing-hero-enter > :nth-child(1) {
+    animation-delay: 0.05s !important;
+  }
+  .landing-shell .landing-hero-enter > :nth-child(2) {
+    animation-delay: 0.17s !important;
+  }
+  .landing-shell .landing-hero-enter > :nth-child(3) {
+    animation-delay: 0.29s !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .landing-shell .landing-hero-enter-item {
+      animation: none !important;
+    }
+  }
+  @keyframes landing-hero-enter {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 
   /* Landing header: transparent at top → solid while scrolling (no blur). */

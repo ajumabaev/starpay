@@ -1,13 +1,13 @@
 "use client";
 
 import { SignOut } from "@phosphor-icons/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { ProfileMenuIcon } from "@/components/profile/profile-menu-icon";
-import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
-import { apiFetch } from "@/lib/api";
+import { LocalizedLink } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
+import { useBrowserSignOut } from "@/lib/hooks/use-browser-sign-out";
 import { useProfileMenuItems, type ProfileMenuItem } from "@/lib/hooks/use-profile-menu-items";
 import { dictionaries } from "@/lib/i18n";
 import { claimOverlay, releaseOverlay } from "@/lib/overlay-store";
@@ -96,11 +96,10 @@ function MenuRow({
 export function DesktopAccountMenu({ open, displayName, onClose }: DesktopAccountMenuProps) {
   const overlayId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const { locale, user, signOut, sessionRestorePending } = useAuth();
+  const { locale, user, sessionRestorePending } = useAuth();
   const t = dictionaries[locale];
-  const router = useLocalizedRouter();
   const { inventoryItem, accountItems, settingsItem, subPending } = useProfileMenuItems();
-  const [logoutBusy, setLogoutBusy] = useState(false);
+  const { busy: logoutBusy, signOut } = useBrowserSignOut();
 
   useEffect(() => {
     if (!open) {
@@ -137,20 +136,6 @@ export function DesktopAccountMenu({ open, displayName, onClose }: DesktopAccoun
   if (!open) return null;
 
   const showSignOut = Boolean(user) && !isTelegramMiniApp() && !sessionRestorePending;
-
-  const onLogout = () => {
-    setLogoutBusy(true);
-    void (async () => {
-      try {
-        await apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true });
-      } catch {
-        /* clear client state anyway */
-      }
-      signOut();
-      onClose();
-      router.replace("/shop");
-    })().finally(() => setLogoutBusy(false));
-  };
 
   const flatItems: ProfileMenuItem[] = [
     ...(inventoryItem ? [inventoryItem] : []),
@@ -190,7 +175,7 @@ export function DesktopAccountMenu({ open, displayName, onClose }: DesktopAccoun
                 "disabled:opacity-60",
               )}
               disabled={logoutBusy}
-              onClick={onLogout}
+              onClick={() => void signOut()}
             >
               <SignOut className="h-4 w-4 shrink-0" aria-hidden />
               {t.profileSignOut}

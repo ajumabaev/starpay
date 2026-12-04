@@ -37,10 +37,11 @@ function localeFromPath(pathname: string | null | undefined): Locale | null {
 }
 
 /**
- * First paint must match persisted / Telegram locale — not bare URL /en from Accept-Language.
+ * Initial state must equal the server render (URL locale) so SSR'd landing/legal markup
+ * hydrates cleanly. The layout effect below swaps to the persisted / Telegram locale before paint.
  */
 function resolveInitialLocale(pathname: string | null | undefined): Locale {
-  return resolveBootLocale(pathname ?? undefined);
+  return localeFromPath(pathname) ?? resolveBootLocale(pathname ?? undefined);
 }
 
 export function LocaleProvider({ children }: { children: ReactNode }) {

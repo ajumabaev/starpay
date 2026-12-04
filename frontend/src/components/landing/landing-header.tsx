@@ -9,7 +9,9 @@ import { LandingShopLink } from "@/components/landing/landing-shop-cta";
 import { landingHeaderShopCtaClassName, landingShopCtaClassName } from "@/components/landing/landing-button-class";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
-import { LANDING_SECTION_NAV, scrollToLandingId, scrollToLandingTop } from "@/components/landing/landing-nav";
+import { LandingAnchor } from "@/components/landing/landing-anchor";
+import { LANDING_SECTION_NAV, scrollToLandingTop } from "@/components/landing/landing-nav";
+import { LocalizedLink } from "@/components/ui/localized-link";
 import { useLandingHeaderScroll } from "@/lib/use-landing-header-scroll";
 
 const MOBILE_NAV_BTN =
@@ -28,14 +30,6 @@ export function LandingHeader({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-
-  const onNavTarget = useCallback(
-    (targetId: string) => {
-      closeMenu();
-      scrollToLandingId(targetId);
-    },
-    [closeMenu],
-  );
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -69,10 +63,11 @@ export function LandingHeader({
             "grid h-full grid-cols-[1fr_auto] items-center gap-3 md:grid-cols-[1fr_auto_1fr]",
           )}
         >
-          <button
-            type="button"
+          <LocalizedLink
+            href="/"
             className="flex w-fit min-w-0 items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => {
+            onClick={(event) => {
+              event.preventDefault();
               closeMenu();
               scrollToLandingTop();
             }}
@@ -80,21 +75,20 @@ export function LandingHeader({
           >
             <StarPayLogo className="h-9 w-9 shrink-0" />
             <span className="truncate text-[15px] font-semibold tracking-tight text-foreground">StarPay</span>
-          </button>
+          </LocalizedLink>
 
           <nav
             className="hidden items-center justify-center gap-1.5 md:flex md:gap-2 lg:gap-2.5"
             aria-label={t.landingNavAria}
           >
             {LANDING_SECTION_NAV.map(({ key, targetId }) => (
-              <button
+              <LandingAnchor
                 key={key}
-                type="button"
+                targetId={targetId}
                 className="rounded-full px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground sm:px-3.5"
-                onClick={() => scrollToLandingId(targetId)}
               >
                 {t[key]}
-              </button>
+              </LandingAnchor>
             ))}
           </nav>
 
@@ -135,14 +129,14 @@ export function LandingHeader({
           >
             <nav className={cn(landingContainerClass, "relative z-10 flex flex-col gap-1 py-4")} aria-label={t.landingNavAria}>
               {LANDING_SECTION_NAV.map(({ key, targetId }) => (
-                <button
+                <LandingAnchor
                   key={key}
-                  type="button"
+                  targetId={targetId}
                   className="rounded-full px-3 py-3.5 text-left text-base font-medium text-foreground hover:bg-surface"
-                  onClick={() => onNavTarget(targetId)}
+                  onNavigate={closeMenu}
                 >
                   {t[key]}
-                </button>
+                </LandingAnchor>
               ))}
               <LandingShopLink className={cn(landingShopCtaClassName, "mt-3 w-full")}>
                 {t.landingHeaderCta}

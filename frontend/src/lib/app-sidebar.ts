@@ -56,6 +56,15 @@ export function readStoredAppSidebarWidth(): number {
   }
 }
 
+/**
+ * Width to expand to. Never an icon-rail width: a rail dragged down by hand is stored as the
+ * last width, and expanding "to" it would leave the toggle button looking dead.
+ */
+export function readStoredAppSidebarExpandedWidth(): number {
+  const stored = readStoredAppSidebarWidth();
+  return isAppSidebarIconMode(stored) ? APP_SIDEBAR_DEFAULT_WIDTH : stored;
+}
+
 export function persistAppSidebarWidth(width: number): void {
   if (typeof window === "undefined") return;
   try {

@@ -2,19 +2,18 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { TelegramMiniAppRedirect } from "@/components/auth/telegram-mini-app-redirect";
-import { isLocale, LOCALES, type Locale } from "@/lib/i18n/locale";
-import { languageAlternates } from "@/lib/seo";
+import { isLocale, LOCALES } from "@/lib/i18n/locale";
+import { OG_LOCALES } from "@/lib/seo";
+import { getLandingSeoCopy, getSocialImage } from "@/lib/seo-copy";
 
 export function generateStaticParams() {
   return LOCALES.map((lang) => ({ lang }));
 }
 
-const OG_LOCALES: Record<Locale, string> = {
-  en: "en_US",
-  ru: "ru_RU",
-  uz: "uz_UZ",
-};
-
+/**
+ * Locale-level defaults only. Canonical / hreflang are per page (landing and legal docs
+ * set their own) — a shared canonical here pointed every page at the landing.
+ */
 export async function generateMetadata({
   params,
 }: {
@@ -22,13 +21,17 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { lang } = await params;
   if (!isLocale(lang)) return {};
+  const copy = getLandingSeoCopy(lang);
   return {
-    alternates: {
-      canonical: `/${lang}`,
-      languages: languageAlternates("/"),
-    },
+    description: copy.description,
     openGraph: {
       locale: OG_LOCALES[lang],
+      description: copy.description,
+      images: [getSocialImage(lang)],
+    },
+    twitter: {
+      description: copy.description,
+      images: [getSocialImage(lang).url],
     },
   };
 }

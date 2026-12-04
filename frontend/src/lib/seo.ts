@@ -1,4 +1,4 @@
-import { LOCALES } from "@/lib/i18n/locale";
+import { getLocaleFromPathname, LOCALES, stripLocale, type Locale } from "@/lib/i18n/locale";
 
 export const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://127.0.0.1"
@@ -6,18 +6,59 @@ export const SITE_URL = (
 
 export const SITE_NAME = "StarPay";
 
-export const DEFAULT_TITLE = "StarPay — Buy Stars";
-export const DEFAULT_DESCRIPTION =
-  "StarPay Telegram WebApp — buy Telegram Stars with fiat safely and instantly.";
+/** Set by proxy.ts so the root layout can render <html lang> on the server. */
+export const LOCALE_REQUEST_HEADER = "x-starpay-locale";
 
-export function languageAlternates(path: string): Record<string, string> {
+export const OG_LOCALES: Record<Locale, string> = {
+  en: "en_US",
+  ru: "ru_RU",
+  uz: "uz_UZ",
+};
+
+export function absoluteUrl(path: string): string {
+  return `${SITE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+export function localizedUrl(locale: Locale, path: string): string {
   const suffix = path === "/" ? "" : path;
+  return `${SITE_URL}/${locale}${suffix}`;
+}
+
+/**
+ * hreflang map for one page. `ru-UZ` / `uz-UZ` point at the same URLs as `ru` / `uz`
+ * so the Uzbekistan audience is addressed explicitly; `x-default` is the English page.
+ */
+export function languageAlternates(path: string): Record<string, string> {
   const alternates: Record<string, string> = {};
   for (const locale of LOCALES) {
-    alternates[locale] = `${SITE_URL}/${locale}${suffix}`;
+    alternates[locale] = localizedUrl(locale, path);
   }
-  alternates["x-default"] = `${SITE_URL}/${LOCALES[0]}${suffix}`;
+  alternates["ru-UZ"] = alternates.ru;
+  alternates["uz-UZ"] = alternates.uz;
+  alternates["x-default"] = localizedUrl(LOCALES[0], path);
   return alternates;
 }
 
-export const INDEXABLE_PATHS = ["/"] as const;
+/** Canonical + hreflang for a page, ready for `Metadata.alternates`. */
+export function pageAlternates(locale: Locale, path: string) {
+  return {
+    canonical: localizedUrl(locale, path),
+    languages: languageAlternates(path),
+  };
+}
+
+/** Everything except the landing sits behind the auth gate — nothing there is indexable. */
+export function isPrivateAppPath(pathname: string): boolean {
+  if (!getLocaleFromPathname(pathname)) return false;
+  const path = stripLocale(pathname).replace(/\/$/, "") || "/";
+  return path !== "/";
+}
+
+/** Search-engine verification tokens (optional, public by design). */
+const bingVerification = process.env.NEXT_PUBLIC_BING_VERIFICATION || undefined;
+
+export const SEO_VERIFICATION = {
+  google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined,
+  yandex: process.env.NEXT_PUBLIC_YANDEX_VERIFICATION || undefined,
+  other: bingVerification ? { "msvalidate.01": bingVerification } : undefined,
+};

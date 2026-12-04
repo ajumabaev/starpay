@@ -6,13 +6,7 @@ export function isMarketingHomePath(pathname: string): boolean {
   return path === "/" || path === "" || path === "/marketing";
 }
 
-/** Legal docs reachable without Telegram session (bare layout). */
-export function isLegalPublicPath(pathname: string): boolean {
-  const path = stripLocale(pathname || "/");
-  return path === "/legal/terms" || path === "/legal/privacy" || path === "/legal/cookies";
-}
-
-/** Fast guest boot — no Mini App auth required. */
+/** Fast guest boot — no Mini App auth required. Only the landing is public. */
 export function isPublicGuestBootPath(pathname: string): boolean {
-  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname);
+  return isMarketingHomePath(pathname);
 }

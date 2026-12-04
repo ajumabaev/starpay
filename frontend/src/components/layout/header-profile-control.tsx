@@ -3,7 +3,6 @@
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
 import { DesktopAccountMenu } from "@/components/profile/desktop-account-menu";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { UserAvatar } from "@/components/ui/user-avatar";
@@ -24,8 +23,7 @@ export function HeaderProfileControl({
   label,
   className,
 }: HeaderProfileControlProps) {
-  const { user, sessionRestorePending } = useAuth();
-  const { openSignIn } = useTelegramSignIn();
+  const { user } = useAuth();
   const desktopBrowser = useBrowserDesktopShell();
   const useAccountLayer = desktopBrowser && Boolean(user) && !isTelegramMiniApp();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -61,31 +59,18 @@ export function HeaderProfileControl({
     );
   }
 
-  if (user || isTelegramMiniApp()) {
-    return (
-      <LocalizedLink
-        href="/profile"
-        prefetch
-        data-onboard="header-profile"
-        className={controlClass}
-        aria-label={label}
-      >
-        <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
-      </LocalizedLink>
-    );
-  }
+  // Guests (open web, signed out) get no profile button — the auth gate owns sign-in.
+  if (!user && !isTelegramMiniApp()) return null;
 
   return (
-    <button
-      type="button"
+    <LocalizedLink
+      href="/profile"
+      prefetch
       data-onboard="header-profile"
-      className={cn(controlClass, "bg-surface")}
+      className={controlClass}
       aria-label={label}
-      onClick={() => {
-        if (!sessionRestorePending) openSignIn({ blocking: true });
-      }}
     >
-      <UserAvatar photoUrl={null} name="" className="h-full w-full rounded-full" />
-    </button>
+      <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
+    </LocalizedLink>
   );
 }

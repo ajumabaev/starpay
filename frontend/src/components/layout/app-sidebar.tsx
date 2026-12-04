@@ -16,6 +16,7 @@ import {
 import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { useAuth } from "@/components/auth-provider";
+import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
 import { cn } from "@/lib/cn";
 import { APP_PRIMARY_NAV } from "@/lib/app-nav";
 import {
@@ -28,7 +29,9 @@ import {
 import { dictionaries } from "@/lib/i18n";
 import { stripLocale } from "@/lib/i18n/locale";
 import { useProfileMenuItems } from "@/lib/hooks/use-profile-menu-items";
+import { isShopProtectedPath } from "@/lib/shop-protected-paths";
 import { openTelegramContactLink } from "@/lib/telegram-channel";
+import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 import { warmRouteData } from "@/lib/warm-app-data";
 
 const SIDEBAR_FOOTER_ICONS: Record<string, Icon> = {
@@ -67,7 +70,9 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const pathname = stripLocale(usePathname() || "/");
   const { locale, user } = useAuth();
+  const { openSignIn } = useTelegramSignIn();
   const t = dictionaries[locale];
+  const guest = !user && !isTelegramMiniApp();
   const { linkItems } = useProfileMenuItems();
   const [isDesktop, setIsDesktop] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -184,22 +189,34 @@ export function AppSidebar({
 
           return (
             <li key={item.id} className={cn(iconMode ? "flex justify-center" : "w-full")}>
-              <LocalizedLink
-                href={item.href}
-                prefetch
-                title={iconMode ? label : undefined}
-                onPointerEnter={() => warmRouteData(item.href, { locale, userId: user?.id })}
-                onFocus={() => warmRouteData(item.href, { locale, userId: user?.id })}
-                onClick={() => {
-                  if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
-                    onClose();
-                  }
-                }}
-                className={className}
-                aria-current={active ? "page" : undefined}
-              >
-                {content}
-              </LocalizedLink>
+              {guest && isShopProtectedPath(item.href) ? (
+                // Signed-out visitors keep the same item, but as a button — no URL to open or share.
+                <button
+                  type="button"
+                  title={iconMode ? label : undefined}
+                  className={className}
+                  onClick={() => openSignIn({ blocking: true })}
+                >
+                  {content}
+                </button>
+              ) : (
+                <LocalizedLink
+                  href={item.href}
+                  prefetch
+                  title={iconMode ? label : undefined}
+                  onPointerEnter={() => warmRouteData(item.href, { locale, userId: user?.id })}
+                  onFocus={() => warmRouteData(item.href, { locale, userId: user?.id })}
+                  onClick={() => {
+                    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+                      onClose();
+                    }
+                  }}
+                  className={className}
+                  aria-current={active ? "page" : undefined}
+                >
+                  {content}
+                </LocalizedLink>
+              )}
             </li>
           );
         })}

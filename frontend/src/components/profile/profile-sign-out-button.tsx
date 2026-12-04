@@ -1,34 +1,17 @@
 "use client";
 
-import { useState } from "react";
-
 import { useAuth } from "@/components/auth-provider";
-import { useLocalizedRouter } from "@/components/ui/localized-link";
-import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { useBrowserSignOut } from "@/lib/hooks/use-browser-sign-out";
 import { dictionaries } from "@/lib/i18n";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 export function ProfileSignOutButton({ className }: { className?: string }) {
-  const { user, locale, signOut, sessionRestorePending } = useAuth();
+  const { user, locale, sessionRestorePending } = useAuth();
   const t = dictionaries[locale];
-  const router = useLocalizedRouter();
-  const [busy, setBusy] = useState(false);
+  const { busy, signOut } = useBrowserSignOut();
 
   if (isTelegramMiniApp() || !user || sessionRestorePending) return null;
-
-  const onLogout = () => {
-    setBusy(true);
-    void (async () => {
-      try {
-        await apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true });
-      } catch {
-        /* clear client state anyway */
-      }
-      signOut();
-      router.replace("/shop");
-    })().finally(() => setBusy(false));
-  };
 
   return (
     <button
@@ -42,7 +25,7 @@ export function ProfileSignOutButton({ className }: { className?: string }) {
         className,
       )}
       disabled={busy}
-      onClick={onLogout}
+      onClick={() => void signOut()}
     >
       {t.profileSignOut}
     </button>

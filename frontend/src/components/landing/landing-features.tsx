@@ -71,6 +71,11 @@ export function LandingFeatures({
       className={cn("landing-features py-14 sm:py-16 lg:py-20", className)}
     >
       <div className={landingContainerClass}>
+        <h2 className="[text-wrap:balance] mb-8 px-2 text-center text-2xl font-bold tracking-tight text-foreground sm:mb-10 sm:px-0 sm:text-3xl lg:text-4xl">
+          {t.landingFeaturesTitleBefore}
+          <span className="text-primary">{t.landingFeaturesTitleHighlight}</span>
+          {t.landingFeaturesTitleAfter}
+        </h2>
         <LandingRevealGroup
           as="ul"
           className="grid list-none gap-3 p-0 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-3"

@@ -5,7 +5,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { SplashScreen } from "@/components/splash-screen";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { StatusPage } from "@/components/status-page";
-import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
+import { apiFetch, ClientApiError, ensureSessionState } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
@@ -14,7 +14,7 @@ import { dictionaries, type Locale } from "@/lib/i18n";
 import { getLocaleFromPathname, isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
 import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
-import { configureTelegramCompactViewport, isTelegramMiniApp } from "@/lib/telegram-webapp";
+import { configureTelegramCompactViewport, isTelegramMiniApp, telegramLaunchExpected } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
@@ -120,7 +120,6 @@ type AuthContextValue = {
   publicConfig: PublicConfig | null;
   refreshMe: () => Promise<void>;
   updateMe: (me: Me) => void;
-  signOut: () => void;
   /** Open-web boot / cookie probe — gate must not flash sign-in meanwhile. */
   sessionRestorePending: boolean;
 };
@@ -139,7 +138,7 @@ function readTelegramPhotoUrl(): string | null {
 }
 
 async function ensureTelegramReady(timeoutMs = 1200): Promise<any | null> {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || !telegramLaunchExpected()) return null;
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     const tg = (window as any)?.Telegram?.WebApp;
@@ -158,12 +157,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { locale, setLocale, ready } = useLocaleContext();
   const [boot, setBoot] = useState<BootState>("splash");
   const [browserSessionProbing, setBrowserSessionProbing] = useState(false);
+  /** False until the first cookie-session probe has an answer — the shop gate must not open before. */
+  const [restoreSettled, setRestoreSettled] = useState(false);
   const [user, setUser] = useState<Me | null>(null);
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const adoptedUserIdRef = useRef<number | null>(null);
+  const initialProbeDoneRef = useRef(false);
+
+  // Failsafe: a probe that never answers must not leave the shop on a blank screen forever.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setRestoreSettled(true), 8_000);
+    return () => window.clearTimeout(timer);
+  }, []);
   /** Stay on splash until URL locale matches DB locale (avoids device-lang flash). */
   const awaitingLocaleRef = useRef<Locale | null>(null);
 
@@ -240,13 +248,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** Open web: drop the dead session quietly — never the Telegram-only gate or a toast. */
   const handleBrowserAuthLoss = useCallback(() => {
     if (isTelegramMiniApp()) return;
+    if (!userRef.current) {
+      // A guest has nothing to lose — and POST /auth/logout here would wipe the cookies of a
+      // login that landed while a stale 401 was still in flight.
+      clearSessionExpired();
+      return;
+    }
     signOut();
     void apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true }).catch(() => undefined);
     setBoot((prev) => (prev === "session_expired" ? "ready" : prev));
   }, [signOut]);
 
   const sessionRestorePending = isBrowserSessionRestorePending(
-    boot === "splash",
+    boot === "splash" || !restoreSettled,
     browserSessionProbing,
     Boolean(user),
   );
@@ -276,6 +290,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const bootPath = stripLocale(
           typeof window !== "undefined" ? window.location.pathname : pathname,
         );
+
+        // Open web (no Telegram script expected): ask /me right away, in parallel with the config,
+        // instead of refresh → /me one after another. 401 just means "no valid access cookie".
+        const earlyMe: Promise<{ me: Me } | { error: unknown }> | null =
+          !telegramLaunchExpected() && !isPublicGuestBootPath(bootPath)
+            ? apiFetch<Me>("/me", { skipAuthRefresh: true }).then(
+                (me) => ({ me }),
+                (error: unknown) => ({ error }),
+              )
+            : null;
 
         if (isLandingDev() && isMarketingHomePath(bootPath)) {
           try {
@@ -317,9 +341,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (!cancelled) setBrowserSessionProbing(true);
+          initialProbeDoneRef.current = true; // this boot path is the session probe
           try {
-            await ensureSession();
-            const me = await apiFetch<Me>("/me");
+            const early = earlyMe ? await earlyMe : null;
+            let me: Me;
+            if (early && "me" in early) {
+              me = early.me;
+            } else {
+              const failure = early && "error" in early ? early.error : null;
+              // Only an expired access cookie (401) is worth a refresh; network / 5xx → guest view.
+              if (failure && !(failure instanceof ClientApiError && failure.status === 401)) throw failure;
+              if ((await ensureSessionState()) !== "ok") throw new ClientApiError("AUTH_REQUIRED", "", 401);
+              me = await apiFetch<Me>("/me", { skipAuthRefresh: true });
+            }
             if (cancelled) return;
             startAnalyticsSession();
             enterReadyWithUser(me);
@@ -340,7 +374,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
             return;
           } finally {
-            if (!cancelled) setBrowserSessionProbing(false);
+            if (!cancelled) {
+              setBrowserSessionProbing(false);
+              setRestoreSettled(true);
+            }
           }
         }
 
@@ -379,7 +416,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Access/refresh dead — full Telegram login (sets new cookies).
         try {
-          await ensureSession({ force: true });
+          await ensureSessionState({ force: true });
           const login = await apiFetch<{ user: Me }>("/auth/telegram", {
             method: "POST",
             body: JSON.stringify({
@@ -454,20 +491,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (boot !== "ready" || isDesignMode()) return;
 
-    const softRefresh = () => {
+    // Only the very first probe of a guest is "pending" for the shop gate; later background
+    // refreshes must not flicker the sign-in sheet on and off.
+    const softRefresh = (initialGuestProbe = false) => {
       if (isTelegramMiniApp()) return;
-      setBrowserSessionProbing(true);
-      void ensureSession()
-        .then((ok) => {
-          if (ok) {
-            void refreshMe().catch(() => {
-              if (userRef.current) handleBrowserAuthLoss();
+      if (initialGuestProbe) setBrowserSessionProbing(true);
+      void ensureSessionState()
+        .then(async (state) => {
+          if (state === "ok") {
+            // A failed /me here is not a lost session — apiFetch already ends it on a real 401.
+            await refreshMe().catch((error: unknown) => {
+              console.warn("[auth] session refresh: /me failed", error);
             });
             return;
           }
-          if (userRef.current) handleBrowserAuthLoss();
+          // Only a definitive refusal signs the user out; network / 5xx keep the session.
+          if (state === "denied" && userRef.current) handleBrowserAuthLoss();
         })
-        .finally(() => setBrowserSessionProbing(false));
+        .finally(() => {
+          if (initialGuestProbe) {
+            setBrowserSessionProbing(false);
+            setRestoreSettled(true);
+          }
+        });
     };
 
     const onVisible = () => {
@@ -475,9 +521,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     // Refresh well before access TTL so pagination / SSE never hit a cold 401.
-    const intervalId = window.setInterval(softRefresh, 8 * 60_000);
+    const intervalId = window.setInterval(() => softRefresh(), 8 * 60_000);
     document.addEventListener("visibilitychange", onVisible);
-    softRefresh();
+    // Boot already restored the user on shop paths; the landing boots as a guest, so look for a
+    // cookie session once (this effect re-runs when its callbacks change — don't refresh again).
+    if (!initialProbeDoneRef.current) {
+      initialProbeDoneRef.current = true;
+      if (userRef.current || isTelegramMiniApp()) setRestoreSettled(true);
+      else softRefresh(true);
+    }
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisible);
@@ -562,10 +614,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       publicConfig,
       refreshMe,
       updateMe,
-      signOut,
       sessionRestorePending,
     }),
-    [user, locale, setLocale, avatarUrl, publicConfig, refreshMe, updateMe, signOut, sessionRestorePending],
+    [user, locale, setLocale, avatarUrl, publicConfig, refreshMe, updateMe, sessionRestorePending],
   );
 
   const runtimeSessionExpired = useSyncExternalStore(
@@ -573,6 +624,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isSessionExpired,
     () => false,
   );
+
+  // Server snapshot is false so hydration matches the SSR'd public page; the client
+  // snapshot flips to true before paint when running inside a Telegram Mini App.
+  const miniApp = useSyncExternalStore(subscribeNever, () => isTelegramMiniApp(), () => false);
 
   useEffect(() => {
     if (!runtimeSessionExpired || isTelegramMiniApp()) return;
@@ -582,7 +637,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const showMiniAppSessionExpired =
     isTelegramMiniApp() && (boot === "session_expired" || runtimeSessionExpired);
 
-  if (boot === "splash") {
+  // Landing + legal docs are public: render them right away (server HTML, crawlers, instant
+  // paint) instead of hiding them behind the boot splash. Only a Mini App needs the splash
+  // on top, because it is about to be redirected to /shop.
+  const publicSsrPath = isPublicGuestBootPath(pathname || "/");
+  if (boot === "splash" && !publicSsrPath) {
     return <SplashScreen />;
   }
   if (boot === "maintenance") {
@@ -611,5 +670,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <>
+      <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+      {boot === "splash" && miniApp ? <SplashScreen /> : null}
+    </>
+  );
+}
+
+function subscribeNever(): () => void {
+  return () => undefined;
 }

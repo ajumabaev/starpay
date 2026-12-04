@@ -1,5 +1,7 @@
 declare global {
   interface Window {
+    /** Set by the boot loader: false = telegram-web-app.js was skipped (plain browser / crawler). */
+    __starpayTg?: boolean;
     Telegram?: {
       WebApp: {
         // Absent on clients older than Bot API 6.1.

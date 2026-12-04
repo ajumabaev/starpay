@@ -8,6 +8,7 @@ import { LandingHeroEnter, LandingHeroEnterItem } from "@/components/landing/lan
 import { LandingShopLink } from "@/components/landing/landing-shop-cta";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
+import { getLandingSeoCopy } from "@/lib/seo-copy";
 
 export function LandingHero({
   locale,
@@ -17,6 +18,7 @@ export function LandingHero({
   className?: string;
 }) {
   const t = dictionaries[locale];
+  const phoneAlts = getLandingSeoCopy(locale).heroPhoneAlts;
   const titleLines = t.landingTitle.split("\n");
   const titlePrimary = titleLines.length > 1 ? titleLines.slice(1).join("\n") : null;
   const titleLead = titleLines[0];
@@ -60,7 +62,7 @@ export function LandingHero({
         </LandingHeroEnter>
 
         <div className="relative mt-8 w-full overflow-visible sm:mt-10 lg:mt-14">
-          <LandingHeroPhones imageAlt={t.landingHeroPhoneAlt} />
+          <LandingHeroPhones imageAlts={{ center: phoneAlts[0], left: phoneAlts[1], right: phoneAlts[2] }} />
         </div>
       </div>
 

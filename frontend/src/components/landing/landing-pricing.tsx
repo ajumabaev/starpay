@@ -32,15 +32,11 @@ import { cn } from "@/lib/cn";
 import { formatFiatWithShortLabel } from "@/lib/currency-labels";
 import { formatCrypto } from "@/lib/format";
 import { dictionaries, premiumPeriodLabel, type Locale } from "@/lib/i18n";
-import {
-  fetchLandingGiftsPricing,
-  peekLandingGiftsPricing,
-  type LandingGiftsPricingPayload,
-} from "@/lib/landing-gifts-pricing";
+import { fetchLandingGiftsPricing, type LandingGiftsPricingPayload } from "@/lib/landing-gifts-pricing";
+import type { LandingServerData } from "@/lib/landing-server-data";
 import {
   fetchLandingPremiumPricing,
   fetchLandingStarsPricing,
-  peekLandingStarsPricing,
   landingPremiumTierMonths,
   landingStarsTierQuantities,
   landingTierFiatDisplay,
@@ -72,34 +68,41 @@ export function LandingPricing({
   locale,
   usdUzsRate,
   starsVolumeDiscounts,
+  serverData,
   className,
 }: {
   locale: Locale;
   usdUzsRate?: string | null;
   starsVolumeDiscounts?: VolumeDiscountTier;
+  /** Public-API snapshot rendered into the HTML; client fetches only fill what it lacks. */
+  serverData: LandingServerData;
   className?: string;
 }) {
   const t = dictionaries[locale];
   const { publicConfig } = useAuth();
   const [tab, setTab] = useState<LandingPriceTab>("stars");
   const [calcStars, setCalcStars] = useState("1000");
-  const [starsPricing, setStarsPricing] = useState<LandingStarsPricingPayload | null>(
-    () => peekLandingStarsPricing() ?? null,
-  );
-  const [premiumPricing, setPremiumPricing] = useState<LandingPremiumPricingPayload | null>(null);
-  const [starsPricingLoading, setStarsPricingLoading] = useState(() => !peekLandingStarsPricing());
-  const [premiumPricingLoading, setPremiumPricingLoading] = useState(true);
-  const [giftsPricing, setGiftsPricing] = useState<LandingGiftsPricingPayload | null>(() =>
-    peekLandingGiftsPricing(locale) ?? null,
-  );
-  const [giftsPricingLoading, setGiftsPricingLoading] = useState(() => !peekLandingGiftsPricing(locale));
+  // Server snapshot is locale-bound (gift titles); the first render always uses it so
+  // hydration matches the HTML. Session-cached client data is only a fallback in the effect.
+  const serverGifts = serverData.locale === locale ? serverData.gifts : null;
+  const [starsPricing, setStarsPricing] = useState<LandingStarsPricingPayload | null>(serverData.stars);
+  const [premiumPricing, setPremiumPricing] = useState<LandingPremiumPricingPayload | null>(serverData.premium);
+  const [starsPricingLoading, setStarsPricingLoading] = useState(!serverData.stars);
+  const [premiumPricingLoading, setPremiumPricingLoading] = useState(!serverData.premium);
+  const [giftsPricing, setGiftsPricing] = useState<LandingGiftsPricingPayload | null>(serverGifts);
+  const [giftsPricingLoading, setGiftsPricingLoading] = useState(!serverGifts);
 
   useEffect(() => {
+    const needStars = !serverData.stars;
+    const needPremium = !serverData.premium;
+    const needGifts = !(serverData.locale === locale && serverData.gifts);
+    if (!needStars && !needPremium && !needGifts) return;
+
     let cancelled = false;
     void Promise.all([
-      fetchLandingStarsPricing().catch(() => null),
-      fetchLandingPremiumPricing().catch(() => null),
-      fetchLandingGiftsPricing(locale).catch(() => null),
+      needStars ? fetchLandingStarsPricing().catch(() => null) : null,
+      needPremium ? fetchLandingPremiumPricing().catch(() => null) : null,
+      needGifts ? fetchLandingGiftsPricing(locale).catch(() => null) : null,
     ]).then(([stars, premium, gifts]) => {
       if (cancelled) return;
       if (stars) setStarsPricing(stars);
@@ -115,7 +118,7 @@ export function LandingPricing({
     return () => {
       cancelled = true;
     };
-  }, [locale]);
+  }, [locale, serverData]);
 
   const retailUzsPerStar = useMemo(() => {
     return (
@@ -263,7 +266,7 @@ export function LandingPricing({
               )
             ) : (
               tiers.map((tier) => (
-                <LandingRevealItem key={tier.id}>
+                <LandingRevealItem key={tier.id} className="h-full">
                   <PriceCard
                     locale={locale}
                     tier={tier}
@@ -340,7 +343,7 @@ function PriceTierGrid({
   return (
     <LandingRevealGroup
       className={cn(
-        "grid grid-cols-2 gap-3",
+        "grid auto-rows-fr grid-cols-2 gap-3",
             tab === "stars" && "lg:grid-cols-4 xl:grid-cols-4",
         tab === "gifts" && "lg:grid-cols-5",
         tab === "premium" && "lg:grid-cols-3",
@@ -388,8 +391,8 @@ function PriceCard({
 
   return (
     <LocalizedLink
-      href={LANDING_SHOP_PATH}
-      className={cn(landingPriceCardLinkClassName, "lg:gap-3 lg:px-4 lg:py-6")}
+      href={isStars ? "/stars" : "/premium"}
+      className={cn(landingPriceCardLinkClassName, "h-full justify-center lg:gap-3 lg:px-4 lg:py-6")}
     >
       {isStars ? (
         <div className="mb-0 flex w-full flex-row items-center justify-center gap-2 lg:gap-2.5">
@@ -468,7 +471,7 @@ function GiftLandingPriceCard({
 
   return (
     <LocalizedLink
-      href={LANDING_SHOP_PATH}
+      href={`/gifts/${encodeURIComponent(gift.gift_id)}`}
       className={cn(
         landingPriceCardLinkClassName,
         "aspect-[5/6] justify-center gap-2 p-3 lg:gap-2.5 lg:p-4",

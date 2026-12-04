@@ -12,6 +12,17 @@ function devAllowedOrigins(): string[] | undefined {
 
 const designMode = process.env.NEXT_PUBLIC_DESIGN_MODE === "1";
 
+// Canonical / hreflang / sitemap / JSON-LD all derive from this value at build time.
+// A non-https or localhost origin in a production build silently ships wrong SEO URLs.
+if (process.env.NEXT_PHASE === "phase-production-build" && !process.env.CI) {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "";
+  if (!/^https:\/\/(?!localhost|127\.0\.0\.1)/.test(siteUrl)) {
+    console.warn(
+      `[seo] NEXT_PUBLIC_SITE_URL="${siteUrl}" is not a public https origin — canonical, sitemap and JSON-LD URLs will be wrong in production.`,
+    );
+  }
+}
+
 const nextConfig: NextConfig = {
   output: "standalone",
   // Isolate caches: `npm run dev:ui` must not poison `up:dev` (shared ./frontend volume).
@@ -29,6 +40,19 @@ const nextConfig: NextConfig = {
       dynamic: 60,
       static: 300,
     },
+  },
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
+  async headers() {
+    // Static marketing art never changes under the same filename's lifetime in practice;
+    // a day of browser cache + a week of stale-while-revalidate keeps repeat LCP fast.
+    const cache = "public, max-age=86400, stale-while-revalidate=604800";
+    return [
+      { source: "/landing/:path*", headers: [{ key: "Cache-Control", value: cache }] },
+      { source: "/og/:path*", headers: [{ key: "Cache-Control", value: cache }] },
+      { source: "/images/:path*", headers: [{ key: "Cache-Control", value: cache }] },
+    ];
   },
   async rewrites() {
     // Dev convenience when opening frontend:3000 directly (Caddy still preferred via PUBLIC_ORIGIN).

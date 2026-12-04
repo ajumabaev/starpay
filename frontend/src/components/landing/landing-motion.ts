@@ -5,7 +5,6 @@ import { LANDING_HEADER_HEIGHT_PX } from "@/components/landing/landing-layout";
 export const LANDING_REVEAL_Y = 16;
 export const LANDING_REVEAL_DURATION = 0.5;
 export const LANDING_REVEAL_STAGGER = 0.1;
-export const LANDING_HERO_STAGGER = 0.12;
 
 const easeOut: Transition["ease"] = [0, 0, 0.2, 1];
 
@@ -36,16 +35,6 @@ export const landingRevealContainer: Variants = {
     transition: {
       staggerChildren: LANDING_REVEAL_STAGGER,
       delayChildren: 0.02,
-    },
-  },
-};
-
-export const landingHeroEnterContainer: Variants = {
-  hidden: {},
-  visible: {
-    transition: {
-      staggerChildren: LANDING_HERO_STAGGER,
-      delayChildren: 0.05,
     },
   },
 };

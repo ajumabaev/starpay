@@ -18,8 +18,8 @@ import {
   markAppSidebarReady,
   persistAppSidebarOpen,
   persistAppSidebarWidth,
+  readStoredAppSidebarExpandedWidth,
   readStoredAppSidebarOpen,
-  readStoredAppSidebarWidth,
 } from "@/lib/app-sidebar";
 
 export function useAppSidebarState(enabled: boolean) {
@@ -45,7 +45,7 @@ export function useAppSidebarState(enabled: boolean) {
     const isDesktop = isAppDesktopViewport();
     setDesktop(isDesktop);
     const preferOpen = readStoredAppSidebarOpen();
-    const storedWidth = readStoredAppSidebarWidth();
+    const storedWidth = readStoredAppSidebarExpandedWidth();
 
     if (isDesktop) {
       if (preferOpen) {
@@ -73,7 +73,7 @@ export function useAppSidebarState(enabled: boolean) {
       if (nextDesktop) {
         const expanded = readStoredAppSidebarOpen();
         if (expanded) {
-          const w = readStoredAppSidebarWidth();
+          const w = readStoredAppSidebarExpandedWidth();
           setWidth(w);
           setOpen(true);
           setOffsetPx(w);
@@ -95,7 +95,7 @@ export function useAppSidebarState(enabled: boolean) {
     if (!enabled) return;
     if (isAppDesktopViewport()) {
       if (isAppSidebarIconMode(width)) {
-        const w = readStoredAppSidebarWidth();
+        const w = readStoredAppSidebarExpandedWidth();
         setWidth(w);
         persistAppSidebarOpen(true);
         persistAppSidebarWidth(w);
@@ -133,8 +133,12 @@ export function useAppSidebarState(enabled: boolean) {
   const commitWidth = useCallback(
     (next: number) => {
       const clamped = clampAppSidebarWidth(next);
-      onWidthChange(clamped);
-      persistAppSidebarWidth(clamped);
+      // Dragged down to the rail range: snap to the rail and remember "collapsed", so the toggle
+      // button and the next reload agree with what the user sees.
+      const collapsed = isAppSidebarIconMode(clamped);
+      onWidthChange(collapsed ? APP_SIDEBAR_ICON_WIDTH : clamped);
+      persistAppSidebarOpen(!collapsed);
+      if (!collapsed) persistAppSidebarWidth(clamped);
     },
     [onWidthChange],
   );

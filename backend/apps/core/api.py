@@ -695,7 +695,7 @@ def public_premium_pricing(request):
     }
 
 
-_LANDING_GIFTS_COUNT = 4
+_LANDING_GIFTS_COUNT = 5
 
 
 @router.get("/public/gifts-pricing")

@@ -7,6 +7,7 @@ import {
   getLocaleFromPathname,
   isLocale,
 } from "@/lib/i18n/locale";
+import { isPrivateAppPath, LOCALE_REQUEST_HEADER } from "@/lib/seo";
 
 function parseAcceptLanguage(header: string | null): AppLanguageId | null {
   if (!header) return null;
@@ -47,8 +48,23 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (getLocaleFromPathname(pathname)) {
-    return NextResponse.next();
+  const pathLocale = getLocaleFromPathname(pathname);
+  if (pathLocale) {
+    // Duplicate of the landing at the locale root — one canonical URL only.
+    if (pathname === `/${pathLocale}/marketing` || pathname === `/${pathLocale}/marketing/`) {
+      const url = request.nextUrl.clone();
+      url.pathname = `/${pathLocale}`;
+      return NextResponse.redirect(url, 308);
+    }
+
+    // The root layout reads this to render <html lang> on the server.
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set(LOCALE_REQUEST_HEADER, pathLocale);
+    const response = NextResponse.next({ request: { headers: requestHeaders } });
+    if (isPrivateAppPath(pathname)) {
+      response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
+    return response;
   }
 
   const locale = detectLocale(request);

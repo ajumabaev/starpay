@@ -6,11 +6,8 @@ import { useMemo } from "react";
 import { LandingFooterWordmark } from "@/components/landing/landing-footer-wordmark";
 import { LandingReveal, LandingRevealGroup, LandingRevealItem } from "@/components/landing/landing-reveal";
 import { landingContainerClass } from "@/components/landing/landing-layout";
-import {
-  LANDING_PRODUCT_NAV,
-  LANDING_SECTION_NAV,
-  scrollToLandingId,
-} from "@/components/landing/landing-nav";
+import { LandingAnchor } from "@/components/landing/landing-anchor";
+import { LANDING_PRODUCT_NAV, LANDING_SECTION_NAV } from "@/components/landing/landing-nav";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
 import { resolveLandingFooterContacts } from "@/lib/landing-footer-contacts";
@@ -126,7 +123,7 @@ function ButtonColumns({
           title={t.landingFooterNavTitle}
           items={LANDING_SECTION_NAV.map(({ key, targetId }) => ({
             label: t[key],
-            onClick: () => scrollToLandingId(targetId),
+            targetId,
           }))}
         />
       </LandingRevealItem>
@@ -135,7 +132,7 @@ function ButtonColumns({
           title={t.landingFooterProductsTitle}
           items={LANDING_PRODUCT_NAV.map(({ key, targetId }) => ({
             label: t[key],
-            onClick: () => scrollToLandingId(targetId),
+            targetId,
           }))}
         />
       </LandingRevealItem>
@@ -202,7 +199,7 @@ function FooterLinkList({
   className,
 }: {
   title: string;
-  items: { label: string; onClick?: () => void; href?: string }[];
+  items: { label: string; targetId: string }[];
   className?: string;
 }) {
   return (
@@ -210,16 +207,10 @@ function FooterLinkList({
       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">{title}</p>
       <ul className="mt-4 flex flex-col gap-2.5">
         {items.map((item) => (
-          <li key={item.label}>
-            {item.href ? (
-              <a href={item.href} className={footerNavItemClass}>
-                {item.label}
-              </a>
-            ) : (
-              <button type="button" className={cn("text-left", footerNavItemClass)} onClick={item.onClick}>
-                {item.label}
-              </button>
-            )}
+          <li key={item.targetId}>
+            <LandingAnchor targetId={item.targetId} className={footerNavItemClass}>
+              {item.label}
+            </LandingAnchor>
           </li>
         ))}
       </ul>

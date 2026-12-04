@@ -14,6 +14,7 @@ export type StatusKind =
   | "maintenance"
   | "blocked"
   | "denied"
+  | "not_found"
   | "session_expired";
 
 function reopenTelegramMiniApp(botUsername?: string | null) {
@@ -71,6 +72,7 @@ export function StatusPage({
       text: t.telegramRequired,
       cta: openUrl ? t.telegramOpenCta : undefined,
     },
+    not_found: { title: t.notFoundTitle, text: t.notFoundText, cta: t.notFoundCta },
     session_expired: {
       title: t.sessionExpiredTitle,
       text: t.sessionExpiredText,
@@ -114,6 +116,17 @@ export function StatusPage({
         className="mt-2 w-full max-w-[16rem]"
         onClick={() => {
           window.location.href = openUrl;
+        }}
+      >
+        {cta}
+      </Button>
+    );
+  } else if (kind === "not_found") {
+    actions = (
+      <Button
+        className="mt-2 w-full max-w-[16rem]"
+        onClick={() => {
+          window.location.assign(`/${locale}`);
         }}
       >
         {cta}

@@ -5,6 +5,15 @@ export function getTelegramWebApp(): TelegramWebApp | null {
   return window.Telegram?.WebApp ?? null;
 }
 
+/**
+ * False when the boot loader decided this page cannot be a Mini App and skipped
+ * telegram-web-app.js — callers must not poll for a script that will never arrive.
+ */
+export function telegramLaunchExpected(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.__starpayTg !== false;
+}
+
 /** True when the page runs inside Telegram with a signed initData payload (mini app). */
 export function isTelegramMiniApp(webApp: TelegramWebApp | null | undefined = getTelegramWebApp()): boolean {
   if (!webApp) return false;

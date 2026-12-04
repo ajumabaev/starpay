@@ -69,7 +69,13 @@ function LandingPhoneMockup({
   );
 }
 
-export function LandingHeroPhones({ imageAlt, className }: { imageAlt: string; className?: string }) {
+export function LandingHeroPhones({
+  imageAlts,
+  className,
+}: {
+  imageAlts: Record<PhoneVariant, string>;
+  className?: string;
+}) {
   return (
     <div className={cn("relative w-full min-w-0 max-w-full overflow-x-clip", className)}>
       <div
@@ -87,13 +93,13 @@ export function LandingHeroPhones({ imageAlt, className }: { imageAlt: string; c
             )}
           >
             <div className={phoneInnerWidthClass}>
-              <LandingPhoneMockup variant="left" imageAlt={imageAlt} />
+              <LandingPhoneMockup variant="left" imageAlt={imageAlts.left} />
             </div>
           </div>
 
           <div className={cn("flex", phoneSlotClass)}>
             <div className={phoneInnerWidthClass}>
-              <LandingPhoneMockup variant="center" imageAlt={imageAlt} />
+              <LandingPhoneMockup variant="center" imageAlt={imageAlts.center} />
             </div>
           </div>
 
@@ -104,7 +110,7 @@ export function LandingHeroPhones({ imageAlt, className }: { imageAlt: string; c
             )}
           >
             <div className={phoneInnerWidthClass}>
-              <LandingPhoneMockup variant="right" imageAlt={imageAlt} />
+              <LandingPhoneMockup variant="right" imageAlt={imageAlts.right} />
             </div>
           </div>
         </div>

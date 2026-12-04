@@ -6,28 +6,26 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
 import { stripLocale } from "@/lib/i18n/locale";
-import { isLegalPublicPath, isMarketingHomePath } from "@/lib/public-web-paths";
+import { isMarketingHomePath } from "@/lib/public-web-paths";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 export function ShopAuthGate({ children }: { children: ReactNode }) {
   const pathname = stripLocale(usePathname() || "/");
-  const { user } = useAuth();
-  const { openSignIn } = useTelegramSignIn();
-  // Every shop page needs a session in the browser; only landing + legal docs stay public.
-  const needsSignIn =
-    !user &&
-    !isTelegramMiniApp() &&
-    !isMarketingHomePath(pathname) &&
-    !isLegalPublicPath(pathname);
+  const { user, sessionRestorePending } = useAuth();
+  const { setGateRequired } = useTelegramSignIn();
+  // Every page needs a session in the browser; only the landing stays public.
+  const guestOnProtectedPage = !user && !isTelegramMiniApp() && !isMarketingHomePath(pathname);
+  // Cookie restore in progress: hold the content back but do not flash the sheet yet.
+  const needsSignIn = guestOnProtectedPage && !sessionRestorePending;
 
+  // Level-triggered (not "open once"): the sheet stays up for as long as the guest is here,
+  // whoever else opens, closes or re-opens it.
   useLayoutEffect(() => {
-    if (!needsSignIn) return;
-    openSignIn({ blocking: true });
-  }, [needsSignIn, openSignIn]);
+    setGateRequired(needsSignIn);
+    return () => setGateRequired(false);
+  }, [needsSignIn, setGateRequired]);
 
-  const hideContent = needsSignIn;
-
-  if (hideContent) {
+  if (guestOnProtectedPage) {
     return <div className="min-h-dvh bg-background" aria-hidden />;
   }
 

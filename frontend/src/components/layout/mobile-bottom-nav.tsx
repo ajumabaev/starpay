@@ -67,19 +67,14 @@ function NavCtaFrame({
 }
 
 function DefaultNav({ pathname }: { pathname: string }) {
-  const { locale, user, sessionRestorePending } = useAuth();
+  const { locale, user } = useAuth();
   const { openSignIn } = useTelegramSignIn();
   const t = dictionaries[locale];
   const hidden = useNavHidden();
   const browserDesktop = useBrowserDesktopShell();
   if (hidden || browserDesktop) return null;
 
-  const onNavClick = (href: string, event: { preventDefault: () => void }) => {
-    if (user || isTelegramMiniApp() || sessionRestorePending) return;
-    if (!isShopProtectedPath(href)) return;
-    event.preventDefault();
-    openSignIn({ blocking: true });
-  };
+  const guest = !user && !isTelegramMiniApp();
 
   return (
     <nav
@@ -104,26 +99,38 @@ function DefaultNav({ pathname }: { pathname: string }) {
               : "text-muted-foreground hover:bg-surface-hover/60 hover:text-foreground",
           );
 
+          const content = (
+            <>
+              {item.brand ? (
+                <StarPayLogo className="h-[22px] w-[22px]" />
+              ) : item.Icon ? (
+                <item.Icon size={22} weight={isActive ? "fill" : "regular"} aria-hidden />
+              ) : null}
+              <span className="max-w-full truncate text-[0.625rem] font-medium leading-none">
+                {t[item.labelKey]}
+              </span>
+            </>
+          );
+
           return (
             <li key={item.id} className="min-w-0">
-              <LocalizedLink
-                href={item.href}
-                prefetch
-                className={itemClassName}
-                aria-current={isActive ? "page" : undefined}
-                onClick={(event) => onNavClick(item.href, event)}
-                onPointerEnter={() => warmRouteData(item.href, { locale, userId: user?.id })}
-                onFocus={() => warmRouteData(item.href, { locale, userId: user?.id })}
-              >
-                {item.brand ? (
-                  <StarPayLogo className="h-[22px] w-[22px]" />
-                ) : item.Icon ? (
-                  <item.Icon size={22} weight={isActive ? "fill" : "regular"} aria-hidden />
-                ) : null}
-                <span className="max-w-full truncate text-[0.625rem] font-medium leading-none">
-                  {t[item.labelKey]}
-                </span>
-              </LocalizedLink>
+              {guest && isShopProtectedPath(item.href) ? (
+                // Signed-out visitors get the same tab, but as a button — no URL to open or share.
+                <button type="button" className={itemClassName} onClick={() => openSignIn({ blocking: true })}>
+                  {content}
+                </button>
+              ) : (
+                <LocalizedLink
+                  href={item.href}
+                  prefetch
+                  className={itemClassName}
+                  aria-current={isActive ? "page" : undefined}
+                  onPointerEnter={() => warmRouteData(item.href, { locale, userId: user?.id })}
+                  onFocus={() => warmRouteData(item.href, { locale, userId: user?.id })}
+                >
+                  {content}
+                </LocalizedLink>
+              )}
             </li>
           );
         })}

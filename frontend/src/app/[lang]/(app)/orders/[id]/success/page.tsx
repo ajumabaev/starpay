@@ -90,7 +90,7 @@ export default function OrderSuccessPage() {
   };
 
   return (
-    <PageContainer className="flex-1 flex justify-center flex-col gap-[var(--space-section)]">
+    <PageContainer maxWidth="buy-form" className="flex-1 flex justify-center flex-col gap-[var(--space-section)]">
       {loading && !order ? (
         <SuccessPageSkeleton />
       ) : !order || !awaiting ? null : (

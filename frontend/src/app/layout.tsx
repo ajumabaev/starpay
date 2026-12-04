@@ -1,6 +1,7 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import { Inter, Poppins } from "next/font/google";
+import { headers } from "next/headers";
 import { ReactNode } from "react";
 
 import { LocaleProvider } from "@/components/locale-provider";
@@ -14,10 +15,13 @@ import {
   STARPay_LOCALE_BOOT,
   STARPay_POINTER_BOOT,
   STARPay_SIDEBAR_BOOT,
+  STARPay_TG_LOADER,
   STARPay_TG_SHELL,
   STARPay_VIEWPORT_BOOT,
 } from "@/lib/boot-scripts";
-import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { DEFAULT_LOCALE, isKnownLanguage } from "@/lib/i18n/locale";
+import { LOCALE_REQUEST_HEADER, SEO_VERIFICATION, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { getLandingSeoCopy } from "@/lib/seo-copy";
 
 const poppins = Poppins({
   subsets: ["latin", "latin-ext"],
@@ -34,27 +38,31 @@ const landingInter = Inter({
   display: "swap",
 });
 
+const defaultCopy = getLandingSeoCopy("en");
+
+/** Fallbacks only — pages (landing, legal) set their own localized metadata. */
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: DEFAULT_TITLE,
+    default: defaultCopy.title,
     template: `%s — ${SITE_NAME}`,
   },
-  description: DEFAULT_DESCRIPTION,
+  description: defaultCopy.description,
   applicationName: SITE_NAME,
+  verification: SEO_VERIFICATION,
   appleWebApp: {
     title: SITE_NAME,
   },
   openGraph: {
     type: "website",
     siteName: SITE_NAME,
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
+    title: defaultCopy.title,
+    description: defaultCopy.description,
   },
   twitter: {
     card: "summary_large_image",
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
+    title: defaultCopy.title,
+    description: defaultCopy.description,
   },
   robots: {
     index: true,
@@ -71,14 +79,18 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // proxy.ts stamps the URL locale on the request so crawlers get the right <html lang>.
+  const requestLocale = (await headers()).get(LOCALE_REQUEST_HEADER);
+  const lang = isKnownLanguage(requestLocale) ? requestLocale : DEFAULT_LOCALE;
+
   return (
-    <html lang="en" className={`dark ${poppins.variable} ${landingInter.variable}`} suppressHydrationWarning>
+    <html lang={lang} className={`dark ${poppins.variable} ${landingInter.variable}`} suppressHydrationWarning>
       <head>
         {/*prime:298aeafd*/}
         <meta name="lava-verify" content="18f3e45394c0299d" />
         {/* Native head scripts — next/script in body breaks hydration on Next 16 + React 19. */}
-        <script src="https://telegram.org/js/telegram-web-app.js" />
+        <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_VIEWPORT_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_LOCALE_BOOT }} />

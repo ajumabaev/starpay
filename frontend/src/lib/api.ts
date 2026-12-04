@@ -2,6 +2,7 @@ import { isDesignMode } from "@/lib/design-mode";
 import { designMockFetch } from "@/lib/design-mock-api";
 import { getCurrentLocale } from "@/lib/locale-preference";
 import { markSessionExpired } from "@/lib/session-expired-store";
+import { telegramLaunchExpected } from "@/lib/telegram-webapp";
 
 const API_PREFIX = "/api";
 
@@ -22,12 +23,40 @@ type ApiFetchOptions = RequestInit & {
   skipAuthRefresh?: boolean;
 };
 
-let refreshPromise: Promise<boolean> | null = null;
-let reauthPromise: Promise<boolean> | null = null;
-let ensureSessionPromise: Promise<boolean> | null = null;
+/**
+ * Outcome of a session restore attempt. Only `denied` (the server said 401/403, or there is no
+ * Telegram data to re-login with) means the session is really gone. `unavailable` is a network
+ * failure or a 5xx — the cookies may still be valid, so the user must NOT be signed out.
+ */
+export type SessionRecovery = "ok" | "denied" | "unavailable";
+
+let refreshPromise: Promise<SessionRecovery> | null = null;
+let reauthPromise: Promise<SessionRecovery> | null = null;
+let ensureSessionPromise: Promise<SessionRecovery> | null = null;
+
+/** When a login / refresh last succeeded — lets in-flight 401s from before it be retried instead of expiring the new session. */
+let sessionEstablishedAt = 0;
+
+function noteSessionEstablished(): void {
+  sessionEstablishedAt = Date.now();
+}
+
+function recoveryFromResponse(res: Response): SessionRecovery {
+  if (res.ok) {
+    noteSessionEstablished();
+    return "ok";
+  }
+  return res.status === 401 || res.status === 403 ? "denied" : "unavailable";
+}
+
+function mergeRecovery(a: SessionRecovery, b: SessionRecovery): SessionRecovery {
+  if (a === "ok" || b === "ok") return "ok";
+  if (a === "unavailable" || b === "unavailable") return "unavailable";
+  return "denied";
+}
 
 async function waitForTelegramInitData(timeoutMs: number): Promise<string> {
-  if (typeof window === "undefined") return "";
+  if (typeof window === "undefined" || !telegramLaunchExpected()) return "";
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     const tg = (window as any)?.Telegram?.WebApp;
@@ -51,7 +80,7 @@ function clientTimezone(): string | null {
   }
 }
 
-async function tryRefreshSession(): Promise<boolean> {
+async function tryRefreshSession(): Promise<SessionRecovery> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
@@ -60,9 +89,9 @@ async function tryRefreshSession(): Promise<boolean> {
           credentials: "include",
           cache: "no-store",
         });
-        return res.ok;
+        return recoveryFromResponse(res);
       } catch {
-        return false;
+        return "unavailable";
       }
     })().finally(() => {
       refreshPromise = null;
@@ -71,10 +100,10 @@ async function tryRefreshSession(): Promise<boolean> {
   return refreshPromise;
 }
 
-async function tryTelegramReauth(waitMs = 2000): Promise<boolean> {
-  if (typeof window === "undefined") return false;
+async function tryTelegramReauth(waitMs = 2000): Promise<SessionRecovery> {
+  if (typeof window === "undefined") return "unavailable";
   const initData = await waitForTelegramInitData(waitMs);
-  if (!initData) return false;
+  if (!initData) return "denied";
 
   if (!reauthPromise) {
     reauthPromise = (async () => {
@@ -92,9 +121,9 @@ async function tryTelegramReauth(waitMs = 2000): Promise<boolean> {
             timezone: clientTimezone(),
           }),
         });
-        return res.ok;
+        return recoveryFromResponse(res);
       } catch {
-        return false;
+        return "unavailable";
       }
     })().finally(() => {
       reauthPromise = null;
@@ -103,22 +132,24 @@ async function tryTelegramReauth(waitMs = 2000): Promise<boolean> {
   return reauthPromise;
 }
 
-async function recoverSession(preferTelegram: boolean): Promise<boolean> {
+async function recoverSession(preferTelegram: boolean): Promise<SessionRecovery> {
   if (preferTelegram) {
-    if (await tryTelegramReauth(2500)) return true;
-    return tryRefreshSession();
+    const telegram = await tryTelegramReauth(2500);
+    if (telegram === "ok") return telegram;
+    return mergeRecovery(telegram, await tryRefreshSession());
   }
-  if (await tryRefreshSession()) return true;
-  return tryTelegramReauth(2500);
+  const refresh = await tryRefreshSession();
+  if (refresh === "ok") return refresh;
+  return mergeRecovery(refresh, await tryTelegramReauth(2500));
 }
 
 /**
  * Restore cookies: refresh access token, then Telegram re-login if needed.
  * `force` prefers a full Telegram re-auth (used after hard 401 / SSE death).
  */
-export async function ensureSession(opts?: { force?: boolean }): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  if (isDesignMode()) return true;
+export async function ensureSessionState(opts?: { force?: boolean }): Promise<SessionRecovery> {
+  if (typeof window === "undefined") return "unavailable";
+  if (isDesignMode()) return "ok";
   const force = !!opts?.force;
 
   if (force) {
@@ -132,6 +163,10 @@ export async function ensureSession(opts?: { force?: boolean }): Promise<boolean
     });
   }
   return ensureSessionPromise;
+}
+
+export async function ensureSession(opts?: { force?: boolean }): Promise<boolean> {
+  return (await ensureSessionState(opts)) === "ok";
 }
 
 async function readResponseJson<T>(res: Response): Promise<T> {
@@ -202,6 +237,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
     headers.delete("X-Telegram-Init-Data");
   }
 
+  const startedAt = Date.now();
   const doFetch = () =>
     fetch(`${getApiBase()}${path}`, {
       ...init,
@@ -213,16 +249,23 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
   try {
     let res = await doFetch();
     if (res.status === 401 && !init.skipAuthRefresh && !path.includes("/auth/")) {
-      if (await ensureSession()) {
+      let state = await ensureSessionState();
+      if (state === "ok") {
         res = await doFetch();
       }
-      // Soft recovery failed or still unauthorized — force Telegram re-login.
-      if (res.status === 401) {
-        if (await ensureSession({ force: true })) {
+      // Still unauthorized inside a Mini App — force a Telegram-first re-login.
+      if (res.status === 401 && telegramLaunchExpected()) {
+        state = await ensureSessionState({ force: true });
+        if (state === "ok") {
           res = await doFetch();
         }
       }
-      if (res.status === 401) {
+      // A login landed while this request was in flight (e.g. a pre-login prefetch) — not a lost session.
+      if (res.status === 401 && sessionEstablishedAt > startedAt) {
+        res = await doFetch();
+      }
+      // Only a definitive refusal ends the session; a flaky network / 5xx must not sign the user out.
+      if (res.status === 401 && state === "denied") {
         markSessionExpired();
       }
     }
@@ -235,6 +278,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
         throw new ClientApiError("REQUEST_FAILED", "", res.status);
       }
     }
+    if (path.startsWith("/auth/telegram")) noteSessionEstablished();
     return readResponseJson<T>(res);
   } catch (error) {
     if (error instanceof ClientApiError) throw error;

@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react";
 
 import { landingContainerClass } from "@/components/landing/landing-layout";
 import { scrollToLandingTop } from "@/components/landing/landing-nav";
+import { LocalizedLink } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
 
 const LABEL = "STARPAY";
@@ -63,14 +64,17 @@ export function LandingFooterWordmark({
         className,
       )}
     >
-      <button
-        type="button"
+      <LocalizedLink
+        href="/"
         className={cn(
-          "w-full rounded-lg text-center",
+          "block w-full rounded-lg text-center",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}
         aria-label={homeAria}
-        onClick={() => scrollToLandingTop()}
+        onClick={(event) => {
+          event.preventDefault();
+          scrollToLandingTop();
+        }}
       >
         <div ref={trackRef} className="w-full overflow-hidden">
           <span className="m-0 block w-full leading-none">
@@ -82,7 +86,7 @@ export function LandingFooterWordmark({
             </span>
           </span>
         </div>
-      </button>
+      </LocalizedLink>
     </div>
   );
 }

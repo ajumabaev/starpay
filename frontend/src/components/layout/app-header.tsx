@@ -5,8 +5,6 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
-import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
-import { isShopProtectedPath } from "@/lib/shop-protected-paths";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 import {
   CatalogHeaderPill,
@@ -48,69 +46,44 @@ function BalanceControl({
   user,
   locale,
   available,
-  sessionRestorePending,
-  openSignIn,
   label,
 }: {
   user: ReturnType<typeof useAuth>["user"];
   locale: ReturnType<typeof useAuth>["locale"];
   available: string;
-  sessionRestorePending: boolean;
-  openSignIn: (opts: { blocking: boolean }) => void;
   label: string;
 }) {
+  // Guests (open web, signed out) get no balance pill at all — the auth gate owns sign-in.
+  if (!user && !isTelegramMiniApp()) return null;
+
   const pillClass = cn(
     "flex h-[var(--header-control-size)] min-w-[4.5rem] max-w-[9.5rem] shrink-0",
     "items-center justify-center overflow-hidden rounded-full bg-balance",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   );
-  const inner = (
-    <span className="flex min-w-0 items-center gap-1.5 px-3 text-[13px] font-semibold leading-none text-foreground">
-      <span className="truncate tabular-nums">{formatCrypto(available)}</span>
-      <StarsMark className="h-4 w-4 shrink-0" />
-    </span>
-  );
-
-  if (user || isTelegramMiniApp()) {
-    return (
-      <LocalizedLink
-        href="/balance"
-        prefetch
-        data-onboard="header-balance"
-        onPointerEnter={() => warmRouteData("/balance", { locale, userId: user?.id })}
-        onFocus={() => warmRouteData("/balance", { locale, userId: user?.id })}
-        className={pillClass}
-        aria-label={label}
-      >
-        {inner}
-      </LocalizedLink>
-    );
-  }
 
   return (
-    <button
-      type="button"
+    <LocalizedLink
+      href="/balance"
+      prefetch
       data-onboard="header-balance"
+      onPointerEnter={() => warmRouteData("/balance", { locale, userId: user?.id })}
+      onFocus={() => warmRouteData("/balance", { locale, userId: user?.id })}
       className={pillClass}
       aria-label={label}
-      onClick={() => {
-        if (sessionRestorePending) return;
-        openSignIn({ blocking: isShopProtectedPath("/balance") });
-      }}
     >
       <span className="flex min-w-0 items-center gap-1.5 px-3 text-[13px] font-semibold leading-none text-foreground">
-        <span className="truncate tabular-nums">0</span>
+        <span className="truncate tabular-nums">{formatCrypto(available)}</span>
         <StarsMark className="h-4 w-4 shrink-0" />
       </span>
-    </button>
+    </LocalizedLink>
   );
 }
 
 export function AppHeader() {
   const pathname = usePathname() || "/";
   const path = stripLocale(pathname);
-  const { user, locale, photoUrl, sessionRestorePending } = useAuth();
-  const { openSignIn } = useTelegramSignIn();
+  const { user, locale, photoUrl } = useAuth();
   const t = dictionaries[locale];
   const { desktopSidebar, sidebarExpanded, onSidebarToggle } = useAppShellChrome();
   const routeTitle = resolveAppHeaderTitle(pathname, t);
@@ -211,8 +184,6 @@ export function AppHeader() {
                 user={user}
                 locale={locale}
                 available={available}
-                sessionRestorePending={sessionRestorePending}
-                openSignIn={openSignIn}
                 label={t.balanceTitle}
               />
               <HeaderProfileControl photoUrl={photoUrl} name={name} label={t.profileTitle} />
@@ -240,8 +211,6 @@ export function AppHeader() {
               user={user}
               locale={locale}
               available={available}
-              sessionRestorePending={sessionRestorePending}
-              openSignIn={openSignIn}
               label={t.balanceTitle}
             />
           </>
