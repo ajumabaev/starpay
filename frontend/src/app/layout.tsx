@@ -17,6 +17,7 @@ import {
   STARPay_SIDEBAR_BOOT,
   STARPay_TG_LOADER,
   STARPay_TG_LOADER_CLEANUP,
+  STARPay_MINI_APP_REDIRECT_BOOT,
   STARPay_TG_SHELL,
   STARPay_VIEWPORT_BOOT,
 } from "@/lib/boot-scripts";
@@ -93,6 +94,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         {/* Native head scripts — next/script in body breaks hydration on Next 16 + React 19. */}
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER_CLEANUP }} />
+        <script dangerouslySetInnerHTML={{ __html: STARPay_MINI_APP_REDIRECT_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_VIEWPORT_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_LOCALE_BOOT }} />

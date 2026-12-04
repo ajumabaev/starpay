@@ -474,7 +474,7 @@ class BroadcastMessageButtonTests(TestCase):
         self.assertEqual(len(markup["inline_keyboard"]), 1)
         cell = markup["inline_keyboard"][0][0]
         self.assertEqual(cell["text"], "📱 Открыть StarPay")
-        self.assertEqual(cell["web_app"]["url"], "https://example.com/ru")
+        self.assertEqual(cell["web_app"]["url"], "https://example.com/shop")
 
     def test_no_buttons_means_no_markup(self):
         from apps.core.broadcast_send import build_message_reply_markup

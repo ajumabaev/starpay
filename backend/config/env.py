@@ -26,18 +26,14 @@ def public_origin() -> str:
 
 
 def webapp_entry_url() -> str:
-    """Mini App entry — must include /{locale} so a root 307 does not drop #tgWebAppData."""
+    """Mini App entry — locale-less /shop; the frontend proxy resolves the locale."""
     origin = public_origin()
-    try:
-        parsed = urlparse(origin)
-    except Exception:  # noqa: BLE001
-        return f"{origin}/en"
-    segments = [s for s in parsed.path.split("/") if s]
-    if len(segments) >= 2 and segments[-1] == "shop" and segments[-2] in {"en", "ru", "uz"}:
-        return origin
-    if segments and segments[-1] in {"en", "ru", "uz"}:
-        return f"{origin}/shop"
-    return f"{origin}/en/shop"
+    # Drop any trailing /{locale} or /{locale}/shop already present in PUBLIC_ORIGIN.
+    for tail in ("/en/shop", "/ru/shop", "/uz/shop", "/en", "/ru", "/uz"):
+        if origin.endswith(tail):
+            origin = origin[: -len(tail)]
+            break
+    return f"{origin.rstrip('/')}/shop"
 
 
 def allowed_hosts() -> list[str]:

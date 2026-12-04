@@ -16,7 +16,9 @@ function landingBlocked(pathname: string): boolean {
 export function TelegramMiniAppRedirect({ children }: { children?: ReactNode }) {
   const pathname = usePathname() || "/";
   const router = useLocalizedRouter();
-  const [hold, setHold] = useState(false);
+  // Lazy initializer: the very first client render already blocks the landing instead of
+  // waiting for useLayoutEffect, so there is no client-side flash after hydration.
+  const [hold, setHold] = useState(() => landingBlocked(pathname));
 
   useLayoutEffect(() => {
     if (!landingBlocked(pathname)) {

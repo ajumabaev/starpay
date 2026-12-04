@@ -33,7 +33,7 @@ TELEGRAM_RETRY_SECONDS = 5
 TELEGRAM_MAX_ATTEMPTS = 36
 
 WEBAPP_PAGES = {
-    "home": "",
+    "home": "/shop",
     "stars": "/stars",
     "gifts": "/gifts",
 }
@@ -58,17 +58,18 @@ def support_url() -> str:
 
 def webapp_origin() -> str:
     base = webapp_url()
+    # Strip any locale/shop segments the entry URL may carry (e.g. /en/shop)
+    # so button URLs stay clean: https://host/shop, /stars, /gifts.
     for loc in SUPPORTED:
-        suffix = f"/{loc}"
-        if base.endswith(suffix):
-            return base[: -len(suffix)]
+        for tail in (f"/{loc}/shop", f"/{loc}"):
+            if base.endswith(tail):
+                return base[: -len(tail)]
     return base
 
 
 def webapp_page(locale: str, page_key: str) -> str:
-    loc = locale if locale in SUPPORTED else "en"
-    path = WEBAPP_PAGES.get(page_key, "")
-    return f"{webapp_origin()}/{loc}{path}"
+    _ = locale  # URLs are locale-less; the frontend proxy resolves the locale.
+    return f"{webapp_origin()}{WEBAPP_PAGES.get(page_key, '/shop')}"
 
 
 def webapp_button(locale: str, page_key: str, label_key: str) -> InlineKeyboardButton:

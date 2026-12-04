@@ -15,9 +15,9 @@ BUTTON_PRESET_CHOICES = [
 
 DEFAULT_BUTTON_LABELS: dict[str, dict[str, str]] = {
     PRESET_OPEN_STARPAY: {
-        "en": "📱 Open StarPay",
-        "ru": "📱 Открыть StarPay",
-        "uz": "📱 StarPay ni ochish",
+        "en": "📱 Open",
+        "ru": "📱 Открыть",
+        "uz": "📱 Ochish",
     },
 }
 
@@ -30,19 +30,19 @@ def normalize_locale(locale: str | None) -> str:
 
 def webapp_origin() -> str:
     base = (getattr(settings, "WEBAPP_ENTRY_URL", None) or settings.PUBLIC_ORIGIN or "").rstrip("/")
+    # Strip any locale/shop segments the entry URL may carry (e.g. /en/shop).
     for loc in SUPPORTED_LOCALES:
-        suffix = f"/{loc}"
-        if base.endswith(suffix):
-            return base[: -len(suffix)]
+        for tail in (f"/{loc}/shop", f"/{loc}"):
+            if base.endswith(tail):
+                return base[: -len(tail)]
     return base.rstrip("/")
 
 
 def webapp_page_url(locale: str, page_key: str = "home") -> str:
-    """Same path rules as bot/main.py WEBAPP_PAGES."""
-    loc = normalize_locale(locale)
-    paths = {"home": "", "stars": "/stars", "gifts": "/gifts"}
-    path = paths.get(page_key, "")
-    return f"{webapp_origin()}/{loc}{path}"
+    """Same path rules as bot/main.py WEBAPP_PAGES (locale-less)."""
+    _ = locale
+    paths = {"home": "/shop", "stars": "/stars", "gifts": "/gifts"}
+    return f"{webapp_origin()}{paths.get(page_key, '/shop')}"
 
 
 def pick_locale_text(texts: dict[str, str], locale: str | None) -> str:

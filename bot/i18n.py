@@ -17,7 +17,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "welcome_anon": "Buy Stars, Premium and NFT — fast and for less",
         "btn_stars": "⭐ Buy Stars",
         "btn_gifts": "🎁 Gifts",
-        "btn_open_app": "📱 Open StarPay",
+        "btn_open_app": "📱 Open",
         "btn_support": "🆘 Support",
         "btn_faq_back": "← FAQ",
         "help": (
@@ -59,7 +59,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "welcome_anon": "Покупайте Stars, Premium и NFT, быстро и дешевле",
         "btn_stars": "⭐ Купить Stars",
         "btn_gifts": "🎁 Подарки",
-        "btn_open_app": "📱 Открыть StarPay",
+        "btn_open_app": "📱 Открыть",
         "btn_support": "🆘 Поддержка",
         "btn_faq_back": "← Назад",
         "help": (
@@ -103,7 +103,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "welcome_anon": "Stars, Premium va NFT — tezroq va arzonroq",
         "btn_stars": "⭐ Stars sotib olish",
         "btn_gifts": "🎁 Sovg'alar",
-        "btn_open_app": "📱 StarPay ni ochish",
+        "btn_open_app": "📱 Ochish",
         "btn_support": "🆘 Yordam",
         "btn_faq_back": "← Orqaga",
         "help": (
