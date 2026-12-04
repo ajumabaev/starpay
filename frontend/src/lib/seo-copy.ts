@@ -47,7 +47,7 @@ const COPY: Record<Locale, LandingSeoCopy> = {
     ],
     ogAlt: "StarPay — Telegram Stars, Premium и подарки за сумы",
     definition:
-      "StarPay — магазин в Telegram для покупки Stars, Premium, подарков и NFT за узбекские сумы. Оплата через Click или Payme, покупка приходит в Telegram.",
+      "StarPay — магазин в Telegram для покупки Stars, Premium, подарков и NFT за узбекские сумы. Оплата через Click или Payme, покупка приходит в Telegram. Бонусы за задания и реферальная программа — Stars на баланс.",
     heroPhoneAlts: [
       "Главный экран магазина StarPay в Telegram со Stars, Premium и подарками",
       "Экран покупки Telegram Stars в StarPay с ценами в сумах",

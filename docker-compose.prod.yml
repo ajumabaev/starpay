@@ -46,7 +46,7 @@ services:
       && python manage.py sync_bot
       && (python manage.py sync_telegram_gifts || true)
       && python manage.py collectstatic --noinput
-      && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 1 --threads 4 --worker-class gthread --timeout 120"
+      && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 1 --threads 16 --worker-class gthread --timeout 120"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=2)\""]
       interval: 15s

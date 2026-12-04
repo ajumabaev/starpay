@@ -17,6 +17,18 @@ function overview(): string[] {
     "",
     `${SITE_NAME} serves customers in Uzbekistan. Prices are in Uzbekistani so'm (UZS). The site and the Telegram Mini App are available in Uzbek, Russian and English. Payment methods: Click and Payme. Purchases are delivered to the Telegram account the customer specifies, usually within a few minutes.`,
     "",
+    "## What you can buy",
+    "- Telegram Stars — top up any @username or send Stars as a gift",
+    "- Telegram Premium — 3/6/12 months, for yourself or as a gift",
+    "- Telegram gifts — unlimited gifts and collectible NFT gifts, delivered to Telegram",
+    "- NFT marketplace — browse, buy and manage NFT gifts",
+    "- Volume discounts on Stars and Premium (bigger order, cheaper per unit)",
+    "",
+    "## Bonuses and referral",
+    "- Tasks: complete tasks in the app and earn Stars on your balance",
+    "- Referral program: invite friends with your link, earn a share of their purchases in Stars",
+    "- Bonus Stars can be spent in the shop or used to top up Telegram",
+    "",
     "## Main pages",
     ...APP_LANGUAGES.map(({ id, label }) => `- [${SITE_NAME} — ${label}](${localizedUrl(id, "/")}): ${getLandingSeoCopy(id).description}`),
     "",
@@ -71,10 +83,22 @@ export function buildLlmsTxt(): string {
 }
 
 /** /llms-full.txt — the same facts plus current prices. */
+function giftSampleLines(data: LandingServerData): string[] {
+  const gifts = data.gifts?.items ?? [];
+  if (!gifts.length) return [];
+  const lines: string[] = ["Telegram gifts (sample, UZS):"];
+  for (const gift of gifts.slice(0, 5)) {
+    const price = Math.round(Number(gift.amount_fiat));
+    if (!Number.isFinite(price) || price <= 0) continue;
+    lines.push(`- ${gift.title ?? gift.gift_id}: ${price} UZS`);
+  }
+  return lines.length > 1 ? lines : [];
+}
+
 export function buildLlmsFullTxt(data: LandingServerData): string {
   const sections: string[] = [...overview()];
 
-  const prices = priceLines("en", data);
+  const prices = [...priceLines("en", data), ...giftSampleLines(data)];
   if (prices.length) {
     sections.push(`## Current prices (UZS, updated ${data.updatedAt})`, "", ...prices, "");
   }

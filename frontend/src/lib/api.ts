@@ -2,7 +2,7 @@ import { isDesignMode } from "@/lib/design-mode";
 import { designMockFetch } from "@/lib/design-mock-api";
 import { getCurrentLocale } from "@/lib/locale-preference";
 import { markSessionExpired } from "@/lib/session-expired-store";
-import { telegramLaunchExpected } from "@/lib/telegram-webapp";
+import { getTelegramWebApp, telegramLaunchExpected } from "@/lib/telegram-webapp";
 
 const API_PREFIX = "/api";
 
@@ -30,7 +30,12 @@ type ApiFetchOptions = RequestInit & {
  */
 export type SessionRecovery = "ok" | "denied" | "unavailable";
 
-let refreshPromise: Promise<SessionRecovery> | null = null;
+export type RefreshSessionResult<T = unknown> = {
+  state: SessionRecovery;
+  user?: T;
+};
+
+let refreshPromise: Promise<RefreshSessionResult> | null = null;
 let reauthPromise: Promise<SessionRecovery> | null = null;
 let ensureSessionPromise: Promise<SessionRecovery> | null = null;
 
@@ -59,17 +64,15 @@ async function waitForTelegramInitData(timeoutMs: number): Promise<string> {
   if (typeof window === "undefined" || !telegramLaunchExpected()) return "";
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    const tg = (window as any)?.Telegram?.WebApp;
-    const initData = (tg?.initData || "").trim();
-    if (initData) return initData;
-    try {
-      tg?.ready?.();
-    } catch {
-      // ignore
+    const tg = getTelegramWebApp();
+    if (tg) {
+      // telegram-web-app.js populates initData synchronously on load; if the object
+      // already exists with empty initData, this is Telegram's in-app browser, not a Mini App.
+      return String(tg.initData || "").trim();
     }
     await new Promise((r) => setTimeout(r, 50));
   }
-  return String((window as any)?.Telegram?.WebApp?.initData || "").trim();
+  return String(getTelegramWebApp()?.initData || "").trim();
 }
 
 function clientTimezone(): string | null {
@@ -80,24 +83,42 @@ function clientTimezone(): string | null {
   }
 }
 
-async function tryRefreshSession(): Promise<SessionRecovery> {
+async function tryRefreshSessionDetail<T = unknown>(): Promise<RefreshSessionResult<T>> {
   if (!refreshPromise) {
-    refreshPromise = (async () => {
+    refreshPromise = (async (): Promise<RefreshSessionResult> => {
       try {
         const res = await fetch(`${getApiBase()}/auth/refresh`, {
           method: "POST",
           credentials: "include",
           cache: "no-store",
         });
-        return recoveryFromResponse(res);
+        const state = recoveryFromResponse(res);
+        if (state !== "ok") return { state };
+        try {
+          const data = (await res.json()) as { user?: unknown };
+          return { state, user: data?.user };
+        } catch {
+          return { state };
+        }
       } catch {
-        return "unavailable";
+        return { state: "unavailable" };
       }
     })().finally(() => {
       refreshPromise = null;
     });
   }
-  return refreshPromise;
+  return (await refreshPromise) as RefreshSessionResult<T>;
+}
+
+async function tryRefreshSession(): Promise<SessionRecovery> {
+  return (await tryRefreshSessionDetail()).state;
+}
+
+/** Browser-only cookie refresh — never polls Telegram and returns the user payload directly. */
+export async function refreshBrowserSession<T = unknown>(): Promise<RefreshSessionResult<T>> {
+  if (typeof window === "undefined") return { state: "unavailable" };
+  if (isDesignMode()) return { state: "ok" };
+  return tryRefreshSessionDetail<T>();
 }
 
 async function tryTelegramReauth(waitMs = 2000): Promise<SessionRecovery> {
@@ -108,6 +129,7 @@ async function tryTelegramReauth(waitMs = 2000): Promise<SessionRecovery> {
   if (!reauthPromise) {
     reauthPromise = (async () => {
       try {
+        const referralCode = getTelegramWebApp()?.initDataUnsafe?.start_param || null;
         const res = await fetch(`${getApiBase()}/auth/telegram`, {
           method: "POST",
           credentials: "include",
@@ -118,6 +140,7 @@ async function tryTelegramReauth(waitMs = 2000): Promise<SessionRecovery> {
             "Accept-Language": getCurrentLocale(),
           },
           body: JSON.stringify({
+            referral_code: referralCode,
             timezone: clientTimezone(),
           }),
         });

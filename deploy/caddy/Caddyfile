@@ -53,13 +53,8 @@
 			header_up X-Forwarded-For {client_ip}
 			# Preserve edge scheme (Cloudflare / upstream proxy). Do not force local http.
 			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
-			# Soft active checks: one slow/busy worker must not black-hole the only upstream.
-			health_uri /api/health/
-			health_interval 20s
-			health_timeout 8s
-			health_fails 3
-			fail_duration 5s
-			max_fails 3
+			# Single backend upstream: do not mark it unhealthy (there is no failover,
+			# and active/passive failure windows caused 20-50s 503 blackouts under load).
 			flush_interval -1
 			transport http {
 				dial_timeout 5s

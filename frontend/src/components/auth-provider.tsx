@@ -5,16 +5,16 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { SplashScreen } from "@/components/splash-screen";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { StatusPage } from "@/components/status-page";
-import { apiFetch, ClientApiError, ensureSessionState } from "@/lib/api";
+import { apiFetch, ClientApiError, refreshBrowserSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
 import { dictionaries, type Locale } from "@/lib/i18n";
-import { getLocaleFromPathname, isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
+import { isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
 import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
-import { configureTelegramCompactViewport, isTelegramMiniApp, telegramLaunchExpected } from "@/lib/telegram-webapp";
+import { configureTelegramCompactViewport, getTelegramWebApp, isTelegramMiniApp, telegramLaunchExpected } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
@@ -132,23 +132,48 @@ export function useAuth() {
   return ctx;
 }
 
-function readTelegramPhotoUrl(): string | null {
-  if (typeof window === "undefined") return null;
-  return (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user?.photo_url || null;
+const SESSION_HINT_KEY = "starpay-has-session";
+
+function hasSessionHint(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SESSION_HINT_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
-async function ensureTelegramReady(timeoutMs = 1200): Promise<any | null> {
+function writeSessionHint(present: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (present) window.localStorage.setItem(SESSION_HINT_KEY, "1");
+    else window.localStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // storage disabled
+  }
+}
+
+function readTelegramPhotoUrl(): string | null {
+  return getTelegramWebApp()?.initDataUnsafe?.user?.photo_url || null;
+}
+
+async function ensureTelegramReady(timeoutMs = 400): Promise<ReturnType<typeof getTelegramWebApp>> {
   if (typeof window === "undefined" || !telegramLaunchExpected()) return null;
+  const immediate = getTelegramWebApp();
+  if (immediate) {
+    configureTelegramCompactViewport(immediate);
+    return immediate;
+  }
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    const tg = (window as any)?.Telegram?.WebApp;
+    const tg = getTelegramWebApp();
     if (tg) {
       configureTelegramCompactViewport(tg);
       return tg;
     }
     await new Promise((r) => setTimeout(r, 50));
   }
-  return (window as any)?.Telegram?.WebApp ?? null;
+  return getTelegramWebApp();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -164,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   userRef.current = user;
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [browserAvatarUrl, setBrowserAvatarUrl] = useState<string | null>(null);
   const adoptedUserIdRef = useRef<number | null>(null);
   const initialProbeDoneRef = useRef(false);
 
@@ -172,49 +198,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => setRestoreSettled(true), 8_000);
     return () => window.clearTimeout(timer);
   }, []);
-  /** Stay on splash until URL locale matches DB locale (avoids device-lang flash). */
-  const awaitingLocaleRef = useRef<Locale | null>(null);
-
   const enterReadyWithUser = useCallback(
     (me: Me) => {
       const adopted = adoptMeOnboardingProgress(me);
+      writeSessionHint(true);
       setUser(adopted);
-      if (isDesignMode()) {
-        awaitingLocaleRef.current = null;
-        setBoot("ready");
-        return;
-      }
-      if (!isKnownLanguage(adopted.locale)) {
-        awaitingLocaleRef.current = null;
-        setBoot("ready");
-        return;
-      }
-      writeStoredLocale(adopted.locale);
-      const pathLocale = getLocaleFromPathname(
-        typeof window !== "undefined" ? window.location.pathname : pathname,
-      );
-      if (pathLocale === adopted.locale) {
-        // Persist DB locale for proxy cookie; stay on splash only if state still wrong.
+      if (!isDesignMode() && isKnownLanguage(adopted.locale)) {
+        writeStoredLocale(adopted.locale);
         setLocale(adopted.locale);
-        awaitingLocaleRef.current = null;
-        setBoot("ready");
-        return;
       }
-      // Apply DB locale while splash is still up; ready only after path catches up.
-      awaitingLocaleRef.current = adopted.locale;
-      setLocale(adopted.locale);
-    },
-    [pathname, setLocale],
-  );
-
-  useEffect(() => {
-    const want = awaitingLocaleRef.current;
-    if (!want || boot !== "splash") return;
-    if (locale === want && getLocaleFromPathname(pathname) === want) {
-      awaitingLocaleRef.current = null;
+      // Open the gate right away — don't hold splash across a locale router.replace.
       setBoot("ready");
-    }
-  }, [boot, locale, pathname]);
+    },
+    [setLocale],
+  );
 
   useEffect(() => {
     if (!user || adoptedUserIdRef.current === user.id) return;
@@ -234,6 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateMe = useCallback((me: Me) => {
+    writeSessionHint(true);
     setUser(me);
   }, []);
 
@@ -241,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     stopAnalytics();
     invalidateQueryCache();
     clearSessionExpired();
+    writeSessionHint(false);
     setUser(null);
     kickWarmAppData({ locale, userId: null, configVersion: publicConfig?.config_version });
   }, [locale, publicConfig?.config_version]);
@@ -291,16 +290,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           typeof window !== "undefined" ? window.location.pathname : pathname,
         );
 
-        // Open web (no Telegram script expected): ask /me right away, in parallel with the config,
-        // instead of refresh → /me one after another. 401 just means "no valid access cookie".
-        const earlyMe: Promise<{ me: Me } | { error: unknown }> | null =
-          !telegramLaunchExpected() && !isPublicGuestBootPath(bootPath)
-            ? apiFetch<Me>("/me", { skipAuthRefresh: true }).then(
-                (me) => ({ me }),
-                (error: unknown) => ({ error }),
-              )
-            : null;
-
         if (isLandingDev() && isMarketingHomePath(bootPath)) {
           try {
             const config = await apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true });
@@ -312,18 +301,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Telegram poll + config in parallel — splash is gate-only.
-        const [tg, config] = await Promise.all([
-          ensureTelegramReady(),
-          apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true }).catch(() => null),
-        ]);
+        // Kick /public/config immediately while resolving Telegram WebApp (0ms when already loaded).
+        const configPromise = apiFetch<PublicConfig>("/public/config", {
+          skipAuthRefresh: true,
+        }).catch(() => null);
+
+        const tg = await ensureTelegramReady();
         if (cancelled) return;
         setPhotoUrl(readTelegramPhotoUrl());
-        if (config) setPublicConfig(config);
-        if (config && isMaintenanceConfig(config)) {
-          setBoot("maintenance");
-          return;
-        }
 
         // Mini App never shows the landing: start the /shop navigation now, behind the
         // splash, so it is already there when the gate opens (no blank frame).
@@ -331,28 +316,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (miniAppOnLanding) router.replace("/shop");
 
         if (isPublicGuestBootPath(bootPath) && !miniAppOnLanding) {
-          if (!cancelled) setBoot("ready");
-          return;
-        }
-
-        if (!tg?.initData) {
+          const config = await configPromise;
+          if (cancelled) return;
+          if (config) setPublicConfig(config);
           if (config && isMaintenanceConfig(config)) {
             setBoot("maintenance");
             return;
           }
+          setBoot("ready");
+          return;
+        }
+
+        if (!tg?.initData) {
+          // Open web: fetch /me in parallel with /public/config; on 401 use browser-only
+          // refresh (which already returns `user`, avoiding a second /me and never polling TG).
           if (!cancelled) setBrowserSessionProbing(true);
-          initialProbeDoneRef.current = true; // this boot path is the session probe
+          initialProbeDoneRef.current = true;
           try {
-            const early = earlyMe ? await earlyMe : null;
+            const [config, early] = await Promise.all([
+              configPromise,
+              apiFetch<Me>("/me", { skipAuthRefresh: true }).then(
+                (me) => ({ me }),
+                (error: unknown) => ({ error }),
+              ),
+            ]);
+            if (cancelled) return;
+            if (config) setPublicConfig(config);
+            if (config && isMaintenanceConfig(config)) {
+              setBoot("maintenance");
+              return;
+            }
+
             let me: Me;
-            if (early && "me" in early) {
+            if ("me" in early) {
               me = early.me;
             } else {
-              const failure = early && "error" in early ? early.error : null;
+              const failure = early.error;
               // Only an expired access cookie (401) is worth a refresh; network / 5xx → guest view.
-              if (failure && !(failure instanceof ClientApiError && failure.status === 401)) throw failure;
-              if ((await ensureSessionState()) !== "ok") throw new ClientApiError("AUTH_REQUIRED", "", 401);
-              me = await apiFetch<Me>("/me", { skipAuthRefresh: true });
+              if (!(failure instanceof ClientApiError && failure.status === 401)) throw failure;
+              const refreshed = await refreshBrowserSession<Me>();
+              if (refreshed.state !== "ok") {
+                if (refreshed.state === "denied") writeSessionHint(false);
+                throw new ClientApiError("AUTH_REQUIRED", "", 401);
+              }
+              me = refreshed.user ?? (await apiFetch<Me>("/me", { skipAuthRefresh: true }));
             }
             if (cancelled) return;
             startAnalyticsSession();
@@ -369,7 +376,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               kickWarmAppData({
                 locale,
                 userId: null,
-                configVersion: config?.config_version,
               });
             }
             return;
@@ -381,42 +387,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        // Mini App: run auth in parallel with /public/config.
+        // Brand-new users (no session hint) go straight to POST /auth/telegram (1 round-trip).
+        // Returning users try GET /me (skipAuthRefresh) and fall straight to POST /auth/telegram on 401.
         const referralCode = tg.initDataUnsafe?.start_param || undefined;
         const clientTimezone =
           typeof Intl !== "undefined"
             ? Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
             : undefined;
 
-        try {
-          const me = await apiFetch<Me>("/me");
-          if (me.telegram_id && tg.initDataUnsafe?.user?.id && me.telegram_id !== tg.initDataUnsafe.user.id) {
-            await apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true });
-            throw new ClientApiError("SESSION_MISMATCH", "", 401);
-          }
-          if (cancelled) return;
-          startAnalyticsSession();
-          enterReadyWithUser(me);
-          kickWarmAppData({
-            locale: me.locale || locale,
-            userId: me.id,
-            configVersion: config?.config_version,
-          });
-          return;
-        } catch (error) {
-          const err = error as ClientApiError;
-          if (err.code === "USER_BLOCKED") {
-            if (!cancelled) setBoot("blocked");
-            return;
-          }
-          if (err.code === "MAINTENANCE_MODE") {
-            if (!cancelled) setBoot("maintenance");
-            return;
-          }
-        }
-
-        // Access/refresh dead — full Telegram login (sets new cookies).
-        try {
-          await ensureSessionState({ force: true });
+        const loginWithTelegram = async (): Promise<Me> => {
           const login = await apiFetch<{ user: Me }>("/auth/telegram", {
             method: "POST",
             body: JSON.stringify({
@@ -425,48 +405,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }),
             skipAuthRefresh: true,
           });
-          if (cancelled) return;
-          startAnalyticsSession();
-          enterReadyWithUser(login.user);
-          kickWarmAppData({
-            locale: login.user.locale || locale,
-            userId: login.user.id,
-            configVersion: config?.config_version,
-          });
-        } catch (error) {
-          const err = error as ClientApiError;
-          if (err.code === "USER_BLOCKED") {
-            if (!cancelled) setBoot("blocked");
-            return;
+          return login.user;
+        };
+
+        const resolveMiniAppUser = async (): Promise<Me> => {
+          if (!hasSessionHint()) {
+            return loginWithTelegram();
           }
-          if (err.code === "MAINTENANCE_MODE") {
-            if (!cancelled) setBoot("maintenance");
-            return;
-          }
-          // Last resort: maybe ensureSession already restored cookies — retry /me.
           try {
             const me = await apiFetch<Me>("/me", { skipAuthRefresh: true });
-            if (cancelled) return;
-            startAnalyticsSession();
-            enterReadyWithUser(me);
-            kickWarmAppData({
-              locale: me.locale || locale,
-              userId: me.id,
-              configVersion: config?.config_version,
-            });
-            return;
-          } catch {
-            // fall through
-          }
-          if (!cancelled) {
-            if (isTelegramMiniApp()) {
-              showToast(localizeApiError(error, locale), "error");
-              setBoot("session_expired");
-            } else {
-              handleBrowserAuthLoss();
-              setBoot("ready");
+            if (me.telegram_id && tg.initDataUnsafe?.user?.id && me.telegram_id !== tg.initDataUnsafe.user.id) {
+              await apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true }).catch(() => undefined);
+              writeSessionHint(false);
+              return loginWithTelegram();
             }
+            return me;
+          } catch (error) {
+            const err = error as ClientApiError;
+            if (err.code === "USER_BLOCKED" || err.code === "MAINTENANCE_MODE") throw error;
+            return loginWithTelegram();
           }
+        };
+
+        const [config, authOutcome] = await Promise.all([
+          configPromise,
+          resolveMiniAppUser().then(
+            (me) => ({ me }),
+            (error: unknown) => ({ error }),
+          ),
+        ]);
+        if (cancelled) return;
+        if (config) setPublicConfig(config);
+        if (config && isMaintenanceConfig(config)) {
+          setBoot("maintenance");
+          return;
+        }
+
+        if ("me" in authOutcome) {
+          startAnalyticsSession();
+          enterReadyWithUser(authOutcome.me);
+          kickWarmAppData({
+            locale: authOutcome.me.locale || locale,
+            userId: authOutcome.me.id,
+            configVersion: config?.config_version,
+          });
+          return;
+        }
+
+        const err = authOutcome.error as ClientApiError;
+        if (err?.code === "USER_BLOCKED") {
+          setBoot("blocked");
+          return;
+        }
+        if (err?.code === "MAINTENANCE_MODE") {
+          setBoot("maintenance");
+          return;
+        }
+        if (isTelegramMiniApp()) {
+          showToast(localizeApiError(authOutcome.error, locale), "error");
+          setBoot("session_expired");
+        } else {
+          handleBrowserAuthLoss();
+          setBoot("ready");
         }
       } catch (error) {
         const err = error as ClientApiError;
@@ -496,9 +496,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const softRefresh = (initialGuestProbe = false) => {
       if (isTelegramMiniApp()) return;
       if (initialGuestProbe) setBrowserSessionProbing(true);
-      void ensureSessionState()
-        .then(async (state) => {
-          if (state === "ok") {
+      void refreshBrowserSession<Me>()
+        .then(async (res) => {
+          if (res.state === "ok") {
+            if (res.user) {
+              writeSessionHint(true);
+              setUser(adoptMeOnboardingProgress(res.user));
+              return;
+            }
             // A failed /me here is not a lost session — apiFetch already ends it on a real 401.
             await refreshMe().catch((error: unknown) => {
               console.warn("[auth] session refresh: /me failed", error);
@@ -506,7 +511,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
           // Only a definitive refusal signs the user out; network / 5xx keep the session.
-          if (state === "denied" && userRef.current) handleBrowserAuthLoss();
+          if (res.state === "denied") {
+            writeSessionHint(false);
+            if (userRef.current) handleBrowserAuthLoss();
+          }
         })
         .finally(() => {
           if (initialGuestProbe) {
@@ -600,10 +608,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
-  // Mini App hands us photo_url; the open web has no Telegram data, so use the
-  // cached profile-photo proxy by Telegram id (404 → UserAvatar shows the initial).
-  const avatarUrl =
-    photoUrl ?? (user?.telegram_id ? `/api/recipients/photo/${user.telegram_id}` : null);
+  // Open web only (never Mini App): silently resolve avatar via Fragment when the user has a username.
+  // No username → skip request and let UserAvatar render the letter initial.
+  useEffect(() => {
+    if (isDesignMode() || isTelegramMiniApp()) {
+      setBrowserAvatarUrl(null);
+      return;
+    }
+    const username = (user?.telegram_username || "").trim();
+    if (!user || !username) {
+      setBrowserAvatarUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void apiFetch<{ photo_url?: string | null }>("/me/avatar", { skipAuthRefresh: true })
+      .then((res) => {
+        if (!cancelled) setBrowserAvatarUrl(res.photo_url || null);
+      })
+      .catch(() => {
+        if (!cancelled) setBrowserAvatarUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.telegram_username]);
+
+  // Mini App uses initDataUnsafe.user.photo_url; open web uses the silent Fragment lookup above.
+  const avatarUrl = photoUrl ?? (isTelegramMiniApp() ? null : browserAvatarUrl);
 
   const value = useMemo(
     () => ({

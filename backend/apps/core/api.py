@@ -797,6 +797,35 @@ def me(request):
     return _user_payload(user)
 
 
+@router.get("/me/avatar")
+def me_avatar(request):
+    """Browser-only avatar via cached Fragment username lookup (silent null on miss/no username)."""
+    user = _require_user(request)
+    handle = (user.telegram_username or "").strip().lstrip("@").lower()
+    if not handle:
+        return {"photo_url": None}
+
+    from django.core.cache import cache
+
+    cache_key = f"me_fragment_avatar_v1:{handle}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return {"photo_url": cached or None}
+
+    photo_url: str | None = None
+    try:
+        info = lookup_stars_recipient(handle)
+        raw = (info.get("photo_url") or "").strip()
+        if raw.startswith("http://") or raw.startswith("https://"):
+            photo_url = raw
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("me_avatar_fragment_lookup_failed handle=%s err=%s", handle, exc)
+
+    # Cache hits for 6h and negative results for 30m so we never hammer Fragment.
+    cache.set(cache_key, photo_url or "", timeout=21600 if photo_url else 1800)
+    return {"photo_url": photo_url}
+
+
 @router.get("/me/channel-subscription")
 def me_channel_subscription(request):
     """News-channel membership for the visit ActionSheet."""
