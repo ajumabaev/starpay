@@ -387,7 +387,7 @@ export default function BalanceTopupPage() {
   usePageOnboardingReady("/balance/topup", (bounds != null || pendingLocked) && !pendingLocked);
 
   return (
-    <PageContainer className="flex min-h-0 flex-1 flex-col !pb-3 !pt-4">
+    <PageContainer maxWidth="buy-form" className="flex min-h-0 flex-1 flex-col !pb-3 !pt-4">
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-2" data-onboard="balance-topup-amount">
         <div className="flex items-center justify-center gap-2.5">
           <span

@@ -146,7 +146,7 @@ export default function WithdrawFormPage() {
   });
 
   return (
-    <PageContainer className="flex flex-col gap-4">
+    <PageContainer maxWidth="buy-form" className="flex flex-col gap-4">
       {!withdrawEnabled ? (
         <p className="text-xs text-destructive">{t.withdrawDisabled}</p>
       ) : null}

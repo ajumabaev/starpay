@@ -15,7 +15,11 @@ export function DesktopMainBottomCta() {
 
   if (!desktop || hidden || !bar) return null;
 
-  const narrowBuyForm = pathname === "/stars" || pathname === "/premium";
+  const narrowBuyForm =
+    pathname === "/stars" ||
+    pathname === "/premium" ||
+    pathname === "/balance/topup" ||
+    pathname === "/rewards/withdraw";
 
   return (
     <section

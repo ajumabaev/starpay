@@ -567,7 +567,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     } as T;
   }
   if (pathname === "/public/stars-quote" && method === "GET") {
-    const qty = Math.max(1, Math.floor(Number(query.quantity) || 1000));
+    const qty = Math.max(1, Math.floor(Number(query.get("quantity")) || 1000));
     return {
       ...mockLandingStarsRow(qty),
       volume_discounts: MOCK_CONFIG.stars_volume_discounts,

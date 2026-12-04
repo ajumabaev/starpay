@@ -62,19 +62,23 @@ export default function ProfileSettingsPage() {
 
   return (
     <PageContainer className="flex flex-col gap-2">
-      <div className="divide-y divide-border-subtle overflow-hidden rounded-[16px] bg-surface">
-        <SettingsPickerRow
-          label={t.profileLanguage}
-          trailing={getLanguageLabel(languageId)}
-          icon={<Translate className="h-[22px] w-[22px]" weight="regular" />}
-          onClick={() => setSheet("language")}
-        />
-        <SettingsPickerRow
-          label={t.profileCurrency}
-          trailing={currencyId}
-          icon={<CurrencyDollar className="h-[22px] w-[22px]" weight="regular" />}
-          onClick={() => setSheet("currency")}
-        />
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:gap-3">
+        <div className="divide-y divide-border-subtle overflow-hidden rounded-[16px] bg-surface lg:divide-y-0">
+          <SettingsPickerRow
+            label={t.profileLanguage}
+            trailing={getLanguageLabel(languageId)}
+            icon={<Translate className="h-[22px] w-[22px]" weight="regular" />}
+            onClick={() => setSheet("language")}
+          />
+        </div>
+        <div className="divide-y divide-border-subtle overflow-hidden rounded-[16px] bg-surface lg:divide-y-0">
+          <SettingsPickerRow
+            label={t.profileCurrency}
+            trailing={currencyId}
+            icon={<CurrencyDollar className="h-[22px] w-[22px]" weight="regular" />}
+            onClick={() => setSheet("currency")}
+          />
+        </div>
       </div>
 
       <ActionSheet
