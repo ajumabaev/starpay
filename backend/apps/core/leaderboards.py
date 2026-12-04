@@ -97,7 +97,7 @@ def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
     return out
 
 
-def build_leaderboards(*, viewer: User) -> dict[str, Any]:
+def build_leaderboards(*, viewer: User | None) -> dict[str, Any]:
     tz = resolve_user_timezone(viewer)
     bounds = period_bounds_utc(tz=tz)
     periods: dict[str, dict[str, str]] = {}

@@ -1,5 +1,6 @@
 "use client";
 
+import { SidebarSimple } from "@phosphor-icons/react";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
@@ -111,7 +112,7 @@ export function AppHeader() {
   const { user, locale, photoUrl, sessionRestorePending } = useAuth();
   const { openSignIn } = useTelegramSignIn();
   const t = dictionaries[locale];
-  const { desktopSidebar } = useAppShellChrome();
+  const { desktopSidebar, sidebarExpanded, onSidebarToggle } = useAppShellChrome();
   const routeTitle = resolveAppHeaderTitle(pathname, t);
   const titleState = useHeaderTitleState();
   const shopHomeTitle =
@@ -184,6 +185,20 @@ export function AppHeader() {
         {desktopSidebar ? (
           <>
             <div className="flex min-w-0 flex-1 basis-0 items-center justify-start gap-2">
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+                  "text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                )}
+                onClick={onSidebarToggle}
+                aria-controls="starpay-app-sidebar"
+                aria-expanded={sidebarExpanded}
+                aria-label={sidebarExpanded ? t.appSidebarClose : t.appSidebarOpen}
+              >
+                <SidebarSimple size={22} weight="regular" aria-hidden />
+              </button>
               {titleNode}
             </div>
             {showCatalogPill ? (

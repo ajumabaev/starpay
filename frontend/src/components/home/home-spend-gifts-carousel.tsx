@@ -27,11 +27,11 @@ function SpendGiftIconBox() {
 }
 
 export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
-  const { locale, publicConfig } = useAuth();
+  const { locale, publicConfig, user } = useAuth();
   const t = dictionaries[locale];
   const { currencyId } = useAppCurrency();
   const router = useLocalizedRouter();
-  const enabled = Boolean(publicConfig?.spend_gifts_enabled);
+  const enabled = Boolean(user) && Boolean(publicConfig?.spend_gifts_enabled);
   const { data, loading } = useSpendGifts(enabled);
   const [index, setIndex] = useState(0);
 

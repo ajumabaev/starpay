@@ -290,7 +290,7 @@ function OwnedInventory({
       ) : items.length === 0 ? (
         <InventoryEmpty icon={<Cube size={34} weight="duotone" />} copy={t.inventoryEmpty} />
       ) : (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
           {items.map((nft, index) => (
             <InventoryCard
               key={nftRouteId(nft)}
@@ -427,7 +427,7 @@ function InventoryCard({
 }
 
 function InventoryGridSkeleton() {
-  return <div className="grid grid-cols-2 gap-3">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="aspect-square rounded-[14px]" />)}</div>;
+  return <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="aspect-square rounded-[14px]" />)}</div>;
 }
 
 function InventoryEmpty({ icon, copy }: { icon: React.ReactNode; copy: string }) {

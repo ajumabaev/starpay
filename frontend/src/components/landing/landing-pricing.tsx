@@ -390,9 +390,13 @@ function PriceCard({
       {isStars ? (
         <div className="mb-0 flex w-full flex-row items-center justify-center gap-2">
           <StarIcon className="h-5 w-5 shrink-0 text-primary" color="currentColor" />
-          <span className="text-sm font-semibold tabular-nums text-foreground">
-            {formatCrypto(tier.quantity)}
-          </span>
+          {catalogLoading ? (
+            <Skeleton className="h-4 w-12 rounded-full" />
+          ) : (
+            <span className="text-sm font-semibold tabular-nums text-foreground">
+              {formatCrypto(tier.quantity)}
+            </span>
+          )}
         </div>
       ) : (
         <div className="mb-0 flex w-full justify-center">
@@ -405,17 +409,17 @@ function PriceCard({
           <Skeleton className="h-5 w-24 rounded-full" />
         ) : tierPricing ? (
           <>
-            {tierPricing.badge ? <DiscountBadge label={tierPricing.badge} /> : null}
             <div className="flex flex-wrap items-center justify-center gap-1.5">
-              <p className="text-center text-sm font-semibold tabular-nums text-primary">
-                {formatFiatWithShortLabel(locale, tierPricing.saleUzs, "UZS")}
-              </p>
+              {tierPricing.badge ? <DiscountBadge label={tierPricing.badge} /> : null}
               {showRetail ? (
-                <p className="text-center text-xs font-medium tabular-nums text-muted-foreground line-through">
+                <p className="text-xs font-medium tabular-nums text-muted-foreground line-through">
                   {formatFiatWithShortLabel(locale, tierPricing.retailUzs, "UZS")}
                 </p>
               ) : null}
             </div>
+            <p className="text-center text-sm font-semibold tabular-nums text-primary">
+              {formatFiatWithShortLabel(locale, tierPricing.saleUzs, "UZS")}
+            </p>
           </>
         ) : null}
       </div>
@@ -432,9 +436,9 @@ function GiftLandingPriceCardSkeleton() {
       )}
       aria-hidden
     >
-      <Skeleton className="h-20 w-20 rounded-lg" />
-      <Skeleton className="h-4 w-20 rounded-full" />
-      <Skeleton className="h-5 w-24 rounded-full" />
+      <Skeleton className="aspect-square w-[68%] rounded-lg" />
+      <Skeleton className="h-4 w-24 rounded-full lg:h-5 lg:w-28" />
+      <Skeleton className="h-5 w-28 rounded-full lg:h-6 lg:w-32" />
     </div>
   );
 }
@@ -460,27 +464,29 @@ function GiftLandingPriceCard({
       href={LANDING_SHOP_PATH}
       className={cn(
         landingPriceCardLinkClassName,
-        "aspect-[5/6] justify-center gap-2 p-3",
+        "aspect-[5/6] justify-center gap-2 p-3 lg:gap-3 lg:p-5",
       )}
     >
-      <div className="flex flex-1 items-center justify-center">
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <CatalogMediaImage
           src={thumb}
           variant="gift"
           fit="contain"
           surface={false}
-          className="h-20 w-20 rounded-lg bg-transparent"
+          className="aspect-square h-auto w-[68%] rounded-lg bg-transparent"
           loading="lazy"
         />
       </div>
-      <div className="flex w-full flex-col items-center gap-0.5 text-center">
-        <span className="w-full truncate text-xs font-medium text-muted-foreground">{title}</span>
+      <div className="flex w-full flex-col items-center gap-0.5 text-center lg:gap-1">
+        <span className="w-full truncate text-xs font-medium text-muted-foreground lg:text-sm">
+          {title}
+        </span>
         {loadingPrice && !priceLabel ? (
-          <Skeleton className="h-4 w-16 rounded-full" />
+          <Skeleton className="h-4 w-16 rounded-full lg:h-5 lg:w-20" />
         ) : priceLabel ? (
-          <p className="text-sm font-semibold tabular-nums text-foreground">{priceLabel}</p>
+          <p className="text-sm font-semibold tabular-nums text-foreground lg:text-base">{priceLabel}</p>
         ) : (
-          <Skeleton className="h-4 w-16 rounded-full" />
+          <Skeleton className="h-4 w-16 rounded-full lg:h-5 lg:w-20" />
         )}
       </div>
     </LocalizedLink>

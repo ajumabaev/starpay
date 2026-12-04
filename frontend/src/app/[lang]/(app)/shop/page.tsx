@@ -101,13 +101,8 @@ export default function ShopHomePage() {
 
       <HomeDiscountCard />
 
-      <div
-        className={cn(
-          "flex flex-col gap-3 lg:gap-4",
-          user && "lg:flex-row lg:items-stretch",
-        )}
-      >
-        {user ? (
+      {user ? (
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch lg:gap-4">
           <section
             className="flex flex-col rounded-[14px] bg-surface p-4 lg:min-h-0 lg:min-w-0 lg:flex-1 lg:p-5"
             data-onboard="home-referral"
@@ -195,10 +190,9 @@ export default function ShopHomePage() {
               </Button>
             </div>
           </section>
-        ) : null}
-
-        <HomeSpendGiftsCarousel className="lg:min-w-0" />
-      </div>
+          <HomeSpendGiftsCarousel className="lg:min-w-0" />
+        </div>
+      ) : null}
 
       <HomeLeaderboardCard />
     </PageContainer>

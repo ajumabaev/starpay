@@ -232,16 +232,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     invalidateQueryCache();
     clearSessionExpired();
     setUser(null);
-  }, []);
+    kickWarmAppData({ locale, userId: null, configVersion: publicConfig?.config_version });
+  }, [locale, publicConfig?.config_version]);
 
-  /** Open web: silent logout + toast — never the Telegram-only session gate. */
+  /** Open web: drop the dead session quietly — never the Telegram-only gate or a toast. */
   const handleBrowserAuthLoss = useCallback(() => {
     if (isTelegramMiniApp()) return;
     signOut();
     void apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true }).catch(() => undefined);
-    showToast(dictionaries[locale].sessionEndedBrowser, "error", 4500, "browser-session-ended");
     setBoot((prev) => (prev === "session_expired" ? "ready" : prev));
-  }, [locale, signOut]);
+  }, [signOut]);
 
   const sessionRestorePending = isBrowserSessionRestorePending(
     boot === "splash",
@@ -323,7 +323,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             });
             return;
           } catch {
-            if (!cancelled) setBoot("ready");
+            if (!cancelled) {
+              setBoot("ready");
+              kickWarmAppData({
+                locale,
+                userId: null,
+                configVersion: config?.config_version,
+              });
+            }
             return;
           } finally {
             if (!cancelled) setBrowserSessionProbing(false);

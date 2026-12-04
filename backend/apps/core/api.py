@@ -203,21 +203,37 @@ def _require_internal(request) -> None:
         raise ClientError("FORBIDDEN", "Forbidden", 403)
 
 
-def _require_user(request, *, mutation: bool = False):
+def _user_from_access_token(request):
+    """Valid access cookie → user. Missing or dead session → None (guest)."""
     token = extract_access_token(request)
     if not token:
-        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+        return None
     try:
         payload = decode_token(token, expected_type="access")
-    except ValueError as exc:
-        raise ClientError("AUTH_REQUIRED", "Authentication required", 401) from exc
+    except ValueError:
+        return None
     user = User.objects.filter(id=payload.get("user_id")).first()
     if not user:
-        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
+        return None
     request.starpay_user = user
+    return user
+
+
+def _require_user(request, *, mutation: bool = False):
+    user = _user_from_access_token(request)
+    if not user:
+        raise ClientError("AUTH_REQUIRED", "Authentication required", 401)
     enforce_client_access(user=user, path=request.path, method=request.method)
     if mutation and request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
         raise ClientError("METHOD_NOT_ALLOWED", "Method not allowed", 405)
+    return user
+
+
+def _optional_user(request):
+    """Public catalog reads: anonymous OK; live session still gets member pricing."""
+    user = _user_from_access_token(request)
+    if user:
+        enforce_client_access(user=user, path=request.path, method=request.method)
     return user
 
 
@@ -862,7 +878,7 @@ def sync_onboarding(request, payload: OnboardingSyncIn):
 
 @router.get("/assets")
 def list_assets(request):
-    _require_user(request)
+    _optional_user(request)
     rows = Asset.objects.filter(is_enabled=True).order_by("symbol")
     items = []
     for a in rows:
@@ -883,7 +899,7 @@ def list_assets(request):
 
 @router.get("/packages")
 def list_packages(request):
-    _require_user(request)
+    _optional_user(request)
     return {"items": list_stars_packages()}
 
 
@@ -958,7 +974,7 @@ def _attach_gift_prices(
 
 @router.get("/gifts")
 def gifts_list(request, locale: str = "en", page: int = 1, page_size: int = 12):
-    user = _require_user(request)
+    user = _optional_user(request)
     page = max(int(page or 1), 1)
     page_size = clamp_page_size(page_size or 12)
     page_size = min(page_size, 48)
@@ -990,7 +1006,7 @@ def gifts_list(request, locale: str = "en", page: int = 1, page_size: int = 12):
 
 @router.get("/gifts/{gift_id}")
 def gifts_detail(request, gift_id: str, locale: str = "en"):
-    user = _require_user(request)
+    user = _optional_user(request)
     gift = (
         TelegramGift.objects.filter(
             gift_id=str(gift_id).strip(),
@@ -1368,7 +1384,7 @@ def nfts_list(
     page_size: int = 12,
 ):
     """Browse Collectible Gift resales from PostgreSQL (Celery-synced)."""
-    user = _require_user(request)
+    user = _optional_user(request)
     page = max(int(page or 1), 1)
     page_size = min(clamp_page_size(page_size or 12), 48)
     cfg = get_or_create_app_config()
@@ -1511,7 +1527,7 @@ def nfts_list(
 @router.get("/nfts/facets")
 def nfts_facets(request):
     """Lightweight filter options — independent of catalog list cache/pagination."""
-    _require_user(request)
+    _optional_user(request)
     cfg = get_or_create_app_config()
     if getattr(cfg, "nft_inventory_enabled", False):
         from .nft_inventory import facets_from_qs, listed_user_nfts_qs
@@ -1663,7 +1679,7 @@ def _proxy_fragment_nft_asset(request, slug: str, *, kind: str, size: str = "med
 
 @router.get("/nfts/{slug}")
 def nfts_detail(request, slug: str):
-    user = _require_user(request)
+    user = _optional_user(request)
     cfg = get_or_create_app_config()
     if getattr(cfg, "nft_inventory_enabled", False):
         from .nft_inventory import get_marketplace_listed_nft, user_nft_to_api_dict
@@ -1739,7 +1755,7 @@ def recipients_validate(request, payload: ValidateRecipientIn):
 
 @router.post("/orders/quote")
 def orders_quote(request, payload: QuoteIn):
-    user = _require_user(request, mutation=True)
+    user = _optional_user(request)
     quote = build_quote(
         asset_symbol=payload.asset,
         fiat_currency=payload.fiat_currency,
@@ -1914,7 +1930,7 @@ def referral_me(request):
 @router.get("/leaderboards")
 def leaderboards(request):
     """Top buyers by spend for the viewer’s local calendar day / week / month."""
-    user = _require_user(request)
+    user = _optional_user(request)
     from .leaderboards import build_leaderboards
 
     return build_leaderboards(viewer=user)
@@ -2163,7 +2179,7 @@ def spend_gifts_claim_detail(request, claim_id: str):
 
 @router.get("/subscriptions/plans")
 def subscriptions_plans(request):
-    _require_user(request)
+    _optional_user(request)
     from .models import SubscriptionPlan
     from .subscriptions import serialize_subscription_plan
 

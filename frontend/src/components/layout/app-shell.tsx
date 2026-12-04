@@ -22,6 +22,7 @@ import { cn } from "@/lib/cn";
 import type { Locale } from "@/lib/i18n/locale";
 import { stripLocale } from "@/lib/i18n/locale";
 import { useBottomCtaState } from "@/lib/hooks/use-bottom-cta";
+import { isAppSidebarIconMode } from "@/lib/app-sidebar";
 import { useAppSidebarState } from "@/lib/hooks/use-app-sidebar-state";
 import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 
@@ -74,6 +75,11 @@ export function AppShell({
       value={{
         desktopSidebar: sidebar.enabled,
         sidebarOpen: sidebar.open,
+        sidebarExpanded:
+          sidebar.enabled &&
+          (sidebar.desktop
+            ? !isAppSidebarIconMode(sidebar.width)
+            : sidebar.open),
         onSidebarToggle: sidebar.toggle,
       }}
     >

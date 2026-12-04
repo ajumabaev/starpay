@@ -11,22 +11,16 @@ import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 export function ShopAuthGate({ children }: { children: ReactNode }) {
   const pathname = stripLocale(usePathname() || "/");
-  const { user, sessionRestorePending } = useAuth();
+  const { user } = useAuth();
   const { openSignIn } = useTelegramSignIn();
+  const needsSignIn = !user && !isTelegramMiniApp() && isShopProtectedPath(pathname);
 
   useLayoutEffect(() => {
-    if (isTelegramMiniApp()) return;
-    if (user) return;
-    if (sessionRestorePending) return;
-    if (!isShopProtectedPath(pathname)) return;
+    if (!needsSignIn) return;
     openSignIn({ blocking: true });
-  }, [openSignIn, pathname, sessionRestorePending, user]);
+  }, [needsSignIn, openSignIn]);
 
-  const hideContent =
-    !user &&
-    !sessionRestorePending &&
-    !isTelegramMiniApp() &&
-    isShopProtectedPath(pathname);
+  const hideContent = needsSignIn;
 
   if (hideContent) {
     return <div className="min-h-dvh bg-background" aria-hidden />;

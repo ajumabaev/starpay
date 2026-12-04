@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { TelegramMiniAppRedirect } from "@/components/auth/telegram-mini-app-redirect";
 import { isLocale, LOCALES, type Locale } from "@/lib/i18n/locale";
 import { languageAlternates } from "@/lib/seo";
 
@@ -42,5 +43,5 @@ export default async function LangLayout({
   const { lang } = await params;
   if (!isLocale(lang)) notFound();
 
-  return children;
+  return <TelegramMiniAppRedirect>{children}</TelegramMiniAppRedirect>;
 }

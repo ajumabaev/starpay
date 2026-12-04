@@ -63,6 +63,7 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
  */
 function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
   const configVersion = opts.configVersion;
+  const authed = opts.userId != null;
   const packagesPromise = fetchQueryCache("home:packages", () =>
     apiFetch<PackagesPayload>("/packages"),
   ).catch(() => undefined);
@@ -71,12 +72,14 @@ function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
     () => undefined,
   );
   void packagesPromise;
-  void fetchQueryCache("subscriptions:me", () =>
-    apiFetch<SubscriptionsMe>("/subscriptions/me"),
-  ).catch(() => undefined);
-  void fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")).catch(
-    () => undefined,
-  );
+  if (authed) {
+    void fetchQueryCache("subscriptions:me", () =>
+      apiFetch<SubscriptionsMe>("/subscriptions/me"),
+    ).catch(() => undefined);
+    void fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")).catch(
+      () => undefined,
+    );
+  }
 
   for (const months of PREMIUM_QUOTE_MONTHS) {
     void fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
@@ -125,19 +128,24 @@ export async function warmAppData(opts: WarmAppDataOpts = {}): Promise<void> {
 export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
   const locale = (opts.locale || "en").slice(0, 2);
   const userKey = opts.userId != null ? opts.userId : null;
+  const authed = userKey != null;
 
   void Promise.all([
-    fetchQueryCache("orders:list:all", async () => {
-      const data = await apiFetch<OrdersPage>("/orders?page=1&page_size=20");
-      return { items: data.items as Order[], total: data.total };
-    }).catch(() => undefined),
+    authed
+      ? fetchQueryCache("orders:list:all", async () => {
+          const data = await apiFetch<OrdersPage>("/orders?page=1&page_size=20");
+          return { items: data.items as Order[], total: data.total };
+        }).catch(() => undefined)
+      : Promise.resolve(),
     fetchQueryCache("subscriptions:plans", () =>
       apiFetch<SubscriptionPlansResponse>("/subscriptions/plans"),
     ).catch(() => undefined),
-    fetchQueryCache("tasks:list:special", async () => {
-      const data = await apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=5");
-      return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
-    }).catch(() => undefined),
+    authed
+      ? fetchQueryCache("tasks:list:special", async () => {
+          const data = await apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=5");
+          return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
+        }).catch(() => undefined)
+      : Promise.resolve(),
     fetchQueryCache(giftsListCacheKey(locale, userKey), async () => {
       const data = await apiFetch<{ items: TelegramGift[]; total: number }>(
         `/gifts?locale=${encodeURIComponent(locale)}&page=1&page_size=12`,
@@ -153,24 +161,32 @@ export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
       const payload = await apiFetch<NftFacetsPayload>("/nfts/facets");
       return mapNftFacetsPayload(payload);
     }).catch(() => undefined),
-    fetchQueryCache("referral:summary", () => apiFetch<ReferralSummary>("/referral")).catch(
-      () => undefined,
-    ),
+    authed
+      ? fetchQueryCache("referral:summary", () => apiFetch<ReferralSummary>("/referral")).catch(
+          () => undefined,
+        )
+      : Promise.resolve(),
     fetchQueryCache("home:leaderboards", () =>
       apiFetch<LeaderboardsPayload>("/leaderboards"),
     ).catch(() => undefined),
-    fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
-      const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
-      return { items: res.items as RewardLedgerEntry[], total: res.total, page: 1 };
-    }).catch(() => undefined),
-    fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
-      const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
-      return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
-    }).catch(() => undefined),
-    fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
-      const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
-      return mapNftFacetsPayload(payload);
-    }).catch(() => undefined),
+    authed
+      ? fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
+          const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
+          return { items: res.items as RewardLedgerEntry[], total: res.total, page: 1 };
+        }).catch(() => undefined)
+      : Promise.resolve(),
+    authed
+      ? fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
+          const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
+          return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
+        }).catch(() => undefined)
+      : Promise.resolve(),
+    authed
+      ? fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
+          const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
+          return mapNftFacetsPayload(payload);
+        }).catch(() => undefined)
+      : Promise.resolve(),
   ]);
 }
 
@@ -185,7 +201,9 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   };
 
   if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
-    run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
+    if (userKey != null) {
+      run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
+    }
     run(() => fetchQueryCache("home:leaderboards", () => apiFetch("/leaderboards")));
     return;
   }
@@ -211,6 +229,7 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     return;
   }
   if (path.includes("/orders")) {
+    if (userKey == null) return;
     run(() =>
       fetchQueryCache("orders:list:all", async () => {
         const data = await apiFetch<OrdersPage>("/orders?page=1&page_size=20");
@@ -220,6 +239,7 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     return;
   }
   if (path.includes("/tasks")) {
+    if (userKey == null) return;
     run(() =>
       fetchQueryCache("tasks:list:special", async () => {
         const data = await apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=5");
@@ -229,10 +249,12 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     return;
   }
   if (path.includes("/referral")) {
+    if (userKey == null) return;
     run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
     return;
   }
   if (path.includes("/balance")) {
+    if (userKey == null) return;
     run(() => fetchQueryCache("rewards:balance", () => apiFetch<RewardsBalance>("/rewards")));
     run(() =>
       fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
@@ -248,6 +270,7 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     return;
   }
   if (path.includes("/inventory") && !/\/inventory\/[^/]+/.test(path)) {
+    if (userKey == null) return;
     run(() =>
       fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
         const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");

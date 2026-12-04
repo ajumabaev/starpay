@@ -9,9 +9,9 @@ import { useSubscriptionsMe } from "@/lib/hooks/use-subscriptions-me";
 import { dictionaries } from "@/lib/i18n";
 
 export function HomeDiscountCard() {
-  const { locale } = useAuth();
+  const { locale, user } = useAuth();
   const t = dictionaries[locale];
-  const { data: subMe } = useSubscriptionsMe();
+  const { data: subMe } = useSubscriptionsMe(Boolean(user));
 
   if (subMe?.active) return null;
 

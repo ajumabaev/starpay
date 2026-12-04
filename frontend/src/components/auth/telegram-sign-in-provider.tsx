@@ -25,7 +25,7 @@ type TelegramSignInContextValue = {
 const TelegramSignInContext = createContext<TelegramSignInContextValue | null>(null);
 
 export function TelegramSignInProvider({ children }: { children: ReactNode }) {
-  const { user, locale, publicConfig, updateMe, refreshMe, sessionRestorePending } = useAuth();
+  const { user, locale, publicConfig, updateMe, refreshMe } = useAuth();
   const t = dictionaries[locale];
   const [open, setOpen] = useState(false);
   const [blocking, setBlocking] = useState(false);
@@ -33,10 +33,9 @@ export function TelegramSignInProvider({ children }: { children: ReactNode }) {
 
   const openSignIn = useCallback((opts?: { blocking?: boolean }) => {
     if (user) return;
-    if (sessionRestorePending) return;
     setBlocking(Boolean(opts?.blocking));
     setOpen(true);
-  }, [user, sessionRestorePending]);
+  }, [user]);
 
   const closeSignIn = useCallback(() => {
     if (blocking) return;
@@ -84,7 +83,6 @@ export function TelegramSignInProvider({ children }: { children: ReactNode }) {
         dismissible={!blocking}
         bodyClassName="flex flex-col items-center gap-4 pb-2"
       >
-        <p className="text-center text-sm text-muted-foreground">{t.profileSignInRequired}</p>
         {botUsername ? (
           <TelegramLoginButton botUsername={botUsername} onSignedIn={handleSignedIn} />
         ) : (

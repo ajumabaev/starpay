@@ -5,6 +5,8 @@ import { createContext, useContext, type ReactNode } from "react";
 export type AppShellChromeContextValue = {
   desktopSidebar: boolean;
   sidebarOpen: boolean;
+  /** Desktop lg+: false when sidebar is collapsed to icon rail. */
+  sidebarExpanded: boolean;
   onSidebarToggle: () => void;
 };
 
@@ -26,6 +28,7 @@ export function useAppShellChrome(): AppShellChromeContextValue {
     ctx ?? {
       desktopSidebar: false,
       sidebarOpen: false,
+      sidebarExpanded: false,
       onSidebarToggle: () => undefined,
     }
   );

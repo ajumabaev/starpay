@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
+import { PayCheckoutLayout } from "@/components/orders/pay-checkout-layout";
 import { PaymentCard } from "@/components/orders/payment-card";
 import { PayPageSkeleton } from "@/components/ui/skeleton";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
@@ -140,16 +141,19 @@ export default function BalanceTopupPayPage() {
       {loading && !op ? (
         <PayPageSkeleton />
       ) : !op || !awaiting ? null : (
-        <div className="flex flex-col gap-8">
-          <div className="flex flex-col items-center gap-2">
-            <p className="text-xs font-medium text-muted-foreground">{t.amount}</p>
-            <div className="flex items-center justify-center">
+        <PayCheckoutLayout
+          amount={
+            <>
+              <p className="text-xs font-medium text-muted-foreground">
+                <span className="lg:hidden">{t.amount}</span>
+                <span className="hidden lg:inline">{t.amountDue}</span>
+              </p>
               <button
                 type="button"
                 onClick={copyAmount}
                 aria-label={t.payCopyAmount}
                 className={cn(
-                  "inline-flex items-center gap-2.5",
+                  "inline-flex items-center gap-2.5 text-left",
                   "rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 )}
               >
@@ -161,18 +165,20 @@ export default function BalanceTopupPayPage() {
                   </span>
                 </span>
               </button>
+            </>
+          }
+          card={
+            card ? (
+              <PaymentCard number={card.number} holderName={card.holder_name} last4={card.last4} />
+            ) : null
+          }
+          warning={
+            <div className="rounded-[14px] bg-destructive/10 px-3 py-5">
+              <p className="text-center text-sm font-semibold text-destructive lg:text-left">{t.payWarning}</p>
+              <p className="mt-1.5 text-center text-xs text-muted-foreground lg:text-left">{t.payExactHint}</p>
             </div>
-          </div>
-
-          {card ? (
-            <PaymentCard number={card.number} holderName={card.holder_name} last4={card.last4} />
-          ) : null}
-
-          <div className="rounded-[14px] bg-destructive/10 px-3 py-5">
-            <p className="text-center text-sm font-semibold text-destructive">{t.payWarning}</p>
-            <p className="mt-1.5 text-center text-xs text-muted-foreground">{t.payExactHint}</p>
-          </div>
-        </div>
+          }
+        />
       )}
     </PageContainer>
   );

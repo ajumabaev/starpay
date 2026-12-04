@@ -88,18 +88,23 @@ export function OrdersListSkeleton({ count = 3 }: { count?: number }) {
 /** Pay page: amount + card + warning. */
 export function PayPageSkeleton() {
   return (
-    <div className="flex flex-col gap-8" aria-busy aria-label="Loading">
-      <div className="flex flex-col items-center gap-2">
-        <Skeleton className="h-3 w-14 rounded-full" />
-        <Skeleton className="h-10 w-48 rounded-full" />
+    <div
+      className="flex flex-col gap-8 lg:grid lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:items-center lg:gap-8"
+      aria-busy
+      aria-label="Loading"
+    >
+      <div className="contents lg:col-start-2 lg:row-start-1 lg:flex lg:flex-col lg:gap-6">
+        <div className="order-1 flex flex-col items-center gap-2 lg:order-none lg:items-start">
+          <Skeleton className="h-3 w-14 rounded-full" />
+          <Skeleton className="h-10 w-48 rounded-full" />
+        </div>
+        <div className="order-3 rounded-[14px] bg-surface-hover px-3 py-5 lg:order-none">
+          <Skeleton className="mx-auto h-4 w-52 rounded-full lg:mx-0" />
+          <Skeleton className="mx-auto mt-2.5 h-3 w-64 rounded-full lg:mx-0" />
+        </div>
       </div>
 
-      <Skeleton className="aspect-[374/236] w-full rounded-[16px]" />
-
-      <div className="rounded-[14px] bg-surface-hover px-3 py-5">
-        <Skeleton className="mx-auto h-4 w-52 rounded-full" />
-        <Skeleton className="mx-auto mt-2.5 h-3 w-64 rounded-full" />
-      </div>
+      <Skeleton className="order-2 aspect-[374/236] w-full rounded-[16px] lg:order-none lg:col-start-1 lg:row-start-1" />
     </div>
   );
 }

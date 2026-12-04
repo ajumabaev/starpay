@@ -1,22 +1,31 @@
 "use client";
 
-import { useEffect } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { isMarketingHomePath } from "@/lib/public-web-paths";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
-/** Mini App entry should land on /shop, not marketing /. */
-export function TelegramMiniAppRedirect() {
+function landingBlocked(pathname: string): boolean {
+  return isTelegramMiniApp() && isMarketingHomePath(pathname);
+}
+
+/** Mini App must not see the marketing site — send every landing URL to /shop. */
+export function TelegramMiniAppRedirect({ children }: { children?: ReactNode }) {
   const pathname = usePathname() || "/";
   const router = useLocalizedRouter();
+  const [hold, setHold] = useState(false);
 
-  useEffect(() => {
-    if (!isTelegramMiniApp()) return;
-    if (!isMarketingHomePath(pathname)) return;
+  useLayoutEffect(() => {
+    if (!landingBlocked(pathname)) {
+      setHold(false);
+      return;
+    }
+    setHold(true);
     router.replace("/shop");
   }, [pathname, router]);
 
-  return null;
+  if (hold) return null;
+  return children ?? null;
 }
