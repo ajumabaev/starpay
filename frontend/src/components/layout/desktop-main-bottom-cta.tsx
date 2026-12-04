@@ -2,23 +2,29 @@
 
 import { usePathname } from "next/navigation";
 
-import { useBottomCtaBarModel, useBottomCtaHidden } from "@/components/layout/bottom-cta-bar";
+import {
+  useBottomCtaBarModel,
+  useBottomCtaOverlayHidden,
+} from "@/components/layout/bottom-cta-bar";
+import { useDesktopInlineCtaActive } from "@/components/layout/desktop-inline-cta";
 import { cn } from "@/lib/cn";
 import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 import { stripLocale } from "@/lib/i18n/locale";
 
 export function DesktopMainBottomCta() {
   const desktop = useBrowserDesktopShell();
-  const hidden = useBottomCtaHidden();
+  const hidden = useBottomCtaOverlayHidden();
   const bar = useBottomCtaBarModel();
+  const inlineActive = useDesktopInlineCtaActive();
   const pathname = stripLocale(usePathname() || "/");
 
-  if (!desktop || hidden || !bar) return null;
+  if (!desktop || hidden || !bar || inlineActive) return null;
 
   const narrowBuyForm =
     pathname === "/stars" ||
     pathname === "/premium" ||
     pathname === "/referral" ||
+    pathname === "/subscriptions" ||
     pathname === "/balance/topup" ||
     pathname === "/rewards/withdraw";
 

@@ -3,6 +3,7 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
+import { SplashScreen } from "@/components/splash-screen";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { isMarketingHomePath } from "@/lib/public-web-paths";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
@@ -26,6 +27,7 @@ export function TelegramMiniAppRedirect({ children }: { children?: ReactNode }) 
     router.replace("/shop");
   }, [pathname, router]);
 
-  if (hold) return null;
+  // Same screen as the boot splash — the hand-off stays seamless while /shop loads.
+  if (hold) return <SplashScreen />;
   return children ?? null;
 }

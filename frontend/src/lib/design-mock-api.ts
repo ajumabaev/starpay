@@ -1396,10 +1396,10 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     return {
       username: MOCK_ME.telegram_username || "starpay_user",
       gift_guide_images: [
-        "/inventory/deposit-guide/step-1.svg",
-        "/inventory/deposit-guide/step-2.svg",
-        "/inventory/deposit-guide/step-3.svg",
-        "/inventory/deposit-guide/step-4.svg",
+        "/inventory/deposit-guide/step-1.jpg",
+        "/inventory/deposit-guide/step-2.jpg",
+        "/inventory/deposit-guide/step-3.jpg",
+        "/inventory/deposit-guide/step-4.jpg",
       ],
       instructions: ["Send a gift to @starpay_bot to deposit into your inventory."],
     } as T;

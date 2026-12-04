@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { DesktopInlineCta } from "@/components/layout/desktop-inline-cta";
 import { cn } from "@/lib/cn";
 
 /** Mobile: amount, card, warning stacked. Desktop: card left, amount + warning right. */
@@ -27,6 +28,7 @@ export function PayCheckoutLayout({
             {amount}
           </div>
           <div className="order-3 lg:order-none">{warning}</div>
+          <DesktopInlineCta />
         </div>
       ) : (
         <>

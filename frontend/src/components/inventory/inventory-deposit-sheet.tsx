@@ -44,19 +44,7 @@ function DepositStepCard({
   );
 }
 
-function isDefaultDepositGuideImage(src: string): boolean {
-  return src.startsWith("/inventory/deposit-guide/");
-}
-
-function GiftGuideImages({
-  images,
-  loading,
-  captions,
-}: {
-  images: string[];
-  loading?: boolean;
-  captions: string[];
-}) {
+function GiftGuideImages({ images, loading }: { images: string[]; loading?: boolean }) {
   const frames = normalizeDepositGiftGuideImages(images);
   if (loading && frames.length === 0) {
     return (
@@ -69,22 +57,14 @@ function GiftGuideImages({
   }
   return (
     <HorizontalScrollFade className="gap-2.5 pb-0.5" fadePx={28}>
-      {frames.map((src, index) => {
-        const caption = isDefaultDepositGuideImage(src) ? captions[index] || "" : "";
-        return (
-          <div
-            key={`${src}-${index}`}
-            className="relative aspect-square h-40 w-40 shrink-0 overflow-hidden rounded-[12px] bg-surface"
-          >
-            <img src={src} alt="" className="block h-full w-full object-cover" loading="lazy" />
-            {caption ? (
-              <span className="pointer-events-none absolute inset-x-0 bottom-3 px-2 text-center text-[13px] font-semibold leading-tight text-muted-foreground">
-                {caption}
-              </span>
-            ) : null}
-          </div>
-        );
-      })}
+      {frames.map((src, index) => (
+        <div
+          key={`${src}-${index}`}
+          className="relative aspect-square h-40 w-40 shrink-0 overflow-hidden rounded-[12px] bg-surface"
+        >
+          <img src={src} alt="" className="block h-full w-full object-cover" loading="lazy" />
+        </div>
+      ))}
     </HorizontalScrollFade>
   );
 }
@@ -138,12 +118,6 @@ export function InventoryDepositSheet({
   const handle = (username || "").trim().replace(/^@/, "");
   const displayHandle = handle ? `@${handle}` : "";
   const guideImages = normalizeDepositGiftGuideImages(giftGuideImages);
-  const guideCaptions = [
-    t.inventoryDepositGuideCaption1,
-    t.inventoryDepositGuideCaption2,
-    t.inventoryDepositGuideCaption3,
-    t.inventoryDepositGuideCaption4,
-  ];
   const contentReady = onboardingReady && !loading && Boolean(handle);
 
   useSheetOnboarding("inventory-deposit", open, contentReady);
@@ -182,7 +156,7 @@ export function InventoryDepositSheet({
               icon={<Gift className="h-[22px] w-[22px]" weight="duotone" />}
               title={t.inventoryDepositStep2Title}
               footer={
-                <GiftGuideImages images={guideImages} loading={loading} captions={guideCaptions} />
+                <GiftGuideImages images={guideImages} loading={loading} />
               }
             >
               {t.inventoryDepositStep2Help}

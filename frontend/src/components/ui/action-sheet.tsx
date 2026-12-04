@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { useBodyScrollLock } from "@/lib/hooks/use-body-scroll-lock";
 import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 import { useDismissWhenOverlayDisplaced } from "@/lib/hooks/use-dismiss-when-overlay-displaced";
+import { MODAL_BACKDROP_MOTION, MODAL_PANEL_MOTION } from "@/lib/modal-motion";
 import { OVERLAY_Z } from "@/lib/overlay-z-index";
 import { claimOverlay, releaseOverlay } from "@/lib/overlay-store";
 import { dictionaries } from "@/lib/i18n";
@@ -187,8 +188,6 @@ export function ActionSheet({
     </div>
   );
 
-  const modalDuration = 0.28;
-
   return createPortal(
     <AnimatePresence>
       {open ? (
@@ -199,13 +198,14 @@ export function ActionSheet({
           <motion.button
             type="button"
             aria-label={t.close}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{
-              duration: desktopModal ? modalDuration : backdropDuration,
-              ease: "easeOut",
-            }}
+            {...(desktopModal
+              ? MODAL_BACKDROP_MOTION
+              : {
+                  initial: { opacity: 0 },
+                  animate: { opacity: 1 },
+                  exit: { opacity: 0 },
+                  transition: { duration: backdropDuration, ease: "easeOut" },
+                })}
             className="absolute inset-0 cursor-default bg-background/70 backdrop-blur-[2px]"
             onClick={dismissible ? onClose : undefined}
           />
@@ -217,21 +217,14 @@ export function ActionSheet({
             )}
           >
             <motion.div
-              initial={
-                desktopModal
-                  ? { opacity: 0, scale: 0.96, y: 10 }
-                  : { y: "100%" }
-              }
-              animate={desktopModal ? { opacity: 1, scale: 1, y: 0 } : { y: 0 }}
-              exit={
-                desktopModal
-                  ? { opacity: 0, scale: 0.98, y: 8 }
-                  : { y: "100%" }
-              }
-              transition={{
-                duration: desktopModal ? modalDuration : panelDuration,
-                ease: desktopModal ? [0.16, 1, 0.3, 1] : [0.32, 0.72, 0, 1],
-              }}
+              {...(desktopModal
+                ? MODAL_PANEL_MOTION
+                : {
+                    initial: { y: "100%" },
+                    animate: { y: 0 },
+                    exit: { y: "100%" },
+                    transition: { duration: panelDuration, ease: [0.32, 0.72, 0, 1] },
+                  })}
               style={panelStyle}
               className={cn(
                 "pointer-events-auto relative flex transform-gpu flex-col will-change-transform",

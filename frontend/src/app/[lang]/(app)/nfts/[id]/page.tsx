@@ -7,6 +7,7 @@ import { useParams, usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
 import { StarsMark } from "@/components/icons/stars-mark";
+import { DesktopInlineCta } from "@/components/layout/desktop-inline-cta";
 import { PageContainer } from "@/components/layout/page-section";
 import { NftBuyConfirmSheet } from "@/components/nfts/nft-buy-confirm-sheet";
 import { NftSellSheet } from "@/components/nfts/nft-sell-sheet";
@@ -32,6 +33,7 @@ import {
   upsertNftInMarketplaceCaches,
 } from "@/lib/inventory-sync";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
+import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
@@ -79,6 +81,7 @@ export default function NftDetailPage() {
   const inventoryDetail = pathname.includes("/inventory/");
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const heroRef = useRef<HTMLDivElement>(null);
+  const desktopBrowser = useBrowserDesktopShell();
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
 
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
@@ -451,12 +454,12 @@ export default function NftDetailPage() {
 
   if (loading && !nft) {
     return (
-      <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
+      <PageContainer className="flex flex-col gap-4 !px-0 !py-0 lg:grid lg:grid-cols-2 lg:items-center lg:gap-6 lg:!px-[var(--space-page-x)] lg:!py-[var(--space-page-y)]">
         <div
-          className="aspect-square w-full"
+          className="aspect-square w-full lg:rounded-[16px]"
           style={{ backgroundColor: extractedBg ?? HERO_FALLBACK_BG }}
         />
-        <div className="flex flex-col gap-3 px-[var(--space-page-x)] py-[var(--space-page-y)]">
+        <div className="flex flex-col gap-3 px-[var(--space-page-x)] py-[var(--space-page-y)] lg:px-0 lg:py-0">
           <Skeleton className="h-12 w-full rounded-[16px]" />
           <Skeleton className="h-12 w-full rounded-[16px]" />
         </div>
@@ -470,12 +473,12 @@ export default function NftDetailPage() {
 
   return (
     <>
-    <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
+    <PageContainer className="flex flex-col gap-4 !px-0 !py-0 lg:grid lg:grid-cols-2 lg:items-center lg:gap-6 lg:!px-[var(--space-page-x)] lg:!py-[var(--space-page-y)]">
       <div
         ref={heroRef}
         data-onboard="nft-detail-hero"
         className={cn(
-          "relative aspect-square w-full overflow-hidden",
+          "relative aspect-square w-full overflow-hidden lg:rounded-[16px]",
           !extractedBg && "transition-colors duration-300",
         )}
         style={{ backgroundColor: heroBg }}
@@ -483,7 +486,7 @@ export default function NftDetailPage() {
         <div
           className={cn(
             "relative flex h-full flex-col items-center justify-center",
-            "px-2 pb-16 pt-2",
+            "px-2 pb-16 pt-2 lg:pb-2",
           )}
         >
           <div className="relative">
@@ -494,13 +497,13 @@ export default function NftDetailPage() {
                 animatedUrl={animatedUrl}
                 isAnimated={Boolean(nft.is_animated)}
                 size={mediaSize}
-                edgeFade
+                edgeFade={!desktopBrowser}
                 variant="nft"
               />
             ) : null}
             {/* Extra soft blend into hero bg (works even if mask is harsh on some WebViews). */}
             <div
-              className="pointer-events-none absolute inset-0"
+              className="pointer-events-none absolute inset-0 lg:hidden"
               style={{
                 background: `radial-gradient(ellipse 72% 72% at 50% 46%, transparent 40%, ${heroBg} 100%)`,
               }}
@@ -511,7 +514,7 @@ export default function NftDetailPage() {
 
         {/* Long soft dissolve hero → page (avoid a hard green/black cut). */}
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[48%]"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[48%] lg:hidden"
           style={{
             background:
               "linear-gradient(to top, var(--background) 0%, color-mix(in srgb, var(--background) 72%, transparent) 28%, color-mix(in srgb, var(--background) 28%, transparent) 58%, transparent 100%)",
@@ -564,7 +567,7 @@ export default function NftDetailPage() {
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-3 px-[var(--space-page-x)] pb-[var(--space-page-y)]">
+      <div className="flex flex-col gap-3 px-[var(--space-page-x)] pb-[var(--space-page-y)] lg:justify-center lg:px-0 lg:pb-0">
         {!isOwner && !inventoryMarketplace ? (
           <div data-onboard="nft-detail-recipient">
             <RecipientUsernameField
@@ -612,6 +615,7 @@ export default function NftDetailPage() {
             {t.buyCta}
           </Button>
         ) : null}
+        <DesktopInlineCta />
       </div>
     </PageContainer>
     <NftSellSheet

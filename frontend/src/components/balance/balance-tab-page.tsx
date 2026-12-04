@@ -97,7 +97,7 @@ export function BalanceTabPage({ tab }: { tab: BalanceHistoryTab }) {
 
   return (
     <div className="flex flex-1 flex-col">
-      <section className="mx-auto w-full max-w-[var(--content-max-width)] px-[var(--space-page-x)] pb-9 pt-[calc(var(--space-page-y)+0.75rem)]">
+      <section className="mx-auto w-full max-w-[600px] px-[var(--space-page-x)] pb-9 pt-[calc(var(--space-page-y)+0.75rem)]">
         <div className="flex flex-col items-center gap-2" data-onboard="balance-total">
           {balanceLoading && !rewards ? (
             <>
@@ -153,7 +153,7 @@ export function BalanceTabPage({ tab }: { tab: BalanceHistoryTab }) {
 
       <div className="h-3 w-full shrink-0 bg-surface" role="separator" aria-hidden />
 
-      <section className="mx-auto flex w-full max-w-[var(--content-max-width)] flex-1 flex-col gap-3 px-[var(--space-page-x)] pb-[var(--space-page-y)] pt-4">
+      <section className="mx-auto flex w-full max-w-[600px] flex-1 flex-col gap-3 px-[var(--space-page-x)] pb-[var(--space-page-y)] pt-4">
         <div data-onboard="balance-history-tabs">
           <UnderlineTabNav
             ariaLabel={t.balanceHistory}

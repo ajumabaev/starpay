@@ -137,7 +137,7 @@ export function SubscriptionsPlansPage() {
   });
 
   return (
-    <PageContainer className="flex flex-col gap-[var(--space-section)]">
+    <PageContainer maxWidth="buy-form" className="flex flex-col gap-[var(--space-section)]">
       {loading ? (
         <PlanListSkeleton />
       ) : (

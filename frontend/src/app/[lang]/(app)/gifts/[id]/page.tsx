@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
+import { DesktopInlineCta } from "@/components/layout/desktop-inline-cta";
 import { PageContainer } from "@/components/layout/page-section";
 import {
   RecipientUsernameField,
@@ -218,7 +219,7 @@ export default function GiftDetailPage() {
         <div
           className={cn(
             "relative flex h-full flex-col items-center justify-center",
-            "px-[var(--space-page-x)] pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-14 lg:pt-0",
+            "px-[var(--space-page-x)] pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-14 lg:p-0",
           )}
         >
           {mediaSize > 0 ? (
@@ -331,6 +332,7 @@ export default function GiftDetailPage() {
         <Button type="button" className="sr-only" disabled={!canBuy} onClick={() => void onBuy()}>
           {t.buyCta}
         </Button>
+        <DesktopInlineCta />
       </div>
     </PageContainer>
   );

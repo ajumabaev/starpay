@@ -137,10 +137,10 @@ def custody_deposit_username() -> str:
 
 
 DEFAULT_NFT_DEPOSIT_GIFT_GUIDE_IMAGES: tuple[str, ...] = (
-    "/inventory/deposit-guide/step-1.svg",
-    "/inventory/deposit-guide/step-2.svg",
-    "/inventory/deposit-guide/step-3.svg",
-    "/inventory/deposit-guide/step-4.svg",
+    "/inventory/deposit-guide/step-1.jpg",
+    "/inventory/deposit-guide/step-2.jpg",
+    "/inventory/deposit-guide/step-3.jpg",
+    "/inventory/deposit-guide/step-4.jpg",
 )
 
 

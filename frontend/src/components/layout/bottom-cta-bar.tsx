@@ -62,7 +62,12 @@ function useOverlayHidesNav() {
   );
 }
 
-/** Hide CTAs under modals and while the soft keyboard is up. */
+/** Desktop: hide CTAs under modals only (a focused input is not a soft keyboard). */
+export function useBottomCtaOverlayHidden() {
+  return useOverlayHidesNav();
+}
+
+/** Mobile: hide CTAs under modals and while the soft keyboard is up. */
 export function useBottomCtaHidden() {
   const overlay = useOverlayHidesNav();
   const keyboard = useVirtualKeyboardOpen();

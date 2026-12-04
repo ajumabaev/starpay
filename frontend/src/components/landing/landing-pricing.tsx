@@ -24,6 +24,7 @@ import {
 import { useAuth } from "@/components/auth-provider";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { LANDING_SHOP_PATH } from "@/lib/landing-urls";
 import { DiscountBadge } from "@/components/ui/discount-badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -244,8 +245,8 @@ export function LandingPricing({
           >
             {tab === "gifts" ? (
               giftsPricingLoading && !giftItems.length ? (
-                Array.from({ length: 4 }, (_, i) => (
-                  <LandingRevealItem key={`gift-skel-${i}`}>
+                Array.from({ length: 10 }, (_, i) => (
+                  <LandingRevealItem key={`gift-skel-${i}`} className={i >= 6 ? "hidden lg:block" : undefined}>
                     <GiftLandingPriceCardSkeleton />
                   </LandingRevealItem>
                 ))
@@ -341,7 +342,7 @@ function PriceTierGrid({
       className={cn(
         "grid grid-cols-2 gap-3",
             tab === "stars" && "lg:grid-cols-4 xl:grid-cols-4",
-        tab === "gifts" && "lg:grid-cols-4",
+        tab === "gifts" && "lg:grid-cols-5",
         tab === "premium" && "lg:grid-cols-3",
         className,
       )}
@@ -386,38 +387,41 @@ function PriceCard({
     tierPricing && tierPricing.retailUzs > tierPricing.saleUzs && tierPricing.badge;
 
   return (
-    <LocalizedLink href={LANDING_SHOP_PATH} className={landingPriceCardLinkClassName}>
+    <LocalizedLink
+      href={LANDING_SHOP_PATH}
+      className={cn(landingPriceCardLinkClassName, "lg:gap-3 lg:px-4 lg:py-6")}
+    >
       {isStars ? (
-        <div className="mb-0 flex w-full flex-row items-center justify-center gap-2">
-          <StarIcon className="h-5 w-5 shrink-0 text-primary" color="currentColor" />
+        <div className="mb-0 flex w-full flex-row items-center justify-center gap-2 lg:gap-2.5">
+          <StarIcon className="h-5 w-5 shrink-0 text-primary lg:h-7 lg:w-7" color="currentColor" />
           {catalogLoading ? (
-            <Skeleton className="h-4 w-12 rounded-full" />
+            <Skeleton className="h-4 w-12 rounded-full lg:h-6 lg:w-16" />
           ) : (
-            <span className="text-sm font-semibold tabular-nums text-foreground">
+            <span className="text-sm font-semibold tabular-nums text-foreground lg:text-xl">
               {formatCrypto(tier.quantity)}
             </span>
           )}
         </div>
       ) : (
         <div className="mb-0 flex w-full justify-center">
-          <span className="text-center text-sm font-semibold text-foreground">{title}</span>
+          <span className="text-center text-sm font-semibold text-foreground lg:text-xl">{title}</span>
         </div>
       )}
 
-      <div className="flex flex-col items-center gap-1">
+      <div className="flex flex-col items-center gap-1 lg:gap-1.5">
         {catalogLoading ? (
-          <Skeleton className="h-5 w-24 rounded-full" />
+          <Skeleton className="h-5 w-24 rounded-full lg:h-6 lg:w-32" />
         ) : tierPricing ? (
           <>
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               {tierPricing.badge ? <DiscountBadge label={tierPricing.badge} /> : null}
               {showRetail ? (
-                <p className="text-xs font-medium tabular-nums text-muted-foreground line-through">
+                <p className="text-xs font-medium tabular-nums text-muted-foreground line-through lg:text-sm">
                   {formatFiatWithShortLabel(locale, tierPricing.retailUzs, "UZS")}
                 </p>
               ) : null}
             </div>
-            <p className="text-center text-sm font-semibold tabular-nums text-primary">
+            <p className="text-center text-sm font-semibold tabular-nums text-primary lg:text-[17px]">
               {formatFiatWithShortLabel(locale, tierPricing.saleUzs, "UZS")}
             </p>
           </>
@@ -452,7 +456,10 @@ function GiftLandingPriceCard({
   gift: TelegramGift;
   loadingPrice: boolean;
 }) {
-  const thumb = gift.thumb_url || gift.preview_url || "";
+  const thumb = ensureHttpsMediaUrl(gift.thumb_url) || ensureHttpsMediaUrl(gift.preview_url) || "";
+  const preview = ensureHttpsMediaUrl(gift.preview_url) || thumb;
+  // thumb ≈ 128px (list), preview = 512px HQ — let the browser pick per device size / DPR.
+  const imageSrcSet = thumb && preview && thumb !== preview ? `${thumb} 128w, ${preview} 512w` : undefined;
   const title = giftDisplayTitle(gift, locale) || gift.gift_id;
   const priceLabel =
     gift.amount_fiat != null && String(gift.amount_fiat).trim() !== ""
@@ -464,12 +471,15 @@ function GiftLandingPriceCard({
       href={LANDING_SHOP_PATH}
       className={cn(
         landingPriceCardLinkClassName,
-        "aspect-[5/6] justify-center gap-2 p-3 lg:gap-3 lg:p-5",
+        "aspect-[5/6] justify-center gap-2 p-3 lg:gap-2.5 lg:p-4",
       )}
     >
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <CatalogMediaImage
-          src={thumb}
+          src={preview}
+          fallbackSrc={thumb}
+          srcSet={imageSrcSet}
+          sizes="(min-width: 1024px) 9vw, 34vw"
           variant="gift"
           fit="contain"
           surface={false}
@@ -478,13 +488,13 @@ function GiftLandingPriceCard({
         />
       </div>
       <div className="flex w-full flex-col items-center gap-0.5 text-center lg:gap-1">
-        <span className="w-full truncate text-xs font-medium text-muted-foreground lg:text-sm">
+        <span className="w-full truncate text-xs font-medium text-muted-foreground xl:text-sm">
           {title}
         </span>
         {loadingPrice && !priceLabel ? (
           <Skeleton className="h-4 w-16 rounded-full lg:h-5 lg:w-20" />
         ) : priceLabel ? (
-          <p className="text-sm font-semibold tabular-nums text-foreground lg:text-base">{priceLabel}</p>
+          <p className="text-sm font-semibold tabular-nums text-foreground xl:text-base">{priceLabel}</p>
         ) : (
           <Skeleton className="h-4 w-16 rounded-full lg:h-5 lg:w-20" />
         )}

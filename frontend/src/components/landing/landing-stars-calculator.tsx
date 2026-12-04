@@ -236,7 +236,7 @@ export function LandingStarsCalculator({
       </div>
       <p
         className={cn(
-          "mt-2 min-h-5 text-sm font-semibold tabular-nums",
+          "mt-2 min-h-5 text-sm font-semibold tabular-nums lg:mt-3 lg:min-h-8 lg:text-2xl",
           saleLabel && !qtyPending ? "text-primary" : "invisible",
         )}
         aria-live="polite"

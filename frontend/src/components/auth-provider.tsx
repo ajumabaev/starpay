@@ -3,6 +3,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { SplashScreen } from "@/components/splash-screen";
+import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { StatusPage } from "@/components/status-page";
 import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
@@ -153,6 +154,7 @@ async function ensureTelegramReady(timeoutMs = 1200): Promise<any | null> {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useLocalizedRouter();
   const { locale, setLocale, ready } = useLocaleContext();
   const [boot, setBoot] = useState<BootState>("splash");
   const [browserSessionProbing, setBrowserSessionProbing] = useState(false);
@@ -299,7 +301,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        if (isPublicGuestBootPath(bootPath)) {
+        // Mini App never shows the landing: start the /shop navigation now, behind the
+        // splash, so it is already there when the gate opens (no blank frame).
+        const miniAppOnLanding = isTelegramMiniApp(tg) && isMarketingHomePath(bootPath);
+        if (miniAppOnLanding) router.replace("/shop");
+
+        if (isPublicGuestBootPath(bootPath) && !miniAppOnLanding) {
           if (!cancelled) setBoot("ready");
           return;
         }
@@ -541,19 +548,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
+  // Mini App hands us photo_url; the open web has no Telegram data, so use the
+  // cached profile-photo proxy by Telegram id (404 → UserAvatar shows the initial).
+  const avatarUrl =
+    photoUrl ?? (user?.telegram_id ? `/api/recipients/photo/${user.telegram_id}` : null);
+
   const value = useMemo(
     () => ({
       user,
       locale,
       setLocale,
-      photoUrl,
+      photoUrl: avatarUrl,
       publicConfig,
       refreshMe,
       updateMe,
       signOut,
       sessionRestorePending,
     }),
-    [user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe, signOut, sessionRestorePending],
+    [user, locale, setLocale, avatarUrl, publicConfig, refreshMe, updateMe, signOut, sessionRestorePending],
   );
 
   const runtimeSessionExpired = useSyncExternalStore(

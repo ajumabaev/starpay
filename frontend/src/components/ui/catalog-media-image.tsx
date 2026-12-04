@@ -13,6 +13,9 @@ type Props = {
   src?: string | null;
   /** Tried automatically if primary `src` fails (e.g. CDN → same-origin proxy). */
   fallbackSrc?: string | null;
+  /** Width-descriptor candidates for `src` (browser picks by device size / DPR). Dropped once `fallbackSrc` is used. */
+  srcSet?: string;
+  sizes?: string;
   alt?: string;
   className?: string;
   imgClassName?: string;
@@ -45,6 +48,8 @@ function DefaultFallback({ variant }: { variant: Variant }) {
 export function CatalogMediaImage({
   src,
   fallbackSrc,
+  srcSet,
+  sizes,
   alt = "",
   className,
   imgClassName,
@@ -164,6 +169,8 @@ export function CatalogMediaImage({
         <img
           ref={imgRef}
           src={active!}
+          srcSet={active === primary ? srcSet : undefined}
+          sizes={active === primary && srcSet ? sizes : undefined}
           alt={alt}
           decoding="async"
           loading={loading ?? (priority ? "eager" : "lazy")}

@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
 import { formatUzsAsDisplay } from "@/lib/fx-display";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import {
   consumeGiftsListReturnPending,
   giftCatalogAnchorId,
@@ -156,7 +157,10 @@ function GiftCard({
 }) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
-  const thumb = gift.thumb_url || gift.preview_url || "";
+  const thumb = ensureHttpsMediaUrl(gift.thumb_url) || ensureHttpsMediaUrl(gift.preview_url) || "";
+  const preview = ensureHttpsMediaUrl(gift.preview_url) || thumb;
+  // thumb ≈ 128px, preview = 512px HQ — browser picks per card size / DPR.
+  const imageSrcSet = thumb && preview && thumb !== preview ? `${thumb} 128w, ${preview} 512w` : undefined;
   const animated = gift.animated_url || "";
   const anchorId = giftCatalogAnchorId(String(gift.gift_id));
   // amount_fiat is post-discount; no badge on the list (detail shows -N%).
@@ -186,28 +190,32 @@ function GiftCard({
         markGiftsListReturnPending();
       }}
       className={cn(
-        "flex aspect-[5/6] flex-col items-center justify-center gap-2 rounded-[14px] bg-surface p-3",
+        "flex aspect-[5/6] flex-col items-center justify-center gap-2 rounded-[14px] bg-surface p-3 lg:gap-3 lg:p-4",
         "transition hover:bg-surface-hover",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       )}
     >
-      <div className="flex flex-1 items-center justify-center">
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <CatalogMediaImage
-          src={thumb}
+          src={preview}
+          fallbackSrc={thumb}
+          srcSet={imageSrcSet}
+          sizes="(min-width: 1024px) 170px, 34vw"
           variant="gift"
           fit="contain"
-          className="h-20 w-20 rounded-lg bg-transparent"
+          surface={false}
+          className="aspect-square h-auto w-[68%] rounded-lg bg-transparent"
           loading="lazy"
         />
       </div>
-      <div className="flex w-full flex-col items-center gap-0.5 text-center">
-        <span className="w-full truncate text-xs font-medium text-muted-foreground">
+      <div className="flex w-full flex-col items-center gap-0.5 text-center lg:gap-1">
+        <span className="w-full truncate text-xs font-medium text-muted-foreground lg:text-sm">
           {gift.title || gift.gift_id}
         </span>
         {price ? (
-          <span className="text-sm font-semibold tabular-nums text-foreground">{price}</span>
+          <span className="text-sm font-semibold tabular-nums text-foreground lg:text-base">{price}</span>
         ) : (
-          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-4 w-16 lg:h-5 lg:w-20" />
         )}
       </div>
     </LocalizedLink>

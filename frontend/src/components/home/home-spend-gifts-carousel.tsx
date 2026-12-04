@@ -148,7 +148,7 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
         ) : null}
       </div>
 
-      <div className="mt-4 flex flex-1 flex-col justify-center lg:mt-3">
+      <div className="mt-4 flex flex-1 flex-col lg:mt-3">
         <div className="h-1.5 overflow-hidden rounded-full bg-surface-elevated lg:h-3">
           <div
             className="h-full rounded-full bg-primary transition-[width]"
