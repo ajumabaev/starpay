@@ -32,7 +32,8 @@ export function Button({
         "active:scale-[0.98]",
         size === "md" && "h-[50px] px-5 text-xs",
         size === "sm" && "h-9 px-3 text-xs",
-        variant === "primary" && "bg-primary text-primary-foreground hover:bg-primary-hover",
+        variant === "primary" &&
+          "bg-primary !text-primary-foreground hover:bg-primary-hover",
         variant === "ghost" && "bg-surface-elevated text-foreground hover:bg-surface-hover",
         className,
       )}

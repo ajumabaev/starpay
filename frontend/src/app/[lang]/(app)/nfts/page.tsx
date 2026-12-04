@@ -302,7 +302,7 @@ export default function NftsPage() {
       />
 
       {showSkeleton && items.length === 0 ? (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="aspect-square w-full rounded-[14px]" />
           ))}
@@ -320,7 +320,7 @@ export default function NftsPage() {
         </div>
       ) : (
         <div className="relative">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
             {items.map((nft, index) => (
               <NftCard key={nftRouteId(nft)} nft={nft} userId={user?.id} onboard={index === 0} />
             ))}

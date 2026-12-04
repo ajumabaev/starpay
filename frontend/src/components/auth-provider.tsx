@@ -9,11 +9,11 @@ import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
-import { type Locale } from "@/lib/i18n";
+import { dictionaries, type Locale } from "@/lib/i18n";
 import { getLocaleFromPathname, isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
 import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
-import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
+import { configureTelegramCompactViewport, isTelegramMiniApp } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
 import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
@@ -157,6 +157,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [boot, setBoot] = useState<BootState>("splash");
   const [browserSessionProbing, setBrowserSessionProbing] = useState(false);
   const [user, setUser] = useState<Me | null>(null);
+  const userRef = useRef<Me | null>(null);
+  userRef.current = user;
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const adoptedUserIdRef = useRef<number | null>(null);
@@ -232,6 +234,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
+  /** Open web: silent logout + toast — never the Telegram-only session gate. */
+  const handleBrowserAuthLoss = useCallback(() => {
+    if (isTelegramMiniApp()) return;
+    signOut();
+    void apiFetch("/auth/logout", { method: "POST", skipAuthRefresh: true }).catch(() => undefined);
+    showToast(dictionaries[locale].sessionEndedBrowser, "error", 4500, "browser-session-ended");
+    setBoot((prev) => (prev === "session_expired" ? "ready" : prev));
+  }, [locale, signOut]);
+
   const sessionRestorePending = isBrowserSessionRestorePending(
     boot === "splash",
     browserSessionProbing,
@@ -245,6 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const run = async () => {
       try {
         if (isDesignMode()) {
+          clearSessionExpired();
           const config = await apiFetch<PublicConfig>("/public/config");
           if (cancelled) return;
           setPublicConfig(config);
@@ -395,9 +407,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } catch {
             // fall through
           }
-          showToast(localizeApiError(error, locale), "error");
-          // initData was present but auth could not be restored → session expired UX.
-          if (!cancelled) setBoot("session_expired");
+          if (!cancelled) {
+            if (isTelegramMiniApp()) {
+              showToast(localizeApiError(error, locale), "error");
+              setBoot("session_expired");
+            } else {
+              handleBrowserAuthLoss();
+              setBoot("ready");
+            }
+          }
         }
       } catch (error) {
         const err = error as ClientApiError;
@@ -420,13 +438,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Keep session alive: access JWT is ~30m; refresh/Telegram before it dies.
   useEffect(() => {
-    if (boot !== "ready") return;
+    if (boot !== "ready" || isDesignMode()) return;
 
     const softRefresh = () => {
+      if (isTelegramMiniApp()) return;
       setBrowserSessionProbing(true);
       void ensureSession()
         .then((ok) => {
-          if (ok) void refreshMe().catch(() => undefined);
+          if (ok) {
+            void refreshMe().catch(() => {
+              if (userRef.current) handleBrowserAuthLoss();
+            });
+            return;
+          }
+          if (userRef.current) handleBrowserAuthLoss();
         })
         .finally(() => setBrowserSessionProbing(false));
     };
@@ -443,7 +468,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [boot, refreshMe]);
+  }, [boot, refreshMe, handleBrowserAuthLoss]);
 
   // While maintenance: rare probes only (tab visible). Retry CTA still checks immediately.
   useEffect(() => {
@@ -530,6 +555,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => false,
   );
 
+  useEffect(() => {
+    if (!runtimeSessionExpired || isTelegramMiniApp()) return;
+    handleBrowserAuthLoss();
+  }, [runtimeSessionExpired, handleBrowserAuthLoss]);
+
+  const showMiniAppSessionExpired =
+    isTelegramMiniApp() && (boot === "session_expired" || runtimeSessionExpired);
+
   if (boot === "splash") {
     return <SplashScreen />;
   }
@@ -545,7 +578,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       />
     );
   }
-  if (boot === "session_expired" || runtimeSessionExpired) {
+  if (showMiniAppSessionExpired) {
     return (
       <StatusPage
         kind="session_expired"

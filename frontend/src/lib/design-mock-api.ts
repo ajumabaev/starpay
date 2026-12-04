@@ -113,8 +113,12 @@ const MOCK_CONFIG = {
   nft_sale_fee_min_stars: 1,
   usd_uzs_rate: "12500",
   usd_rub_rate: "90",
-  stars_volume_discounts: [],
-  premium_volume_discounts: [],
+  stars_volume_discounts: [
+    { min_qty: 1000, percent: "3" },
+    { min_qty: 2500, percent: "5" },
+    { min_qty: 5000, percent: "8" },
+  ],
+  premium_volume_discounts: [{ min_qty: 6, percent: "5" }],
   // Design/dev: show the payment-method sheet (Click + Payme available).
   // Production availability still comes from the real /config payload.
   payment_methods: [
@@ -460,6 +464,77 @@ function listOrders(statusCsv: string, page: number, pageSize: number): OrdersPa
   };
 }
 
+function mockStarsVolumePct(qty: number): number {
+  const tiers = MOCK_CONFIG.stars_volume_discounts;
+  let best = 0;
+  for (const tier of tiers) {
+    if (qty >= tier.min_qty) {
+      const pct = Number(tier.percent);
+      if (Number.isFinite(pct) && pct > best) best = pct;
+    }
+  }
+  return best;
+}
+
+function mockLandingStarsRow(quantity: number) {
+  const retail = UZS_PER_STAR * quantity;
+  const pct = mockStarsVolumePct(quantity);
+  const sale = Math.round(retail * (1 - pct / 100));
+  return {
+    quantity,
+    amount_fiat: String(sale),
+    amount_fiat_before_discount: String(retail),
+    ...(pct > 0 ? { volume_discount_percent: String(pct) } : {}),
+  };
+}
+
+const MOCK_LANDING_GIFTS = [
+  {
+    id: "mock-gift-1",
+    gift_id: "DeliciousCake-12345",
+    star_count: 50,
+    is_animated: true,
+    title: "Delicious Cake",
+    title_en: "Delicious Cake",
+    title_ru: "Вкусный торт",
+    amount_fiat: "89000",
+    fiat_currency: "UZS",
+  },
+  {
+    id: "mock-gift-2",
+    gift_id: "GreenStar-12345",
+    star_count: 100,
+    is_animated: false,
+    title: "Green Star",
+    title_en: "Green Star",
+    title_ru: "Зелёная звезда",
+    amount_fiat: "165000",
+    fiat_currency: "UZS",
+  },
+  {
+    id: "mock-gift-3",
+    gift_id: "BlueBerry-12345",
+    star_count: 150,
+    is_animated: true,
+    title: "Blueberry",
+    title_en: "Blueberry",
+    title_ru: "Черника",
+    amount_fiat: "249000",
+    fiat_currency: "UZS",
+  },
+  {
+    id: "mock-gift-4",
+    gift_id: "Rocket-12345",
+    star_count: 200,
+    is_animated: true,
+    title: "Rocket",
+    title_en: "Rocket",
+    title_ru: "Ракета",
+    amount_fiat: "320000",
+    fiat_currency: "UZS",
+  },
+];
+
 /**
  * Client-side mock API for `NEXT_PUBLIC_DESIGN_MODE=1`.
  * Returns `undefined` when the path is unknown (caller should fail).
@@ -480,6 +555,37 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
 
   if (pathname === "/public/config" && method === "GET") {
     return MOCK_CONFIG as T;
+  }
+  if (pathname === "/public/stars-pricing" && method === "GET") {
+    const quantities = [500, 1000, 2500, 5000];
+    return {
+      items: quantities.map((q) => mockLandingStarsRow(q)),
+      volume_discounts: MOCK_CONFIG.stars_volume_discounts,
+      uzs_per_star: String(UZS_PER_STAR),
+      min_quantity: 50,
+      max_quantity: 3000,
+    } as T;
+  }
+  if (pathname === "/public/stars-quote" && method === "GET") {
+    const qty = Math.max(1, Math.floor(Number(query.quantity) || 1000));
+    return {
+      ...mockLandingStarsRow(qty),
+      volume_discounts: MOCK_CONFIG.stars_volume_discounts,
+    } as T;
+  }
+  if (pathname === "/public/premium-pricing" && method === "GET") {
+    const months = [3, 6, 12];
+    return {
+      items: months.map((m) => ({
+        quantity: m,
+        amount_fiat: String(UZS_PER_PREMIUM_MONTH * m),
+        amount_fiat_before_discount: String(UZS_PER_PREMIUM_MONTH * m),
+      })),
+      volume_discounts: MOCK_CONFIG.premium_volume_discounts,
+    } as T;
+  }
+  if (pathname === "/public/gifts-pricing" && method === "GET") {
+    return { items: MOCK_LANDING_GIFTS } as T;
   }
   if (pathname === "/me" && method === "GET") {
     return MOCK_ME as T;

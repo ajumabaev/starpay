@@ -178,6 +178,19 @@
     margin-inline: auto;
   }
 
+  @media (min-width: 1024px) {
+    html:not(.tg-webapp) .starpay-fixed-frame {
+      left: var(--sidebar-offset, 0px);
+      right: 0;
+      max-width: none;
+      margin-inline: 0;
+    }
+
+    html:not(.tg-webapp) .starpay-app-shell {
+      max-width: none;
+    }
+  }
+
   /* Soft keyboard up — hide bottom floating chrome only (keep AppHeader). */
   html.starpay-keyboard-open .starpay-keyboard-hide {
     display: none !important;

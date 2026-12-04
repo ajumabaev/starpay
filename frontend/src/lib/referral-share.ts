@@ -1,6 +1,7 @@
 import { writeClipboard } from "@/lib/copy";
 import type { Locale } from "@/lib/i18n";
 import { dictionaries } from "@/lib/i18n";
+import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 let shareInFlight = false;
 
@@ -39,17 +40,19 @@ export async function shareReferralLink(
   };
 
   try {
-    const shareUrl = buildTelegramShareUrl(locale, inviteLink);
-    const tg = window.Telegram?.WebApp;
+    if (isTelegramMiniApp()) {
+      const shareUrl = buildTelegramShareUrl(locale, inviteLink);
+      const tg = window.Telegram?.WebApp;
 
-    if (tg?.openTelegramLink) {
-      tg.openTelegramLink(shareUrl);
-      return "telegram";
-    }
+      if (tg?.openTelegramLink) {
+        tg.openTelegramLink(shareUrl);
+        return "telegram";
+      }
 
-    if (tg?.openLink) {
-      tg.openLink(shareUrl);
-      return "telegram";
+      if (tg?.openLink) {
+        tg.openLink(shareUrl);
+        return "telegram";
+      }
     }
 
     if (typeof navigator.share === "function") {

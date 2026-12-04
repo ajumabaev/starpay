@@ -77,7 +77,7 @@ export function OrderListItemSkeleton() {
 
 export function OrdersListSkeleton({ count = 3 }: { count?: number }) {
   return (
-    <div className="flex flex-col gap-2" aria-busy aria-label="Loading">
+    <div className="grid grid-cols-1 gap-2 lg:grid-cols-2" aria-busy aria-label="Loading">
       {Array.from({ length: count }).map((_, i) => (
         <OrderListItemSkeleton key={i} />
       ))}

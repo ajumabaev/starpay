@@ -1,0 +1,127 @@
+"use client";
+
+import { useAuth } from "@/components/auth-provider";
+import { useLocalizedRouter } from "@/components/ui/localized-link";
+import { showApiErrorToast } from "@/lib/api-errors";
+import { useSubscriptionsMe } from "@/lib/hooks/use-subscriptions-me";
+import { dictionaries } from "@/lib/i18n";
+import { applyExternalLinks, normalizeExternalUrl } from "@/lib/navigation/external-links";
+import { startPayFlow } from "@/lib/payment-flow";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
+import { localizedPlanCopy } from "@/lib/subscriptions";
+
+export type ProfileMenuItem = {
+  id: string;
+  label: string;
+  href?: string;
+  external?: boolean;
+  trailing?: string;
+  interactive?: boolean;
+  onClick?: () => void;
+};
+
+function formatEndsAt(iso: string, locale: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(locale === "uz" ? "uz-UZ" : locale === "ru" ? "ru-RU" : "en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+export function useProfileMenuItems() {
+  const { locale, publicConfig } = useAuth();
+  const router = useLocalizedRouter();
+  const t = dictionaries[locale];
+  const { data: subMe, loading: subLoading } = useSubscriptionsMe();
+  const paymentMethods = resolvePaymentMethods(publicConfig);
+
+  const supportUrl = normalizeExternalUrl(publicConfig?.support_url);
+  const communityUrl = normalizeExternalUrl(publicConfig?.community_url);
+
+  const accountItems: ProfileMenuItem[] = [
+    { id: "referrals", label: t.profileReferrals, href: "/referral" },
+  ];
+
+  const active = subMe?.active ?? null;
+  const pending = subMe?.pending_order ?? null;
+  const subPending = subLoading && !subMe;
+
+  if (subPending) {
+    // Avoid flashing subscribe while loading.
+  } else if (active) {
+    const { title } = localizedPlanCopy(locale, active.plan);
+    accountItems.unshift({
+      id: "subscription",
+      label: title,
+      trailing: t.profileSubscriptionActive.replace(
+        "{date}",
+        formatEndsAt(active.ends_at, locale),
+      ),
+      interactive: false,
+    });
+  } else if (pending?.id) {
+    accountItems.unshift({
+      id: "subscribe",
+      label: t.profileSubscribe,
+      onClick: () => {
+        const amount = pending.payment?.amount_to_pay || pending.amount_fiat || "";
+        const currency = pending.payment?.fiat_currency || pending.fiat_currency || "UZS";
+        void startPayFlow(
+          {
+            kind: "subscription",
+            id: pending.id,
+            amount: String(amount),
+            currency: String(currency),
+            payPath: `/subscriptions/orders/${pending.id}/pay`,
+          },
+          paymentMethods,
+          (path) => router.push(path),
+        ).catch((error) => showApiErrorToast(error, locale));
+      },
+    });
+  } else {
+    accountItems.unshift({
+      id: "subscribe",
+      label: t.profileSubscribe,
+      href: "/subscriptions",
+    });
+  }
+
+  const inventoryItem: ProfileMenuItem | null = publicConfig?.nft_inventory_enabled
+    ? { id: "inventory", label: t.inventoryTitle, href: "/inventory/owned" }
+    : null;
+
+  const settingsItem: ProfileMenuItem = {
+    id: "settings",
+    label: t.profileSettings,
+    href: "/profile/settings",
+  };
+
+  const linkItems = applyExternalLinks<ProfileMenuItem>(
+    [
+      { id: "community", label: t.profileCommunity },
+      { id: "support", label: t.profileSupport },
+    ],
+    {
+      support: supportUrl,
+      community: communityUrl,
+    },
+  );
+
+  const groups: { id: string; items: ProfileMenuItem[] }[] = [
+    ...(inventoryItem ? [{ id: "inventory", items: [inventoryItem] }] : []),
+    { id: "account", items: accountItems },
+    { id: "settings", items: [settingsItem] },
+  ];
+
+  return {
+    groups,
+    linkItems,
+    subPending,
+    settingsItem,
+    inventoryItem,
+    accountItems,
+  };
+}

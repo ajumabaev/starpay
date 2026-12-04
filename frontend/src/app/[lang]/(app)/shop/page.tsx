@@ -62,7 +62,7 @@ export default function ShopHomePage() {
   }, [inviteLink, locale, sharing, t.actionFailed, t.copied]);
 
   return (
-    <PageContainer className="flex flex-col gap-3">
+    <PageContainer className="flex flex-col gap-3 lg:gap-4">
       <div
         className="flex items-center justify-between gap-2"
         data-onboard="home-products"
@@ -101,53 +101,104 @@ export default function ShopHomePage() {
 
       <HomeDiscountCard />
 
-      {user ? (
-        <section className="rounded-[14px] bg-surface p-4" data-onboard="home-referral">
-          <LocalizedLink
-            href="/referral"
-            prefetch
-            className={cn(
-              "flex items-center gap-3 rounded-[10px]",
-              "transition hover:opacity-90",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            )}
+      <div
+        className={cn(
+          "flex flex-col gap-3 lg:gap-4",
+          user && "lg:flex-row lg:items-stretch",
+        )}
+      >
+        {user ? (
+          <section
+            className="flex flex-col rounded-[14px] bg-surface p-4 lg:min-h-0 lg:min-w-0 lg:flex-1 lg:p-5"
+            data-onboard="home-referral"
           >
-            <span
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
-              aria-hidden
+            <LocalizedLink
+              href="/referral"
+              prefetch
+              className={cn(
+                "flex items-center gap-3 rounded-[10px]",
+                "transition hover:opacity-90",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
             >
-              <UsersThree size={22} weight="fill" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-foreground">{t.referralInviteTitle}</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{inviteHint}</p>
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
+                aria-hidden
+              >
+                <UsersThree size={22} weight="fill" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-foreground">{t.referralInviteTitle}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground lg:mt-1.5">
+                  {inviteHint}
+                </p>
+              </div>
+            </LocalizedLink>
+            <div className="mt-4 hidden flex-col gap-3 lg:mt-3 lg:flex lg:flex-1 lg:justify-end">
+              <div className="relative">
+                <input
+                  readOnly
+                  tabIndex={-1}
+                  value={inviteLink}
+                  aria-label={t.referralCopy}
+                  className={cn(
+                    "starpay-field h-12 w-full cursor-default rounded-full border border-border",
+                    "bg-surface pl-4 pr-11 text-[12.5px] font-medium text-foreground",
+                    "outline-none focus:border-border focus:outline-none focus:ring-0",
+                  )}
+                />
+                <button
+                  type="button"
+                  className={cn(
+                    "absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center",
+                    "text-muted-foreground transition-colors hover:text-foreground",
+                    "disabled:pointer-events-none disabled:opacity-40",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+                  )}
+                  disabled={actionsDisabled}
+                  aria-label={t.referralCopy}
+                  onClick={onCopy}
+                >
+                  <CopySimple size={20} weight="bold" aria-hidden />
+                </button>
+              </div>
+              <Button
+                type="button"
+                className="w-full"
+                disabled={actionsDisabled}
+                loading={sharing}
+                onClick={() => void onShare()}
+              >
+                {t.referralShare}
+              </Button>
             </div>
-          </LocalizedLink>
-          <div className="mt-3 flex gap-2">
-            <Button
-              type="button"
-              className="min-w-0 flex-1"
-              disabled={actionsDisabled}
-              loading={sharing}
-              onClick={() => void onShare()}
-            >
-              {t.referralShare}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-[50px] w-[50px] shrink-0 px-0"
-              disabled={actionsDisabled}
-              aria-label={t.referralCopy}
-              onClick={onCopy}
-            >
-              <CopySimple size={22} weight="bold" className="shrink-0" aria-hidden />
-            </Button>
-          </div>
-        </section>
-      ) : null}
 
-      <HomeSpendGiftsCarousel />
+            <div className="mt-4 flex gap-2 lg:hidden">
+              <Button
+                type="button"
+                className="min-w-0 flex-1"
+                disabled={actionsDisabled}
+                loading={sharing}
+                onClick={() => void onShare()}
+              >
+                {t.referralShare}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-[50px] w-[50px] shrink-0 px-0"
+                disabled={actionsDisabled}
+                aria-label={t.referralCopy}
+                onClick={onCopy}
+              >
+                <CopySimple size={22} weight="bold" className="shrink-0" aria-hidden />
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        <HomeSpendGiftsCarousel className="lg:min-w-0" />
+      </div>
 
       <HomeLeaderboardCard />
     </PageContainer>

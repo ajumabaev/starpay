@@ -101,7 +101,7 @@ export default function GiftsPage() {
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">
       {loading && items.length === 0 ? (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="aspect-[5/6] w-full rounded-[14px]" />
           ))}
@@ -119,7 +119,7 @@ export default function GiftsPage() {
         </div>
       ) : (
         <div className="relative">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
             {items.map((gift, index) => (
               <GiftCard
                 key={gift.gift_id}

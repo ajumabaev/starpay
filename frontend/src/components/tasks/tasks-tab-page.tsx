@@ -35,7 +35,7 @@ const TABS: {
 
 function TaskListSkeleton() {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="grid grid-cols-1 gap-1.5 lg:grid-cols-2">
       {Array.from({ length: 10 }).map((_, i) => (
         <Skeleton key={i} className="h-[72px] w-full rounded-[12px]" />
       ))}
@@ -111,9 +111,9 @@ export function TasksTabPage({ tab }: { tab: TasksTab }) {
           </p>
         </div>
       ) : (
-        <div className="relative flex flex-col gap-1.5">
+        <div className="relative grid grid-cols-1 gap-1.5 lg:grid-cols-2">
           {items.map((task, index) => (
-            <div key={task.code} data-onboard={index === 0 ? "tasks-card" : undefined}>
+            <div key={task.code} className="min-w-0" data-onboard={index === 0 ? "tasks-card" : undefined}>
               <TaskCard task={task} onChanged={reload} />
             </div>
           ))}

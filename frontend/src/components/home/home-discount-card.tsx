@@ -12,7 +12,8 @@ export function HomeDiscountCard() {
   const { locale } = useAuth();
   const t = dictionaries[locale];
   const { data: subMe } = useSubscriptionsMe();
-  const href = subMe?.active ? "/profile" : "/subscriptions";
+
+  if (subMe?.active) return null;
 
   return (
     <section className="rounded-[14px] bg-surface p-4" data-onboard="home-discount">
@@ -28,7 +29,7 @@ export function HomeDiscountCard() {
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{t.homeDiscountHint}</p>
         </div>
         <LocalizedLink
-          href={href}
+          href="/subscriptions"
           prefetch
           className={cn(
             "inline-flex h-10 shrink-0 items-center justify-center rounded-full px-3",

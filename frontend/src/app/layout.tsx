@@ -13,6 +13,7 @@ import { TelegramThemeProvider } from "@/components/telegram-theme-provider";
 import {
   STARPay_LOCALE_BOOT,
   STARPay_POINTER_BOOT,
+  STARPay_SIDEBAR_BOOT,
   STARPay_TG_SHELL,
   STARPay_VIEWPORT_BOOT,
 } from "@/lib/boot-scripts";
@@ -82,6 +83,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_LOCALE_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_SHELL }} />
+        <script dangerouslySetInnerHTML={{ __html: STARPay_SIDEBAR_BOOT }} />
       </head>
       <body className={poppins.className} suppressHydrationWarning>
         <TelegramThemeProvider />

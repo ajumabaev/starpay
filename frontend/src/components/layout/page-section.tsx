@@ -28,14 +28,18 @@ export function SectionToolbar({ children, className, innerClassName }: SectionT
 interface PageContainerProps {
   children: ReactNode;
   className?: string;
+  /** Stars / Premium buy forms — fixed 600px main column. */
+  maxWidth?: "default" | "buy-form";
 }
 
 /** Centered page content with max-width and horizontal padding. */
-export function PageContainer({ children, className }: PageContainerProps) {
+export function PageContainer({ children, className, maxWidth = "default" }: PageContainerProps) {
   return (
     <div
       className={cn(
-        "mx-auto w-full max-w-[var(--content-max-width)] flex-1 px-[var(--space-page-x)] py-[var(--space-page-y)]",
+        "mx-auto w-full flex-1 px-[var(--space-page-x)] py-[var(--space-page-y)]",
+        maxWidth === "default" && "max-w-[var(--content-max-width)]",
+        maxWidth === "buy-form" && "max-w-[600px]",
         className,
       )}
     >

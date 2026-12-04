@@ -26,7 +26,7 @@ export default function StarsBuyPage() {
   usePageOnboardingReady("/stars", !loading);
 
   return (
-    <PageContainer className="flex flex-col gap-[var(--space-section)]">
+    <PageContainer maxWidth="buy-form" className="flex flex-col gap-[var(--space-section)]">
       {loading ? <BuyFormSkeleton /> : <BuyStarsForm assets={assets} packages={packages} />}
     </PageContainer>
   );

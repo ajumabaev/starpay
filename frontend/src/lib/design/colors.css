@@ -45,6 +45,7 @@
   --header-height: 4rem;
   --header-control-size: 2.25rem;
   --content-max-width: 90rem;
+  --header-max-width: var(--content-max-width);
   --layout-min-width: 360px;
   /* Phone-width shell: active on phones + Telegram WebApp (incl. desktop TG). */
   --app-shell-max-width: none;
@@ -86,6 +87,14 @@
 @media (max-width: 767.98px) {
   :root {
     --app-shell-max-width: 28rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  html:not(.tg-webapp) {
+    --app-shell-max-width: none;
+    --content-max-width: 832px;
+    --header-max-width: 1112px;
   }
 }
 

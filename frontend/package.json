@@ -3,8 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "next dev -H 0.0.0.0 -p 3000 --webpack",
-    "dev:landing": "cross-env NEXT_PUBLIC_LANDING_DEV=1 next dev -H 0.0.0.0 -p 3002 --webpack",
+    "dev": "cross-env NEXT_PUBLIC_DESIGN_MODE=1 next dev -H 0.0.0.0 -p 3000 --webpack",
+    "dev:api": "next dev -H 0.0.0.0 -p 3000 --webpack",
+    "dev:landing": "cross-env NEXT_PUBLIC_LANDING_DEV=1 NEXT_PUBLIC_DESIGN_MODE=1 next dev -H 0.0.0.0 -p 3002 --webpack",
     "dev:turbo": "next dev -H 0.0.0.0 -p 3000 --turbo",
     "design": "next dev -H 0.0.0.0 -p 3001 --webpack",
     "build": "next build",

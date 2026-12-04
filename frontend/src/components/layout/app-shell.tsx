@@ -1,10 +1,16 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
 import { AppHeader } from "@/components/layout/app-header";
+import { AppSidebar } from "@/components/layout/app-sidebar";
+import {
+  AppShellChromeProvider,
+} from "@/components/layout/app-shell-chrome-context";
+import { BottomCtaBarProvider } from "@/components/layout/bottom-cta-bar";
+import { DesktopMainBottomCta } from "@/components/layout/desktop-main-bottom-cta";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
 import { OnboardingProvider } from "@/components/onboarding/onboarding-provider";
@@ -16,6 +22,8 @@ import { cn } from "@/lib/cn";
 import type { Locale } from "@/lib/i18n/locale";
 import { stripLocale } from "@/lib/i18n/locale";
 import { useBottomCtaState } from "@/lib/hooks/use-bottom-cta";
+import { useAppSidebarState } from "@/lib/hooks/use-app-sidebar-state";
+import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 
 const ORDERS_LIST = new Set(["/orders", "/orders/all", "/orders/completed", "/orders/cancelled"]);
 
@@ -48,34 +56,81 @@ export function AppShell({
   const pathname = stripLocale(usePathname() || "/");
   const { user } = useAuth();
   const pageCta = useBottomCtaState();
+  const browserDesktop = useBrowserDesktopShell();
+  const sidebar = useAppSidebarState(browserDesktop);
   const bottomPad = needsBottomClearance(pathname, Boolean(pageCta));
   const bareLegal = pathname.startsWith("/legal/") && !user;
+
+  const resolvedOffset =
+    sidebar.enabled && (sidebar.open || sidebar.desktop) ? `${sidebar.width}px` : "0px";
+  const bootOffset = "var(--sidebar-boot-offset, 0px)";
 
   if (bareLegal) {
     return <div className="min-h-dvh bg-background">{children}</div>;
   }
 
   return (
-    <div className="starpay-app-shell flex flex-col bg-background">
-      <RouteWarmup />
-      <ScrollToTopOnNavigate />
-      <TelegramBackButton />
-      <AppHeader />
-      <OnboardingProvider />
-      <ChannelSubscribeSheet />
-      <PaymentMethodSheet />
-      <div
-        className={cn(
-          "flex min-w-0 flex-1 flex-col",
-          "pt-[var(--mobile-top-clearance)]",
-          bottomPad && "pb-[var(--mobile-bottom-clearance)]",
-        )}
-      >
-        <main id="app-main" className="flex min-h-0 flex-1 flex-col">
-          {children}
-        </main>
+    <AppShellChromeProvider
+      value={{
+        desktopSidebar: sidebar.enabled,
+        sidebarOpen: sidebar.open,
+        onSidebarToggle: sidebar.toggle,
+      }}
+    >
+      <BottomCtaBarProvider>
+      <div className="starpay-app-shell flex min-h-dvh min-w-0 bg-background lg:h-dvh lg:overflow-hidden">
+        <RouteWarmup />
+        <ScrollToTopOnNavigate />
+        <TelegramBackButton />
+        {sidebar.enabled ? (
+          <AppSidebar
+            open={sidebar.open}
+            width={sidebar.width}
+            ready={sidebar.ready}
+            onWidthChange={sidebar.onWidthChange}
+            onCommitWidth={sidebar.commitWidth}
+            onClose={sidebar.close}
+          />
+        ) : null}
+        <OnboardingProvider />
+        <ChannelSubscribeSheet />
+        <PaymentMethodSheet />
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 flex-col lg:min-h-0 lg:pl-[var(--sidebar-offset)]",
+          )}
+          suppressHydrationWarning
+          style={
+            {
+              "--sidebar-offset": sidebar.ready ? resolvedOffset : bootOffset,
+            } as CSSProperties
+          }
+        >
+          <div
+            id="app-chrome-scroll"
+            className={cn(
+              "flex min-w-0 flex-1 flex-col",
+              sidebar.enabled && "lg:min-h-0 lg:overflow-x-clip lg:overflow-y-auto",
+            )}
+          >
+            <AppHeader />
+            <div
+              className={cn(
+                "flex min-w-0 flex-1 flex-col",
+                sidebar.enabled ? "max-lg:pt-[var(--mobile-top-clearance)]" : "pt-[var(--mobile-top-clearance)]",
+                bottomPad && "max-lg:pb-[var(--mobile-bottom-clearance)]",
+              )}
+            >
+              <main id="app-main" className="flex min-h-0 flex-1 flex-col">
+                {children}
+                <DesktopMainBottomCta />
+              </main>
+            </div>
+          </div>
+        </div>
+        <MobileBottomNav />
       </div>
-      <MobileBottomNav />
-    </div>
+      </BottomCtaBarProvider>
+    </AppShellChromeProvider>
   );
 }

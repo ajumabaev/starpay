@@ -26,7 +26,7 @@ function SpendGiftIconBox() {
   );
 }
 
-export function HomeSpendGiftsCarousel() {
+export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
   const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const { currencyId } = useAppCurrency();
@@ -76,7 +76,13 @@ export function HomeSpendGiftsCarousel() {
   const buttonInactive = !canClaim || loading;
 
   return (
-    <section className="rounded-[14px] bg-surface p-4" data-onboard="home-spend-gifts">
+    <section
+      className={cn(
+        "flex flex-col rounded-[14px] bg-surface p-4 lg:min-h-0 lg:flex-1 lg:p-5",
+        className,
+      )}
+      data-onboard="home-spend-gifts"
+    >
       <div className="flex items-center gap-3">
         {loading && !current ? (
           <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
@@ -142,14 +148,14 @@ export function HomeSpendGiftsCarousel() {
         ) : null}
       </div>
 
-      <div className="mt-3">
-        <div className="h-1.5 overflow-hidden rounded-full bg-surface-elevated">
+      <div className="mt-4 flex flex-1 flex-col justify-center lg:mt-3">
+        <div className="h-1.5 overflow-hidden rounded-full bg-surface-elevated lg:h-3">
           <div
             className="h-full rounded-full bg-primary transition-[width]"
             style={{ width: `${Math.round((current?.progress ?? 0) * 100)}%` }}
           />
         </div>
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
+        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground lg:mt-2.5 lg:text-xs lg:font-medium">
           {loading && !current ? (
             <Skeleton className="h-3 w-28" />
           ) : (
@@ -163,7 +169,10 @@ export function HomeSpendGiftsCarousel() {
 
       <Button
         type="button"
-        className={cn("mt-3 w-full", buttonInactive && "opacity-45 disabled:opacity-45")}
+        className={cn(
+          "mt-4 w-full shrink-0 lg:mt-auto",
+          buttonInactive && "opacity-45 disabled:opacity-45",
+        )}
         disabled={buttonInactive}
         onClick={() => {
           if (!current || !canClaim) return;
