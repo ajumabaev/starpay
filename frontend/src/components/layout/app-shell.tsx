@@ -3,6 +3,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
+import { useAuth } from "@/components/auth-provider";
 import { AppHeader } from "@/components/layout/app-header";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import {
@@ -54,14 +55,20 @@ export function AppShell({
   initialLanguage: Locale;
 }) {
   const pathname = stripLocale(usePathname() || "/");
+  const { user } = useAuth();
   const pageCta = useBottomCtaState();
   const browserDesktop = useBrowserDesktopShell();
   const sidebar = useAppSidebarState(browserDesktop);
   const bottomPad = needsBottomClearance(pathname, Boolean(pageCta));
+  const bareLegal = pathname.startsWith("/legal/") && !user;
 
   const resolvedOffset =
     sidebar.enabled && (sidebar.open || sidebar.desktop) ? `${sidebar.width}px` : "0px";
   const bootOffset = "var(--sidebar-boot-offset, 0px)";
+
+  if (bareLegal) {
+    return <div className="min-h-dvh bg-background">{children}</div>;
+  }
 
   return (
     <AppShellChromeProvider

@@ -1,10 +1,13 @@
 import { STARPAY_LEGAL } from "@/content/legal/operator";
 import { APP_LANGUAGES, type Locale } from "@/lib/i18n/locale";
+import { getLegalDocument } from "@/lib/legal";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import type { LandingServerData } from "@/lib/landing-server-data";
 import { landingPremiumTierMonths, landingStarsTierQuantities } from "@/lib/landing-stars-pricing";
-import { localizedUrl, SITE_NAME, SITE_URL } from "@/lib/seo";
+import { LEGAL_PATHS, localizedUrl, SITE_NAME, SITE_URL } from "@/lib/seo";
 import { getLandingDefinition, getLandingSeoCopy } from "@/lib/seo-copy";
+
+const LEGAL_DOCS = ["terms", "privacy", "cookies"] as const;
 
 function overview(): string[] {
   return [
@@ -16,6 +19,14 @@ function overview(): string[] {
     "",
     "## Main pages",
     ...APP_LANGUAGES.map(({ id, label }) => `- [${SITE_NAME} — ${label}](${localizedUrl(id, "/")}): ${getLandingSeoCopy(id).description}`),
+    "",
+    "## Legal",
+    ...LEGAL_DOCS.flatMap((doc, index) =>
+      APP_LANGUAGES.map(
+        ({ id, label }) =>
+          `- [${getLegalDocument(id, doc).title} (${label})](${localizedUrl(id, LEGAL_PATHS[index])})`,
+      ),
+    ),
     "",
     "## Contact",
     `- Telegram support: ${STARPAY_LEGAL.supportTelegram}`,

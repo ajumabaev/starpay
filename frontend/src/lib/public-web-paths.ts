@@ -6,7 +6,13 @@ export function isMarketingHomePath(pathname: string): boolean {
   return path === "/" || path === "" || path === "/marketing";
 }
 
-/** Fast guest boot — no Mini App auth required. Only the landing is public. */
+/** Legal docs reachable without a session (bare layout, no auth gate). */
+export function isLegalPublicPath(pathname: string): boolean {
+  const path = stripLocale(pathname || "/");
+  return path === "/legal/terms" || path === "/legal/privacy" || path === "/legal/cookies";
+}
+
+/** Fast guest boot — no Mini App auth required. */
 export function isPublicGuestBootPath(pathname: string): boolean {
-  return isMarketingHomePath(pathname);
+  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname);
 }

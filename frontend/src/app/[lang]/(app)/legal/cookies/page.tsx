@@ -1,9 +1,5 @@
-"use client";
+import { legalMetadata, legalPage } from "../legal-route";
 
-import { LandingLegalPage } from "@/components/landing/landing-legal-page";
-import { useLocaleContext } from "@/components/locale-provider";
+export const generateMetadata = legalMetadata("cookies");
 
-export default function LegalCookiesPage() {
-  const { locale } = useLocaleContext();
-  return <LandingLegalPage locale={locale} doc="cookies" />;
-}
+export default legalPage("cookies");

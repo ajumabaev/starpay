@@ -47,11 +47,15 @@ export function pageAlternates(locale: Locale, path: string) {
   };
 }
 
-/** Everything except the landing sits behind the auth gate — nothing there is indexable. */
+/** Paths (without locale) that must be crawlable and indexed. */
+export const LEGAL_PATHS = ["/legal/terms", "/legal/privacy", "/legal/cookies"] as const;
+export const INDEXABLE_PATHS = ["/", ...LEGAL_PATHS] as const;
+
+/** Everything except the landing and legal docs sits behind the auth gate. */
 export function isPrivateAppPath(pathname: string): boolean {
   if (!getLocaleFromPathname(pathname)) return false;
   const path = stripLocale(pathname).replace(/\/$/, "") || "/";
-  return path !== "/";
+  return !(INDEXABLE_PATHS as readonly string[]).includes(path);
 }
 
 /** Search-engine verification tokens (optional, public by design). */

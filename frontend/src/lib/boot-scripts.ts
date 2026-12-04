@@ -8,6 +8,13 @@
  */
 export const STARPay_TG_LOADER = `(function(){var U="https://telegram.org/js/telegram-web-app.js";function add(){var s=document.createElement("script");s.src=U;document.head.appendChild(s)}try{var need=(location.hash||"").indexOf("tgWebApp")>-1;if(!need){try{need=!!sessionStorage.getItem("__telegram__initParams")}catch(e){}}if(!need)need=!!(window.TelegramWebviewProxy||window.TelegramWebview||window.TelegramGameProxy);if(!need)need=/Telegram/i.test(navigator.userAgent||"");if(!need){try{need=window.parent!==window}catch(e){need=true}}window.__starpayTg=need;if(need){document.write('<script src="'+U+'"><\\/script>');document.addEventListener("DOMContentLoaded",function(){if(!window.Telegram)add()})}}catch(e){window.__starpayTg=true;add()}})();`;
 
+/**
+ * Runs right after STARPay_TG_LOADER. `document.write` leaves a parser-inserted <script src> in
+ * <head> that the server markup does not contain, which breaks hydration of the head children.
+ * The Telegram script has already executed by now (parser-blocking), so the node is dropped.
+ */
+export const STARPay_TG_LOADER_CLEANUP = `(function(){try{var l=document.querySelectorAll('script[src^="https://telegram.org/js/telegram-web-app.js"]');for(var i=0;i<l.length;i++)l[i].parentNode.removeChild(l[i])}catch(e){}})();`;
+
 export const STARPay_POINTER_BOOT = `(function(){try{var p=Element.prototype,r=p.releasePointerCapture;if(!r)return;p.releasePointerCapture=function(id){try{if(this.hasPointerCapture&&this.hasPointerCapture(id))r.call(this,id)}catch(e){if(e&&e.name!=="NotFoundError")throw e}};var s=p.setPointerCapture;if(s){p.setPointerCapture=function(id){try{s.call(this,id)}catch(e){if(e&&e.name!=="NotFoundError"&&e.name!=="InvalidStateError")throw e}}}}catch(e){}})();`;
 
 export const STARPay_LOCALE_BOOT = `(function(){try{var K={en:1,ru:1,uz:1},loc=null;try{var s=localStorage.getItem("starpay-locale");if(K[s])loc=s}catch(e){}if(!loc){var m=document.cookie.match(/(?:^|; )starpay-locale=([^;]*)/);var c=m&&decodeURIComponent(m[1]);if(K[c])loc=c}if(!loc){var tg=window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initDataUnsafe&&window.Telegram.WebApp.initDataUnsafe.user;var tgl=tg&&tg.language_code?tg.language_code.slice(0,2):null;if(K[tgl])loc=tgl}if(!loc){var p=location.pathname.split("/")[1];if(K[p])loc=p}if(!loc){var n=(navigator.language||"").slice(0,2);if(K[n])loc=n}if(loc)document.documentElement.lang=loc}catch(e){}})();`;
