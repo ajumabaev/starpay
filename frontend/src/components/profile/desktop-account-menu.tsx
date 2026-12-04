@@ -38,8 +38,8 @@ function MenuRow({
 
   const inner = (
     <>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
-        <ProfileMenuIcon id={item.id} />
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center text-foreground">
+        <ProfileMenuIcon id={item.id} size={18} />
       </span>
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
       {item.trailing ? (

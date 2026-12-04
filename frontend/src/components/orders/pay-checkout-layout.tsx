@@ -16,8 +16,9 @@ export function PayCheckoutLayout({
     <div
       className={cn(
         "flex flex-col gap-8",
-        card &&
-          "lg:grid lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:items-center lg:gap-8",
+        card
+          ? "lg:grid lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:items-center lg:gap-8"
+          : undefined,
       )}
     >
       {card ? (

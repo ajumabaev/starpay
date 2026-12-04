@@ -179,9 +179,9 @@ export default function GiftDetailPage() {
 
   if (loading && !gift) {
     return (
-      <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
-        <Skeleton className="aspect-square w-full rounded-none" />
-        <div className="flex flex-col gap-4 px-[var(--space-page-x)] py-[var(--space-page-y)]">
+      <PageContainer className="flex flex-col gap-4 !px-0 !py-0 lg:grid lg:grid-cols-2 lg:items-center lg:gap-6 lg:!px-[var(--space-page-x)] lg:!py-[var(--space-page-y)]">
+        <Skeleton className="aspect-square w-full rounded-none lg:rounded-[16px]" />
+        <div className="flex flex-col gap-4 px-[var(--space-page-x)] py-[var(--space-page-y)] lg:px-0 lg:py-0">
           <Skeleton className="h-12 w-full rounded-full" />
           <Skeleton className="h-12 w-full rounded-full" />
         </div>
@@ -194,18 +194,18 @@ export default function GiftDetailPage() {
   }
 
   return (
-    <PageContainer className="flex flex-col gap-4 !px-0 !py-0">
+    <PageContainer className="flex flex-col gap-4 !px-0 !py-0 lg:grid lg:grid-cols-2 lg:items-center lg:gap-6 lg:!px-[var(--space-page-x)] lg:!py-[var(--space-page-y)]">
       {/* Width-locked square — no vh so Telegram keyboard can't shrink the hero. */}
       <div
         ref={heroRef}
         data-onboard="gift-detail-hero"
         className={cn(
-          "relative aspect-square w-full overflow-hidden",
-          "-mt-[var(--mobile-top-clearance)]",
+          "relative aspect-square w-full overflow-hidden bg-surface lg:rounded-[16px]",
+          "-mt-[var(--mobile-top-clearance)] lg:mt-0",
         )}
       >
         <div
-          className="absolute inset-0 bg-surface"
+          className="absolute inset-0 bg-surface lg:hidden"
           style={{
             maskImage:
               "linear-gradient(to bottom, #000 42%, rgba(0,0,0,0.85) 62%, transparent 100%)",
@@ -218,7 +218,7 @@ export default function GiftDetailPage() {
         <div
           className={cn(
             "relative flex h-full flex-col items-center justify-center",
-            "px-[var(--space-page-x)] pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-14",
+            "px-[var(--space-page-x)] pt-[calc(var(--mobile-top-clearance)+0.5rem)] pb-14 lg:pt-0",
           )}
         >
           {mediaSize > 0 ? (
@@ -233,7 +233,7 @@ export default function GiftDetailPage() {
         </div>
 
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[42%]"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[42%] lg:hidden"
           style={{
             background:
               "linear-gradient(to top, var(--background) 0%, color-mix(in srgb, var(--background) 65%, transparent) 32%, color-mix(in srgb, var(--background) 22%, transparent) 62%, transparent 100%)",
@@ -268,7 +268,7 @@ export default function GiftDetailPage() {
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-4 px-[var(--space-page-x)] pb-[var(--space-page-y)]">
+      <div className="flex flex-col gap-4 px-[var(--space-page-x)] pb-[var(--space-page-y)] lg:justify-center lg:px-0 lg:pb-0">
         <div data-onboard="gift-detail-recipient">
           <RecipientUsernameField
             ref={recipientRef}

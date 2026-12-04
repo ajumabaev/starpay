@@ -18,6 +18,7 @@ export function DesktopMainBottomCta() {
   const narrowBuyForm =
     pathname === "/stars" ||
     pathname === "/premium" ||
+    pathname === "/referral" ||
     pathname === "/balance/topup" ||
     pathname === "/rewards/withdraw";
 

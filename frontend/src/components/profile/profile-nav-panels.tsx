@@ -67,7 +67,7 @@ function ProfileNavRow({ item, pathname }: { item: ProfileMenuItem; pathname: st
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
         aria-hidden
       >
-        <ProfileMenuIcon id={item.id} />
+        <ProfileMenuIcon id={item.id} size={22} />
       </span>
       <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
       {item.trailing ? (
@@ -75,7 +75,7 @@ function ProfileNavRow({ item, pathname }: { item: ProfileMenuItem; pathname: st
       ) : null}
       {interactive ? (
         <CaretRight
-          size={16}
+          size={22}
           weight="bold"
           className="shrink-0 text-muted-foreground"
           aria-hidden

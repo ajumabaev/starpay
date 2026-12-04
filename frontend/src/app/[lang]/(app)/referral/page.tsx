@@ -99,7 +99,7 @@ export default function ReferralPage() {
   });
 
   return (
-    <PageContainer className="flex flex-col gap-3">
+    <PageContainer maxWidth="buy-form" className="flex flex-col gap-3">
       <div className="rounded-[14px] bg-surface p-4">
         <div className="flex items-center gap-3">
           <span
