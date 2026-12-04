@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { AppShell } from "@/components/layout/app-shell";
 import { isLocale, LOCALES, type Locale } from "@/lib/i18n/locale";
 import { languageAlternates } from "@/lib/seo";
 
@@ -43,5 +42,5 @@ export default async function LangLayout({
   const { lang } = await params;
   if (!isLocale(lang)) notFound();
 
-  return <AppShell initialLanguage={lang}>{children}</AppShell>;
+  return children;
 }

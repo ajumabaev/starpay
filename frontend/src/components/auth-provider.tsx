@@ -2,7 +2,6 @@
 
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { ExternalLandingPage } from "@/components/landing/external-landing-page";
 import { SplashScreen } from "@/components/splash-screen";
 import { StatusPage } from "@/components/status-page";
 import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
@@ -10,9 +9,9 @@ import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
-import { isLandingPublicPath } from "@/lib/landing-public-path";
 import { type Locale } from "@/lib/i18n";
-import { getLocaleFromPathname, isKnownLanguage } from "@/lib/i18n/locale";
+import { getLocaleFromPathname, isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
+import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
 import { configureTelegramCompactViewport } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
@@ -22,6 +21,8 @@ import { adoptMeOnboardingProgress } from "@/lib/onboarding/adopt-progress";
 import { isKnownCurrency } from "@/lib/i18n/locale";
 import { writeStoredLocale } from "@/lib/locale-preference";
 import { usePathname } from "next/navigation";
+import { isBrowserSessionRestorePending } from "@/lib/auth/session-restore";
+import { invalidateQueryCache } from "@/lib/query-cache";
 import {
   clearSessionExpired,
   isSessionExpired,
@@ -99,7 +100,7 @@ function isMaintenanceConfig(config: PublicConfig | null | undefined): boolean {
  * After `"ready"`, never return to splash (session refresh uses silent API calls).
  * Page/domain data loading uses skeleton UI inside routes, not splash.
  */
-type BootState = "splash" | "denied" | "session_expired" | "maintenance" | "blocked" | "ready";
+type BootState = "splash" | "session_expired" | "maintenance" | "blocked" | "ready";
 
 /** Kick home + catalog warm after gate — never blocks splash. */
 function kickWarmAppData(opts: {
@@ -118,6 +119,9 @@ type AuthContextValue = {
   publicConfig: PublicConfig | null;
   refreshMe: () => Promise<void>;
   updateMe: (me: Me) => void;
+  signOut: () => void;
+  /** Open-web boot / cookie probe — gate must not flash sign-in meanwhile. */
+  sessionRestorePending: boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -151,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { locale, setLocale, ready } = useLocaleContext();
   const [boot, setBoot] = useState<BootState>("splash");
+  const [browserSessionProbing, setBrowserSessionProbing] = useState(false);
   const [user, setUser] = useState<Me | null>(null);
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -220,6 +225,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(me);
   }, []);
 
+  const signOut = useCallback(() => {
+    stopAnalytics();
+    invalidateQueryCache();
+    clearSessionExpired();
+    setUser(null);
+  }, []);
+
+  const sessionRestorePending = isBrowserSessionRestorePending(
+    boot === "splash",
+    browserSessionProbing,
+    Boolean(user),
+  );
+
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
@@ -241,33 +259,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        if (isLandingDev()) {
+        const bootPath = stripLocale(
+          typeof window !== "undefined" ? window.location.pathname : pathname,
+        );
+
+        if (isLandingDev() && isMarketingHomePath(bootPath)) {
           try {
             const config = await apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true });
             if (!cancelled) setPublicConfig(config);
           } catch {
-            // Landing works without backend (static CTA URL fallback).
+            // Landing works without backend.
           }
-          if (!cancelled) setBoot("denied");
+          if (!cancelled) setBoot("ready");
           return;
         }
 
         // Telegram poll + config in parallel — splash is gate-only.
         const [tg, config] = await Promise.all([
           ensureTelegramReady(),
-          apiFetch<PublicConfig>("/public/config"),
+          apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true }).catch(() => null),
         ]);
         if (cancelled) return;
         setPhotoUrl(readTelegramPhotoUrl());
-        setPublicConfig(config);
-        if (isMaintenanceConfig(config)) {
+        if (config) setPublicConfig(config);
+        if (config && isMaintenanceConfig(config)) {
           setBoot("maintenance");
           return;
         }
 
-        if (!tg?.initData) {
-          setBoot("denied");
+        if (isPublicGuestBootPath(bootPath)) {
+          if (!cancelled) setBoot("ready");
           return;
+        }
+
+        if (!tg?.initData) {
+          if (config && isMaintenanceConfig(config)) {
+            setBoot("maintenance");
+            return;
+          }
+          if (!cancelled) setBrowserSessionProbing(true);
+          try {
+            await ensureSession();
+            const me = await apiFetch<Me>("/me");
+            if (cancelled) return;
+            startAnalyticsSession();
+            enterReadyWithUser(me);
+            kickWarmAppData({
+              locale: me.locale || locale,
+              userId: me.id,
+              configVersion: config?.config_version,
+            });
+            return;
+          } catch {
+            if (!cancelled) setBoot("ready");
+            return;
+          } finally {
+            if (!cancelled) setBrowserSessionProbing(false);
+          }
         }
 
         const referralCode = tg.initDataUnsafe?.start_param || undefined;
@@ -288,7 +336,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           kickWarmAppData({
             locale: me.locale || locale,
             userId: me.id,
-            configVersion: config.config_version,
+            configVersion: config?.config_version,
           });
           return;
         } catch (error) {
@@ -320,7 +368,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           kickWarmAppData({
             locale: login.user.locale || locale,
             userId: login.user.id,
-            configVersion: config.config_version,
+            configVersion: config?.config_version,
           });
         } catch (error) {
           const err = error as ClientApiError;
@@ -341,7 +389,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             kickWarmAppData({
               locale: me.locale || locale,
               userId: me.id,
-              configVersion: config.config_version,
+              configVersion: config?.config_version,
             });
             return;
           } catch {
@@ -375,9 +423,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (boot !== "ready") return;
 
     const softRefresh = () => {
-      void ensureSession().then((ok) => {
-        if (ok) void refreshMe().catch(() => undefined);
-      });
+      setBrowserSessionProbing(true);
+      void ensureSession()
+        .then((ok) => {
+          if (ok) void refreshMe().catch(() => undefined);
+        })
+        .finally(() => setBrowserSessionProbing(false));
     };
 
     const onVisible = () => {
@@ -459,21 +510,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe }),
-    [user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe],
-  );
-
-  const guestValue = useMemo(
     () => ({
-      user: null as Me | null,
+      user,
       locale,
       setLocale,
-      photoUrl: null as string | null,
+      photoUrl,
       publicConfig,
-      refreshMe: async () => {},
-      updateMe: () => {},
+      refreshMe,
+      updateMe,
+      signOut,
+      sessionRestorePending,
     }),
-    [locale, setLocale, publicConfig],
+    [user, locale, setLocale, photoUrl, publicConfig, refreshMe, updateMe, signOut, sessionRestorePending],
   );
 
   const runtimeSessionExpired = useSyncExternalStore(
@@ -495,23 +543,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         locale={locale}
         supportUrl={publicConfig?.support_url}
       />
-    );
-  }
-  if (boot === "denied") {
-    if (isLandingPublicPath(pathname)) {
-      return <AuthContext.Provider value={guestValue}>{children}</AuthContext.Provider>;
-    }
-    return (
-      <AuthContext.Provider value={guestValue}>
-        <ExternalLandingPage
-          locale={locale}
-          botUsername={publicConfig?.bot_username}
-          communityUrl={publicConfig?.community_url}
-          supportUrl={publicConfig?.support_url}
-          usdUzsRate={publicConfig?.usd_uzs_rate}
-          starsVolumeDiscounts={publicConfig?.stars_volume_discounts}
-        />
-      </AuthContext.Provider>
     );
   }
   if (boot === "session_expired" || runtimeSessionExpired) {

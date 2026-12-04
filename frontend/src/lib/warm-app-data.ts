@@ -184,7 +184,7 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     void fn().catch(() => undefined);
   };
 
-  if (path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
+  if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
     run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
     run(() => fetchQueryCache("home:leaderboards", () => apiFetch("/leaderboards")));
     return;

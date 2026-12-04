@@ -373,9 +373,9 @@ export const ONBOARDING_STEPS: Record<string, OnboardingStepDef> = {
 };
 
 export const ONBOARDING_FLOWS: Record<string, OnboardingFlowDef> = {
-  "/": {
-    id: "/",
-    pageMark: "/",
+  "/shop": {
+    id: "/shop",
+    pageMark: "/shop",
     stepIds: [
       "global.header.profile",
       "global.header.balance",

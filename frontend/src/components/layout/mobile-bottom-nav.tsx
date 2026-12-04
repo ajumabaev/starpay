@@ -8,6 +8,9 @@ import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/components/auth-provider";
+import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
+import { isShopProtectedPath } from "@/lib/shop-protected-paths";
+import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
@@ -35,9 +38,9 @@ const ORDERS_LIST_PATHS = new Set(["/orders", "/orders/all", "/orders/completed"
 const NAV = [
   {
     id: "home",
-    href: "/",
+    href: "/shop",
     labelKey: "navHome" as const,
-    match: (p: string) => p === "/",
+    match: (p: string) => p === "/shop",
     Icon: null as null,
     brand: true,
   },
@@ -75,7 +78,7 @@ const NAV = [
 /** Default home/gifts(+nfts)/orders/tasks chrome — nowhere else. */
 function isDefaultNavPath(pathname: string): boolean {
   return (
-    pathname === "/" ||
+    pathname === "/shop" ||
     pathname === "/gifts" ||
     pathname.startsWith("/gifts/") ||
     pathname === "/nfts" ||
@@ -130,10 +133,18 @@ function NavCtaFrame({
 }
 
 function DefaultNav({ pathname }: { pathname: string }) {
-  const { locale, user } = useAuth();
+  const { locale, user, sessionRestorePending } = useAuth();
+  const { openSignIn } = useTelegramSignIn();
   const t = dictionaries[locale];
   const hidden = useNavHidden();
   if (hidden) return null;
+
+  const onNavClick = (href: string, event: { preventDefault: () => void }) => {
+    if (user || isTelegramMiniApp() || sessionRestorePending) return;
+    if (!isShopProtectedPath(href)) return;
+    event.preventDefault();
+    openSignIn({ blocking: true });
+  };
 
   return (
     <nav
@@ -165,6 +176,7 @@ function DefaultNav({ pathname }: { pathname: string }) {
                 prefetch
                 className={itemClassName}
                 aria-current={isActive ? "page" : undefined}
+                onClick={(event) => onNavClick(item.href, event)}
                 onPointerEnter={() => warmRouteData(item.href, { locale, userId: user?.id })}
                 onFocus={() => warmRouteData(item.href, { locale, userId: user?.id })}
               >

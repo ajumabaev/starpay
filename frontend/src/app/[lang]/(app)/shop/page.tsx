@@ -28,15 +28,15 @@ function formatPercent(raw: string | number | null | undefined, fallback = "5"):
   return formatDecimal(n, 2);
 }
 
-export default function HomeHubPage() {
-  const { locale } = useAuth();
+export default function ShopHomePage() {
+  const { locale, user } = useAuth();
   const t = dictionaries[locale];
-  const { data: summary, loading: summaryLoading } = useReferralSummary();
+  const { data: summary, loading: summaryLoading } = useReferralSummary(Boolean(user));
   const [sharing, setSharing] = useState(false);
 
   const inviteLink = summary?.deep_link || "";
-  const summaryBusy = summaryLoading && !summary;
-  usePageOnboardingReady("/", !summaryBusy);
+  const summaryBusy = Boolean(user) && summaryLoading && !summary;
+  usePageOnboardingReady("/shop", !summaryBusy);
   const actionsDisabled = summaryBusy || !inviteLink || sharing;
 
   const inviteHint = useMemo(() => {
@@ -101,49 +101,51 @@ export default function HomeHubPage() {
 
       <HomeDiscountCard />
 
-      <section className="rounded-[14px] bg-surface p-4" data-onboard="home-referral">
-        <LocalizedLink
-          href="/referral"
-          prefetch
-          className={cn(
-            "flex items-center gap-3 rounded-[10px]",
-            "transition hover:opacity-90",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
-        >
-          <span
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
-            aria-hidden
+      {user ? (
+        <section className="rounded-[14px] bg-surface p-4" data-onboard="home-referral">
+          <LocalizedLink
+            href="/referral"
+            prefetch
+            className={cn(
+              "flex items-center gap-3 rounded-[10px]",
+              "transition hover:opacity-90",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
           >
-            <UsersThree size={22} weight="fill" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-foreground">{t.referralInviteTitle}</p>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{inviteHint}</p>
+            <span
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
+              aria-hidden
+            >
+              <UsersThree size={22} weight="fill" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-foreground">{t.referralInviteTitle}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{inviteHint}</p>
+            </div>
+          </LocalizedLink>
+          <div className="mt-3 flex gap-2">
+            <Button
+              type="button"
+              className="min-w-0 flex-1"
+              disabled={actionsDisabled}
+              loading={sharing}
+              onClick={() => void onShare()}
+            >
+              {t.referralShare}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-[50px] w-[50px] shrink-0 px-0"
+              disabled={actionsDisabled}
+              aria-label={t.referralCopy}
+              onClick={onCopy}
+            >
+              <CopySimple size={22} weight="bold" className="shrink-0" aria-hidden />
+            </Button>
           </div>
-        </LocalizedLink>
-        <div className="mt-3 flex gap-2">
-          <Button
-            type="button"
-            className="min-w-0 flex-1"
-            disabled={actionsDisabled}
-            loading={sharing}
-            onClick={() => void onShare()}
-          >
-            {t.referralShare}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-[50px] w-[50px] shrink-0 px-0"
-            disabled={actionsDisabled}
-            aria-label={t.referralCopy}
-            onClick={onCopy}
-          >
-            <CopySimple size={22} weight="bold" className="shrink-0" aria-hidden />
-          </Button>
-        </div>
-      </section>
+        </section>
+      ) : null}
 
       <HomeSpendGiftsCarousel />
 

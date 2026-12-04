@@ -4,6 +4,9 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
+import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
+import { isShopProtectedPath } from "@/lib/shop-protected-paths";
+import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 import {
   CatalogHeaderPill,
   isCatalogListPath,
@@ -42,7 +45,8 @@ function displayNameFromAuth(user: {
 export function AppHeader() {
   const pathname = usePathname() || "/";
   const path = stripLocale(pathname);
-  const { user, locale, photoUrl } = useAuth();
+  const { user, locale, photoUrl, sessionRestorePending } = useAuth();
+  const { openSignIn } = useTelegramSignIn();
   const t = dictionaries[locale];
   const routeTitle = resolveAppHeaderTitle(pathname, t);
   const titleState = useHeaderTitleState();
@@ -91,19 +95,37 @@ export function AppHeader() {
           "relative flex h-[var(--header-height)] w-full items-center justify-between gap-2 px-[var(--space-page-x)]",
         )}
       >
-        <LocalizedLink
-          href="/profile"
-          prefetch
-          data-onboard="header-profile"
-          className={cn(
-            "flex h-[var(--header-control-size)] w-[var(--header-control-size)] shrink-0",
-            "items-center justify-center overflow-hidden rounded-full",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
-          aria-label={t.profileTitle}
-        >
-          <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
-        </LocalizedLink>
+        {user || isTelegramMiniApp() ? (
+          <LocalizedLink
+            href="/profile"
+            prefetch
+            data-onboard="header-profile"
+            className={cn(
+              "flex h-[var(--header-control-size)] w-[var(--header-control-size)] shrink-0",
+              "items-center justify-center overflow-hidden rounded-full",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            aria-label={t.profileTitle}
+          >
+            <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
+          </LocalizedLink>
+        ) : (
+          <button
+            type="button"
+            data-onboard="header-profile"
+            className={cn(
+              "flex h-[var(--header-control-size)] w-[var(--header-control-size)] shrink-0",
+              "items-center justify-center overflow-hidden rounded-full bg-surface",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            aria-label={t.profileTitle}
+            onClick={() => {
+              if (!sessionRestorePending) openSignIn({ blocking: true });
+            }}
+          >
+            <UserAvatar photoUrl={null} name="" className="h-full w-full rounded-full" />
+          </button>
+        )}
 
         {showCatalogPill ? (
           <div className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
@@ -119,24 +141,46 @@ export function AppHeader() {
           </h1>
         )}
 
-        <LocalizedLink
-          href="/balance"
-          prefetch
-          data-onboard="header-balance"
-          onPointerEnter={() => warmRouteData("/balance", { locale, userId: user?.id })}
-          onFocus={() => warmRouteData("/balance", { locale, userId: user?.id })}
-          className={cn(
-            "flex h-[var(--header-control-size)] min-w-[4.5rem] max-w-[9.5rem] shrink-0",
-            "items-center justify-center overflow-hidden rounded-full bg-balance",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
-          aria-label={t.balanceTitle}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 px-3 text-[13px] font-semibold leading-none text-foreground">
-            <span className="truncate tabular-nums">{formatCrypto(available)}</span>
-            <StarsMark className="h-4 w-4 shrink-0" />
-          </span>
-        </LocalizedLink>
+        {user || isTelegramMiniApp() ? (
+          <LocalizedLink
+            href="/balance"
+            prefetch
+            data-onboard="header-balance"
+            onPointerEnter={() => warmRouteData("/balance", { locale, userId: user?.id })}
+            onFocus={() => warmRouteData("/balance", { locale, userId: user?.id })}
+            className={cn(
+              "flex h-[var(--header-control-size)] min-w-[4.5rem] max-w-[9.5rem] shrink-0",
+              "items-center justify-center overflow-hidden rounded-full bg-balance",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            aria-label={t.balanceTitle}
+          >
+            <span className="flex min-w-0 items-center gap-1.5 px-3 text-[13px] font-semibold leading-none text-foreground">
+              <span className="truncate tabular-nums">{formatCrypto(available)}</span>
+              <StarsMark className="h-4 w-4 shrink-0" />
+            </span>
+          </LocalizedLink>
+        ) : (
+          <button
+            type="button"
+            data-onboard="header-balance"
+            className={cn(
+              "flex h-[var(--header-control-size)] min-w-[4.5rem] max-w-[9.5rem] shrink-0",
+              "items-center justify-center overflow-hidden rounded-full bg-balance",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            aria-label={t.balanceTitle}
+            onClick={() => {
+              if (sessionRestorePending) return;
+              openSignIn({ blocking: isShopProtectedPath("/balance") });
+            }}
+          >
+            <span className="flex min-w-0 items-center gap-1.5 px-3 text-[13px] font-semibold leading-none text-foreground">
+              <span className="truncate tabular-nums">0</span>
+              <StarsMark className="h-4 w-4 shrink-0" />
+            </span>
+          </button>
+        )}
       </div>
     </header>
   );

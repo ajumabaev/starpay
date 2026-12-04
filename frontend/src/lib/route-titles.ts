@@ -7,7 +7,7 @@ export function resolveAppHeaderTitle(
 ): string {
   const path = stripLocale(pathname);
 
-  if (path === "/" || path === "") return t.homeTitle;
+  if (path === "/shop" || path === "/") return t.homeTitle;
   if (path === "/stars") return t.productStars;
   if (path === "/premium") return t.productPremium;
   if (path === "/gifts") return t.productGifts;

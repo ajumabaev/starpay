@@ -47,6 +47,8 @@ type ActionSheetProps = {
   panelDuration?: number;
   /** Backdrop fade duration (seconds). Default 0.2. */
   backdropDuration?: number;
+  /** When false, backdrop tap, Escape, and close button are disabled. */
+  dismissible?: boolean;
 };
 
 export function ActionSheet({
@@ -65,6 +67,7 @@ export function ActionSheet({
   onBack,
   panelDuration = 0.24,
   backdropDuration = 0.2,
+  dismissible = true,
 }: ActionSheetProps) {
   const { locale } = useAuth();
   const t = dictionaries[locale];
@@ -82,13 +85,13 @@ export function ActionSheet({
   }, [open, overlayId]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !dismissible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [dismissible, open, onClose]);
 
   if (typeof document === "undefined") return null;
 
@@ -125,7 +128,7 @@ export function ActionSheet({
             exit={{ opacity: 0 }}
             transition={{ duration: backdropDuration, ease: "easeOut" }}
             className="absolute inset-0 cursor-default bg-background/70 backdrop-blur-[2px]"
-            onClick={onClose}
+            onClick={dismissible ? onClose : undefined}
           />
 
           {/* Full-height dock so % height/max-height resolve against the viewport. */}
@@ -149,14 +152,16 @@ export function ActionSheet({
               data-overlay-scroll
             >
               {headerless ? (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="absolute right-4 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
-                  aria-label={t.close}
-                >
-                  <X className="h-5 w-5" weight="bold" />
-                </button>
+                dismissible ? (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="absolute right-4 top-5 z-10 flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+                    aria-label={t.close}
+                  >
+                    <X className="h-5 w-5" weight="bold" />
+                  </button>
+                ) : null
               ) : (
                 <div
                   className={cn(
@@ -182,14 +187,18 @@ export function ActionSheet({
                       </h3>
                     ) : null}
                   </div>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
-                    aria-label={t.close}
-                  >
-                    <X className="h-5 w-5" weight="bold" />
-                  </button>
+                  {dismissible ? (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:text-foreground"
+                      aria-label={t.close}
+                    >
+                      <X className="h-5 w-5" weight="bold" />
+                    </button>
+                  ) : (
+                    <div className="w-10 shrink-0" aria-hidden />
+                  )}
                 </div>
               )}
 

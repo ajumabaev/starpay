@@ -22,7 +22,9 @@ import {
   landingPriceTabInactiveClassName,
 } from "@/components/landing/landing-button-class";
 import { useAuth } from "@/components/auth-provider";
+import { LocalizedLink } from "@/components/ui/localized-link";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
+import { LANDING_SHOP_PATH } from "@/lib/landing-urls";
 import { DiscountBadge } from "@/components/ui/discount-badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
@@ -37,6 +39,7 @@ import {
 import {
   fetchLandingPremiumPricing,
   fetchLandingStarsPricing,
+  peekLandingStarsPricing,
   landingPremiumTierMonths,
   landingStarsTierQuantities,
   landingTierFiatDisplay,
@@ -66,13 +69,11 @@ function parseUsdUzsRate(value: string | undefined | null): number | null {
 
 export function LandingPricing({
   locale,
-  shopUrl,
   usdUzsRate,
   starsVolumeDiscounts,
   className,
 }: {
   locale: Locale;
-  shopUrl: string;
   usdUzsRate?: string | null;
   starsVolumeDiscounts?: VolumeDiscountTier;
   className?: string;
@@ -81,9 +82,11 @@ export function LandingPricing({
   const { publicConfig } = useAuth();
   const [tab, setTab] = useState<LandingPriceTab>("stars");
   const [calcStars, setCalcStars] = useState("1000");
-  const [starsPricing, setStarsPricing] = useState<LandingStarsPricingPayload | null>(null);
+  const [starsPricing, setStarsPricing] = useState<LandingStarsPricingPayload | null>(
+    () => peekLandingStarsPricing() ?? null,
+  );
   const [premiumPricing, setPremiumPricing] = useState<LandingPremiumPricingPayload | null>(null);
-  const [starsPricingLoading, setStarsPricingLoading] = useState(true);
+  const [starsPricingLoading, setStarsPricingLoading] = useState(() => !peekLandingStarsPricing());
   const [premiumPricingLoading, setPremiumPricingLoading] = useState(true);
   const [giftsPricing, setGiftsPricing] = useState<LandingGiftsPricingPayload | null>(() =>
     peekLandingGiftsPricing(locale) ?? null,
@@ -234,6 +237,7 @@ export function LandingPricing({
           )}
         >
           <PriceTierGrid
+            key={tab}
             tab={tab}
             role="tabpanel"
             aria-label={t[LANDING_PRICE_TABS.find((x) => x.id === tab)!.labelKey]}
@@ -251,7 +255,6 @@ export function LandingPricing({
                     <GiftLandingPriceCard
                       locale={locale}
                       gift={gift}
-                      shopUrl={shopUrl}
                       loadingPrice={giftsPricingLoading}
                     />
                   </LandingRevealItem>
@@ -280,7 +283,6 @@ export function LandingPricing({
                     retailUzsPerStar={retailUzsPerStar}
                     fallbackRetailTotal={tab === "premium" ? tier.uzs : undefined}
                     catalogLoading={catalogLoading}
-                    shopUrl={shopUrl}
                   />
                 </LandingRevealItem>
               ))
@@ -296,6 +298,7 @@ export function LandingPricing({
               volumeTiers={starsVolumeTiers}
               configVersion={publicConfig?.config_version}
               seedRows={starsPricing?.items ?? []}
+              retailUzsPerStar={retailUzsPerStar}
               minQuantity={starsPricing?.min_quantity ?? 50}
               maxQuantity={starsPricing?.max_quantity ?? 3_000}
               value={calcStars}
@@ -306,14 +309,14 @@ export function LandingPricing({
         </div>
 
         <LandingReveal>
-        <a href={shopUrl} className={landingPriceBannerLinkClassName}>
+        <LocalizedLink href={LANDING_SHOP_PATH} className={landingPriceBannerLinkClassName}>
           <span className="min-w-0 flex-1 [text-wrap:balance] text-left text-base font-semibold text-background sm:text-lg sm:text-xl">
             {t.landingPriceCtaTitle}
           </span>
           <span className={cn(landingPriceBannerLabelClassName, "w-full sm:w-auto")}>
             {t.landingCta}
           </span>
-        </a>
+        </LocalizedLink>
         </LandingReveal>
       </div>
     </section>
@@ -337,7 +340,7 @@ function PriceTierGrid({
     <LandingRevealGroup
       className={cn(
         "grid grid-cols-2 gap-3",
-        tab === "stars" && "lg:grid-cols-4",
+            tab === "stars" && "lg:grid-cols-4 xl:grid-cols-4",
         tab === "gifts" && "lg:grid-cols-4",
         tab === "premium" && "lg:grid-cols-3",
         className,
@@ -360,7 +363,6 @@ function PriceCard({
   retailUzsPerStar,
   fallbackRetailTotal,
   catalogLoading,
-  shopUrl,
 }: {
   locale: Locale;
   tier: LandingPriceTier;
@@ -371,7 +373,6 @@ function PriceCard({
   retailUzsPerStar: number;
   fallbackRetailTotal?: number;
   catalogLoading?: boolean;
-  shopUrl: string;
 }) {
   const isStars = tab === "stars";
   const isPremium = tab === "premium";
@@ -381,8 +382,11 @@ function PriceCard({
     fallbackRetailTotal: isPremium ? fallbackRetailTotal : undefined,
   });
 
+  const showRetail =
+    tierPricing && tierPricing.retailUzs > tierPricing.saleUzs && tierPricing.badge;
+
   return (
-    <a href={shopUrl} className={landingPriceCardLinkClassName}>
+    <LocalizedLink href={LANDING_SHOP_PATH} className={landingPriceCardLinkClassName}>
       {isStars ? (
         <div className="mb-0 flex w-full flex-row items-center justify-center gap-2">
           <StarIcon className="h-5 w-5 shrink-0 text-primary" color="currentColor" />
@@ -396,26 +400,39 @@ function PriceCard({
         </div>
       )}
 
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="flex flex-col items-center gap-1">
         {catalogLoading ? (
           <Skeleton className="h-5 w-24 rounded-full" />
         ) : tierPricing ? (
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <DiscountBadge label={tierPricing.badge} />
-            <p className="text-center text-sm font-semibold tabular-nums text-primary">
-              {formatFiatWithShortLabel(locale, tierPricing.saleUzs, "UZS")}
-            </p>
-          </div>
+          <>
+            {tierPricing.badge ? <DiscountBadge label={tierPricing.badge} /> : null}
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <p className="text-center text-sm font-semibold tabular-nums text-primary">
+                {formatFiatWithShortLabel(locale, tierPricing.saleUzs, "UZS")}
+              </p>
+              {showRetail ? (
+                <p className="text-center text-xs font-medium tabular-nums text-muted-foreground line-through">
+                  {formatFiatWithShortLabel(locale, tierPricing.retailUzs, "UZS")}
+                </p>
+              ) : null}
+            </div>
+          </>
         ) : null}
       </div>
-    </a>
+    </LocalizedLink>
   );
 }
 
 function GiftLandingPriceCardSkeleton() {
   return (
-    <div className={cn(landingPriceCardLinkClassName, "pointer-events-none hover:bg-surface")} aria-hidden>
-      <Skeleton className="h-16 w-16 rounded-lg" />
+    <div
+      className={cn(
+        landingPriceCardLinkClassName,
+        "aspect-[5/6] pointer-events-none hover:bg-surface",
+      )}
+      aria-hidden
+    >
+      <Skeleton className="h-20 w-20 rounded-lg" />
       <Skeleton className="h-4 w-20 rounded-full" />
       <Skeleton className="h-5 w-24 rounded-full" />
     </div>
@@ -425,12 +442,10 @@ function GiftLandingPriceCardSkeleton() {
 function GiftLandingPriceCard({
   locale,
   gift,
-  shopUrl,
   loadingPrice,
 }: {
   locale: Locale;
   gift: TelegramGift;
-  shopUrl: string;
   loadingPrice: boolean;
 }) {
   const thumb = gift.thumb_url || gift.preview_url || "";
@@ -441,25 +456,33 @@ function GiftLandingPriceCard({
       : null;
 
   return (
-    <a href={shopUrl} className={landingPriceCardLinkClassName}>
-      <div className="flex h-16 w-full items-center justify-center">
+    <LocalizedLink
+      href={LANDING_SHOP_PATH}
+      className={cn(
+        landingPriceCardLinkClassName,
+        "aspect-[5/6] justify-center gap-2 p-3",
+      )}
+    >
+      <div className="flex flex-1 items-center justify-center">
         <CatalogMediaImage
           src={thumb}
           variant="gift"
           fit="contain"
           surface={false}
-          className="h-16 w-16 rounded-lg bg-transparent"
+          className="h-20 w-20 rounded-lg bg-transparent"
           loading="lazy"
         />
       </div>
-      <span className="w-full truncate text-center text-sm font-medium text-muted-foreground">{title}</span>
-      {loadingPrice && !priceLabel ? (
-        <Skeleton className="h-5 w-24 rounded-full" />
-      ) : priceLabel ? (
-        <p className="text-center text-sm font-semibold tabular-nums text-primary">{priceLabel}</p>
-      ) : (
-        <Skeleton className="h-5 w-24 rounded-full" />
-      )}
-    </a>
+      <div className="flex w-full flex-col items-center gap-0.5 text-center">
+        <span className="w-full truncate text-xs font-medium text-muted-foreground">{title}</span>
+        {loadingPrice && !priceLabel ? (
+          <Skeleton className="h-4 w-16 rounded-full" />
+        ) : priceLabel ? (
+          <p className="text-sm font-semibold tabular-nums text-foreground">{priceLabel}</p>
+        ) : (
+          <Skeleton className="h-4 w-16 rounded-full" />
+        )}
+      </div>
+    </LocalizedLink>
   );
 }

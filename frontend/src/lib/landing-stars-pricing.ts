@@ -74,8 +74,29 @@ export function seedLandingStarsQuoteCache(
 
 const LANDING_STAR_QUANTITIES = [500, 1000, 2500, 5000] as const;
 
+const LANDING_STARS_CARD_COUNT = 4;
+const SESSION_KEY = "landing:stars-pricing";
+
+export function peekLandingStarsPricing(): LandingStarsPricingPayload | undefined {
+  if (typeof sessionStorage === "undefined") return undefined;
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as LandingStarsPricingPayload;
+    if (!parsed?.items?.length) return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Four ascending package qtys from API (random sample on backend, stable per tab session). */
 export function landingStarsTierQuantities(items: LandingStarsPriceRow[]): number[] {
-  const fromApi = items.map((r) => r.quantity);
+  const fromApi = items
+    .map((r) => r.quantity)
+    .filter((q) => q > 0)
+    .sort((a, b) => a - b)
+    .slice(0, LANDING_STARS_CARD_COUNT);
   if (fromApi.length) return fromApi;
   return [...LANDING_STAR_QUANTITIES];
 }
@@ -109,7 +130,7 @@ export function landingTierFiatDisplay(
   volumeTiers: VolumeDiscountTier | undefined,
   row?: LandingStarsPriceRow | null,
   options?: { retailUzsPerUnit?: number; fallbackRetailTotal?: number },
-): { saleUzs: number; badge: string; volumePct: number } {
+): { saleUzs: number; retailUzs: number; badge: string; volumePct: number } {
   const volumePct = resolveVolumeDiscountPercent(volumeTiers, qty);
   const badge = landingStarsVolumeBadge(qty, volumeTiers);
   const before = row?.amount_fiat_before_discount;
@@ -125,7 +146,8 @@ export function landingTierFiatDisplay(
   if (!Number.isFinite(saleUzs) || saleUzs <= 0) {
     saleUzs = Math.round(applyStackedDiscounts(retailUzs, volumePct, 0));
   }
-  return { saleUzs: Number.isFinite(saleUzs) ? saleUzs : retailUzs, badge, volumePct };
+  const sale = Number.isFinite(saleUzs) ? saleUzs : retailUzs;
+  return { saleUzs: sale, retailUzs, badge, volumePct };
 }
 
 export function starsFiatTotalForQty(
@@ -133,7 +155,7 @@ export function starsFiatTotalForQty(
   qty: number,
   volumeTiers: VolumeDiscountTier | undefined,
   row?: LandingStarsPriceRow | null,
-): { saleUzs: number; badge: string; volumePct: number } {
+): { saleUzs: number; retailUzs: number; badge: string; volumePct: number } {
   return landingTierFiatDisplay(qty, volumeTiers, row, { retailUzsPerUnit: retailUzsPerStar });
 }
 
@@ -156,8 +178,21 @@ export function fetchLandingPremiumPricing(): Promise<LandingPremiumPricingPaylo
   });
 }
 
-export function fetchLandingStarsPricing(): Promise<LandingStarsPricingPayload> {
-  return apiFetch<LandingStarsPricingPayload>("/public/stars-pricing", {
+export async function fetchLandingStarsPricing(): Promise<LandingStarsPricingPayload> {
+  const cached = peekLandingStarsPricing();
+  if (cached) return cached;
+
+  const data = await apiFetch<LandingStarsPricingPayload>("/public/stars-pricing", {
     skipAuthRefresh: true,
   });
+
+  if (typeof sessionStorage !== "undefined" && data.items?.length) {
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
+    } catch {
+      /* quota */
+    }
+  }
+
+  return data;
 }

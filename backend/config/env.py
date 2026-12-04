@@ -33,9 +33,11 @@ def webapp_entry_url() -> str:
     except Exception:  # noqa: BLE001
         return f"{origin}/en"
     segments = [s for s in parsed.path.split("/") if s]
-    if segments and segments[-1] in {"en", "ru", "uz"}:
+    if len(segments) >= 2 and segments[-1] == "shop" and segments[-2] in {"en", "ru", "uz"}:
         return origin
-    return f"{origin}/en"
+    if segments and segments[-1] in {"en", "ru", "uz"}:
+        return f"{origin}/shop"
+    return f"{origin}/en/shop"
 
 
 def allowed_hosts() -> list[str]:

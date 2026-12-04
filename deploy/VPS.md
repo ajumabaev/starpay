@@ -26,7 +26,9 @@ GitHub **Environment `production`**:
 
 | Name | Type | Value |
 |------|------|--------|
-| `PUBLIC_ORIGIN` | variable | `https://market.jumabaev.com` |
+| `PUBLIC_ORIGIN` | variable | `https://market.jumabaev.com` (no locale segment) |
+
+`WEBAPP_ENTRY_URL` defaults to `{PUBLIC_ORIGIN}/en/shop` — only the **bot Menu / Web App entry** default. User locale still comes from DB + cookies (`/me` after login); Mini App and browser redirect `/en/…` → `/ru/…` when profile says `ru`. BotFather Login Widget domain = `market.jumabaev.com` (no path).
 | `VPS_APP_PATH` | secret (optional) | `/opt/apps/starpay` |
 
 Self-hosted runner (once):
@@ -64,3 +66,7 @@ cd /opt/apps/starpay && docker compose ... restart backend celery_worker celery_
 ```
 
 Logs should show `fragment_curl_cffi_http ... mode=proxy`, not only `mode=direct`. Quick check from VPS: `curl -sI -o /dev/null -w '%{http_code}' https://fragment.com/` → often **403** direct (expected).
+
+## Memory
+
+Prod overlay (`docker-compose.prod.yml`) caps the StarPay stack ≈ **1.7G** (db 256, redis 96, backend 400, celery 280+96, humo_monitor 128, bot 96, frontend 320, app-caddy 64) so OS + `caddy-proxy` (96m) + idle runner fit in **2G** — same tier as ds-store (`deploy/VPS.md` there).

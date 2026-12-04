@@ -1,5 +1,5 @@
 import { normalizeExternalUrl } from "@/lib/navigation/external-links";
-import { landingShopUrl } from "@/lib/landing-urls";
+import { telegramBotUrl } from "@/lib/telegram-bot-link";
 
 export type LandingFooterContacts = {
   telegram: string | null;
@@ -35,7 +35,7 @@ export function resolveLandingFooterContacts({
   const telegram =
     normalizeExternalUrl(communityUrl) ??
     (support && isTelegramUrl(support) ? support : null) ??
-    normalizeExternalUrl(landingShopUrl(botUsername));
+    normalizeExternalUrl(telegramBotUrl(botUsername));
   const instagram = normalizeExternalUrl(process.env.NEXT_PUBLIC_LANDING_INSTAGRAM_URL);
   const emailFromEnv = (() => {
     const raw = process.env.NEXT_PUBLIC_LANDING_EMAIL?.trim();

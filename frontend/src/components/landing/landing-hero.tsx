@@ -5,17 +5,15 @@ import type { CSSProperties } from "react";
 import { LANDING_HEADER_HEIGHT_PX, landingContainerClass } from "@/components/landing/landing-layout";
 import { LandingHeroPhones } from "@/components/landing/landing-hero-phones";
 import { LandingHeroEnter, LandingHeroEnterItem } from "@/components/landing/landing-reveal";
-import { LandingShopCta } from "@/components/landing/landing-shop-cta";
+import { LandingShopLink } from "@/components/landing/landing-shop-cta";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
 
 export function LandingHero({
   locale,
-  shopUrl,
   className,
 }: {
   locale: Locale;
-  shopUrl: string;
   className?: string;
 }) {
   const t = dictionaries[locale];
@@ -55,14 +53,9 @@ export function LandingHero({
             </p>
           </LandingHeroEnterItem>
           <LandingHeroEnterItem>
-            <LandingShopCta
-              className="mt-9 shadow-[0_18px_50px_-12px_color-mix(in_srgb,var(--primary)_55%,transparent)]"
-              onClick={() => {
-                window.location.href = shopUrl;
-              }}
-            >
+            <LandingShopLink className="mt-9 shadow-[0_18px_50px_-12px_color-mix(in_srgb,var(--primary)_55%,transparent)]">
               {t.landingCta}
-            </LandingShopCta>
+            </LandingShopLink>
           </LandingHeroEnterItem>
         </LandingHeroEnter>
 

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { landingContainerClass, LANDING_HEADER_HEIGHT_PX } from "@/components/landing/landing-layout";
+import { LandingShopLink } from "@/components/landing/landing-shop-cta";
 import { landingHeaderShopCtaClassName, landingShopCtaClassName } from "@/components/landing/landing-button-class";
 import { cn } from "@/lib/cn";
 import { dictionaries, type Locale } from "@/lib/i18n";
@@ -16,11 +17,9 @@ const MOBILE_NAV_BTN =
 
 export function LandingHeader({
   locale,
-  shopUrl,
   className,
 }: {
   locale: Locale;
-  shopUrl: string;
   className?: string;
 }) {
   const t = dictionaries[locale];
@@ -100,15 +99,9 @@ export function LandingHeader({
           </nav>
 
           <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              className={cn(landingHeaderShopCtaClassName, "hidden md:inline-flex")}
-              onClick={() => {
-                window.location.href = shopUrl;
-              }}
-            >
+            <LandingShopLink className={cn(landingHeaderShopCtaClassName, "hidden md:inline-flex")}>
               {t.landingHeaderCta}
-            </button>
+            </LandingShopLink>
 
             <button
               type="button"
@@ -151,15 +144,9 @@ export function LandingHeader({
                   {t[key]}
                 </button>
               ))}
-              <button
-                type="button"
-                className={cn(landingShopCtaClassName, "mt-3 w-full")}
-                onClick={() => {
-                  window.location.href = shopUrl;
-                }}
-              >
+              <LandingShopLink className={cn(landingShopCtaClassName, "mt-3 w-full")}>
                 {t.landingHeaderCta}
-              </button>
+              </LandingShopLink>
             </nav>
           </div>
         </div>

@@ -1,7 +1,8 @@
-import { stripLocale } from "@/lib/i18n/locale";
+import { isLegalPublicPath, isPublicGuestBootPath } from "@/lib/public-web-paths";
 
-/** Browser legal pages — reachable without Telegram session (auth gate bypass). */
+/** @deprecated Use isLegalPublicPath / isPublicGuestBootPath. */
 export function isLandingPublicPath(pathname: string): boolean {
-  const path = stripLocale(pathname || "/");
-  return path === "/legal/terms" || path === "/legal/privacy" || path === "/legal/cookies";
+  return isLegalPublicPath(pathname);
 }
+
+export { isPublicGuestBootPath };

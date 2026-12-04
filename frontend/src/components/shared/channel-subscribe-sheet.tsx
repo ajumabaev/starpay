@@ -53,7 +53,7 @@ export function ChannelSubscribeSheet() {
   const failed = Boolean(error);
 
   const homeOnboardingDone = isPageOnboardingComplete(
-    "/",
+    "/shop",
     new Set(user?.onboarding_pages_visited ?? []),
   );
 
@@ -101,7 +101,7 @@ export function ChannelSubscribeSheet() {
   }, [isSubscribed]);
 
   const canPrompt =
-    pathname === "/" &&
+    pathname === "/shop" &&
     homeDone &&
     fetched &&
     !failed &&
@@ -122,7 +122,7 @@ export function ChannelSubscribeSheet() {
   }, [onboardingActive, open]);
 
   useEffect(() => {
-    if (pathname !== "/" && open) {
+    if (pathname !== "/shop" && open) {
       setOpen(false);
     }
   }, [open, pathname]);
@@ -147,7 +147,7 @@ export function ChannelSubscribeSheet() {
     openTimerRef.current = window.setTimeout(() => {
       openTimerRef.current = null;
       if (!canPrompt || armedRef.current) return;
-      if (pathname !== "/") return;
+      if (pathname !== "/shop") return;
       if (getOnboardingSessionActive()) return;
       armedRef.current = true;
       setOpen(true);

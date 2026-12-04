@@ -1,33 +1,80 @@
 # Production overlay — `npm run up` (standalone / local tunnel with host :80).
 # Behind central caddy-proxy on VPS: also merge docker-compose.proxy.yml
 #   (`npm run up:proxy` or deploy workflow).
+# Memory budget ~2 GB total (same tier as ds-store VPS).
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
+  db:
+    restart: always
+    command:
+      - postgres
+      - -c
+      - max_connections=40
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=128MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+    mem_limit: 256m
+    cpus: 0.35
+    logging: *default-logging
+
+  redis:
+    restart: always
+    command: redis-server --requirepass ${REDIS_PASSWORD} --appendonly yes --maxmemory 64mb --maxmemory-policy allkeys-lru
+    mem_limit: 96m
+    cpus: 0.15
+    logging: *default-logging
+
   backend:
     environment:
       ENVIRONMENT: production
     restart: always
-    # Images are pulled explicitly by CI (`docker pull`). Do not re-pull on every
-    # `compose up` — private GHCR without a local login causes unauthorized loops.
     pull_policy: missing
+    command: >
+      sh -c "python manage.py migrate --noinput
+      && python manage.py seed_assets
+      && python manage.py sync_bot
+      && (python manage.py sync_telegram_gifts || true)
+      && python manage.py collectstatic --noinput
+      && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 1 --threads 4 --worker-class gthread --timeout 120"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=2)\""]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 40s
+    mem_limit: 400m
+    cpus: 0.50
+    logging: *default-logging
 
   celery_worker:
     environment:
       ENVIRONMENT: production
     restart: always
     pull_policy: missing
+    command: celery -A config worker -l INFO --concurrency=1 -Ofair -Q celery,broadcasts
+    mem_limit: 280m
+    cpus: 0.35
+    logging: *default-logging
 
   celery_beat:
     environment:
       ENVIRONMENT: production
     restart: always
     pull_policy: missing
+    mem_limit: 96m
+    cpus: 0.10
+    logging: *default-logging
 
   humo_monitor:
     environment:
@@ -36,12 +83,18 @@ services:
     pull_policy: missing
     volumes:
       - backend_sessions:/app/sessions
+    mem_limit: 128m
+    cpus: 0.20
+    logging: *default-logging
 
   bot:
     environment:
       ENVIRONMENT: production
     restart: on-failure
     pull_policy: missing
+    mem_limit: 96m
+    cpus: 0.15
+    logging: *default-logging
 
   frontend:
     environment:
@@ -55,15 +108,15 @@ services:
       timeout: 5s
       retries: 5
       start_period: 40s
-
-  db:
-    restart: always
-
-  redis:
-    restart: always
+    mem_limit: 320m
+    cpus: 0.40
+    logging: *default-logging
 
   caddy:
     restart: always
+    mem_limit: 64m
+    cpus: 0.15
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/.caddy-health"]
       interval: 15s

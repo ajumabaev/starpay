@@ -21,7 +21,7 @@ const ORDERS_LIST = new Set(["/orders", "/orders/all", "/orders/completed", "/or
 
 function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
   if (hasPageCta) return true;
-  if (pathname === "/") return true;
+  if (pathname === "/shop") return true;
   if (pathname === "/stars" || pathname === "/premium") return true;
   if (pathname === "/gifts" || pathname.startsWith("/gifts/")) return true;
   if (pathname.startsWith("/rewards/spend-gifts")) return true;

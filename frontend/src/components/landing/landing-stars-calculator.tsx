@@ -31,6 +31,7 @@ export function LandingStarsCalculator({
   volumeTiers,
   configVersion,
   seedRows,
+  retailUzsPerStar,
   minQuantity = DEFAULT_MIN,
   maxQuantity = DEFAULT_MAX,
   value,
@@ -42,6 +43,8 @@ export function LandingStarsCalculator({
   volumeTiers?: VolumeDiscountTier;
   configVersion?: number;
   seedRows: LandingStarsPriceRow[];
+  /** Retail UZS per Star — inline price before quote lands. */
+  retailUzsPerStar?: number | null;
   minQuantity?: number;
   maxQuantity?: number;
   value: string;
@@ -126,10 +129,10 @@ export function LandingStarsCalculator({
   }, [qtyPending, committedQty, quantityValid, quantity, volumeTiers]);
 
   const retailLabel = useMemo(() => {
-    if (qtyPending || !committedQty.trim() || !quantityValid || !badge) return "";
+    if (qtyPending || !committedQty.trim() || !quantityValid) return "";
     const before = Number(matchingQuote?.amount_fiat_before_discount);
     if (Number.isFinite(before) && before > 0) {
-      return formatFiatWithShortLabel(locale, before, "UZS");
+      return formatFiatWithShortLabel(locale, Math.round(before), "UZS");
     }
     const sale = Number(matchingQuote?.amount_fiat);
     const pct = Number(matchingQuote?.volume_discount_percent);
@@ -139,16 +142,45 @@ export function LandingStarsCalculator({
         return formatFiatWithShortLabel(locale, Math.round(retail), "UZS");
       }
     }
+    const perStar = Number(retailUzsPerStar);
+    if (Number.isFinite(perStar) && perStar > 0 && quantity > 0) {
+      return formatFiatWithShortLabel(locale, Math.round(perStar * quantity), "UZS");
+    }
     return "";
-  }, [qtyPending, committedQty, quantityValid, badge, matchingQuote, locale]);
+  }, [qtyPending, committedQty, quantityValid, matchingQuote, locale, retailUzsPerStar, quantity]);
 
-  const showChrome =
+  const saleLabel = useMemo(() => {
+    if (qtyPending || !committedQty.trim() || !quantityValid) return "";
+    const sale = Number(matchingQuote?.amount_fiat);
+    if (Number.isFinite(sale) && sale > 0) {
+      return formatFiatWithShortLabel(locale, Math.round(sale), "UZS");
+    }
+    return "";
+  }, [qtyPending, committedQty, quantityValid, matchingQuote, locale]);
+
+  const showInlineChrome =
     Boolean(value.trim()) &&
     !qtyPending &&
     quantityValid &&
     Boolean(retailLabel || badge || quoteLoading);
 
-  const chromePad = showChrome ? (badge && retailLabel ? "pr-[11.5rem]" : "pr-[8.5rem]") : "pr-4";
+  const clampAndFormat = () => {
+    const raw = stripGrouping(value).trim();
+    if (!raw) return;
+    const n = Math.floor(Number(raw));
+    if (!Number.isFinite(n) || n <= 0) return;
+    const clamped = Math.min(maxQuantity, Math.max(minQuantity, n));
+    const formatted = formatInteger(clamped);
+    if (formatted !== value) onValueChange(formatted);
+  };
+
+  const chromePad = showInlineChrome
+    ? badge && retailLabel
+      ? "pr-[11.5rem]"
+      : badge || retailLabel
+        ? "pr-[9.5rem]"
+        : "pr-[8.5rem]"
+    : "pr-4";
 
   const onInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     onValueChange(applyIntegerInput(e.target.value));
@@ -175,6 +207,7 @@ export function LandingStarsCalculator({
           inputMode="numeric"
           value={value}
           onChange={onInputChange}
+          onBlur={clampAndFormat}
           placeholder={`${formatInteger(minQuantity)} – ${formatInteger(maxQuantity)}`}
           className={cn(
             "flex h-11 w-full items-center rounded-full bg-surface-elevated pl-11 text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -182,23 +215,34 @@ export function LandingStarsCalculator({
           )}
           aria-label={inputAria}
         />
-        {showChrome ? (
-          <div className="pointer-events-none absolute right-3.5 top-1/2 flex max-w-[10.5rem] -translate-y-1/2 items-center gap-1.5">
+        {showInlineChrome ? (
+          <div className="pointer-events-none absolute right-3.5 top-1/2 flex max-w-[10.5rem] -translate-y-1/2 items-center justify-end gap-1.5">
             {quoteLoading && !retailLabel && !badge ? (
               <Skeleton className="h-3.5 w-16 rounded-full" />
             ) : (
               <>
+                {badge ? <DiscountBadge label={badge} /> : null}
                 {retailLabel ? (
-                  <span className="max-w-[5rem] truncate text-right text-[11px] font-medium tabular-nums text-muted-foreground line-through">
+                  <span className="max-w-[5.5rem] truncate text-right text-[12.5px] font-medium tabular-nums text-muted-foreground line-through">
                     {retailLabel}
                   </span>
+                ) : quoteLoading ? (
+                  <Skeleton className="h-3.5 w-14 rounded-full" />
                 ) : null}
-                {badge ? <DiscountBadge label={badge} /> : null}
               </>
             )}
           </div>
         ) : null}
       </div>
+      <p
+        className={cn(
+          "mt-2 min-h-5 text-sm font-semibold tabular-nums",
+          saleLabel && !qtyPending ? "text-primary" : "invisible",
+        )}
+        aria-live="polite"
+      >
+        {saleLabel && !qtyPending ? saleLabel : "\u00a0"}
+      </p>
     </aside>
   );
 }

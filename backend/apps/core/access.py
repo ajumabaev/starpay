@@ -9,6 +9,7 @@ MAINTENANCE_ALLOW_PREFIXES = (
     "/health",
     "/ready",
     "/auth/telegram",
+    "/auth/telegram/widget",
     "/auth/refresh",
     "/auth/logout",
     "/internal/",

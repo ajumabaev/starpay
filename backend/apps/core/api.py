@@ -57,7 +57,7 @@ from .services import (
     usdt_to_fiat,
 )
 from .sse import iter_user_event_stream
-from .telegram_auth import verify_telegram_webapp_init_data
+from .telegram_auth import verify_telegram_login_widget, verify_telegram_webapp_init_data
 from .telegram_profile import (
     apply_telegram_profile as _sync_telegram_profile,
     apply_tg_user_snapshot,
@@ -317,13 +317,15 @@ def ready(request):
     return payload
 
 
-@router.post("/auth/telegram")
-def auth_telegram(request, payload: TGAuthIn):
-    enforce_client_access(user=None, path=request.path, method=request.method)
-    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
-    tg_user = verify_telegram_webapp_init_data(init_data)
+def _issue_telegram_login(
+    request,
+    tg_user: dict[str, Any],
+    payload: TGAuthIn,
+    *,
+    locale_hint: str | None = None,
+):
     telegram_id = int(tg_user["id"])
-    locale = _normalize_locale(tg_user.get("language_code"))
+    locale = _normalize_locale(locale_hint or tg_user.get("language_code"))
     snap = snapshot_from_tg_user(tg_user)
     timezone_name = (payload.timezone or "").strip()[:64]
     preferred_currency = _detect_currency(timezone_name=timezone_name)
@@ -376,6 +378,25 @@ def auth_telegram(request, payload: TGAuthIn):
     response = JsonResponse({"client_message": "Authentication successful", "user": _user_payload(user)})
     set_auth_cookies(response, access=access, refresh=refresh)
     return response
+
+
+@router.post("/auth/telegram")
+def auth_telegram(request, payload: TGAuthIn):
+    enforce_client_access(user=None, path=request.path, method=request.method)
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    tg_user = verify_telegram_webapp_init_data(init_data)
+    return _issue_telegram_login(request, tg_user, payload)
+
+
+@router.post("/auth/telegram/widget")
+def auth_telegram_widget(request, payload: TGAuthIn):
+    """Telegram Login Widget (browser) — same session cookies as Mini App."""
+    enforce_client_access(user=None, path=request.path, method=request.method)
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    tg_user = verify_telegram_login_widget(init_data)
+    accept_lang = (request.headers.get("Accept-Language") or "").split(",")[0].strip()
+    locale_hint = accept_lang[:2] if accept_lang else None
+    return _issue_telegram_login(request, tg_user, payload, locale_hint=locale_hint)
 
 
 @router.post("/auth/refresh")
@@ -564,6 +585,7 @@ def public_config(request):
 
 
 _LANDING_STAR_QUANTITIES = (500, 1000, 2500, 5000)
+_LANDING_STARS_CARD_COUNT = 4
 
 
 @router.get("/public/stars-pricing")
@@ -572,11 +594,13 @@ def public_stars_pricing(request):
     cfg = get_or_create_app_config()
     packages = list_stars_packages()
     package_qtys = [int(p["quantity"]) for p in packages]
-    quantities = [q for q in package_qtys if q in _LANDING_STAR_QUANTITIES]
-    if not quantities:
-        quantities = [q for q in _LANDING_STAR_QUANTITIES if q in package_qtys]
-    if not quantities:
-        quantities = package_qtys[:4] or list(_LANDING_STAR_QUANTITIES)
+    eligible = sorted({q for q in package_qtys if q > 0})
+    if len(eligible) <= _LANDING_STARS_CARD_COUNT:
+        quantities = eligible
+    elif eligible:
+        quantities = sorted(random.sample(eligible, k=_LANDING_STARS_CARD_COUNT))
+    else:
+        quantities = list(_LANDING_STAR_QUANTITIES)
 
     items: list[dict[str, Any]] = []
     uzs_per_star: Decimal | None = None

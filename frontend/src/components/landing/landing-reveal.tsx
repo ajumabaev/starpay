@@ -115,7 +115,15 @@ export function LandingRevealItem({
   }
 
   return (
-    <Component className={cn("landing-reveal-item", className)} id={id} style={style} variants={landingRevealItem}>
+    <Component
+      className={cn("landing-reveal-item", className)}
+      id={id}
+      style={style}
+      initial="hidden"
+      whileInView="visible"
+      viewport={landingRevealViewport}
+      variants={landingRevealItem}
+    >
       {children}
     </Component>
   );

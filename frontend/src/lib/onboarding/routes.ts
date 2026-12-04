@@ -5,7 +5,7 @@ export type OnboardingRouteBinding = {
 };
 
 const ROUTE_BINDINGS: Record<string, OnboardingRouteBinding> = {
-  "/": { flowId: "/", readyPage: "/" },
+  "/shop": { flowId: "/shop", readyPage: "/shop" },
   "/stars": { flowId: "/stars", readyPage: "/stars" },
   "/premium": { flowId: "/premium", readyPage: "/premium" },
   "/gifts": { flowId: "/gifts", readyPage: "/gifts" },
