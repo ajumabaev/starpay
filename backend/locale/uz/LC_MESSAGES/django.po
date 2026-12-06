@@ -524,6 +524,33 @@ msgstr "Bilet narxi (UZS)"
 msgid "Prize leaderboard"
 msgstr "Mukofot reytingi"
 
+msgid "Prize leaderboard slots"
+msgstr "Mukofot reytingi slotlari"
+
+msgid "Prize leaderboard slot"
+msgstr "Mukofot reytingi sloti"
+
+msgid "Week"
+msgstr "Hafta"
+
+msgid "Week key"
+msgstr "Hafta"
+
+msgid "Started"
+msgstr "Boshlandi"
+
+msgid "Ended"
+msgstr "Tugadi"
+
+msgid "Finished"
+msgstr "Yakunlangan"
+
+msgid "Starts at"
+msgstr "Boshlandi"
+
+msgid "Ends at"
+msgstr "Tugadi"
+
 msgid "Reward withdraw"
 msgstr "Mukofotni yechib olish"
 
@@ -1665,6 +1692,9 @@ msgstr "Marja (%)"
 
 msgid "Price"
 msgstr "Narx"
+
+msgid "Max discount (%)"
+msgstr "Maks chegirma (%)"
 
 msgid "Margin"
 msgstr "Marja"

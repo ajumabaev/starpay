@@ -3809,11 +3809,54 @@ class PrizeSlotConfigAdmin(UnfoldModelAdmin):
 
 @admin.register(PrizeContestWeek, site=admin_site)
 class PrizeContestWeekAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
-    list_display = ("week_key", "starts_at", "ends_at", "status", "updated_at")
+    list_display = (
+        "week_key_display",
+        "starts_at_display",
+        "ends_at_display",
+        "status_display",
+    )
+    list_display_links = ("week_key_display",)
     list_filter = ("status",)
     search_fields = ("week_key",)
     ordering = ("-starts_at",)
-    readonly_fields = ("week_key", "starts_at", "ends_at", "status", "created_at", "updated_at")
+    readonly_fields = (
+        "week_key_display",
+        "starts_at_display",
+        "ends_at_display",
+        "status_display",
+    )
+    fields = (
+        "week_key_display",
+        "starts_at_display",
+        "ends_at_display",
+        "status_display",
+    )
+
+    @admin.display(description=_("Week"), ordering="week_key")
+    def week_key_display(self, obj: PrizeContestWeek | None = None):
+        if obj is None:
+            return "—"
+        return obj.week_key or "—"
+
+    @admin.display(description=_("Started"), ordering="starts_at")
+    def starts_at_display(self, obj: PrizeContestWeek | None = None):
+        if obj is None or not obj.starts_at:
+            return "—"
+        return obj.starts_at
+
+    @admin.display(description=_("Ended"), ordering="ends_at")
+    def ends_at_display(self, obj: PrizeContestWeek | None = None):
+        if obj is None or not obj.ends_at:
+            return "—"
+        return obj.ends_at
+
+    @admin.display(description=_("Status"), ordering="status")
+    def status_display(self, obj: PrizeContestWeek | None = None):
+        if obj is None:
+            return "—"
+        if obj.status == PrizeContestWeek.STATUS_OPEN:
+            return status_badge("active", label=str(_("Active_f")))
+        return status_badge("completed", label=str(_("Finished")))
 
 
 @admin.register(PrizeAward, site=admin_site)

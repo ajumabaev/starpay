@@ -593,6 +593,39 @@ msgstr "Ticket cost (UZS)"
 msgid "Prize leaderboard"
 msgstr "Prize leaderboard"
 
+msgid "Prize leaderboard slots"
+msgstr "Prize leaderboard slots"
+
+msgid "Prize leaderboard slot"
+msgstr "Prize leaderboard slot"
+
+msgid "Prize contest weeks"
+msgstr "Prize contest weeks"
+
+msgid "Prize contest week"
+msgstr "Prize contest week"
+
+msgid "Week"
+msgstr "Week"
+
+msgid "Week key"
+msgstr "Week key"
+
+msgid "Started"
+msgstr "Started"
+
+msgid "Ended"
+msgstr "Ended"
+
+msgid "Finished"
+msgstr "Finished"
+
+msgid "Starts at"
+msgstr "Starts at"
+
+msgid "Ends at"
+msgstr "Ends at"
+
 msgid "Reward withdraw"
 msgstr "Reward withdraw"
 

@@ -593,6 +593,39 @@ msgstr "Билет стоимость (UZS)"
 msgid "Prize leaderboard"
 msgstr "Призовой рейтинг"
 
+msgid "Prize leaderboard slots"
+msgstr "Слоты призового рейтинга"
+
+msgid "Prize leaderboard slot"
+msgstr "Слот призового рейтинга"
+
+msgid "Prize contest weeks"
+msgstr "Недели призового рейтинга"
+
+msgid "Prize contest week"
+msgstr "Неделя призового рейтинга"
+
+msgid "Week"
+msgstr "Неделя"
+
+msgid "Week key"
+msgstr "Неделя"
+
+msgid "Started"
+msgstr "Началось"
+
+msgid "Ended"
+msgstr "Окончено"
+
+msgid "Finished"
+msgstr "Завершено"
+
+msgid "Starts at"
+msgstr "Началось"
+
+msgid "Ends at"
+msgstr "Окончено"
+
 msgid "Reward withdraw"
 msgstr "Вывод награды"
 

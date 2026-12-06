@@ -47,6 +47,7 @@ MODEL_LABELS = {
     "BroadcastDelivery": ("Broadcast delivery", "Broadcast deliveries"),
     "Wallet": ("Wallet", "Wallet"),
     "WalletLedgerEntry": ("Wallet ledger entry", "Wallet ledger"),
+    "PrizeContestWeek": ("Prize contest week", "Prize contest weeks"),
 }
 
 
