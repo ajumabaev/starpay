@@ -566,6 +566,9 @@ msgstr "Стоимость"
 msgid "Gift"
 msgstr "Подарок"
 
+msgid "Gift_"
+msgstr "Подарка"
+
 msgid "Telegram"
 msgstr "Телеграм"
 
@@ -670,6 +673,15 @@ msgstr "Подписка"
 
 msgid "Subscription plans"
 msgstr "Подписка"
+
+msgid "Subscription discount"
+msgstr "Подписка скидка"
+
+msgid "Purchase discount"
+msgstr "Покупка скидка"
+
+msgid "Cost before discount"
+msgstr "Стоимость до скидки"
 
 msgid "Spend gift tier"
 msgstr "Подарок процесса"
@@ -1517,8 +1529,23 @@ msgstr "Ошибка"
 msgid "Failed at"
 msgstr "Ошибка в"
 
+msgid "Failure code"
+msgstr "Код ошибки"
+
 msgid "Failure reason"
 msgstr "Причина ошибки"
+
+msgid "Frozen at"
+msgstr "Заморожено"
+
+msgid "Freeze code"
+msgstr "Код заморозки"
+
+msgid "Freeze reason"
+msgstr "Причина заморозки"
+
+msgid "Freeze source"
+msgstr "Источник заморозки"
 
 msgid "Features"
 msgstr "Функции"

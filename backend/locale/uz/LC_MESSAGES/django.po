@@ -497,6 +497,9 @@ msgstr "Narxi"
 msgid "Gift"
 msgstr "Sovg'a"
 
+msgid "Gift_"
+msgstr "Sovg'a"
+
 msgid "Telegram"
 msgstr "Telegram"
 
@@ -601,6 +604,15 @@ msgstr "Obuna"
 
 msgid "Subscription plans"
 msgstr "Obuna"
+
+msgid "Subscription discount"
+msgstr "Obuna chegirmasi"
+
+msgid "Purchase discount"
+msgstr "Xarid chegirmasi"
+
+msgid "Cost before discount"
+msgstr "Chegirmagacha narx"
 
 msgid "Spend gift tier"
 msgstr "Jarayon sovg'asi"

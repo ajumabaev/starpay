@@ -102,11 +102,6 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "riskevent", query="?category=attempts"),
             },
             {
-                "title": _("Risk profiles"),
-                "icon": "health_and_safety",
-                "link": _admin_link("core", "userriskprofile"),
-            },
-            {
                 "title": _("Reward journal"),
                 "icon": "menu_book",
                 "link": _admin_link("core", "rewardledgerentry"),

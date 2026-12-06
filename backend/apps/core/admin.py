@@ -16,7 +16,6 @@ from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.decorators import action
 from unfold.widgets import (
-    UnfoldAdminPasswordWidget,
     UnfoldAdminSelectWidget,
     UnfoldAdminTextInputWidget,
     UnfoldAdminTextareaWidget,
@@ -194,7 +193,9 @@ class AppConfigForm(forms.ModelForm):
     bot_token = forms.CharField(
         label=_("Token"),
         required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+        widget=UnfoldAdminTextInputWidget(
+            attrs={"autocomplete": "off", "spellcheck": "false"},
+        ),
     )
     stars_volume_max_percent = forms.DecimalField(
         label=_("Stars"),
@@ -282,10 +283,7 @@ class AppConfigForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["bot_token"].help_text = _(
-            "Leave empty to keep existing token. Stored encrypted (Fernet) in the database. "
-            "Username is auto-detected by bot."
-        )
+        self.fields["bot_token"].help_text = ""
         pricing_help_clear = (
             "buy_price_fixed_stars",
             "buy_margin_percent",
@@ -324,8 +322,10 @@ class AppConfigForm(forms.ModelForm):
                 uzs = Decimal(getattr(self.instance, uzs_f, 0) or 0)
                 if usd > 0 and uzs <= 0 and rate > 0:
                     self.initial[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
+        # Never show the stored token; empty field + placeholder when one exists.
+        self.fields["bot_token"].initial = ""
         if self.instance and self.instance.pk and self.instance.bot_token:
-            self.fields["bot_token"].widget.attrs["placeholder"] = "•••••••• (set)"
+            self.fields["bot_token"].widget.attrs["placeholder"] = "••••••••••••••••••••"
         try:
             from .services import list_stars_packages
 
@@ -785,12 +785,12 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
         username = normalize_ops_alert_username(obj.ops_alert_telegram_username)
         if not username:
-            return _("Inactive_f")
+            return status_badge("inactive", label=str(_("Inactive_f")))
         bound_for = normalize_ops_alert_username(obj.ops_alert_resolved_for)
         if obj.ops_alert_telegram_id and bound_for == username:
-            return _("Active_f")
+            return status_badge("active", label=str(_("Active_f")))
         # Username set but chat not bound yet (needs /start) — not live.
-        return _("Inactive_f")
+        return status_badge("inactive", label=str(_("Inactive_f")))
 
     @admin.display(description=_("Status"))
     def order_notify_status_display(self, obj=None):
@@ -801,9 +801,9 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         chat = (obj.order_notify_chat or "").strip()
         status = (obj.order_notify_status or "").strip()
         if not chat:
-            return _("Inactive")
+            return status_badge("inactive", label=str(_("Inactive")))
         if order_notify_is_ok(status):
-            return _("Active")
+            return status_badge("active", label=str(_("Active")))
         low = status.lower()
         if any(
             token in low
@@ -815,10 +815,10 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "cannot check bot membership",
             )
         ):
-            return _("Blocked")
+            return status_badge("blocked", label=str(_("Blocked")))
         if not status:
-            return _("Inactive")
-        return _("Error")
+            return status_badge("inactive", label=str(_("Inactive")))
+        return status_badge("error", label=str(_("Error")))
 
     @admin.display(description=_("Bot container"), boolean=True)
     def bot_container_running(self, obj=None):
@@ -826,7 +826,14 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     @admin.display(description=_("Status"))
     def bot_container_status(self, obj=None):
-        return status_label()
+        st = status()
+        if not st.available:
+            return status_badge("error", label=str(_("Docker unavailable")))
+        if st.running:
+            return status_badge("active", label=str(_("Running")))
+        if st.exists:
+            return status_badge("stopped", label=str(_("Stopped")))
+        return status_badge("not_created", label=str(_("Not created")))
 
     def _set_bot_enabled(self, enabled: bool) -> AppConfigSingleton:
         obj = AppConfigSingleton.objects.order_by("id").first()
@@ -882,30 +889,15 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         except BotDockerError as exc:
             messages.error(request, _("Bot docker control failed: %(error)s") % {"error": exc})
 
-        # Soft-verify order notify chat after save (never blocks Settings save).
+        # Soft-verify order notify chat after save (silent — status badge only).
         chat = (obj.order_notify_chat or "").strip()
         if chat and (obj.bot_token or "").strip():
             try:
                 from .order_notify import verify_order_notify_chat
 
-                result = verify_order_notify_chat(obj, persist=True)
-                if result.get("ok"):
-                    messages.success(
-                        request,
-                        _("Order notify chat verified: %(title)s")
-                        % {"title": result.get("title") or result.get("chat_id")},
-                    )
-                else:
-                    messages.warning(
-                        request,
-                        _("Order notify chat not ready: %(reason)s")
-                        % {"reason": result.get("reason") or "—"},
-                    )
-            except Exception as exc:  # noqa: BLE001
-                messages.warning(
-                    request,
-                    _("Order notify verify failed: %(error)s") % {"error": exc},
-                )
+                verify_order_notify_chat(obj, persist=True)
+            except Exception:  # noqa: BLE001
+                pass
         elif not chat:
             from .order_notify import clear_order_notify_binding
 
@@ -2320,17 +2312,16 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "order_number_display",
         "user",
         "asset",
-        "amount_crypto",
+        "amount_crypto_display",
         "recipient_display",
-        "amount_display",
-        "amount_usdt_cost",
-        "amount_usdt_charged",
+        "cost_display",
         "margin_display",
-        "subscription_discount_percent",
-        "subscription_plan",
-        "amount_fiat_before_discount",
+        "discount_total_display",
+        "subscription_plan_display",
+        "subscription_discount_display",
+        "purchase_discount_display",
+        "cost_before_discount_display",
         "stonfi_raw",
-        "quote_expires_at",
         "paid_at",
         "completed_at",
         "failed_at",
@@ -2339,11 +2330,8 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "frozen_at",
         "freeze_reason",
         "freeze_code",
-        "freeze_source",
+        "freeze_source_display",
         "manual_fulfill_display",
-        "swap_tx_hash",
-        "payout_tx_hash",
-        "idempotency_key",
         "metadata",
         "created_at",
         "updated_at",
@@ -2355,7 +2343,18 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "recipient",
         "fiat_currency",
         "amount_fiat",
+        "amount_crypto",
+        "amount_usdt_cost",
+        "amount_usdt_charged",
         "margin_percent",
+        "subscription_discount_percent",
+        "subscription_plan",
+        "amount_fiat_before_discount",
+        "quote_expires_at",
+        "swap_tx_hash",
+        "payout_tx_hash",
+        "idempotency_key",
+        "freeze_source",
         "dry_run",
         "manual_fulfill_only",
         "number",
@@ -2370,15 +2369,15 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "user",
                     "asset",
                     "colored_status",
-                    "amount_crypto",
+                    "amount_crypto_display",
                     "recipient_display",
-                    "amount_display",
-                    "amount_usdt_cost",
-                    "amount_usdt_charged",
+                    "cost_display",
                     "margin_display",
-                    "subscription_discount_percent",
-                    "subscription_plan",
-                    "amount_fiat_before_discount",
+                    "discount_total_display",
+                    "subscription_plan_display",
+                    "subscription_discount_display",
+                    "purchase_discount_display",
+                    "cost_before_discount_display",
                     "manual_fulfill_display",
                 )
             },
@@ -2391,7 +2390,6 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             _("Timestamps / tx"),
             {
                 "fields": (
-                    "quote_expires_at",
                     "paid_at",
                     "completed_at",
                     "failed_at",
@@ -2400,10 +2398,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "frozen_at",
                     "freeze_code",
                     "freeze_reason",
-                    "freeze_source",
-                    "swap_tx_hash",
-                    "payout_tx_hash",
-                    "idempotency_key",
+                    "freeze_source_display",
                     "metadata",
                     "created_at",
                     "updated_at",
@@ -2412,6 +2407,38 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             },
         ),
     )
+
+    @staticmethod
+    def _order_detail_has_value(value) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, str):
+            return bool(value.strip())
+        return True
+
+    def get_fieldsets(self, request, obj=None):
+        del request
+        fieldsets = list(self.fieldsets)
+        if obj is None:
+            return fieldsets
+        optional = {
+            "completed_at": obj.completed_at,
+            "failed_at": obj.failed_at,
+            "failure_code": obj.failure_code,
+            "failure_reason": obj.failure_reason,
+            "frozen_at": obj.frozen_at,
+            "freeze_code": obj.freeze_code,
+            "freeze_reason": obj.freeze_reason,
+            "freeze_source_display": obj.freeze_source,
+        }
+        hide = {name for name, value in optional.items() if not self._order_detail_has_value(value)}
+        if not hide:
+            return fieldsets
+        out = []
+        for title, opts in fieldsets:
+            fields = tuple(f for f in opts.get("fields", ()) if f not in hide)
+            out.append((title, {**opts, "fields": fields}))
+        return out
 
     @admin.display(description=_("Order"), ordering="number")
     def order_number_display(self, obj: BuyOrder | None = None):
@@ -2448,10 +2475,15 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         symbol = str(getattr(obj.asset, "symbol", "") or "").strip()
         return symbol or "—"
 
-    @admin.display(description=_("Amount"), ordering="amount_fiat")
-    def amount_display(self, obj: BuyOrder | None = None):
+    @admin.display(description=_("Amount"), ordering="amount_crypto")
+    def amount_crypto_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
+        from .admin_stars import stars_amount_html
+
+        return stars_amount_html(obj.amount_crypto)
+
+    def _fiat_cost_label(self, obj: BuyOrder) -> str:
         from .order_notify import _format_uzs_amount
 
         amount = _format_uzs_amount(obj.amount_fiat)
@@ -2459,17 +2491,132 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         currency = _("sum") if code == "UZS" else code
         return f"{amount} {currency}"
 
+    @admin.display(description=_("Amount"), ordering="amount_fiat")
+    def amount_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        return self._fiat_cost_label(obj)
+
+    @admin.display(description=_("Cost"), ordering="amount_fiat")
+    def cost_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        return self._fiat_cost_label(obj)
+
     @admin.display(description=_("Margin"), ordering="margin_percent")
     def margin_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
         return f"{obj.margin_percent}%"
 
+    @staticmethod
+    def _format_discount_percent(value) -> str:
+        from decimal import Decimal, InvalidOperation
+
+        try:
+            amount = Decimal(str(value if value is not None else 0))
+        except (InvalidOperation, ValueError, TypeError):
+            return "0%"
+        if amount == amount.to_integral_value():
+            return f"{int(amount)}%"
+        text = format(amount, "f").rstrip("0").rstrip(".")
+        return f"{text or '0'}%"
+
+    @staticmethod
+    def _volume_discount_percent(obj: BuyOrder):
+        from decimal import Decimal, InvalidOperation
+
+        raw = obj.stonfi_raw if isinstance(obj.stonfi_raw, dict) else {}
+        pricing = raw.get("pricing") if isinstance(raw, dict) else None
+        if isinstance(pricing, dict) and pricing.get("volume_discount_percent") is not None:
+            try:
+                return Decimal(str(pricing["volume_discount_percent"]))
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+        from .order_notify import catalog_product_type
+        from .services import get_or_create_app_config, volume_discount_percent
+
+        product = catalog_product_type(obj)
+        qty = int(obj.amount_crypto or 0)
+        try:
+            return Decimal(
+                str(volume_discount_percent(get_or_create_app_config(), product, qty) or 0)
+            )
+        except Exception:  # noqa: BLE001
+            return Decimal("0")
+
+    @admin.display(description=_("Discount"))
+    def discount_total_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        from decimal import Decimal, InvalidOperation
+
+        before = obj.amount_fiat_before_discount
+        after = obj.amount_fiat
+        if before is not None and after is not None:
+            try:
+                before_d = Decimal(str(before))
+                after_d = Decimal(str(after))
+            except (InvalidOperation, ValueError, TypeError):
+                before_d = Decimal("0")
+                after_d = Decimal("0")
+            if before_d > 0 and after_d <= before_d:
+                total = (Decimal("1") - (after_d / before_d)) * Decimal("100")
+                return self._format_discount_percent(total)
+        try:
+            sub = Decimal(str(obj.subscription_discount_percent or 0))
+        except (InvalidOperation, ValueError, TypeError):
+            sub = Decimal("0")
+        vol = self._volume_discount_percent(obj)
+        factor = (Decimal("1") - vol / Decimal("100")) * (Decimal("1") - sub / Decimal("100"))
+        total = (Decimal("1") - factor) * Decimal("100")
+        return self._format_discount_percent(total)
+
+    @admin.display(description=_("Subscription plan"), ordering="subscription_plan")
+    def subscription_plan_display(self, obj: BuyOrder | None = None):
+        if obj is None or obj.subscription_plan_id is None:
+            return "—"
+        plan = obj.subscription_plan
+        return str(plan) if plan else "—"
+
+    @admin.display(description=_("Subscription discount"), ordering="subscription_discount_percent")
+    def subscription_discount_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        return self._format_discount_percent(obj.subscription_discount_percent)
+
+    @admin.display(description=_("Purchase discount"))
+    def purchase_discount_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        return self._format_discount_percent(self._volume_discount_percent(obj))
+
+    @admin.display(description=_("Cost before discount"), ordering="amount_fiat_before_discount")
+    def cost_before_discount_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        before = obj.amount_fiat_before_discount
+        if before is None:
+            return self._fiat_cost_label(obj)
+        from .order_notify import _format_uzs_amount
+
+        amount = _format_uzs_amount(before)
+        code = (obj.fiat_currency or "UZS").upper()
+        currency = _("sum") if code == "UZS" else code
+        return f"{amount} {currency}"
+
     @admin.display(description=_("Manual"), boolean=True, ordering="manual_fulfill_only")
     def manual_fulfill_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return False
         return bool(obj.manual_fulfill_only)
+
+    @admin.display(description=_("Freeze source"), ordering="freeze_source")
+    def freeze_source_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        value = (obj.freeze_source or "").strip()
+        return value or "—"
 
     @admin.display(description=_("Recipient"), ordering="recipient")
     def recipient_display(self, obj: BuyOrder | None = None):
@@ -2879,6 +3026,7 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
         "updated_at",
         "cost_display",
         "preview_html",
+        "status_display",
     )
     # Sync helpers kept below for revive; hide admin action buttons.
     actions = []
@@ -2886,10 +3034,10 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
     fieldsets = (
         (
             None,
-            {"fields": ("title_en", "title_ru", "title_uz", "is_available")},
+            {"fields": ("title_en", "title_ru", "title_uz", "is_available", "status_display")},
         ),
         (
-            _("Telegram"),
+            _("Gift_"),
             {"fields": ("cost_display", "preview_html")},
         ),
     )
@@ -2935,7 +3083,9 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
     def status_display(self, obj: TelegramGift | None = None):
         if not obj:
             return "—"
-        return _("Active_f") if obj.is_available else _("Inactive_f")
+        if obj.is_available:
+            return status_badge("active", label=str(_("Active_f")))
+        return status_badge("inactive", label=str(_("Inactive_f")))
 
     @admin.display(description=_("Cover"))
     def preview_html(self, obj=None):

@@ -32,10 +32,37 @@ html.dark body {
   display: none !important;
 }
 
-/* Profile menu opens upward inside a fixed sidebar — don't clip it. */
+/* Profile menu opens upward inside a fixed sidebar — don't clip it.
+   Unfold's compiled CSS lacks bottom-full / arbitrary max-h, so pin geometry here. */
 #nav-sidebar,
 #nav-sidebar-inner {
   overflow: visible;
+}
+
+#nav-sidebar .starpay-profile-menu {
+  bottom: 100%;
+  margin-bottom: 0.5rem;
+  max-height: min(24rem, calc(100vh - 6rem));
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+#nav-sidebar .starpay-profile-menu form,
+#nav-sidebar .starpay-profile-menu button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#nav-sidebar .starpay-profile-menu button {
+  overflow: hidden;
+}
+
+#nav-sidebar .starpay-profile-menu .starpay-lang-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Balance adjustment page.

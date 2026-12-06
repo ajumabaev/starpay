@@ -566,6 +566,9 @@ msgstr "Cost"
 msgid "Gift"
 msgstr "Gift"
 
+msgid "Gift_"
+msgstr "Gift_"
+
 msgid "Telegram"
 msgstr "Telegram"
 
@@ -670,6 +673,15 @@ msgstr "Subscription plan"
 
 msgid "Subscription plans"
 msgstr "Subscription plans"
+
+msgid "Subscription discount"
+msgstr "Subscription discount"
+
+msgid "Purchase discount"
+msgstr "Purchase discount"
+
+msgid "Cost before discount"
+msgstr "Cost before discount"
 
 msgid "Spend gift tier"
 msgstr "Spend gift tier"
@@ -1511,8 +1523,23 @@ msgstr "Failed"
 msgid "Failed at"
 msgstr "Failed at"
 
+msgid "Failure code"
+msgstr "Failure code"
+
 msgid "Failure reason"
 msgstr "Failure reason"
+
+msgid "Frozen at"
+msgstr "Frozen at"
+
+msgid "Freeze code"
+msgstr "Freeze code"
+
+msgid "Freeze reason"
+msgstr "Freeze reason"
+
+msgid "Freeze source"
+msgstr "Freeze source"
 
 msgid "Features"
 msgstr "Features"
