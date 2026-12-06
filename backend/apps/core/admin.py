@@ -3781,18 +3781,13 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
 @admin.register(PrizeSlotConfig, site=admin_site)
 class PrizeSlotConfigAdmin(UnfoldModelAdmin):
     list_display = (
-        "place",
-        "kind",
-        "stars_amount",
-        "premium_months",
-        "telegram_gift",
-        "nft_asset",
-        "is_active",
-        "updated_at",
+        "place_display",
+        "reward_display",
+        "active_display",
     )
-    list_filter = ("kind", "is_active", "premium_months")
-    list_editable = ("is_active",)
-    search_fields = ("label_override", "telegram_gift__gift_id", "nft_asset__slug")
+    list_filter = ("kind", "is_active")
+    list_select_related = ("telegram_gift", "nft_asset")
+    search_fields = ("telegram_gift__gift_id", "nft_asset__slug")
     autocomplete_fields = ("telegram_gift", "nft_asset")
     ordering = ("place",)
     fields = (
@@ -3802,9 +3797,98 @@ class PrizeSlotConfigAdmin(UnfoldModelAdmin):
         "premium_months",
         "telegram_gift",
         "nft_asset",
-        "label_override",
         "is_active",
     )
+
+    class Media:
+        js = ("core/js/admin_prize_slot_form.js",)
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change=change, **kwargs)
+        labels = {
+            "place": _("Place"),
+            "kind": _("Reward"),
+            "stars_amount": _("Quantity"),
+            "premium_months": _("Period"),
+            "telegram_gift": _("Gift"),
+            "nft_asset": _("NFT"),
+            "is_active": _("Active_f"),
+        }
+        for name, label in labels.items():
+            if name in form.base_fields:
+                form.base_fields[name].label = label
+                form.base_fields[name].help_text = ""
+        return form
+
+    def _gift_cover_url(self, gift: TelegramGift | None) -> str | None:
+        if gift is None:
+            return None
+        from .prize_leaderboard import _gift_image_url
+
+        url = _gift_image_url(gift)
+        if url:
+            return url
+        from .gift_media_proxy import gift_proxy_preview_path
+
+        return gift_proxy_preview_path(gift.gift_id)
+
+    def _nft_cover_url(self, asset: NftAsset | None) -> str | None:
+        if asset is None:
+            return None
+        from .prize_leaderboard import _nft_image_url
+
+        url = _nft_image_url(asset)
+        if url:
+            return url
+        from .telethon_nft import fragment_nft_preview_url
+
+        return fragment_nft_preview_url(asset.slug) or None
+
+    @admin.display(description=_("Place"), ordering="place")
+    def place_display(self, obj: PrizeSlotConfig | None = None):
+        if obj is None:
+            return "—"
+        return obj.get_place_display()
+
+    @admin.display(description=_("Reward"), ordering="kind")
+    def reward_display(self, obj: PrizeSlotConfig | None = None):
+        if obj is None:
+            return "—"
+        if obj.kind == PrizeSlotConfig.KIND_STARS:
+            from .admin_stars import stars_amount_html
+
+            return stars_amount_html(obj.stars_amount)
+        if obj.kind == PrizeSlotConfig.KIND_PREMIUM:
+            months = int(obj.premium_months or 0)
+            if months not in {3, 6, 12}:
+                return "—"
+            return _("%(months)s mo Premium") % {"months": months}
+        if obj.kind == PrizeSlotConfig.KIND_GIFT:
+            url = self._gift_cover_url(obj.telegram_gift)
+            if not url:
+                return "—"
+            return format_html(
+                '<img src="{}" alt="" '
+                'style="width:40px;height:40px;object-fit:contain;border-radius:8px;" '
+                'loading="lazy" />',
+                url,
+            )
+        if obj.kind == PrizeSlotConfig.KIND_NFT:
+            url = self._nft_cover_url(obj.nft_asset)
+            if not url:
+                title = (getattr(obj.nft_asset, "title", None) or getattr(obj.nft_asset, "slug", None) or "").strip()
+                return title or "—"
+            return format_html(
+                '<img src="{}" alt="" '
+                'style="width:40px;height:40px;object-fit:contain;border-radius:8px;" '
+                'loading="lazy" referrerpolicy="no-referrer" />',
+                url,
+            )
+        return "—"
+
+    @admin.display(description=_("Active_f"), boolean=True, ordering="is_active")
+    def active_display(self, obj: PrizeSlotConfig | None = None):
+        return bool(obj.is_active) if obj is not None else False
 
 
 @admin.register(PrizeContestWeek, site=admin_site)

@@ -3325,10 +3325,10 @@ class PrizeSlotConfig(models.Model):
     KIND_NFT = "nft"
     KIND_PREMIUM = "premium"
     KIND_CHOICES = (
-        (KIND_STARS, _("Stars (reward balance)")),
-        (KIND_GIFT, _("Telegram gift (inventory)")),
-        (KIND_NFT, _("NFT (inventory)")),
-        (KIND_PREMIUM, _("Premium (display only — no inventory)")),
+        (KIND_STARS, _("Stars")),
+        (KIND_GIFT, _("Gift")),
+        (KIND_NFT, _("NFT")),
+        (KIND_PREMIUM, _("Premium")),
     )
 
     PREMIUM_MONTHS_CHOICES = (

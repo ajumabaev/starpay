@@ -605,6 +605,60 @@ msgstr "Недели призового рейтинга"
 msgid "Prize contest week"
 msgstr "Неделя призового рейтинга"
 
+msgid "Prize awards"
+msgstr "Награды призового рейтинга"
+
+msgid "Prize award"
+msgstr "Награда призового рейтинга"
+
+msgid "Place"
+msgstr "Место"
+
+msgid "1st place"
+msgstr "1 место"
+
+msgid "2nd place"
+msgstr "2 место"
+
+msgid "3rd place"
+msgstr "3 место"
+
+msgid "Others (4+)"
+msgstr "Остальные (4+)"
+
+msgid "Kind"
+msgstr "Тип"
+
+msgid "%(months)s mo Premium"
+msgstr "%(months)s мес. Premium"
+
+msgid "Period"
+msgstr "Период"
+
+msgid "Stars (reward balance)"
+msgstr "Звезды"
+
+msgid "Telegram gift (inventory)"
+msgstr "Подарок"
+
+msgid "NFT (inventory)"
+msgstr "NFT"
+
+msgid "Premium (display only — no inventory)"
+msgstr "Premium"
+
+msgid "Stars amount"
+msgstr "Количество"
+
+msgid "Premium months"
+msgstr "Период"
+
+msgid "Nft asset"
+msgstr "NFT"
+
+msgid "Is active"
+msgstr "Активна"
+
 msgid "Week"
 msgstr "Неделя"
 

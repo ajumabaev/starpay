@@ -530,6 +530,66 @@ msgstr "Mukofot reytingi slotlari"
 msgid "Prize leaderboard slot"
 msgstr "Mukofot reytingi sloti"
 
+msgid "Prize contest weeks"
+msgstr "Mukofot reytingi haftalari"
+
+msgid "Prize contest week"
+msgstr "Mukofot reytingi haftasi"
+
+msgid "Prize awards"
+msgstr "Mukofot reytingi mukofotlari"
+
+msgid "Prize award"
+msgstr "Mukofot reytingi mukofoti"
+
+msgid "Place"
+msgstr "O'rin"
+
+msgid "1st place"
+msgstr "1-o'rin"
+
+msgid "2nd place"
+msgstr "2-o'rin"
+
+msgid "3rd place"
+msgstr "3-o'rin"
+
+msgid "Others (4+)"
+msgstr "Qolganlar (4+)"
+
+msgid "Kind"
+msgstr "Tur"
+
+msgid "%(months)s mo Premium"
+msgstr "%(months)s oy Premium"
+
+msgid "Period"
+msgstr "Davr"
+
+msgid "Stars (reward balance)"
+msgstr "Yulduzlar"
+
+msgid "Telegram gift (inventory)"
+msgstr "Sovg'a"
+
+msgid "NFT (inventory)"
+msgstr "NFT"
+
+msgid "Premium (display only — no inventory)"
+msgstr "Premium"
+
+msgid "Stars amount"
+msgstr "Miqdor"
+
+msgid "Premium months"
+msgstr "Davr"
+
+msgid "Nft asset"
+msgstr "NFT"
+
+msgid "Is active"
+msgstr "Faol"
+
 msgid "Week"
 msgstr "Hafta"
 

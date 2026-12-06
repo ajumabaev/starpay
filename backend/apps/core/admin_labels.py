@@ -48,6 +48,17 @@ MODEL_LABELS = {
     "Wallet": ("Wallet", "Wallet"),
     "WalletLedgerEntry": ("Wallet ledger entry", "Wallet ledger"),
     "PrizeContestWeek": ("Prize contest week", "Prize contest weeks"),
+    "PrizeAward": ("Prize award", "Prize awards"),
+    "PrizeSlotConfig": ("Prize leaderboard slot", "Prize leaderboard slots"),
+}
+
+# Per-model field labels (win over FIELD_LABELS). Avoid global renames like kind→Reward.
+MODEL_FIELD_LABELS: dict[str, dict[str, str]] = {
+    "PrizeSlotConfig": {
+        "kind": "Reward",
+        "stars_amount": "Quantity",
+        "premium_months": "Period",
+    },
 }
 
 
@@ -133,6 +144,9 @@ FIELD_LABELS = {
     "threshold_usd": "Threshold (USD)",
     "threshold_uzs": "Threshold (UZS)",
     "telegram_gift": "Gift",
+    "place": "Place",
+    "nft_asset": "NFT",
+    "is_active": "Active_f",
     "fx_last_threshold": "FX last edited (threshold)",
     "spend_gifts_enabled": "Daily spend→gift rewards enabled",
     "giveaway_tickets_enabled": "Giveaway tickets accrual enabled",
@@ -284,9 +298,10 @@ def apply_admin_model_labels(models_iterable: Iterable[type[models.Model]]) -> N
             singular, plural = MODEL_LABELS[name]
             model._meta.verbose_name = _(singular)
             model._meta.verbose_name_plural = _(plural)
+        model_field_labels = MODEL_FIELD_LABELS.get(name, {})
         for field in model._meta.get_fields():
             if not hasattr(field, "verbose_name"):
                 continue
-            label = FIELD_LABELS.get(field.name)
+            label = model_field_labels.get(field.name) or FIELD_LABELS.get(field.name)
             if label:
                 field.verbose_name = _(label)

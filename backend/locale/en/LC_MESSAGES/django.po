@@ -605,6 +605,60 @@ msgstr "Prize contest weeks"
 msgid "Prize contest week"
 msgstr "Prize contest week"
 
+msgid "Prize awards"
+msgstr "Prize awards"
+
+msgid "Prize award"
+msgstr "Prize award"
+
+msgid "Place"
+msgstr "Place"
+
+msgid "1st place"
+msgstr "1st place"
+
+msgid "2nd place"
+msgstr "2nd place"
+
+msgid "3rd place"
+msgstr "3rd place"
+
+msgid "Others (4+)"
+msgstr "Others (4+)"
+
+msgid "Kind"
+msgstr "Kind"
+
+msgid "%(months)s mo Premium"
+msgstr "%(months)s mo Premium"
+
+msgid "Period"
+msgstr "Period"
+
+msgid "Stars (reward balance)"
+msgstr "Stars (reward balance)"
+
+msgid "Telegram gift (inventory)"
+msgstr "Telegram gift (inventory)"
+
+msgid "NFT (inventory)"
+msgstr "NFT (inventory)"
+
+msgid "Premium (display only — no inventory)"
+msgstr "Premium (display only — no inventory)"
+
+msgid "Stars amount"
+msgstr "Stars amount"
+
+msgid "Premium months"
+msgstr "Premium months"
+
+msgid "Nft asset"
+msgstr "Nft asset"
+
+msgid "Is active"
+msgstr "Is active"
+
 msgid "Week"
 msgstr "Week"
 
