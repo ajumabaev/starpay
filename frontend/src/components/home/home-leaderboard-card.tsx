@@ -136,12 +136,16 @@ function formatLeaderboardChipAmount(
   const n = convertUzsToDisplay(amountUzs, currency, rates);
   if (!Number.isFinite(n)) return { value: "—", currencyLabel };
   const abs = Math.abs(n);
+  /** Truncate toward zero to 1 decimal (21.78 → "21.7"), then drop trailing ".0". */
+  const compact1 = (scaled: number) => {
+    const truncated = Math.trunc(scaled * 10) / 10;
+    return String(truncated).replace(/\.0$/, "");
+  };
   let value: string;
-  if (abs >= 1_000_000) value = `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  else if (abs >= 10_000) value = `${Math.round(n / 1000)}K`;
-  else if (abs >= 1000) value = `${(n / 1000).toFixed(1).replace(/\.0$/, "")}K`;
-  else if (currency === "UZS") value = String(Math.round(n));
-  else value = abs >= 100 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, "");
+  if (abs >= 1_000_000) value = `${compact1(n / 1_000_000)}M`;
+  else if (abs >= 1000) value = `${compact1(n / 1000)}K`;
+  else if (currency === "UZS") value = String(Math.trunc(n));
+  else value = abs >= 100 ? String(Math.trunc(n)) : compact1(n);
   return { value, currencyLabel };
 }
 
