@@ -170,7 +170,7 @@ def build_config_apps() -> list[dict[str, Any]]:
     return _launcher(
         [
             {
-                "title": _("Account"),
+                "title": _("Telegram monitoring"),
                 "icon": "manage_accounts",
                 "link": build_account_link(),
             },

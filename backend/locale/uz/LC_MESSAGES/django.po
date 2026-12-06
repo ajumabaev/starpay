@@ -410,6 +410,12 @@ msgstr "Tannarx, kristall"
 msgid "Created at"
 msgstr "Yaratilgan vaqt"
 
+msgid "Details"
+msgstr "Tafsilotlar"
+
+msgid "Timestamps / tx"
+msgstr "Tafsilotlar"
+
 msgid "USD per crystal"
 msgstr "Bir kristall uchun USD"
 
@@ -500,11 +506,20 @@ msgstr "Sovg'a"
 msgid "Gift_"
 msgstr "Sovg'a"
 
-msgid "Telegram"
-msgstr "Telegram"
+msgid "Threshold"
+msgstr "Chegara"
+
+msgid "Threshold (UZS)"
+msgstr "Chegara (UZS)"
+
+msgid "Threshold (USD)"
+msgstr "Chegara (USD)"
 
 msgid "Telegram gift"
 msgstr "Sovg'a"
+
+msgid "Telegram"
+msgstr "Telegram"
 
 msgid "Telegram gifts"
 msgstr "Sovg'alar"
@@ -517,6 +532,15 @@ msgstr "Nomi (Ruscha)"
 
 msgid "Name (Uzbek)"
 msgstr "Nomi (O'zbekcha)"
+
+msgid "English"
+msgstr "Inglizcha"
+
+msgid "Russian"
+msgstr "Ruscha"
+
+msgid "Uzbek"
+msgstr "Oʻzbekcha"
 
 msgid "This gift no longer exists in Telegram."
 msgstr "Bu sovg'a Telegramda endi mavjud emas."
@@ -606,13 +630,22 @@ msgid "Subscription plans"
 msgstr "Obuna"
 
 msgid "Subscription discount"
-msgstr "Obuna chegirmasi"
+msgstr "Obuna"
 
 msgid "Purchase discount"
-msgstr "Xarid chegirmasi"
+msgstr "Xarid"
+
+msgid "Purchase"
+msgstr "Xarid"
 
 msgid "Cost before discount"
-msgstr "Chegirmagacha narx"
+msgstr "Dastlabki narx"
+
+msgid "Original cost"
+msgstr "Dastlabki narx"
+
+msgid "Total discount"
+msgstr "Umumiy"
 
 msgid "Spend gift tier"
 msgstr "Jarayon sovg'asi"
@@ -1360,6 +1393,9 @@ msgstr ""
 msgid "Account"
 msgstr "Akkount"
 
+msgid "Telegram monitoring"
+msgstr "Telegram monitoring"
+
 msgid "Account not found"
 msgstr "Akkount topilmadi"
 
@@ -1398,6 +1434,9 @@ msgstr "Aktiv"
 
 msgid "Assets"
 msgstr "Aktivlar"
+
+msgid "Authenticate"
+msgstr "Avtorizatsiya"
 
 msgid "Auth"
 msgstr "Avtorizatsiya"
@@ -1959,10 +1998,16 @@ msgid "Stop bot"
 msgstr "Botni to'xtatish"
 
 msgid "Exchange quote snapshot (MEXC)"
-msgstr "Birja kotirovkasi surati (MEXC)"
+msgstr "Info"
 
 msgid "Exchange quote snapshot"
-msgstr "Birja kotirovkasi surati"
+msgstr "Info"
+
+msgid "Info"
+msgstr "Info"
+
+msgid "Fragment quote snapshot"
+msgstr "Fragment"
 
 msgid "Legacy ask units"
 msgstr "Eski ask units"

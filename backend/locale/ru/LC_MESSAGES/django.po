@@ -461,6 +461,12 @@ msgstr "Себестоимость, кристаллы"
 msgid "Created at"
 msgstr "Создано"
 
+msgid "Details"
+msgstr "Детали"
+
+msgid "Timestamps / tx"
+msgstr "Детали"
+
 msgid "USD per crystal"
 msgstr "USD за 1 кристалл"
 
@@ -569,11 +575,20 @@ msgstr "Подарок"
 msgid "Gift_"
 msgstr "Подарка"
 
-msgid "Telegram"
-msgstr "Телеграм"
+msgid "Threshold"
+msgstr "Порог"
+
+msgid "Threshold (UZS)"
+msgstr "Порог (UZS)"
+
+msgid "Threshold (USD)"
+msgstr "Порог (USD)"
 
 msgid "Telegram gift"
 msgstr "Подарок"
+
+msgid "Telegram"
+msgstr "Телеграм"
 
 msgid "Telegram gifts"
 msgstr "Подарки"
@@ -586,6 +601,15 @@ msgstr "Название (Русский)"
 
 msgid "Name (Uzbek)"
 msgstr "Название (Узбекский)"
+
+msgid "English"
+msgstr "Английский"
+
+msgid "Russian"
+msgstr "Русский"
+
+msgid "Uzbek"
+msgstr "Узбекский"
 
 msgid "This gift no longer exists in Telegram."
 msgstr "Этот подарок больше не существует в Телеграме."
@@ -675,13 +699,22 @@ msgid "Subscription plans"
 msgstr "Подписка"
 
 msgid "Subscription discount"
-msgstr "Подписка скидка"
+msgstr "Подписка"
 
 msgid "Purchase discount"
-msgstr "Покупка скидка"
+msgstr "Покупка"
+
+msgid "Purchase"
+msgstr "Покупка"
 
 msgid "Cost before discount"
-msgstr "Стоимость до скидки"
+msgstr "Первоначальная стоимость"
+
+msgid "Original cost"
+msgstr "Первоначальная стоимость"
+
+msgid "Total discount"
+msgstr "Общая"
 
 msgid "Spend gift tier"
 msgstr "Подарок процесса"
@@ -1370,6 +1403,9 @@ msgstr ""
 msgid "Account"
 msgstr "Аккаунт"
 
+msgid "Telegram monitoring"
+msgstr "Телеграм мониторинг"
+
 msgid "Account not found"
 msgstr "Аккаунт не найден"
 
@@ -1408,6 +1444,9 @@ msgstr "Актив"
 
 msgid "Assets"
 msgstr "Активы"
+
+msgid "Authenticate"
+msgstr "Авторизовать"
 
 msgid "Auth"
 msgstr "Авторизация"
@@ -1769,6 +1808,9 @@ msgstr "Пополнение Binance"
 msgid "Check Binance top-up"
 msgstr "Проверить Binance"
 
+msgid "Top up"
+msgstr "Пополнить"
+
 msgid "Top up USDT now"
 msgstr "Пополнить USDT сейчас"
 
@@ -1969,10 +2011,16 @@ msgid "Stop bot"
 msgstr "Остановить бота"
 
 msgid "Exchange quote snapshot (MEXC)"
-msgstr "Снимок котировки биржи (MEXC)"
+msgstr "Инфо"
 
 msgid "Exchange quote snapshot"
-msgstr "Снимок котировки биржи"
+msgstr "Инфо"
+
+msgid "Info"
+msgstr "Инфо"
+
+msgid "Fragment quote snapshot"
+msgstr "Fragment"
 
 msgid "Legacy ask units"
 msgstr "Устаревшие ask units"

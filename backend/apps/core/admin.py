@@ -150,6 +150,25 @@ def _usdt_balance_label(balances: dict) -> str:
     return f"{balances.get('balance_usdt')} ({source})" if source else str(balances.get("balance_usdt"))
 
 
+def _usdt_gram_balance_text(*, usdt, gram) -> str:
+    """Compact wallet balance line: ``10 USDT · 10 GRAM``."""
+    usdt_text = "0" if usdt is None or usdt == "" else str(usdt)
+    gram_text = "0" if gram is None or gram == "" else str(gram)
+    return f"{usdt_text} USDT · {gram_text} GRAM"
+
+
+def _fragment_usdt_amount(balances: dict | None) -> str:
+    if not balances:
+        return "—"
+    if balances.get("usdt_reliable") is False:
+        source = str(balances.get("usdt_source") or "")
+        if source == "last_good":
+            return f"~{balances.get('balance_usdt')}"
+        return "—"
+    value = balances.get("balance_usdt")
+    return "0" if value is None or value == "" else str(value)
+
+
 def _unfold_action_name(action) -> str:
     """Resolve Unfold detail-action name (UnfoldAction.path / bound method)."""
     path = getattr(action, "path", None)
@@ -754,7 +773,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             ("bot_start", _("Start")),
             ("bot_stop", _("Stop")),
             ("bot_restart", _("Restart")),
-            ("bot_status", _("Status")),
+            ("bot_status", _("Check")),
         )
         items = [
             (
@@ -984,7 +1003,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Bot docker control failed: %(error)s") % {"error": exc})
         return self._bot_change_redirect(object_id)
 
-    @action(description=_("Status"))
+    @action(description=_("Check"))
     def bot_status(self, request, object_id):
         messages.info(request, status_label())
         return self._bot_change_redirect(object_id)
@@ -1023,7 +1042,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "telegram_username_display",
         "telegram_first_name",
         "telegram_last_name",
-        "locale",
+        "locale_display",
         "timezone",
         "preferred_currency",
         "date_joined",
@@ -1059,7 +1078,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 ),
             },
         ),
-        (_("Preferences"), {"fields": ("locale", "timezone", "preferred_currency")}),
+        (_("Preferences"), {"fields": ("locale_display", "timezone", "preferred_currency")}),
         (
             _("Access"),
             {
@@ -1139,6 +1158,17 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             return False
         return super().has_change_permission(request, obj)
 
+    def get_fieldsets(self, request, obj=None):
+        del request
+        fieldsets = list(self.fieldsets)
+        if obj is None or obj.bot_blocked_at:
+            return fieldsets
+        out = []
+        for title, opts in fieldsets:
+            fields = tuple(f for f in opts.get("fields", ()) if f != "bot_blocked_at")
+            out.append((title, {**opts, "fields": fields}))
+        return out
+
     def get_queryset(self, request):
         from django.db.models import Count
 
@@ -1196,6 +1226,20 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             f"https://t.me/{raw}",
             raw,
         )
+
+    @admin.display(description=_("Language"), ordering="locale")
+    def locale_display(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        code = (obj.locale or "").strip().lower()[:2]
+        labels = {
+            "en": _("English"),
+            "ru": _("Russian"),
+            "uz": _("Uzbek"),
+        }
+        if code in labels:
+            return str(labels[code])
+        return code or "—"
 
     @admin.display(description=_("First name"), ordering="telegram_first_name")
     def full_name_display(self, obj: User | None = None):
@@ -2397,7 +2441,6 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "margin_display",
         "discount_total_display",
         "subscription_plan_display",
-        "subscription_discount_display",
         "purchase_discount_display",
         "cost_before_discount_display",
         "stonfi_raw",
@@ -2413,7 +2456,6 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "manual_fulfill_display",
         "metadata",
         "created_at",
-        "updated_at",
         "colored_status",
     )
     exclude = (
@@ -2438,6 +2480,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "manual_fulfill_only",
         "number",
         "id",
+        "updated_at",
     )
     fieldsets = (
         (
@@ -2452,21 +2495,27 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "recipient_display",
                     "cost_display",
                     "margin_display",
-                    "discount_total_display",
-                    "subscription_plan_display",
-                    "subscription_discount_display",
-                    "purchase_discount_display",
-                    "cost_before_discount_display",
                     "manual_fulfill_display",
                 )
             },
         ),
         (
-            _("Fragment quote snapshot"),
+            _("Discount"),
+            {
+                "fields": (
+                    "discount_total_display",
+                    "subscription_plan_display",
+                    "purchase_discount_display",
+                    "cost_before_discount_display",
+                ),
+            },
+        ),
+        (
+            _("Fragment"),
             {"fields": ("stonfi_raw",), "classes": ("collapse",)},
         ),
         (
-            _("Timestamps / tx"),
+            _("Details"),
             {
                 "fields": (
                     "paid_at",
@@ -2480,7 +2529,6 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "freeze_source_display",
                     "metadata",
                     "created_at",
-                    "updated_at",
                 ),
                 "classes": ("collapse",),
             },
@@ -2624,7 +2672,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         except Exception:  # noqa: BLE001
             return Decimal("0")
 
-    @admin.display(description=_("Discount"))
+    @admin.display(description=_("Total discount"))
     def discount_total_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
@@ -2651,26 +2699,37 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         total = (Decimal("1") - factor) * Decimal("100")
         return self._format_discount_percent(total)
 
-    @admin.display(description=_("Subscription plan"), ordering="subscription_plan")
+    @admin.display(description=_("Subscription"), ordering="subscription_plan")
     def subscription_plan_display(self, obj: BuyOrder | None = None):
-        if obj is None or obj.subscription_plan_id is None:
-            return "—"
-        plan = obj.subscription_plan
-        return str(plan) if plan else "—"
-
-    @admin.display(description=_("Subscription discount"), ordering="subscription_discount_percent")
-    def subscription_discount_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
         return self._format_discount_percent(obj.subscription_discount_percent)
 
-    @admin.display(description=_("Purchase discount"))
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        label = str(_("Subscription"))
+        if object_id:
+            obj = self.get_object(request, object_id)
+            plan = getattr(obj, "subscription_plan", None) if obj is not None else None
+            plan_title = (getattr(plan, "title", None) or "").strip() if plan is not None else ""
+            if plan_title:
+                label = f"{label} ({plan_title})"
+        previous = getattr(type(self).subscription_plan_display, "short_description", None)
+        type(self).subscription_plan_display.short_description = label
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        finally:
+            if previous is None:
+                type(self).subscription_plan_display.short_description = str(_("Subscription"))
+            else:
+                type(self).subscription_plan_display.short_description = previous
+
+    @admin.display(description=_("Purchase"))
     def purchase_discount_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
         return self._format_discount_percent(self._volume_discount_percent(obj))
 
-    @admin.display(description=_("Cost before discount"), ordering="amount_fiat_before_discount")
+    @admin.display(description=_("Original cost"), ordering="amount_fiat_before_discount")
     def cost_before_discount_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
@@ -3214,7 +3273,7 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
 
 
 class SpendGiftTierForm(forms.ModelForm):
-    """Edit threshold in USD or UZS; unlock uses ``threshold_usd`` (6dp), UZS is the display mirror."""
+    """Edit threshold in UZS; unlock still stores ``threshold_usd`` (synced via FX)."""
 
     threshold_uzs = forms.DecimalField(
         label=_("Threshold (UZS)"),
@@ -3222,13 +3281,11 @@ class SpendGiftTierForm(forms.ModelForm):
         min_value=Decimal("0"),
         decimal_places=2,
         max_digits=18,
-        help_text=_(
-            "Edit USD or UZS — the other side syncs via FX (same as fixed Stars prices). "
-            "Unlock math uses USD; UZS is kept exact when you type UZS."
-        ),
+        help_text="",
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "decimal"}),
     )
     fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
-    fx_last_threshold = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
+    fx_last_threshold = forms.CharField(required=False, widget=forms.HiddenInput, initial="uzs")
 
     class Meta:
         model = SpendGiftTier
@@ -3236,7 +3293,6 @@ class SpendGiftTierForm(forms.ModelForm):
             "telegram_gift",
             "threshold_usd",
             "threshold_uzs",
-            "sort_order",
             "is_enabled",
         )
 
@@ -3245,14 +3301,20 @@ class SpendGiftTierForm(forms.ModelForm):
         from .fx import get_usd_uzs_rate
         from .services import get_or_create_app_config
 
-        self.fields["is_enabled"].label = _("Active")
-        self.fields["is_enabled"].help_text = _(
-            "Admin toggle for this reward. Mini App also requires the linked gift to be available."
-        )
-        self.fields["threshold_usd"].help_text = _(
-            "Required daily spend in USD (sum of completed order USDT). "
-            "Edit USD or UZS — they stay in sync via FX like Stars fixed prices."
-        )
+        if "telegram_gift" in self.fields:
+            self.fields["telegram_gift"].label = _("Gift")
+            self.fields["telegram_gift"].help_text = ""
+        if "is_enabled" in self.fields:
+            self.fields["is_enabled"].label = _("Active_f")
+            self.fields["is_enabled"].help_text = ""
+        if "threshold_usd" in self.fields:
+            self.fields["threshold_usd"].widget = forms.HiddenInput()
+            self.fields["threshold_usd"].label = ""
+            self.fields["threshold_usd"].help_text = ""
+            self.fields["threshold_usd"].required = False
+        if "threshold_uzs" in self.fields:
+            self.fields["threshold_uzs"].label = _("Threshold (UZS)")
+            self.fields["threshold_uzs"].help_text = ""
         rate = get_usd_uzs_rate(get_or_create_app_config().usd_uzs_rate)
         self.fields["fx_usd_uzs_rate"].initial = rate
         if self.instance and self.instance.pk and not self.is_bound:
@@ -3262,6 +3324,8 @@ class SpendGiftTierForm(forms.ModelForm):
                 self.initial["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
             elif usd > 0 and rate > 0:
                 self.initial["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+            if usd > 0:
+                self.initial["threshold_usd"] = usd.quantize(Decimal("0.000001"))
 
     def clean(self):
         cleaned = super().clean()
@@ -3278,7 +3342,7 @@ class SpendGiftTierForm(forms.ModelForm):
         if rate <= 0:
             rate = Decimal("12500")
 
-        last = (cleaned.get("fx_last_threshold") or "").strip().lower()
+        last = (cleaned.get("fx_last_threshold") or "").strip().lower() or "uzs"
         try:
             usd = Decimal(cleaned.get("threshold_usd") if cleaned.get("threshold_usd") is not None else 0)
         except Exception:  # noqa: BLE001
@@ -3288,27 +3352,19 @@ class SpendGiftTierForm(forms.ModelForm):
         except Exception:  # noqa: BLE001
             uzs = Decimal("0")
 
-        # Same sync rules as AppConfig fixed Stars prices (6dp USD, 2dp UZS).
-        if last == "uzs":
-            if uzs > 0:
-                cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.000001"))
-                cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
-        elif last == "usd":
-            if usd > 0:
-                cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
-                cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
-        elif usd <= 0 and uzs > 0:
+        # Prefer UZS entry on this form; keep USD in sync for unlock math.
+        if last == "usd" and usd > 0:
+            cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
+            cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+        elif uzs > 0:
             cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.000001"))
             cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
         elif usd > 0:
             cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
-            if uzs <= 0:
-                cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
-            else:
-                cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
+            cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
 
         if Decimal(cleaned.get("threshold_usd") or 0) <= 0:
-            self.add_error("threshold_usd", _("Threshold must be greater than zero."))
+            self.add_error("threshold_uzs", _("Threshold must be greater than zero."))
         return cleaned
 
 
@@ -3316,15 +3372,11 @@ class SpendGiftTierForm(forms.ModelForm):
 class SpendGiftTierAdmin(UnfoldModelAdmin):
     form = SpendGiftTierForm
     list_display = (
-        "telegram_gift",
-        "threshold_usd",
-        "threshold_uzs",
-        "is_enabled",
-        "in_mini_app",
-        "sort_order",
-        "updated_at",
+        "gift_display",
+        "threshold_display",
+        "active_display",
     )
-    list_editable = ("sort_order", "is_enabled")
+    list_display_links = ("gift_display",)
     list_filter = ("is_enabled",)
     search_fields = (
         "telegram_gift__gift_id",
@@ -3335,22 +3387,33 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
     ordering = ("threshold_usd", "sort_order")
     fields = (
         "telegram_gift",
-        "threshold_usd",
         "threshold_uzs",
+        "threshold_usd",
         "fx_usd_uzs_rate",
         "fx_last_threshold",
         "is_enabled",
-        "sort_order",
     )
 
     class Media:
         js = ("core/js/admin_fixed_price_fx.js",)
 
-    @admin.display(description=_("In Mini App"), boolean=True)
-    def in_mini_app(self, obj: SpendGiftTier):
-        from .spend_gift_rewards import tier_is_active_for_app
+    @admin.display(description=_("Gift"), ordering="telegram_gift")
+    def gift_display(self, obj: SpendGiftTier | None = None):
+        if obj is None or not obj.telegram_gift_id:
+            return "—"
+        return obj.telegram_gift
 
-        return tier_is_active_for_app(obj)
+    @admin.display(description=_("Threshold"), ordering="threshold_uzs")
+    def threshold_display(self, obj: SpendGiftTier | None = None):
+        if obj is None:
+            return "—"
+        from .order_notify import _format_uzs_amount
+
+        return f"{_format_uzs_amount(obj.threshold_uzs)} {_('sum')}"
+
+    @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
+    def active_display(self, obj: SpendGiftTier | None = None):
+        return bool(obj.is_enabled) if obj is not None else False
 
 
 @admin.register(PrizeSlotConfig, site=admin_site)
@@ -4144,9 +4207,14 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     )
     readonly_fields = (
         "fragment_status",
+        "fragment_activity",
+        "fragment_balance",
+        "fragment_controls",
         "binance_network_display",
         "binance_asset_display",
         "binance_env_status",
+        "binance_balance",
+        "binance_controls",
     )
     exclude = (
         "wallet_version",
@@ -4160,6 +4228,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "created_at",
         "updated_at",
     )
+    # Detail action URLs stay registered; buttons render inside fieldsets.
     actions_detail = [
         "authenticate_fragment",
         "check_fragment",
@@ -4175,6 +4244,9 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "swap_execution_enabled",
                     "fragment_phone",
                     "fragment_status",
+                    "fragment_activity",
+                    "fragment_balance",
+                    "fragment_controls",
                 ),
             },
         ),
@@ -4194,10 +4266,36 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "binance_network_display",
                     "binance_asset_display",
                     "binance_env_status",
+                    "binance_balance",
+                    "binance_controls",
                 ),
             },
         ),
     )
+
+    def get_actions_detail(self, request, object_id):
+        del request, object_id
+        return []
+
+    @staticmethod
+    def _wallet_control_buttons(obj, buttons: tuple[tuple[str, str], ...]):
+        items = [
+            (reverse(f"admin:core_wallet_{action_name}", args=[obj.pk]), label)
+            for action_name, label in buttons
+        ]
+        return format_html(
+            '<div class="flex flex-wrap gap-2">{}</div>',
+            format_html_join(
+                "",
+                (
+                    '<a href="{}" class="inline-flex items-center rounded-default '
+                    "border border-base-200 bg-white px-3 py-2 text-sm "
+                    "hover:text-primary-600 dark:border-base-700 dark:bg-base-900 "
+                    'dark:hover:text-primary-500">{}</a>'
+                ),
+                items,
+            ),
+        )
 
     @admin.display(description=_("Address"))
     def address_masked(self, obj=None):
@@ -4205,52 +4303,49 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     @admin.display(description=_("Status"))
     def fragment_status(self, obj=None):
-        from django.conf import settings as dj_settings
+        if obj is None or not obj.mnemonic or not obj.fragment_cookies:
+            return status_badge("inactive", label=str(_("Inactive_f")))
+        return status_badge("active", label=str(_("Active_f")))
 
+    @admin.display(description=_("Activity"))
+    def fragment_activity(self, obj=None):
+        from . import fragment_client
+
+        if obj is None or not obj.mnemonic or not obj.fragment_cookies:
+            return status_badge("offline", label=str(_("Offline")))
+        probe = fragment_client.probe_fragment_session()
+        if probe.get("ok"):
+            return status_badge("online", label=str(_("Online")))
+        return status_badge("offline", label=str(_("Offline")))
+
+    @admin.display(description=_("Balance"))
+    def fragment_balance(self, obj=None):
         from . import fragment_client
 
         if obj is None or not obj.mnemonic:
-            return format_html(
-                '<span style="color:#dc2626;">{}</span>',
-                _("Wallet mnemonic is not set"),
-            )
-        cookies = obj.fragment_cookies
-        if not cookies:
-            return format_html(
-                '<span style="color:#dc2626;">{}</span>',
-                _("Not authenticated — use Authenticate action"),
-            )
-        probe = fragment_client.probe_fragment_session()
-        if probe.get("ok"):
-            session_html = format_html("Session: <b>live</b>")
-        elif probe.get("code") in {"FRAGMENT_BLOCKED", "FRAGMENT_ERROR"}:
-            session_html = format_html(
-                "Session: cookies present · <span style=\"color:#d97706;\">{}</span>",
-                (probe.get("reason") or _("Fragment unreachable"))[:160],
-            )
-        else:
-            session_html = format_html(
-                '<span style="color:#dc2626;">Session: {}</span>',
-                (probe.get("reason") or _("expired"))[:160],
-            )
-        balances_html = ""
+            return "—"
         try:
             balances = fragment_client.get_wallet_balances()
-            tonapi = "ok" if (getattr(dj_settings, "TONAPI_KEY", "") or "").strip() else "MISSING"
-            balances_html = format_html(
-                "<br>USDT: <b>{}</b> · TON: <b>{}</b><br>TonAPI key: <b>{}</b>",
-                _usdt_balance_label(balances),
-                balances.get("balance_gram") or balances.get("balance_ton"),
-                tonapi,
-            )
-        except Exception as exc:  # noqa: BLE001
-            balances_html = format_html(
-                '<br><span style="color:#dc2626;">Wallet: {}</span>',
-                str(exc)[:160],
-            )
-        return format_html("{}{}", session_html, balances_html)
+        except Exception:  # noqa: BLE001
+            return "—"
+        gram = balances.get("balance_gram") or balances.get("balance_ton") or "0"
+        return _usdt_gram_balance_text(usdt=_fragment_usdt_amount(balances), gram=gram)
 
-    @action(description=_("Authenticate Fragment"))
+    @admin.display(description="")
+    def fragment_controls(self, obj=None):
+        if obj is None:
+            return "—"
+        return self._wallet_control_buttons(
+            obj,
+            (
+                ("topup_binance_usdt", _("Top up")),
+                ("authenticate_fragment", _("Authenticate")),
+                ("check_fragment", _("Check")),
+                ("logout_fragment", _("Logout")),
+            ),
+        )
+
+    @action(description=_("Authenticate"))
     def authenticate_fragment(self, request, object_id):
         from . import fragment_client
 
@@ -4276,7 +4371,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Authenticate failed: %(error)s") % {"error": exc})
         return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
-    @action(description=_("Check Fragment"))
+    @action(description=_("Check"))
     def check_fragment(self, request, object_id):
         """Probe cookies via live searchStarsRecipient (no OAuth) + wallet balances."""
         from . import fragment_client
@@ -4286,7 +4381,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Wallet mnemonic is not set"))
             return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
         if not wallet.fragment_cookies:
-            messages.warning(request, _("Not authenticated — use Authenticate Fragment first."))
+            messages.warning(request, _("Not authenticated — use Authenticate first."))
             return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
         try:
             from django.conf import settings as dj_settings
@@ -4341,7 +4436,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Check failed: %(error)s") % {"error": exc})
         return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
-    @action(description=_("Logout Fragment"))
+    @action(description=_("Logout"))
     def logout_fragment(self, request, object_id):
         from . import fragment_client
 
@@ -4374,7 +4469,33 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             return status_badge("active", label=str(_("Active_f")))
         return status_badge("inactive", label=str(_("Inactive_f")))
 
-    @action(description=_("Check Binance top-up"))
+    @admin.display(description=_("Balance"))
+    def binance_balance(self, obj=None):
+        from . import binance_client
+
+        del obj
+        if not binance_client.credentials_configured():
+            return "—"
+        try:
+            balances = binance_client.list_free_balances()
+        except Exception:  # noqa: BLE001
+            return "—"
+        usdt = balances.get(binance_client.USDT_COIN, Decimal("0"))
+        gram = balances.get(binance_client.GRAM_COIN, Decimal("0")) + balances.get(
+            binance_client.TON_COIN, Decimal("0")
+        )
+        return _usdt_gram_balance_text(usdt=usdt, gram=gram)
+
+    @admin.display(description="")
+    def binance_controls(self, obj=None):
+        if obj is None:
+            return "—"
+        return self._wallet_control_buttons(
+            obj,
+            (("check_binance_topup", _("Check")),),
+        )
+
+    @action(description=_("Check"))
     def check_binance_topup(self, request, object_id):
         from . import binance_client
         from .binance_topup import validate_topup_amounts
@@ -4427,7 +4548,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Check failed: %(error)s") % {"error": exc})
         return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
-    @action(description=_("Top up USDT now"))
+    @action(description=_("Top up"))
     def topup_binance_usdt(self, request, object_id):
         from .binance_topup import maybe_topup_fragment_usdt
 

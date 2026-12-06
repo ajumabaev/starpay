@@ -461,6 +461,12 @@ msgstr "Cost basis, crystals"
 msgid "Created at"
 msgstr "Created at"
 
+msgid "Details"
+msgstr "Details"
+
+msgid "Timestamps / tx"
+msgstr "Timestamps / tx"
+
 msgid "USD per crystal"
 msgstr "USD per crystal"
 
@@ -569,11 +575,20 @@ msgstr "Gift"
 msgid "Gift_"
 msgstr "Gift_"
 
-msgid "Telegram"
-msgstr "Telegram"
+msgid "Threshold"
+msgstr "Threshold"
+
+msgid "Threshold (UZS)"
+msgstr "Threshold (UZS)"
+
+msgid "Threshold (USD)"
+msgstr "Threshold (USD)"
 
 msgid "Telegram gift"
 msgstr "Telegram gift"
+
+msgid "Telegram"
+msgstr "Telegram"
 
 msgid "Telegram gifts"
 msgstr "Telegram gifts"
@@ -586,6 +601,15 @@ msgstr "Name (Russian)"
 
 msgid "Name (Uzbek)"
 msgstr "Name (Uzbek)"
+
+msgid "English"
+msgstr "English"
+
+msgid "Russian"
+msgstr "Russian"
+
+msgid "Uzbek"
+msgstr "Uzbek"
 
 msgid "This gift no longer exists in Telegram."
 msgstr "This gift no longer exists in Telegram."
@@ -680,8 +704,17 @@ msgstr "Subscription discount"
 msgid "Purchase discount"
 msgstr "Purchase discount"
 
+msgid "Purchase"
+msgstr "Purchase"
+
 msgid "Cost before discount"
 msgstr "Cost before discount"
+
+msgid "Original cost"
+msgstr "Original cost"
+
+msgid "Total discount"
+msgstr "Total discount"
 
 msgid "Spend gift tier"
 msgstr "Spend gift tier"
@@ -1364,6 +1397,9 @@ msgstr ""
 msgid "Account"
 msgstr "Account"
 
+msgid "Telegram monitoring"
+msgstr "Telegram monitoring"
+
 msgid "Account not found"
 msgstr "Account not found"
 
@@ -1402,6 +1438,9 @@ msgstr "Asset"
 
 msgid "Assets"
 msgstr "Assets"
+
+msgid "Authenticate"
+msgstr "Authenticate"
 
 msgid "Auth"
 msgstr "Auth"
@@ -1763,6 +1802,9 @@ msgstr "Binance top-up"
 msgid "Check Binance top-up"
 msgstr "Check Binance top-up"
 
+msgid "Top up"
+msgstr "Top up"
+
 msgid "Top up USDT now"
 msgstr "Top up USDT now"
 
@@ -1967,6 +2009,12 @@ msgstr "Exchange quote snapshot (MEXC)"
 
 msgid "Exchange quote snapshot"
 msgstr "Exchange quote snapshot"
+
+msgid "Info"
+msgstr "Info"
+
+msgid "Fragment quote snapshot"
+msgstr "Fragment quote snapshot"
 
 msgid "Legacy ask units"
 msgstr "Legacy ask units"

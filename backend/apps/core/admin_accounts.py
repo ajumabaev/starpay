@@ -392,7 +392,7 @@ class AccountAdmin(UnfoldModelAdmin):
         api_id, api_hash = shared_telethon_api_credentials()
         context = {
             **self.admin_site.each_context(request),
-            "title": _("Telethon accounts"),
+            "title": _("Telegram monitoring"),
             "opts": self.model._meta,
             "monitor": monitor,
             "gift": gift,
