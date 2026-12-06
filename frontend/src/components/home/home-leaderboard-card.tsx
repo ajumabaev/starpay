@@ -446,14 +446,14 @@ export function HomeLeaderboardCard({
   return (
     <section
       className={cn(
-        "flex flex-col gap-4",
+        "flex min-h-0 flex-1 flex-col gap-4",
         /* Desktop: clear space under the list so the fixed “me” card does not cover rows. */
         showMeFloat &&
           browserDesktop &&
           "pb-[calc(4.75rem+var(--space-page-y))]",
       )}
     >
-      <div className="rounded-[16px] bg-surface p-4 shadow-none">
+      <div className="shrink-0 rounded-[16px] bg-surface p-4 shadow-none">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <span
@@ -514,7 +514,7 @@ export function HomeLeaderboardCard({
 
       {!prizeMode ? (
         <div
-          className="flex gap-1 rounded-full bg-surface p-1"
+          className="flex shrink-0 gap-1 rounded-full bg-surface p-1"
           role="tablist"
           aria-label={t.leaderboardTitle}
         >
@@ -545,7 +545,7 @@ export function HomeLeaderboardCard({
 
       <div
         className={cn(
-          "relative flex flex-col gap-1.5 lg:rounded-[16px] lg:bg-surface lg:p-3",
+          "relative flex min-h-0 flex-1 flex-col gap-1.5 lg:rounded-[16px] lg:bg-surface lg:p-3",
           /* Mobile: float sits above bottom nav — pad inside the list. */
           showMeFloat && !browserDesktop && "pb-[4.75rem]",
         )}
@@ -606,7 +606,7 @@ export function HomeLeaderboardCard({
             <Skeleton className="h-12 w-full rounded-full" />
           </>
         ) : entries.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 px-4 py-10">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-16">
             <span
               className="inline-flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-primary"
               style={{ backgroundColor: "color-mix(in srgb, var(--primary) 18%, transparent)" }}
