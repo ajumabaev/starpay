@@ -449,16 +449,21 @@ def ingest_custody_gift_task(
 @shared_task(acks_late=True)
 def sync_collectible_nfts_task() -> dict:
     """Every 10 min: discover resale gift IDs + persist NFT catalog to DB."""
+    from .nft_catalog import NFT_CATALOG_ARCHIVED
     from .nft_sync import sync_collectible_nfts
 
+    if NFT_CATALOG_ARCHIVED:
+        return {"ok": True, "skipped": True, "reason": "nft_catalog_archived"}
     return _run_sync_task("sync_collectible_nfts", sync_collectible_nfts)
 
 
 @shared_task(acks_late=True)
 def sync_nft_facets_task() -> dict:
     """Hourly: refresh normalized NFT facet tables from active listings."""
-    from .nft_catalog import sync_nft_facets_from_listings
+    from .nft_catalog import NFT_CATALOG_ARCHIVED, sync_nft_facets_from_listings
 
+    if NFT_CATALOG_ARCHIVED:
+        return {"ok": True, "skipped": True, "reason": "nft_catalog_archived"}
     return _run_sync_task(
         "sync_nft_facets",
         lambda: {"ok": True, **sync_nft_facets_from_listings()},
@@ -468,8 +473,10 @@ def sync_nft_facets_task() -> dict:
 @shared_task(acks_late=True)
 def purge_delisted_nfts_task() -> dict:
     """Every 30 min: lazy-clear caches then hard-delete past purge_after."""
-    from .nft_catalog import purge_delisted_listings
+    from .nft_catalog import NFT_CATALOG_ARCHIVED, purge_delisted_listings
 
+    if NFT_CATALOG_ARCHIVED:
+        return {"ok": True, "skipped": True, "reason": "nft_catalog_archived"}
     return _run_sync_task(
         "purge_delisted_nfts",
         lambda: {"ok": True, **purge_delisted_listings()},

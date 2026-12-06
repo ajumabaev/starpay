@@ -32,6 +32,12 @@ html.dark body {
   display: none !important;
 }
 
+/* Profile menu opens upward inside a fixed sidebar — don't clip it. */
+#nav-sidebar,
+#nav-sidebar-inner {
+  overflow: visible;
+}
+
 /* Balance adjustment page.
    Unfold ships a prebuilt Tailwind bundle, so utility classes it does not use
    itself (arbitrary opacity, ring-*, emerald-*) never reach the browser.

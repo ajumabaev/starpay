@@ -34,6 +34,9 @@ msgstr "In progress"
 msgid "Bot"
 msgstr "Bot"
 
+msgid "Telegram bot"
+msgstr "Telegram bot"
+
 msgid "Maintenance work"
 msgstr "Maintenance work"
 
@@ -416,8 +419,14 @@ msgstr "Bot enabled"
 msgid "Bot token"
 msgstr "Bot token"
 
+msgid "Token"
+msgstr "Token"
+
 msgid "Bot username"
 msgstr "Bot username"
+
+msgid "Username"
+msgstr "Username"
 
 msgid "Case open event"
 msgstr "Case open event"
@@ -1526,6 +1535,51 @@ msgstr "Margin"
 msgid "Manual"
 msgstr "Manual"
 
+msgid "Discount"
+msgstr "Discount"
+
+msgid "Volume discounts"
+msgstr "Volume discounts"
+
+msgid "Send anonymously"
+msgstr "Send anonymously"
+
+msgid "Send anonymously (Fragment)"
+msgstr "Send anonymously (Fragment)"
+
+msgid "Proof"
+msgstr "Proof"
+
+msgid "Notifications"
+msgstr "Notifications"
+
+msgid "Order notifications"
+msgstr "Order notifications"
+
+msgid "Ops alerts"
+msgstr "Ops alerts"
+
+msgid "Ops alert Telegram username"
+msgstr "Ops alert Telegram username"
+
+msgid "Ops alert binding"
+msgstr "Ops alert binding"
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Order notify Telegram chat"
+msgstr "Order notify Telegram chat"
+
+msgid "Active_f"
+msgstr "Active_f"
+
+msgid "Inactive_f"
+msgstr "Inactive_f"
+
+msgid "Error"
+msgstr "Error"
+
 msgid "Max buy amount"
 msgstr "Max buy amount"
 
@@ -1644,6 +1698,9 @@ msgstr "Orders"
 msgid "Orders 24h"
 msgstr "Orders 24h"
 
+msgid "Order"
+msgstr "Order"
+
 msgid "Order №"
 msgstr "Order №"
 
@@ -1740,6 +1797,9 @@ msgstr "Quote TTL, seconds"
 msgid "Referred by"
 msgstr "Referred by"
 
+msgid "Restart"
+msgstr "Restart"
+
 msgid "Restart bot"
 msgstr "Restart bot"
 
@@ -1770,8 +1830,14 @@ msgstr "Session path"
 msgid "Singleton key"
 msgstr "Singleton key"
 
+msgid "Start"
+msgstr "Start"
+
 msgid "Start bot"
 msgstr "Start bot"
+
+msgid "Stop"
+msgstr "Stop"
 
 msgid "Stop bot"
 msgstr "Stop bot"
@@ -1860,9 +1926,6 @@ msgstr "Symbol"
 msgid "Telegram accounts"
 msgstr "Telegram accounts"
 
-msgid "Telegram bot"
-msgstr "Telegram bot"
-
 msgid "Telegram first name"
 msgstr "Telegram first name"
 
@@ -1928,9 +1991,6 @@ msgstr "USDT cost (MEXC)"
 
 msgid "USDT volume 24h"
 msgstr "USDT volume 24h"
-
-msgid "Username"
-msgstr "Username"
 
 msgid "UZS purchases enabled"
 msgstr "UZS purchases enabled"

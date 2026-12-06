@@ -34,6 +34,9 @@ msgstr "В обработке"
 msgid "Bot"
 msgstr "Бот"
 
+msgid "Telegram bot"
+msgstr "Телеграм-бот"
+
 msgid "Maintenance work"
 msgstr "Техработа"
 
@@ -414,10 +417,16 @@ msgid "Bot enabled"
 msgstr "Бот включён"
 
 msgid "Bot token"
-msgstr "Токен бота"
+msgstr "Токен"
+
+msgid "Token"
+msgstr "Токен"
 
 msgid "Bot username"
-msgstr "Имя бота"
+msgstr "Юзернейм"
+
+msgid "Username"
+msgstr "Юзернейм"
 
 msgid "Case open event"
 msgstr "Событие открытия кейса"
@@ -513,7 +522,7 @@ msgid "Active"
 msgstr "Активно"
 
 msgid "Blocked"
-msgstr "Заблокирован"
+msgstr "Заблокировано"
 
 msgid "Completed"
 msgstr "Выполнено"
@@ -609,7 +618,7 @@ msgid "Frozen"
 msgstr "Заморожен"
 
 msgid "Inactive"
-msgstr "Неактивен"
+msgstr "Неактивно"
 
 msgid "Status"
 msgstr "Статус"
@@ -937,7 +946,7 @@ msgid "No token"
 msgstr "Нет токена"
 
 msgid "Bot status"
-msgstr "Статус бота"
+msgstr "Статус"
 
 msgid "Markup on top of the full MEXC USDT cost. 3 means +3%."
 msgstr "Наценка поверх полной стоимости MEXC в USDT. 3 означает +3%."
@@ -1128,7 +1137,7 @@ msgid ""
 "database. Username is auto-detected by bot."
 msgstr ""
 "Оставьте пустым, чтобы сохранить текущий токен. В базе он хранится "
-"зашифрованным. Имя бота определяется автоматически."
+"зашифрованным. Юзернейм определяется автоматически."
 
 msgid ""
 "One-time crystals for a user who joins via a referral link. Set 0 to "
@@ -1532,6 +1541,51 @@ msgstr "Маржа"
 msgid "Manual"
 msgstr "Вручную"
 
+msgid "Discount"
+msgstr "Скидка"
+
+msgid "Volume discounts"
+msgstr "Скидка"
+
+msgid "Send anonymously"
+msgstr "Отправить анонимно"
+
+msgid "Send anonymously (Fragment)"
+msgstr "Отправить анонимно"
+
+msgid "Proof"
+msgstr "Доказательство"
+
+msgid "Notifications"
+msgstr "Доказательство"
+
+msgid "Order notifications"
+msgstr "Доказательство"
+
+msgid "Ops alerts"
+msgstr "Оперативные оповещения"
+
+msgid "Ops alert Telegram username"
+msgstr "Чат"
+
+msgid "Ops alert binding"
+msgstr "Статус"
+
+msgid "Chat"
+msgstr "Чат"
+
+msgid "Order notify Telegram chat"
+msgstr "Чат"
+
+msgid "Active_f"
+msgstr "Активна"
+
+msgid "Inactive_f"
+msgstr "Неактивна"
+
+msgid "Error"
+msgstr "Ошибка"
+
 msgid "Max buy amount"
 msgstr "Макс. сумма покупки"
 
@@ -1650,6 +1704,9 @@ msgstr "Заказы"
 msgid "Orders 24h"
 msgstr "Заказы за 24ч"
 
+msgid "Order"
+msgstr "Заказ"
+
 msgid "Order №"
 msgstr "Номер"
 
@@ -1746,6 +1803,9 @@ msgstr "TTL котировки, сек"
 msgid "Referred by"
 msgstr "Пригласил"
 
+msgid "Restart"
+msgstr "Перезапустить"
+
 msgid "Restart bot"
 msgstr "Перезапустить бота"
 
@@ -1776,8 +1836,14 @@ msgstr "Путь сессии"
 msgid "Singleton key"
 msgstr "Ключ синглтона"
 
+msgid "Start"
+msgstr "Запустить"
+
 msgid "Start bot"
 msgstr "Запустить бота"
+
+msgid "Stop"
+msgstr "Остановить"
 
 msgid "Stop bot"
 msgstr "Остановить бота"
@@ -1866,9 +1932,6 @@ msgstr "Символ"
 msgid "Telegram accounts"
 msgstr "Telegram-аккаунты"
 
-msgid "Telegram bot"
-msgstr "Telegram-бот"
-
 msgid "Telegram first name"
 msgstr "Имя"
 
@@ -1934,9 +1997,6 @@ msgstr "Стоимость USDT (MEXC)"
 
 msgid "USDT volume 24h"
 msgstr "Объём USDT за 24ч"
-
-msgid "Username"
-msgstr "Имя пользователя"
 
 msgid "UZS purchases enabled"
 msgstr "Покупки в UZS"

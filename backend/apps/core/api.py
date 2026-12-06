@@ -1592,7 +1592,9 @@ def nfts_list(
         "expanding": False,
     }
 
-    if not getattr(cfg, "nft_catalog_enabled", False):
+    from .nft_catalog import is_nft_catalog_enabled
+
+    if not is_nft_catalog_enabled(cfg):
         empty["purchase_available"] = False
         return empty
 
@@ -1669,9 +1671,9 @@ def nfts_facets(request):
         from .nft_inventory import facets_from_qs, listed_user_nfts_qs
 
         return facets_from_qs(listed_user_nfts_qs())
-    from .nft_catalog import facets_payload
+    from .nft_catalog import facets_payload, is_nft_catalog_enabled
 
-    if not getattr(cfg, "nft_catalog_enabled", False):
+    if not is_nft_catalog_enabled(cfg):
         return {
             "collections": [],
             "models": [],
@@ -1828,7 +1830,9 @@ def nfts_detail(request, slug: str):
         )
         _attach_nft_prices([out], user=user)
         return out
-    if not getattr(cfg, "nft_catalog_enabled", False):
+    from .nft_catalog import is_nft_catalog_enabled
+
+    if not is_nft_catalog_enabled(cfg):
         raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
     from django.core.cache import cache

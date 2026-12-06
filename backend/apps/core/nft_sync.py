@@ -25,10 +25,12 @@ def sync_collectible_nfts(*, force: bool = False) -> dict:
         refresh_catalog_gift_id_selection,
     )
 
+    from .nft_catalog import is_nft_catalog_enabled
+
     cfg = get_or_create_app_config()
-    if not getattr(cfg, "nft_catalog_enabled", False):
-        logger.info("nft_catalog_sync_skipped reason=nft_catalog_disabled")
-        return {"ok": True, "skipped": True, "reason": "nft_catalog_disabled"}
+    if not is_nft_catalog_enabled(cfg):
+        logger.info("nft_catalog_sync_skipped reason=nft_catalog_archived_or_disabled")
+        return {"ok": True, "skipped": True, "reason": "nft_catalog_archived_or_disabled"}
 
     try:
         discovered = discover_resale_base_gift_ids(force=force)

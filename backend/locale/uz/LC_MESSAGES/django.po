@@ -34,6 +34,9 @@ msgstr "Jarayonda"
 msgid "Bot"
 msgstr "Bot"
 
+msgid "Telegram bot"
+msgstr "Telegram bot"
+
 msgid "Maintenance work"
 msgstr "Texnik ish"
 
@@ -366,10 +369,16 @@ msgid "Bot enabled"
 msgstr "Bot yoqilgan"
 
 msgid "Bot token"
-msgstr "Bot tokeni"
+msgstr "Token"
+
+msgid "Token"
+msgstr "Token"
 
 msgid "Bot username"
-msgstr "Bot nomi"
+msgstr "Username"
+
+msgid "Username"
+msgstr "Foydalanuvchi nomi"
 
 msgid "Drop chance"
 msgstr "Tushish ehtimoli"
@@ -876,7 +885,7 @@ msgid "No token"
 msgstr "Token yo'q"
 
 msgid "Bot status"
-msgstr "Bot holati"
+msgstr "Holat"
 
 msgid "Markup on top of the full MEXC USDT cost. 3 means +3%."
 msgstr "MEXC USDT narxiga qo'shimcha ustama. 3 = +3%."
@@ -1522,6 +1531,51 @@ msgstr "Marja"
 msgid "Manual"
 msgstr "Qo'lda"
 
+msgid "Discount"
+msgstr "Chegirma"
+
+msgid "Volume discounts"
+msgstr "Chegirma"
+
+msgid "Send anonymously"
+msgstr "Anonim yuborish"
+
+msgid "Send anonymously (Fragment)"
+msgstr "Anonim yuborish"
+
+msgid "Proof"
+msgstr "Dalil"
+
+msgid "Notifications"
+msgstr "Dalil"
+
+msgid "Order notifications"
+msgstr "Dalil"
+
+msgid "Ops alerts"
+msgstr "Operativ ogohlantirishlar"
+
+msgid "Ops alert Telegram username"
+msgstr "Chat"
+
+msgid "Ops alert binding"
+msgstr "Holat"
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Order notify Telegram chat"
+msgstr "Chat"
+
+msgid "Active_f"
+msgstr "Faol"
+
+msgid "Inactive_f"
+msgstr "Nofaol"
+
+msgid "Error"
+msgstr "Xato"
+
 msgid "Max buy amount"
 msgstr "Maks. xarid miqdori"
 
@@ -1640,6 +1694,9 @@ msgstr "Orderlar"
 msgid "Orders 24h"
 msgstr "24 soatdagi orderlar"
 
+msgid "Order"
+msgstr "Buyurtma"
+
 msgid "Order №"
 msgstr "Raqam"
 
@@ -1736,6 +1793,9 @@ msgstr "Kotirovka TTL, soniya"
 msgid "Referred by"
 msgstr "Taklif qilgan"
 
+msgid "Restart"
+msgstr "Qayta ishga tushirish"
+
 msgid "Restart bot"
 msgstr "Botni qayta ishga tushirish"
 
@@ -1766,8 +1826,14 @@ msgstr "Sessiya yo'li"
 msgid "Singleton key"
 msgstr "Singleton kaliti"
 
+msgid "Start"
+msgstr "Ishga tushirish"
+
 msgid "Start bot"
 msgstr "Botni ishga tushirish"
+
+msgid "Stop"
+msgstr "To'xtatish"
 
 msgid "Stop bot"
 msgstr "Botni to'xtatish"
@@ -1856,9 +1922,6 @@ msgstr "Belgi"
 msgid "Telegram accounts"
 msgstr "Telegram akkauntlar"
 
-msgid "Telegram bot"
-msgstr "Telegram bot"
-
 msgid "Telegram first name"
 msgstr "Ism"
 
@@ -1924,9 +1987,6 @@ msgstr "USDT narxi (MEXC)"
 
 msgid "USDT volume 24h"
 msgstr "24 soatlik USDT hajmi"
-
-msgid "Username"
-msgstr "Foydalanuvchi nomi"
 
 msgid "UZS purchases enabled"
 msgstr "UZS xaridlar"

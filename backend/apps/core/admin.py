@@ -25,8 +25,8 @@ from unfold.widgets import (
 from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
+from .admin_broadcasts import HiddenBroadcastAdminMixin
 from .admin_widgets import (
-    NftCollectionIdsField,
     PremiumMonthsVolumeField,
     StarsVolumeMaxWidget,
 )
@@ -191,36 +191,23 @@ class SingletonAdminMixin:
 
 class AppConfigForm(forms.ModelForm):
     bot_token = forms.CharField(
-        label=_("Bot token"),
+        label=_("Token"),
         required=False,
         widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
     )
-    nft_collections = NftCollectionIdsField(
-        label=_("NFT gift IDs (optional override)"),
-        required=False,
-        help_text=_(
-            "Optional bootstrap IDs used only until auto-discovery fills Redis. "
-            "After sync, Telegram discovery wins. Not TON/Fragment contract addresses."
-        ),
-    )
     stars_volume_max_percent = forms.DecimalField(
-        label=_("Stars volume discount max %"),
+        label=_("Stars"),
         required=False,
         min_value=Decimal("0"),
         max_value=Decimal("50"),
         decimal_places=2,
         initial=Decimal("0"),
-        help_text=_(
-            "Only set the maximum. Every package gets a discount: small step on the "
-            "smallest → max on the largest (step usually 0.5)."
-        ),
+        help_text="",
     )
     premium_volume_discounts = PremiumMonthsVolumeField(
-        label=_("Premium volume discounts"),
+        label=_("Premium"),
         required=False,
-        hint=_(
-            "Discount %% for 3 / 6 / 12 month Premium. Empty or 0 = no volume discount for that duration."
-        ),
+        hint="",
     )
     # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
     # Empty last = do not re-sync that pair on save (avoids wiping exact UZS on unrelated edits).
@@ -258,9 +245,6 @@ class AppConfigForm(forms.ModelForm):
             "stars_volume_max_percent",
             "stars_volume_discounts",
             "premium_volume_discounts",
-            "order_pending_ttl_minutes",
-            "nft_catalog_enabled",
-            "nft_collections",
             "nft_inventory_enabled",
             "nft_custody_use_gift_ops_account",
             "nft_list_min_stars",
@@ -301,43 +285,33 @@ class AppConfigForm(forms.ModelForm):
             "Leave empty to keep existing token. Stored encrypted (Fernet) in the database. "
             "Username is auto-detected by bot."
         )
-        margin_help = _(
-            "Markup on Fragment USDT cost for this product. 3 means +3%. "
-            "Ignored when the fixed USD price toggle for this product is on."
+        pricing_help_clear = (
+            "buy_price_fixed_stars",
+            "buy_margin_percent",
+            "stars_usd_per_star",
+            "stars_uzs_per_star",
+            "buy_price_fixed_premium",
+            "buy_margin_percent_premium",
+            "premium_usd_price_3",
+            "premium_uzs_price_3",
+            "premium_usd_price_6",
+            "premium_uzs_price_6",
+            "premium_usd_price_12",
+            "premium_uzs_price_12",
+            "buy_price_fixed_gifts",
+            "buy_margin_percent_gifts",
+            "gifts_usd_per_star",
+            "gifts_uzs_per_star",
+            "buy_price_fixed_nft",
+            "buy_margin_percent_nft",
+            "nft_usd_per_star",
+            "nft_uzs_per_star",
+            "fragment_send_anonymous",
         )
-        self.fields["buy_margin_percent"].help_text = margin_help
-        self.fields["buy_margin_percent_premium"].help_text = margin_help
-        self.fields["buy_margin_percent_gifts"].help_text = margin_help
-        self.fields["buy_margin_percent_nft"].help_text = _(
-            "Markup on collectible resale Stars cost (converted to USDT). 3 means +3%. "
-            "Ignored when NFT fixed USD price is on."
-        )
-        usd_star_help = _(
-            "USD charged per one Star. Edit USD or UZS — the other side syncs via FX rate. "
-            "Must be > 0 when fixed is on."
-        )
-        self.fields["stars_usd_per_star"].help_text = usd_star_help
-        self.fields["gifts_usd_per_star"].help_text = usd_star_help
-        self.fields["nft_usd_per_star"].help_text = usd_star_help
-        uzs_star_help = _(
-            "UZS charged per one Star. When you edit UZS, that amount stays exact and USD recalculates."
-        )
-        self.fields["stars_uzs_per_star"].help_text = uzs_star_help
-        self.fields["gifts_uzs_per_star"].help_text = uzs_star_help
-        self.fields["nft_uzs_per_star"].help_text = uzs_star_help
-        premium_usd_help = _(
-            "Fixed USD checkout price. Edit USD or UZS — the other side syncs via FX rate. "
-            "Must be > 0 when fixed is on."
-        )
-        self.fields["premium_usd_price_3"].help_text = premium_usd_help
-        self.fields["premium_usd_price_6"].help_text = premium_usd_help
-        self.fields["premium_usd_price_12"].help_text = premium_usd_help
-        premium_uzs_help = _(
-            "Fixed UZS checkout price. When you edit UZS, that amount stays exact and USD recalculates."
-        )
-        self.fields["premium_uzs_price_3"].help_text = premium_uzs_help
-        self.fields["premium_uzs_price_6"].help_text = premium_uzs_help
-        self.fields["premium_uzs_price_12"].help_text = premium_uzs_help
+        for name in pricing_help_clear:
+            if name in self.fields:
+                self.fields[name].help_text = ""
+        self.fields["fragment_send_anonymous"].label = _("Send anonymously")
         from .fx import get_usd_uzs_rate
 
         rate = get_usd_uzs_rate(getattr(self.instance, "usd_uzs_rate", None) if self.instance else None)
@@ -349,20 +323,6 @@ class AppConfigForm(forms.ModelForm):
                 uzs = Decimal(getattr(self.instance, uzs_f, 0) or 0)
                 if usd > 0 and uzs <= 0 and rate > 0:
                     self.initial[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
-        self.fields["fragment_send_anonymous"].help_text = _(
-            "When enabled, Fragment Stars and Premium gifts are sent anonymously "
-            "(recipient does not see the store wallet as the sender). On by default."
-        )
-        self.fields["ops_alert_telegram_username"].help_text = _(
-            "Without @. This person receives bot alerts (order failures, etc.). "
-            "They must open the bot once (/start). Changing the username immediately "
-            "stops alerts to the previous person — only the current username is used."
-        )
-        self.fields["order_notify_chat"].help_text = _(
-            "Group or channel for successful-order messages. Add the bot, make it an "
-            "admin with permission to post, then paste @username, -100… id, or t.me link. "
-            "Use Verify after saving. Notifications stay off until verification succeeds."
-        )
         if self.instance and self.instance.pk and self.instance.bot_token:
             self.fields["bot_token"].widget.attrs["placeholder"] = "•••••••• (set)"
         try:
@@ -373,18 +333,28 @@ class AppConfigForm(forms.ModelForm):
             package_qtys = []
         self.fields["stars_volume_max_percent"].widget = StarsVolumeMaxWidget(
             package_quantities=package_qtys,
+            hint="",
         )
+        self.fields["stars_volume_max_percent"].help_text = ""
+        self.fields["premium_volume_discounts"].help_text = ""
         if "stars_volume_discounts" in self.fields:
             self.fields["stars_volume_discounts"].widget = forms.HiddenInput()
             self.fields["stars_volume_discounts"].required = False
 
-        from .admin_link_choices import community_url_choices, support_url_choices
+        from .admin_link_choices import (
+            community_url_choices,
+            ops_alert_username_choices,
+            order_notify_chat_choices,
+            support_url_choices,
+        )
+        from .ops_alerts import normalize_ops_alert_username
+        from .order_notify import normalize_order_notify_chat
 
-        current_support = ""
-        current_community = ""
-        if self.instance and self.instance.pk:
-            current_support = (self.instance.support_url or "").strip()
-            current_community = (self.instance.community_url or "").strip()
+        cfg = self.instance if self.instance and self.instance.pk else None
+        current_support = (cfg.support_url or "").strip() if cfg else ""
+        current_community = (cfg.community_url or "").strip() if cfg else ""
+        current_notify = normalize_order_notify_chat(cfg.order_notify_chat if cfg else "")
+        current_ops = normalize_ops_alert_username(cfg.ops_alert_telegram_username if cfg else "")
         self.fields["support_url"] = forms.ChoiceField(
             label=_("Support"),
             required=False,
@@ -395,13 +365,29 @@ class AppConfigForm(forms.ModelForm):
         self.fields["community_url"] = forms.ChoiceField(
             label=_("Community"),
             required=False,
-            choices=community_url_choices(cfg=self.instance if self.instance and self.instance.pk else None),
+            choices=community_url_choices(cfg=cfg),
+            help_text="",
+            widget=UnfoldAdminSelectWidget,
+        )
+        self.fields["order_notify_chat"] = forms.ChoiceField(
+            label=_("Chat"),
+            required=False,
+            choices=order_notify_chat_choices(cfg=cfg),
+            help_text="",
+            widget=UnfoldAdminSelectWidget,
+        )
+        self.fields["ops_alert_telegram_username"] = forms.ChoiceField(
+            label=_("Chat"),
+            required=False,
+            choices=ops_alert_username_choices(current=current_ops),
             help_text="",
             widget=UnfoldAdminSelectWidget,
         )
         if not self.is_bound:
             self.fields["support_url"].initial = current_support
             self.fields["community_url"].initial = current_community
+            self.fields["order_notify_chat"].initial = current_notify
+            self.fields["ops_alert_telegram_username"].initial = current_ops
 
     def _clean_margin_percent(self, field: str):
         value = int(self.cleaned_data.get(field) or 0)
@@ -620,44 +606,35 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "config_version",
         "updated_at",
         "bot_container_status",
+        "bot_controls",
     )
-    # Changelist actions (onyxcs) + detail buttons for convenience.
+    # Changelist bulk actions; detail URLs stay registered via actions_detail,
+    # but top bar is empty — controls render inside the Telegram bot fieldset.
     actions = ("action_start_bot", "action_stop_bot", "action_restart_bot", "action_bot_status")
     actions_detail = [
         "bot_start",
         "bot_stop",
         "bot_restart",
         "bot_status",
-        "verify_order_chat",
-        "sync_nft_collections",
     ]
 
     fieldsets = (
         (
             _("Telegram bot"),
             {
-                "fields": ("bot_token", "bot_username", "bot_container_status"),
+                "fields": ("bot_token", "bot_username", "bot_container_status", "bot_controls"),
             },
         ),
         (
             _("Ops alerts"),
             {
                 "fields": ("ops_alert_telegram_username", "ops_alert_binding_status"),
-                "description": _(
-                    "Alerts (e.g. failed orders) are sent by the bot only to the username "
-                    "saved here. Change it anytime — previous usernames stop receiving alerts."
-                ),
             },
         ),
         (
-            _("Order notifications"),
+            _("Proof"),
             {
                 "fields": ("order_notify_chat", "order_notify_status_display"),
-                "description": _(
-                    "Successful completed orders are posted here in Russian (Tashkent time). "
-                    "The bot must be an administrator with permission to post. "
-                    "Save the chat, then click Verify order chat."
-                ),
             },
         ),
         (
@@ -693,37 +670,14 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "nft_uzs_per_star",
                     "fragment_send_anonymous",
                 ),
-                "description": _(
-                    "Each product has margin %% or fixed checkout price. "
-                    "Fixed amounts can be entered in USD or UZS — they stay in sync via the "
-                    "current USD→UZS rate. Edit UZS to lock the som amount (USD recalculates); "
-                    "edit USD to lock the dollar amount (UZS recalculates). "
-                    "Checkout still charges from the stored USD/USDT side."
-                ),
             },
         ),
         (
-            _("Volume discounts"),
+            _("Discount"),
             {
                 "fields": (
                     "stars_volume_max_percent",
                     "premium_volume_discounts",
-                    "order_pending_ttl_minutes",
-                ),
-                "description": _(
-                    "Stars: set only the max volume %%; packages are auto-tiered from 0% to that max. "
-                    "Premium: set %% for 3 / 6 / 12 months. "
-                    "Pending buy orders older than the TTL minutes are auto-cancelled."
-                ),
-            },
-        ),
-        (
-            _("NFT catalog"),
-            {
-                "fields": ("nft_catalog_enabled", "nft_collections"),
-                "description": _(
-                    "Legacy Collectible Gift resale catalog from Telegram. "
-                    "Prefer NFT inventory marketplace when enabled."
                 ),
             },
         ),
@@ -765,34 +719,64 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     def get_fieldsets(self, request, obj=None):
         fieldsets = list(super().get_fieldsets(request, obj))
         has_username = bool(obj and (obj.bot_username or "").strip())
-        if has_username:
+        has_token = bool(obj and (obj.bot_token or "").strip())
+        hide = set()
+        if not has_username:
+            hide.add("bot_username")
+        if not has_token:
+            hide.add("bot_controls")
+        if not hide:
             return fieldsets
         out = []
         for title, opts in fieldsets:
-            fields = tuple(f for f in opts.get("fields", ()) if f != "bot_username")
+            fields = tuple(f for f in opts.get("fields", ()) if f not in hide)
             out.append((title, {**opts, "fields": fields}))
         return out
 
     def get_actions_detail(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        actions = list(super().get_actions_detail(request, object_id))
-        if obj and (obj.bot_token or "").strip():
-            return actions
-        # Without bot token, keep NFT collection sync only.
-        return [
-            a
-            for a in actions
-            if _unfold_action_name(a) == "sync_nft_collections"
-        ]
+        # Keep action methods registered for URLs; render buttons in bot_controls.
+        del request, object_id
+        return []
 
     def has_delete_permission(self, request, obj=None):
         return False
 
-    @admin.display(description=_("Bot username"), empty_value="")
+    @admin.display(description=_("Username"), empty_value="")
     def bot_username_display(self, obj=None):
         return (obj.bot_username or "").strip() if obj else ""
 
-    @admin.display(description=_("Ops alert binding"))
+    @admin.display(description="")
+    def bot_controls(self, obj=None):
+        if not obj or not (obj.bot_token or "").strip():
+            return "—"
+        buttons = (
+            ("bot_start", _("Start")),
+            ("bot_stop", _("Stop")),
+            ("bot_restart", _("Restart")),
+            ("bot_status", _("Status")),
+        )
+        items = [
+            (
+                reverse(f"admin:core_appconfigsingleton_{action_name}", args=[obj.pk]),
+                label,
+            )
+            for action_name, label in buttons
+        ]
+        return format_html(
+            '<div class="flex flex-wrap gap-2">{}</div>',
+            format_html_join(
+                "",
+                (
+                    '<a href="{}" class="inline-flex items-center rounded-default '
+                    "border border-base-200 bg-white px-3 py-2 text-sm "
+                    "hover:text-primary-600 dark:border-base-700 dark:bg-base-900 "
+                    'dark:hover:text-primary-500">{}</a>'
+                ),
+                items,
+            ),
+        )
+
+    @admin.display(description=_("Status"))
     def ops_alert_binding_status(self, obj=None):
         if obj is None:
             return "—"
@@ -800,32 +784,46 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
         username = normalize_ops_alert_username(obj.ops_alert_telegram_username)
         if not username:
-            return _("Not set — alerts disabled")
+            return _("Inactive_f")
         bound_for = normalize_ops_alert_username(obj.ops_alert_resolved_for)
         if obj.ops_alert_telegram_id and bound_for == username:
-            return _("Bound: @%(user)s → %(id)s") % {
-                "user": username,
-                "id": obj.ops_alert_telegram_id,
-            }
-        return _("Waiting for @%(user)s to /start the bot (or public getChat)") % {"user": username}
+            return _("Active_f")
+        # Username set but chat not bound yet (needs /start) — not live.
+        return _("Inactive_f")
 
-    @admin.display(description=_("Order notify status"))
+    @admin.display(description=_("Status"))
     def order_notify_status_display(self, obj=None):
         if obj is None:
             return "—"
+        from .order_notify import order_notify_is_ok
+
         chat = (obj.order_notify_chat or "").strip()
         status = (obj.order_notify_status or "").strip()
         if not chat:
-            return _("Not set — order notifications disabled")
-        if status:
-            return status
-        return _("Not verified — click Verify order chat")
+            return _("Inactive")
+        if order_notify_is_ok(status):
+            return _("Active")
+        low = status.lower()
+        if any(
+            token in low
+            for token in (
+                "not in the chat",
+                "kicked",
+                "left",
+                "blocked",
+                "cannot check bot membership",
+            )
+        ):
+            return _("Blocked")
+        if not status:
+            return _("Inactive")
+        return _("Error")
 
     @admin.display(description=_("Bot container"), boolean=True)
     def bot_container_running(self, obj=None):
         return status().running
 
-    @admin.display(description=_("Bot status"))
+    @admin.display(description=_("Status"))
     def bot_container_status(self, obj=None):
         return status_label()
 
@@ -955,7 +953,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         # Never redirect to request.path — Unfold action URLs would loop forever.
         return HttpResponseRedirect(reverse("admin:core_appconfigsingleton_change", args=[object_id]))
 
-    @action(description=_("Start bot"))
+    @action(description=_("Start"))
     def bot_start(self, request, object_id):
         try:
             obj = self.get_object(request, object_id)
@@ -969,7 +967,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Bot docker control failed: %(error)s") % {"error": exc})
         return self._bot_change_redirect(object_id)
 
-    @action(description=_("Stop bot"))
+    @action(description=_("Stop"))
     def bot_stop(self, request, object_id):
         try:
             self._set_bot_enabled(False)
@@ -979,7 +977,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Bot docker control failed: %(error)s") % {"error": exc})
         return self._bot_change_redirect(object_id)
 
-    @action(description=_("Restart bot"))
+    @action(description=_("Restart"))
     def bot_restart(self, request, object_id):
         try:
             obj = self.get_object(request, object_id)
@@ -993,73 +991,10 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Bot docker control failed: %(error)s") % {"error": exc})
         return self._bot_change_redirect(object_id)
 
-    @action(description=_("Bot status"))
+    @action(description=_("Status"))
     def bot_status(self, request, object_id):
         messages.info(request, status_label())
         return self._bot_change_redirect(object_id)
-
-    @action(description=_("Verify order chat"))
-    def verify_order_chat(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if not obj:
-            messages.error(request, _("Config not found"))
-            return self._bot_change_redirect(object_id)
-        if not (obj.bot_token or "").strip():
-            messages.error(request, _("Save a bot token first"))
-            return self._bot_change_redirect(object_id)
-        if not (obj.order_notify_chat or "").strip():
-            messages.error(request, _("Set an order notify chat first"))
-            return self._bot_change_redirect(object_id)
-        try:
-            from .order_notify import verify_order_notify_chat
-
-            result = verify_order_notify_chat(obj, persist=True)
-            if result.get("ok"):
-                messages.success(
-                    request,
-                    _("Order notify chat verified: %(title)s")
-                    % {"title": result.get("title") or result.get("chat_id")},
-                )
-            else:
-                messages.error(
-                    request,
-                    _("Order notify chat not ready: %(reason)s")
-                    % {"reason": result.get("reason") or "—"},
-                )
-        except Exception as exc:  # noqa: BLE001
-            messages.error(
-                request,
-                _("Order notify verify failed: %(error)s") % {"error": exc},
-            )
-        return self._bot_change_redirect(object_id)
-
-    @action(description=_("Sync NFT collections from Telegram"))
-    def sync_nft_collections(self, request, object_id):
-        from .nft_sync import sync_collectible_nfts
-
-        try:
-            result = sync_collectible_nfts(force=True)
-        except Exception as exc:  # noqa: BLE001
-            messages.error(request, _("NFT sync failed: %(error)s") % {"error": exc})
-            return self._bot_change_redirect(object_id)
-        if result.get("skipped"):
-            messages.warning(
-                request,
-                _("NFT sync skipped: %(reason)s") % {"reason": result.get("reason") or result},
-            )
-        elif result.get("ok"):
-            messages.success(
-                request,
-                _("NFT collections synced: %(discovered)s discovered, %(items)s listings")
-                % {
-                    "discovered": result.get("discovered_count", result.get("ids_count", 0)),
-                    "items": result.get("items_count", 0),
-                },
-            )
-        else:
-            messages.warning(request, _("NFT sync: %(result)s") % {"result": result})
-        return self._bot_change_redirect(object_id)
-
 
 @admin.register(User, site=admin_site)
 class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
@@ -2311,8 +2246,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "toggle_manual_fulfill",
     ]
     readonly_fields = (
-        "number",
-        "id",
+        "order_number_display",
         "user",
         "asset",
         "amount_crypto",
@@ -2353,14 +2287,15 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "margin_percent",
         "dry_run",
         "manual_fulfill_only",
+        "number",
+        "id",
     )
     fieldsets = (
         (
             None,
             {
                 "fields": (
-                    "number",
-                    "id",
+                    "order_number_display",
                     "user",
                     "asset",
                     "colored_status",
@@ -2407,9 +2342,24 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         ),
     )
 
+    @admin.display(description=_("Order"), ordering="number")
+    def order_number_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        return obj.number
+
     @admin.display(description=_("Client"), ordering="user")
-    def client_display(self, obj: BuyOrder):
-        return obj.user
+    def client_display(self, obj: BuyOrder | None = None):
+        if obj is None or obj.user_id is None:
+            return "—"
+        user = obj.user
+        label = str(user).strip() or f"#{user.pk}"
+        url = reverse("admin:core_user_change", args=[user.pk])
+        return format_html(
+            '<a href="{}" class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
+            url,
+            label,
+        )
 
     @admin.display(description=_("Type"), ordering="asset__symbol")
     def type_display(self, obj: BuyOrder):
@@ -3279,7 +3229,8 @@ class SpendGiftClaimAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
 
 @admin.register(CollectibleGiftListing, site=admin_site)
-class CollectibleGiftListingAdmin(UnfoldModelAdmin):
+class CollectibleGiftListingAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
+    # Legacy NFT catalog admin — archived (NFT_CATALOG_ARCHIVED); code kept for revive.
     list_display = (
         "slug",
         "title",
@@ -3309,8 +3260,9 @@ class CollectibleGiftListingAdmin(UnfoldModelAdmin):
         "updated_at",
         "preview_html",
     )
-    actions = ["sync_nfts_now"]
-    actions_list = ["sync_nfts_list"]
+    # Archived catalog — keep sync helpers, hide admin action buttons.
+    actions = []
+    actions_list = []
     fieldsets = (
         (
             _("Listing"),

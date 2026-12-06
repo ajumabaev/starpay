@@ -1,4 +1,9 @@
-"""DB-backed Collectible NFT catalog: serialize, search, facets, lazy purge."""
+"""DB-backed Collectible NFT catalog: serialize, search, facets, lazy purge.
+
+Legacy Telegram collectible *resale* catalog (not user inventory marketplace).
+When ``NFT_CATALOG_ARCHIVED`` is True the feature is hard-off: APIs empty,
+Celery sync no-ops, admin UI hidden — code remains for a future revive.
+"""
 
 from __future__ import annotations
 
@@ -21,8 +26,22 @@ from .telethon_nft import row_search_score
 
 logger = logging.getLogger(__name__)
 
+# Flip to False (+ restore AppConfig admin fields) to revive the legacy catalog.
+NFT_CATALOG_ARCHIVED = True
+
 LAZY_PURGE_AFTER = timedelta(hours=6)
 LAZY_CACHE_COOLDOWN = timedelta(minutes=15)
+
+
+def is_nft_catalog_enabled(cfg=None) -> bool:
+    """Runtime gate for the legacy collectible resale catalog."""
+    if NFT_CATALOG_ARCHIVED:
+        return False
+    if cfg is None:
+        from .services import get_or_create_app_config
+
+        cfg = get_or_create_app_config()
+    return bool(getattr(cfg, "nft_catalog_enabled", False))
 
 
 def soft_delist_listing(listing: CollectibleGiftListing, *, now=None) -> None:

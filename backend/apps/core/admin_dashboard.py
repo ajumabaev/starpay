@@ -262,7 +262,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
 
     active_tz = tz or timezone.get_current_timezone()
     tz_name = _tz_key(active_tz)
-    cache_key = f"admin:dashboard:metric_cards:v5:{tz_name}"
+    cache_key = f"admin:dashboard:metric_cards:v6:{tz_name}"
     cached = cache.get(cache_key)
     if isinstance(cached, list) and cached:
         return cached
@@ -298,7 +298,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
         {"label": str(_("Revenue")), "value": _fmt_money(revenue_today, currency="USDT")},
         {"label": str(_("In progress")), "value": _fmt(in_progress)},
         {
-            "label": str(_("Bot")),
+            "label": str(_("Telegram bot")),
             "value": str(
                 _("Running")
                 if bot_st.running

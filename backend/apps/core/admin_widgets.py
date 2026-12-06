@@ -241,21 +241,19 @@ class StarsVolumeMaxWidget(forms.NumberInput):
                 _("No volume discount (max is 0)."),
             )
 
-        hint = self.hint or _(
-            "Set only the maximum discount. Tiers are auto-spread across enabled Stars "
-            "packages (small step on the smallest → max on the largest). Every package "
-            "gets a discount — none stay at 0%."
+        hint_html = (
+            format_html('<p class="vol-disc-hint help">{}</p>', self.hint) if self.hint else ""
         )
         return format_html(
             '<div class="vol-disc-max-widget" data-packages="{}" data-input-id="{}">'
             '<div class="vol-disc-max-input">{}</div>'
-            '<p class="vol-disc-hint help">{}</p>'
+            "{}"
             '<ul class="vol-disc-preview" aria-live="polite">{}</ul>'
             "</div>",
             packages_csv,
             widget_id,
             input_html,
-            hint,
+            hint_html,
             preview_rows,
         )
 
@@ -324,17 +322,17 @@ class PremiumMonthsVolumeWidget(forms.Widget):
                 for months in _PREMIUM_MONTHS
             ),
         )
-        hint = self.hint or _(
-            "Set discount %% for each Premium duration. Leave empty or 0 for no discount on that tier."
+        hint_html = (
+            format_html('<p class="vol-disc-hint help">{}</p>', self.hint) if self.hint else ""
         )
         return format_html(
             '<div class="vol-disc-premium-widget" id="{}">'
             "{}"
-            '<p class="vol-disc-hint help">{}</p>'
+            "{}"
             "</div>",
             widget_id,
             rows,
-            hint,
+            hint_html,
         )
 
 

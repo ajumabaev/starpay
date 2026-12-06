@@ -1044,7 +1044,9 @@ def nft_purchase_available(*, config: AppConfigSingleton | None = None) -> bool:
     cfg = config or get_or_create_app_config()
     if nft_inventory_enabled(config=cfg):
         return get_nft_custody_account() is not None
-    if not getattr(cfg, "nft_catalog_enabled", False):
+    from .nft_catalog import is_nft_catalog_enabled
+
+    if not is_nft_catalog_enabled(cfg):
         return False
     return get_gift_ops_account() is not None
 
@@ -1097,7 +1099,9 @@ def build_quote(
             # Stars-balance settlement — no Fragment USDT pricing.
             usdt_cost = Decimal("0")
         else:
-            if not getattr(config, "nft_catalog_enabled", False):
+            from .nft_catalog import is_nft_catalog_enabled
+
+            if not is_nft_catalog_enabled(config):
                 raise ClientError("NFT_UNAVAILABLE", "NFT catalog is disabled", 404)
 
             db_listing = CollectibleGiftListing.objects.filter(slug=slug).first()
