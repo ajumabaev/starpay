@@ -26,11 +26,6 @@ def admin_sidebar_navigation() -> list[dict]:
                     "link": lambda request: _reverse_admin("admin:core_buyorder_changelist"),
                 },
                 {
-                    "title": _("Assets"),
-                    "icon": "token",
-                    "link": lambda request: _reverse_admin("admin:core_asset_changelist"),
-                },
-                {
                     "title": _("Treasury"),
                     "icon": "account_balance",
                     "link": lambda request: _reverse_admin("admin:core_treasuryledgerentry_changelist"),

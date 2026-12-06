@@ -1667,6 +1667,12 @@ msgstr "Max buy amount"
 msgid "Min buy amount"
 msgstr "Min buy amount"
 
+msgid "Max amount must be ≥ min amount."
+msgstr "Max amount must be ≥ min amount."
+
+msgid "Enter a valid integer."
+msgstr "Enter a valid integer."
+
 msgid "Mnemonic"
 msgstr "Mnemonic"
 
@@ -1676,14 +1682,44 @@ msgstr "Mnemonic (encrypted)"
 msgid "Mnemonic is required"
 msgstr "Mnemonic is required"
 
+msgid "TON wallet"
+msgstr "TON wallet"
+
+msgid "Fragment"
+msgstr "Fragment"
+
+msgid "Fragment (fulfill provider)"
+msgstr "Fragment (fulfill provider)"
+
+msgid "Fragment status"
+msgstr "Fragment status"
+
+msgid "Fragment phone"
+msgstr "Fragment phone"
+
+msgid "Live swap execution enabled"
+msgstr "Live swap execution enabled"
+
 msgid "Binance USDT auto top-up"
 msgstr "Binance USDT auto top-up"
+
+msgid "Auto top-up"
+msgstr "Auto top-up"
 
 msgid "Top-up when USDT below"
 msgstr "Top-up when USDT below"
 
+msgid "Top-up when below"
+msgstr "Top-up when below"
+
 msgid "USDT amount per top-up"
 msgstr "USDT amount per top-up"
+
+msgid "Amount per top-up"
+msgstr "Amount per top-up"
+
+msgid "Network"
+msgstr "Network"
 
 msgid "Binance API key"
 msgstr "Binance API key"
@@ -1717,6 +1753,9 @@ msgstr "Awaiting TON credit until"
 
 msgid "Binance USDT top-up (TON network)"
 msgstr "Binance USDT top-up (TON network)"
+
+msgid "Binance"
+msgstr "Binance"
 
 msgid "Binance top-up"
 msgstr "Binance top-up"

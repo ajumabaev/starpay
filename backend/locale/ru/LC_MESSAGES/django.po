@@ -1662,16 +1662,22 @@ msgid "Error"
 msgstr "Ошибка"
 
 msgid "Max amount"
-msgstr "Макс. сумма"
+msgstr "Макс сумма"
 
 msgid "Min amount"
-msgstr "Мин. сумма"
+msgstr "Мин сумма"
 
 msgid "Max buy amount"
-msgstr "Макс. сумма"
+msgstr "Макс сумма"
 
 msgid "Min buy amount"
-msgstr "Мин. сумма"
+msgstr "Мин сумма"
+
+msgid "Max amount must be ≥ min amount."
+msgstr "Макс сумма должна быть ≥ мин суммы."
+
+msgid "Enter a valid integer."
+msgstr "Введите целое число."
 
 msgid "Mnemonic"
 msgstr "Мнемоника"
@@ -1682,14 +1688,44 @@ msgstr "Мнемоника (зашифрована)"
 msgid "Mnemonic is required"
 msgstr "Мнемоника обязательна"
 
+msgid "TON wallet"
+msgstr "TON кошелек"
+
+msgid "Fragment"
+msgstr "Fragment"
+
+msgid "Fragment (fulfill provider)"
+msgstr "Fragment"
+
+msgid "Fragment status"
+msgstr "Статус"
+
+msgid "Fragment phone"
+msgstr "Телефон"
+
+msgid "Live swap execution enabled"
+msgstr "Активна"
+
 msgid "Binance USDT auto top-up"
-msgstr "Автопополнение USDT с Binance"
+msgstr "Автопополнение"
+
+msgid "Auto top-up"
+msgstr "Автопополнение"
 
 msgid "Top-up when USDT below"
-msgstr "Пополнять, если USDT ниже"
+msgstr "Пополнять, если ниже"
+
+msgid "Top-up when below"
+msgstr "Пополнять, если ниже"
 
 msgid "USDT amount per top-up"
-msgstr "Сумма USDT за одно пополнение"
+msgstr "Сумма за одно пополнение"
+
+msgid "Amount per top-up"
+msgstr "Сумма за одно пополнение"
+
+msgid "Network"
+msgstr "Сеть"
 
 msgid "Binance API key"
 msgstr "API-ключ Binance"
@@ -1722,7 +1758,10 @@ msgid "Awaiting TON credit until"
 msgstr "Ждём зачисление в TON до"
 
 msgid "Binance USDT top-up (TON network)"
-msgstr "Пополнение USDT с Binance (сеть TON)"
+msgstr "Binance"
+
+msgid "Binance"
+msgstr "Binance"
 
 msgid "Binance top-up"
 msgstr "Пополнение Binance"
@@ -1804,7 +1843,7 @@ msgid "sum"
 msgstr "сум"
 
 msgid "Stars"
-msgstr "Звёзды"
+msgstr "Звезды"
 
 msgid "Premium"
 msgstr "Premium"

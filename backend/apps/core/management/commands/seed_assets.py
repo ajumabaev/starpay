@@ -8,7 +8,7 @@ from apps.core.models import Asset, StarsPackage
 DEFAULT_PACKAGES = (50, 100, 250, 500, 1000, 1500, 2000, 2500, 3000)
 
 STARS_DEFAULTS = {
-    "name": "Telegram Stars",
+    "name": "Stars",
     "chain": "telegram",
     "decimals": 0,
     "contract_address": "",
@@ -21,7 +21,7 @@ STARS_DEFAULTS = {
 }
 
 PREMIUM_DEFAULTS = {
-    "name": "Telegram Premium",
+    "name": "Premium",
     "chain": "telegram",
     "decimals": 0,
     "contract_address": "",
@@ -34,7 +34,7 @@ PREMIUM_DEFAULTS = {
 }
 
 GIFTS_DEFAULTS = {
-    "name": "Telegram Gifts",
+    "name": "Gifts",
     "chain": "telegram",
     "decimals": 0,
     "contract_address": "",
@@ -47,7 +47,7 @@ GIFTS_DEFAULTS = {
 }
 
 NFT_DEFAULTS = {
-    "name": "Telegram Collectible NFT",
+    "name": "NFT",
     "chain": "telegram",
     "decimals": 0,
     "contract_address": "",
@@ -59,17 +59,33 @@ NFT_DEFAULTS = {
     "metadata": {"product_type": "nft", "provider": "telethon+fragment"},
 }
 
+_LEGACY_ASSET_NAMES = {
+    "Telegram Stars",
+    "Telegram Premium",
+    "Telegram Gifts",
+    "Telegram Collectible NFT",
+}
+
 
 def ensure_asset(symbol: str, defaults: dict) -> tuple[Asset, bool]:
-    """Create catalog asset only if missing. Never overwrite admin edits."""
+    """Create catalog asset only if missing. Never overwrite admin edits except legacy names."""
     existing = Asset.objects.filter(symbol=symbol).first()
     if existing:
+        update_fields: list[str] = []
         # One-time hygiene: if metadata is empty, set product_type/provider only.
         if not existing.metadata:
             seed_meta = defaults.get("metadata") or {}
             if seed_meta:
                 existing.metadata = dict(seed_meta)
-                existing.save(update_fields=["metadata", "updated_at"])
+                update_fields.extend(["metadata", "updated_at"])
+        wanted_name = str(defaults.get("name") or "").strip()
+        if wanted_name and (existing.name or "").strip() in _LEGACY_ASSET_NAMES:
+            existing.name = wanted_name
+            if "updated_at" not in update_fields:
+                update_fields.append("updated_at")
+            update_fields.append("name")
+        if update_fields:
+            existing.save(update_fields=list(dict.fromkeys(update_fields)))
         return existing, False
     return Asset.objects.create(symbol=symbol, **defaults), True
 

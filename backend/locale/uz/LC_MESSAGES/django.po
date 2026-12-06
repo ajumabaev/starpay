@@ -1519,8 +1519,23 @@ msgstr "Xato"
 msgid "Failed at"
 msgstr "Xato vaqti"
 
+msgid "Failure code"
+msgstr "Xato kodi"
+
 msgid "Failure reason"
 msgstr "Xato sababi"
+
+msgid "Frozen at"
+msgstr "Muzlatilgan"
+
+msgid "Freeze code"
+msgstr "Muzlatish kodi"
+
+msgid "Freeze reason"
+msgstr "Muzlatish sababi"
+
+msgid "Freeze source"
+msgstr "Muzlatish manbai"
 
 msgid "Features"
 msgstr "Funksiyalar"
@@ -1637,10 +1652,16 @@ msgid "Error"
 msgstr "Xato"
 
 msgid "Max amount"
-msgstr "Maks. miqdor"
+msgstr "Maks miqdor"
 
 msgid "Min amount"
-msgstr "Min. miqdor"
+msgstr "Min miqdor"
+
+msgid "Max amount must be ≥ min amount."
+msgstr "Maks miqdor min miqdordan kichik bo'lmasligi kerak."
+
+msgid "Enter a valid integer."
+msgstr "Butun son kiriting."
 
 msgid "Max buy amount"
 msgstr "Maks. miqdor"
@@ -1657,14 +1678,44 @@ msgstr "Mnemonika (shifrlangan)"
 msgid "Mnemonic is required"
 msgstr "Mnemonika majburiy"
 
+msgid "TON wallet"
+msgstr "TON hamyon"
+
+msgid "Fragment"
+msgstr "Fragment"
+
+msgid "Fragment (fulfill provider)"
+msgstr "Fragment"
+
+msgid "Fragment status"
+msgstr "Holat"
+
+msgid "Fragment phone"
+msgstr "Telefon"
+
+msgid "Live swap execution enabled"
+msgstr "Faol"
+
 msgid "Binance USDT auto top-up"
-msgstr "Binance USDT avto-to'ldirish"
+msgstr "Avto-to'ldirish"
+
+msgid "Auto top-up"
+msgstr "Avto-to'ldirish"
 
 msgid "Top-up when USDT below"
-msgstr "USDT shu qiymatdan past bo'lsa to'ldirish"
+msgstr "Past bo'lsa to'ldirish"
+
+msgid "Top-up when below"
+msgstr "Past bo'lsa to'ldirish"
 
 msgid "USDT amount per top-up"
-msgstr "Har safar USDT miqdori"
+msgstr "Har safar miqdor"
+
+msgid "Amount per top-up"
+msgstr "Har safar miqdor"
+
+msgid "Network"
+msgstr "Tarmoq"
 
 msgid "Binance API key"
 msgstr "Binance API kaliti"
@@ -1697,7 +1748,10 @@ msgid "Awaiting TON credit until"
 msgstr "TON tushishini kutish"
 
 msgid "Binance USDT top-up (TON network)"
-msgstr "Binance USDT to'ldirish (TON tarmog'i)"
+msgstr "Binance"
+
+msgid "Binance"
+msgstr "Binance"
 
 msgid "Binance top-up"
 msgstr "Binance to'ldirish"

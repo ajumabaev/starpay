@@ -995,7 +995,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
 
     list_display = (
         "full_name_display",
-        "telegram_username",
+        "telegram_username_display",
         "orders_count",
         "list_activity",
         "list_status",
@@ -1634,8 +1634,12 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             )
         elif stats.last_session_at:
             last_label = localize(stats.last_session_at.astimezone())
+        if online:
+            activity = status_badge("online", label=str(_("Online")))
+        else:
+            activity = status_badge("offline", label=str(_("Offline")))
         snapshot = {
-            "activity": str(_("Online") if online else _("Offline")),
+            "activity": activity,
             "last_seen": last_label,
             "source": info.get("source") or "—",
         }
@@ -2213,34 +2217,105 @@ class AdminSubscriptionManageForm(forms.Form):
         return cleaned
 
 
-@admin.register(Asset, site=admin_site)
-class AssetAdmin(UnfoldModelAdmin):
-    list_display = ("name", "active_display", "min_amount_display", "max_amount_display")
-    list_display_links = ("name",)
-    list_filter = ("is_enabled",)
-    search_fields = ("name", "symbol")
-    fields = ("name", "is_enabled", "min_buy_amount", "max_buy_amount")
+_ASSET_NAME_BY_SYMBOL = {
+    "STARS": _("Stars"),
+    "PREMIUM": _("Premium"),
+    "GIFTS": _("Gifts"),
+    "NFT": _("NFT"),
+}
+_ASSET_NAME_BY_LEGACY = {
+    "telegram stars": _("Stars"),
+    "telegram premium": _("Premium"),
+    "telegram gifts": _("Gifts"),
+    "telegram collectible nft": _("NFT"),
+    "stars": _("Stars"),
+    "premium": _("Premium"),
+    "gifts": _("Gifts"),
+    "nft": _("NFT"),
+}
 
-    def get_form(self, request, obj=None, change=False, **kwargs):
-        form = super().get_form(request, obj, change=change, **kwargs)
-        enabled = form.base_fields.get("is_enabled")
+
+def asset_display_name(obj: Asset | None) -> str:
+    if obj is None:
+        return "—"
+    mapped = _ASSET_NAME_BY_SYMBOL.get((obj.symbol or "").strip().upper())
+    if mapped is not None:
+        return str(mapped)
+    legacy = _ASSET_NAME_BY_LEGACY.get((obj.name or "").strip().lower())
+    if legacy is not None:
+        return str(legacy)
+    return (obj.name or "").strip() or (obj.symbol or "").strip() or "—"
+
+
+class AssetAdminForm(forms.ModelForm):
+    min_buy_amount = forms.IntegerField(
+        label=_("Min amount"),
+        min_value=0,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+    )
+    max_buy_amount = forms.IntegerField(
+        label=_("Max amount"),
+        min_value=0,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+    )
+
+    class Meta:
+        model = Asset
+        fields = ("is_enabled", "min_buy_amount", "max_buy_amount")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        enabled = self.fields.get("is_enabled")
         if enabled is not None:
             enabled.label = _("Active_f")
             enabled.help_text = ""
-        for name in ("min_buy_amount", "max_buy_amount"):
-            field = form.base_fields.get(name)
-            if field is None:
-                continue
-            field.help_text = ""
-            field.decimal_places = 0
-            if obj is not None:
-                raw = getattr(obj, name, None)
-                if raw is not None and raw != "":
-                    try:
-                        field.initial = int(raw)
-                    except (TypeError, ValueError, OverflowError):
-                        pass
-        return form
+        instance = getattr(self, "instance", None)
+        if instance is not None and instance.pk:
+            for field_name in ("min_buy_amount", "max_buy_amount"):
+                raw = getattr(instance, field_name, None)
+                if raw is None or raw == "":
+                    continue
+                try:
+                    self.fields[field_name].initial = int(raw)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+
+    def clean_min_buy_amount(self):
+        return self._clean_amount("min_buy_amount")
+
+    def clean_max_buy_amount(self):
+        return self._clean_amount("max_buy_amount")
+
+    def _clean_amount(self, field_name: str):
+        from decimal import Decimal
+
+        value = self.cleaned_data.get(field_name)
+        if value is None:
+            raise ValidationError(_("Enter a valid integer."))
+        return Decimal(int(value))
+
+    def clean(self):
+        cleaned = super().clean()
+        lo = cleaned.get("min_buy_amount")
+        hi = cleaned.get("max_buy_amount")
+        if lo is not None and hi is not None and hi < lo:
+            self.add_error("max_buy_amount", _("Max amount must be ≥ min amount."))
+        return cleaned
+
+
+@admin.register(Asset, site=admin_site)
+class AssetAdmin(UnfoldModelAdmin):
+    form = AssetAdminForm
+    list_display = ("name_display", "active_display", "min_amount_display", "max_amount_display")
+    list_display_links = ("name_display",)
+    list_filter = ("is_enabled",)
+    search_fields = ("name", "symbol")
+    readonly_fields = ("name_display",)
+    fields = ("name_display", "is_enabled", "min_buy_amount", "max_buy_amount")
+    actions = []
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     @staticmethod
     def _amount_int(value) -> str:
@@ -2250,6 +2325,10 @@ class AssetAdmin(UnfoldModelAdmin):
             return str(int(value))
         except (TypeError, ValueError, OverflowError):
             return str(value)
+
+    @admin.display(description=_("Name"), ordering="name")
+    def name_display(self, obj: Asset | None = None):
+        return asset_display_name(obj)
 
     @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
     def active_display(self, obj: Asset | None = None):
@@ -2279,7 +2358,7 @@ class StarsPackageAdmin(UnfoldModelAdmin):
 @admin.register(BuyOrder, site=admin_site)
 class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = (
-        "number",
+        "order_number_display",
         "client_display",
         "type_display",
         "amount_display",
@@ -2287,7 +2366,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "colored_status",
         "created_at_display",
     )
-    list_display_links = ("number",)
+    list_display_links = ("order_number_display",)
     list_select_related = ("user", "asset")
     list_filter = ("status", "freeze_code", "freeze_source", "manual_fulfill_only", "asset", "fiat_currency", "dry_run")
     search_fields = (
@@ -2914,27 +2993,39 @@ class PaymentCardForm(forms.ModelForm):
     number = forms.CharField(
         label=_("Card number"),
         required=False,
-        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+        help_text="",
+        widget=UnfoldAdminTextInputWidget(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "numeric",
+                "spellcheck": "false",
+                "maxlength": "23",
+                "placeholder": "1111 1111 1111 1111",
+            }
+        ),
     )
 
     class Meta:
         model = PaymentCard
         fields = ("first_name", "last_name")
 
+    @staticmethod
+    def _format_card_number(value: str) -> str:
+        digits = "".join(ch for ch in (value or "") if ch.isdigit())[:19]
+        return " ".join(digits[i : i + 4] for i in range(0, len(digits), 4))
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Never prefill PAN into the input value — show mask only as placeholder.
         self.fields["number"].initial = ""
+        self.fields["number"].help_text = ""
         inst = self.instance
         if inst and inst.pk and inst.number:
             self.fields["number"].widget.attrs["placeholder"] = mask_card_number(inst.number)
-            self.fields["number"].help_text = _(
-                "Stored encrypted. Leave empty to keep the current number."
-            )
 
     def clean(self):
         cleaned = super().clean()
-        typed = (cleaned.get("number") or "").strip()
+        typed = self._format_card_number(cleaned.get("number") or "")
         resolved = typed
         if not resolved and self.instance and self.instance.pk:
             resolved = (self.instance.number or "").strip()
@@ -2961,8 +3052,10 @@ class PaymentCardAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
     form = PaymentCardForm
     list_display = ("id", "holder_name_display", "number_masked", "updated_at")
-    fields = ("number", "first_name", "last_name", "created_at", "updated_at")
-    readonly_fields = ("created_at", "updated_at")
+    fields = ("number", "first_name", "last_name")
+
+    class Media:
+        js = ("core/js/admin_payment_card.js",)
 
     @admin.display(description=_("Cardholder"))
     def holder_name_display(self, obj=None):
@@ -3939,15 +4032,15 @@ class WalletForm(forms.ModelForm):
     mnemonic = forms.CharField(
         label=_("Mnemonic"),
         required=False,
+        help_text="",
         widget=UnfoldAdminTextareaWidget(attrs={"rows": 3, "autocomplete": "off"}),
-        help_text=_("Tonkeeper-compatible seed phrase. Stored encrypted."),
     )
     address = forms.ChoiceField(
         label=_("Address"),
         required=False,
         choices=(),
+        help_text="",
         widget=UnfoldAdminSelectWidget(),
-        help_text=_("Pick one address derived from the mnemonic."),
     )
     class Meta:
         model = Wallet
@@ -3966,32 +4059,13 @@ class WalletForm(forms.ModelForm):
         stored = self.instance.mnemonic if self.instance and self.instance.pk else ""
         mnemonic_for_choices = posted or stored
         if stored and not posted:
-            self.fields["mnemonic"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-            self.fields["mnemonic"].help_text = _("Leave empty to keep the current value.")
-        self.fields["swap_execution_enabled"].help_text = _(
-            "Kill-switch for live Fragment Stars purchases (USDT on TON). "
-            "Turn off to block fulfillment (orders fail with LIVE_EXECUTION_REQUIRED; "
-            "app enters maintenance). Requires wallet mnemonic + Fragment session cookies."
-        )
-        self.fields["binance_topup_enabled"].help_text = _(
-            "When Fragment USDT is below the threshold, a background job converts "
-            "TON/UZS→USDT if needed and withdraws so this address receives the "
-            "configured amount. Triggered on paid / completed / failed orders "
-            "(rate-limited) and a 3-minute safety check. Does NOT replace Spot "
-            "balance on Binance — fund Spot/Funding with USDT, TON, or UZS first. "
-            "Keys: BINANCE_API_KEY / SECRET in .env."
-        )
-        self.fields["binance_usdt_min_threshold"].help_text = _(
-            "Trigger: Fragment USDT below this. Checked after payment, successful "
-            "fulfill, fulfill error, and every few minutes when auto top-up is on. "
-            "If a stuck order needs more than this, that higher need is used."
-        )
-        self.fields["binance_usdt_topup_amount"].help_text = _(
-            "USDT that must arrive on this TON wallet. Binance withdraw fee is added on "
-            "top and paid from Spot. Must be greater than the threshold. "
-            "Minimum withdraw size is taken from Binance USDT/TON (not a fixed app limit). "
-            "Auto top-up cannot invent funds — Spot must hold enough USDT (or convertible assets)."
-        )
+            self.fields["mnemonic"].widget.attrs["placeholder"] = "••••••••••••••••••••••••••••••••"
+        for field in self.fields.values():
+            field.help_text = ""
+        if "swap_execution_enabled" in self.fields:
+            self.fields["swap_execution_enabled"].label = _("Active_f")
+        if "fragment_phone" in self.fields:
+            self.fields["fragment_phone"].label = _("Phone")
         choices = address_choices(mnemonic_for_choices) if mnemonic_for_choices else []
         self.fields["address"].choices = choices
         if self.instance and self.instance.address:
@@ -4069,12 +4143,20 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "updated_at",
     )
     readonly_fields = (
-        "wallet_version",
         "fragment_status",
-        "fragment_authenticated_at",
+        "binance_network_display",
+        "binance_asset_display",
         "binance_env_status",
-        "binance_topup_status_display",
+    )
+    exclude = (
+        "wallet_version",
+        "fragment_authenticated_at",
+        "binance_topup_status",
+        "binance_last_withdraw_id",
+        "binance_pending_withdraw_id",
+        "binance_pending_amount",
         "binance_last_topup_at",
+        "binance_awaiting_credit_until",
         "created_at",
         "updated_at",
     )
@@ -4087,57 +4169,41 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     ]
     fieldsets = (
         (
-            _("Fragment (fulfill provider)"),
+            _("Fragment"),
             {
-                "description": _(
-                    "TON seed + Telegram phone authenticate against Fragment. "
-                    "Purchases spend USDT on TON when funded, otherwise native TON "
-                    "(same wallet balance shown as TON / native). "
-                    "Set env TONAPI_KEY (tonconsole.com) or balances often show as 0."
-                ),
                 "fields": (
                     "swap_execution_enabled",
                     "fragment_phone",
                     "fragment_status",
-                    "fragment_authenticated_at",
                 ),
             },
         ),
         (
             _("TON wallet"),
             {
-                "fields": ("mnemonic", "address", "wallet_version"),
+                "fields": ("mnemonic", "address"),
             },
         ),
         (
-            _("Binance USDT top-up (TON network)"),
+            _("Binance"),
             {
-                "description": _(
-                    "Keep most funds on Binance. Paid/completed/failed orders trigger a "
-                    "rate-limited background top-up (not a 60s poll). Converts TON/UZS→USDT "
-                    "if needed so this address receives the configured amount (fee on Binance). "
-                    "API keys are BINANCE_API_KEY / BINANCE_API_SECRET in .env "
-                    "(Spot trading + Withdrawals + IP whitelist). Whitelist this "
-                    "TON address (new addresses often wait 24h)."
-                ),
                 "fields": (
                     "binance_topup_enabled",
                     "binance_usdt_min_threshold",
                     "binance_usdt_topup_amount",
+                    "binance_network_display",
+                    "binance_asset_display",
                     "binance_env_status",
-                    "binance_topup_status_display",
-                    "binance_last_topup_at",
                 ),
             },
         ),
-        (_("Meta"), {"fields": ("created_at", "updated_at"), "classes": ("collapse",)}),
     )
 
     @admin.display(description=_("Address"))
     def address_masked(self, obj=None):
         return mask_ton_address(obj.address) if obj else ""
 
-    @admin.display(description=_("Fragment status"))
+    @admin.display(description=_("Status"))
     def fragment_status(self, obj=None):
         from django.conf import settings as dj_settings
 
@@ -4289,41 +4355,24 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             messages.error(request, _("Logout failed: %(error)s") % {"error": exc})
         return HttpResponseRedirect(reverse("admin:core_wallet_change", args=[object_id]))
 
-    @admin.display(description=_("Binance API (.env)"))
+    @admin.display(description=_("Network"))
+    def binance_network_display(self, obj=None):
+        del obj
+        return "TON"
+
+    @admin.display(description=_("Asset"))
+    def binance_asset_display(self, obj=None):
+        del obj
+        return "USDT"
+
+    @admin.display(description=_("Status"))
     def binance_env_status(self, obj=None):
         from . import binance_client
 
+        del obj
         if binance_client.credentials_configured():
-            return format_html(
-                '<span style="color:#16a34a;">{}</span>',
-                _("BINANCE_API_KEY / SECRET are set"),
-            )
-        return format_html(
-            '<span style="color:#dc2626;">{}</span>',
-            _("Missing BINANCE_API_KEY and BINANCE_API_SECRET in .env"),
-        )
-
-    @admin.display(description=_("Binance top-up"))
-    def binance_topup_status_display(self, obj=None):
-        if obj is None:
-            return "—"
-        pending = (obj.binance_pending_withdraw_id or "").strip()
-        status = (obj.binance_topup_status or "").strip() or _("Never run")
-        extra = []
-        if pending:
-            extra.append(f"pending={pending}")
-        if obj.binance_pending_amount and obj.binance_pending_amount > 0:
-            extra.append(f"amount={obj.binance_pending_amount} USDT")
-        if obj.binance_awaiting_credit_until:
-            extra.append(f"awaiting credit until {obj.binance_awaiting_credit_until}")
-        suffix = f"<br>{' · '.join(extra)}" if extra else ""
-        color = "#16a34a" if obj.binance_topup_enabled else "#6b7280"
-        return format_html(
-            '<span style="color:{};">{}</span>{}',
-            color,
-            status,
-            mark_safe(suffix),
-        )
+            return status_badge("active", label=str(_("Active_f")))
+        return status_badge("inactive", label=str(_("Inactive_f")))
 
     @action(description=_("Check Binance top-up"))
     def check_binance_topup(self, request, object_id):
