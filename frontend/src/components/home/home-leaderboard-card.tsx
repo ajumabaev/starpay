@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowClockwise, Clock, Question, Trophy, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ChartLine, Clock, Question, Trophy, UsersThree, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -87,8 +87,8 @@ function cycleRemainingFromBounds(
 }
 
 /**
- * Shared header + row columns — same track sizes on every row (separate grids),
- * so prize/amount line up under titles. Plain mode drops the prize column.
+ * Shared header + row columns — same track sizes on every row (separate grids).
+ * Plain (no-prize) drops the middle prize column.
  */
 const ROW_GRID_PRIZE =
   "grid grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-3";
@@ -229,7 +229,7 @@ function PrizeLeaderboardRow({
   locale: Locale;
   currencyId: AppCurrencyId;
   publicConfig: FxDisplayRates | null | undefined;
-  /** Prize column — only in contest mode. */
+  /** Contest prize chip column — off for classic periodic boards. */
   showPrize?: boolean;
   className?: string;
 }) {
@@ -453,95 +453,111 @@ export function HomeLeaderboardCard({
           "pb-[calc(4.75rem+var(--space-page-y))]",
       )}
     >
-      <div className="shrink-0 rounded-[16px] bg-surface p-4 shadow-none">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+      {prizeMode ? (
+        <div className="shrink-0 rounded-[16px] bg-surface p-4 shadow-none">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary-foreground"
+                style={{ backgroundColor: "var(--primary)" }}
+                aria-hidden
+              >
+                <Trophy size={20} weight="fill" />
+              </span>
+              <p className="truncate text-base font-semibold tracking-tight text-foreground">
+                {t.navRating}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={cn(
+                "flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full px-0",
+                "bg-surface-elevated text-muted-foreground transition hover:bg-surface-hover hover:text-foreground",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+              aria-label={t.leaderboardHelpAria}
+              onClick={() => setHelpOpen(true)}
+            >
+              <Question size={22} weight="bold" className="shrink-0" aria-hidden />
+            </button>
+          </div>
+
+          <div className="mt-4 flex items-start justify-between gap-3">
+            <div className="min-w-0 shrink-0">
+              <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
+              <div
+                className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5"
+                style={{
+                  backgroundColor: "color-mix(in srgb, var(--primary) 14%, transparent)",
+                }}
+              >
+                <Clock size={14} weight="bold" className="shrink-0 text-primary" aria-hidden />
+                <span className="truncate text-sm font-semibold tabular-nums text-primary">
+                  {busy ? "—" : countdown}
+                </span>
+              </div>
+            </div>
+            <div className="min-w-0 shrink-0 text-right">
+              <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
+              <div className="mt-1.5 flex items-center justify-end gap-2">
+                <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
+                <span className="text-sm font-semibold tabular-nums text-foreground">
+                  {busy ? "—" : formatInteger(entries.length)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
+            {t.leaderboardHeroBody}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="flex shrink-0 items-center gap-3 rounded-[16px] bg-surface p-4">
             <span
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary-foreground"
-              style={{ backgroundColor: "var(--primary)" }}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
               aria-hidden
             >
-              <Trophy size={20} weight="fill" />
+              <ChartLine size={22} weight="bold" />
             </span>
-            <p className="truncate text-base font-semibold tracking-tight text-foreground">
-              {t.navRating}
-            </p>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-foreground">{t.leaderboardTitle}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {t.leaderboardSubtitle}
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            className={cn(
-              "flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full px-0",
-              "bg-surface-elevated text-muted-foreground transition hover:bg-surface-hover hover:text-foreground",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            )}
-            aria-label={t.leaderboardHelpAria}
-            onClick={() => setHelpOpen(true)}
+          <div
+            className="flex shrink-0 gap-1 rounded-full bg-surface p-1"
+            role="tablist"
+            aria-label={t.leaderboardTitle}
           >
-            <Question size={22} weight="bold" className="shrink-0" aria-hidden />
-          </button>
-        </div>
-
-        <div className="mt-4 flex items-start justify-between gap-3">
-          <div className="min-w-0 shrink-0">
-            <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
-            <div
-              className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5"
-              style={{
-                backgroundColor: "color-mix(in srgb, var(--primary) 14%, transparent)",
-              }}
-            >
-              <Clock size={14} weight="bold" className="shrink-0 text-primary" aria-hidden />
-              <span className="truncate text-sm font-semibold tabular-nums text-primary">
-                {busy ? "—" : countdown}
-              </span>
-            </div>
+            {PERIODS.map((id) => {
+              const active = id === period;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPeriod(id)}
+                  className={cn(
+                    "flex h-10 flex-1 items-center justify-center rounded-full px-2",
+                    "text-center text-xs font-semibold transition",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {periodLabels[id]}
+                </button>
+              );
+            })}
           </div>
-          <div className="min-w-0 shrink-0 text-right">
-            <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
-            <div className="mt-1.5 flex items-center justify-end gap-2">
-              <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
-              <span className="text-sm font-semibold tabular-nums text-foreground">
-                {busy ? "—" : formatInteger(entries.length)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
-          {t.leaderboardHeroBody}
-        </p>
-      </div>
-
-      {!prizeMode ? (
-        <div
-          className="flex shrink-0 gap-1 rounded-full bg-surface p-1"
-          role="tablist"
-          aria-label={t.leaderboardTitle}
-        >
-          {PERIODS.map((id) => {
-            const active = id === period;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setPeriod(id)}
-                className={cn(
-                  "flex h-10 flex-1 items-center justify-center rounded-full px-2",
-                  "text-center text-xs font-semibold transition",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {periodLabels[id]}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+        </>
+      )}
 
       <div
         className={cn(
@@ -550,12 +566,9 @@ export function HomeLeaderboardCard({
           showMeFloat && !browserDesktop && "pb-[4.75rem]",
         )}
       >
-        {!busy && entries.length > 0 ? (
+        {prizeMode && !busy && entries.length > 0 ? (
           <div
-            className={cn(
-              prizeMode ? ROW_GRID_PRIZE : ROW_GRID_PLAIN,
-              "border-b border-border-subtle py-3 pl-3 pr-4",
-            )}
+            className={cn(ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
             role="row"
           >
             <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
@@ -588,11 +601,9 @@ export function HomeLeaderboardCard({
                 />
               </button>
             </div>
-            {prizeMode ? (
-              <span className="truncate text-center text-xs font-semibold text-muted-foreground">
-                {t.leaderboardColPrize}
-              </span>
-            ) : null}
+            <span className="truncate text-center text-xs font-semibold text-muted-foreground">
+              {t.leaderboardColPrize}
+            </span>
             <span className="truncate text-center text-xs font-semibold text-muted-foreground">
               {t.leaderboardColAmount}
             </span>
