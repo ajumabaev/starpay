@@ -557,6 +557,36 @@ msgstr "MIME-тип"
 msgid "Name"
 msgstr "Название"
 
+msgid "Cover"
+msgstr "Обложка"
+
+msgid "Cost"
+msgstr "Стоимость"
+
+msgid "Gift"
+msgstr "Подарок"
+
+msgid "Telegram"
+msgstr "Телеграм"
+
+msgid "Telegram gift"
+msgstr "Подарок"
+
+msgid "Telegram gifts"
+msgstr "Подарки"
+
+msgid "Name (English)"
+msgstr "Название (Английский)"
+
+msgid "Name (Russian)"
+msgstr "Название (Русский)"
+
+msgid "Name (Uzbek)"
+msgstr "Название (Узбекский)"
+
+msgid "This gift no longer exists in Telegram."
+msgstr "Этот подарок больше не существует в Телеграме."
+
 msgid "Owner"
 msgstr "Владелец"
 
@@ -628,6 +658,24 @@ msgstr "Баланс"
 
 msgid "Subscription"
 msgstr "Подписка"
+
+msgid "Process gift"
+msgstr "Подарок процесса"
+
+msgid "Process gifts"
+msgstr "Подарки процесса"
+
+msgid "Subscription plan"
+msgstr "Подписка"
+
+msgid "Subscription plans"
+msgstr "Подписка"
+
+msgid "Spend gift tier"
+msgstr "Подарок процесса"
+
+msgid "Spend gift tiers"
+msgstr "Подарки процесса"
 
 msgid "Adjust reward balance"
 msgstr "Баланс"

@@ -35,7 +35,7 @@ msgid "Bot"
 msgstr "Bot"
 
 msgid "Telegram bot"
-msgstr "Telegram bot"
+msgstr "Telegram-bot"
 
 msgid "Maintenance work"
 msgstr "Texnik ish"
@@ -487,6 +487,36 @@ msgstr "Metama'lumot"
 
 msgid "Name"
 msgstr "Nomi"
+
+msgid "Cover"
+msgstr "Muqova"
+
+msgid "Cost"
+msgstr "Narxi"
+
+msgid "Gift"
+msgstr "Sovg'a"
+
+msgid "Telegram"
+msgstr "Telegram"
+
+msgid "Telegram gift"
+msgstr "Sovg'a"
+
+msgid "Telegram gifts"
+msgstr "Sovg'alar"
+
+msgid "Name (English)"
+msgstr "Nomi (Inglizcha)"
+
+msgid "Name (Russian)"
+msgstr "Nomi (Ruscha)"
+
+msgid "Name (Uzbek)"
+msgstr "Nomi (O'zbekcha)"
+
+msgid "This gift no longer exists in Telegram."
+msgstr "Bu sovg'a Telegramda endi mavjud emas."
 
 msgid "Owner"
 msgstr "Egasi"

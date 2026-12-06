@@ -2758,18 +2758,44 @@ class PaymentCardAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 from . import admin_accounts  # noqa: F401  — registers AccountAdmin hub
 
 
+class TelegramGiftAdminForm(forms.ModelForm):
+    class Meta:
+        model = TelegramGift
+        fields = ("title_en", "title_ru", "title_uz", "is_available")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        labels = {
+            "title_en": _("Name (English)"),
+            "title_ru": _("Name (Russian)"),
+            "title_uz": _("Name (Uzbek)"),
+            "is_available": _("Active_f"),
+        }
+        for name, label in labels.items():
+            field = self.fields.get(name)
+            if field is None:
+                continue
+            field.label = label
+            field.help_text = ""
+
+    def clean_is_available(self):
+        value = bool(self.cleaned_data.get("is_available"))
+        if value and self.instance.pk and not self.instance.telegram_present:
+            raise ValidationError(_("This gift no longer exists in Telegram."))
+        return value
+
+
 @admin.register(TelegramGift, site=admin_site)
 class TelegramGiftAdmin(UnfoldModelAdmin):
+    form = TelegramGiftAdminForm
     list_display = (
-        "gift_id",
-        "title_en",
-        "star_count",
-        "is_available",
-        "telegram_present",
-        "is_animated",
-        "synced_at",
+        "cover_display",
+        "name_display",
+        "cost_display",
+        "status_display",
     )
-    list_filter = ("is_available", "telegram_present", "is_animated")
+    list_select_related = ("media_revision",)
+    list_filter = ("is_available",)
     search_fields = ("gift_id", "title_en", "title_ru", "title_uz")
     readonly_fields = (
         "gift_id",
@@ -2780,48 +2806,73 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
         "synced_at",
         "created_at",
         "updated_at",
+        "cost_display",
         "preview_html",
     )
-    actions = ["sync_gifts_now"]
-    actions_list = ["sync_gifts_list"]
+    # Sync helpers kept below for revive; hide admin action buttons.
+    actions = []
+    actions_list = []
     fieldsets = (
         (
-            _("Titles (required for storefront)"),
-            {"fields": ("title_en", "title_ru", "title_uz", "is_available", "sort_order")},
+            None,
+            {"fields": ("title_en", "title_ru", "title_uz", "is_available")},
         ),
         (
             _("Telegram"),
-            {
-                "fields": (
-                    "gift_id",
-                    "star_count",
-                    "is_animated",
-                    "telegram_present",
-                    "media_revision",
-                    "preview_html",
-                    "synced_at",
-                )
-            },
+            {"fields": ("cost_display", "preview_html")},
         ),
-        (_("Meta"), {"fields": ("created_at", "updated_at"), "classes": ("collapse",)}),
     )
 
-    @admin.display(description=_("Preview"))
-    def preview_html(self, obj=None):
-        if not obj:
-            return "—"
+    def _gift_cover_url(self, obj: TelegramGift) -> str:
         from .gift_media_proxy import gift_proxy_preview_path
 
         url = gift_proxy_preview_path(obj.gift_id)
         if obj.media_revision_id:
             rev = obj.media_revision
             if rev and rev.preview_id and rev.preview.url:
-                url = rev.preview.url
-            elif rev and rev.thumb_id and rev.thumb.url:
-                url = rev.thumb.url
+                return rev.preview.url
+            if rev and rev.thumb_id and rev.thumb.url:
+                return rev.thumb.url
+        return url
+
+    @admin.display(description=_("Cover"))
+    def cover_display(self, obj: TelegramGift | None = None):
+        if not obj:
+            return "—"
+        return format_html(
+            '<img src="{}" alt="" '
+            'style="width:40px;height:40px;object-fit:contain;border-radius:8px;" '
+            'loading="lazy" />',
+            self._gift_cover_url(obj),
+        )
+
+    @admin.display(description=_("Name"), ordering="title_en")
+    def name_display(self, obj: TelegramGift | None = None):
+        if not obj:
+            return "—"
+        return (obj.title_en or "").strip() or "—"
+
+    @admin.display(description=_("Cost"), ordering="star_count")
+    def cost_display(self, obj: TelegramGift | None = None):
+        if not obj:
+            return "—"
+        from .admin_stars import stars_amount_html
+
+        return stars_amount_html(obj.star_count)
+
+    @admin.display(description=_("Status"), ordering="is_available")
+    def status_display(self, obj: TelegramGift | None = None):
+        if not obj:
+            return "—"
+        return _("Active_f") if obj.is_available else _("Inactive_f")
+
+    @admin.display(description=_("Cover"))
+    def preview_html(self, obj=None):
+        if not obj:
+            return "—"
         return format_html(
             '<img src="{}" alt="" style="max-height:96px;border-radius:8px;" loading="lazy" />',
-            url,
+            self._gift_cover_url(obj),
         )
 
     def _run_gift_sync(self, request):

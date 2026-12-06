@@ -200,12 +200,12 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "telegramgift"),
             },
             {
-                "title": _("Spend gift tiers"),
+                "title": _("Process gifts"),
                 "icon": "featured_seasonal_and_gifts",
                 "link": _admin_link("core", "spendgifttier"),
             },
             {
-                "title": _("Subscription plans"),
+                "title": _("Subscription"),
                 "icon": "workspace_premium",
                 "link": _admin_link("core", "subscriptionplan"),
             },

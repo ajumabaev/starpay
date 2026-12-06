@@ -624,7 +624,9 @@ export function HomeLeaderboardCard({
                 onClick={() => void onRefresh()}
               >
                 {refreshing ? (
-                  <Spinner size={16} className="text-primary" label={t.refresh} />
+                  <span className="inline-flex -scale-x-100" aria-hidden>
+                    <Spinner size={16} className="text-primary" label={t.refresh} />
+                  </span>
                 ) : (
                   <ArrowClockwise size={16} weight="bold" className="-scale-x-100" aria-hidden />
                 )}
