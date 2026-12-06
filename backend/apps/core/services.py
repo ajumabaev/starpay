@@ -1,4 +1,5 @@
 import logging
+import re
 import secrets
 from datetime import timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
@@ -584,6 +585,90 @@ def _referral_would_cycle(*, invitee: User, referrer: User) -> bool:
         )
         depth += 1
     return False
+
+
+_ACQUISITION_SOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def normalize_acquisition_source(raw: str | None) -> str:
+    """Normalize a non-referral /start payload (e.g. instagram → instagram)."""
+    value = (raw or "").strip().lower()[:64]
+    if not value or not _ACQUISITION_SOURCE_RE.fullmatch(value):
+        return ""
+    return value
+
+
+def set_acquisition_source_if_needed(
+    user: User,
+    source: str,
+    *,
+    is_new_user: bool,
+) -> bool:
+    """Write-once, create-only (same immutability model as referred_by).
+
+    - Only on first account create (`is_new_user`).
+    - Only when field is still empty.
+    - Never overwrite an existing source; never fill empty later for returning users.
+    """
+    clean = normalize_acquisition_source(source)
+    if not clean or not is_new_user:
+        return False
+    with transaction.atomic():
+        locked = User.objects.select_for_update().filter(id=user.id).first()
+        # Already set (or concurrent writer won) → permanent, no change.
+        if not locked or (locked.acquisition_source or "").strip():
+            return False
+        from django.utils import timezone as dj_timezone
+
+        now = dj_timezone.now()
+        locked.acquisition_source = clean
+        locked.acquisition_source_at = now
+        locked.save(update_fields=["acquisition_source", "acquisition_source_at"])
+        user.acquisition_source = clean
+        user.acquisition_source_at = now
+        logger.info(
+            "acquisition_source_set user=%s source=%s",
+            locked.id,
+            clean,
+        )
+        return True
+
+
+def apply_telegram_start_payload(
+    user: User,
+    start_payload: str | None,
+    *,
+    is_new_user: bool,
+) -> dict[str, Any]:
+    """Classify Telegram /start (or Mini App start_param) as referral XOR acquisition source.
+
+    - Matching ReferralLink.code → attach_referral_if_needed (unchanged rules).
+    - Otherwise → write-once acquisition_source on create only (instagram, ads, …).
+    - Empty after create stays empty forever (organic); set source never changes.
+    Never both from one payload. Returning users: hard no-op.
+    """
+    raw = (start_payload or "").strip()
+    # Returning visit (or empty payload): never write / never "late-fill" empty source.
+    if not raw or not is_new_user:
+        return {"referral_attached": False, "acquisition_source": ""}
+
+    attached = attach_referral_if_needed(user, raw, is_new_user=is_new_user)
+    if attached:
+        return {"referral_attached": True, "acquisition_source": ""}
+
+    # Valid referral code that failed attach (self/cycle/newer) must not become a source.
+    # iexact: mistyped case of a real code must not fall through to acquisition_source.
+    if ReferralLink.objects.filter(code__iexact=raw).exists():
+        return {"referral_attached": False, "acquisition_source": ""}
+
+    source = normalize_acquisition_source(raw)
+    if not source:
+        return {"referral_attached": False, "acquisition_source": ""}
+    set_acquisition_source_if_needed(user, source, is_new_user=is_new_user)
+    return {
+        "referral_attached": False,
+        "acquisition_source": (user.acquisition_source or "").strip(),
+    }
 
 
 def attach_referral_if_needed(

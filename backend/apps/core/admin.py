@@ -1219,6 +1219,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "telegram_first_name",
         "telegram_last_name",
         "referred_by_list",
+        "acquisition_source_list",
         "locale",
         "preferred_currency",
         "is_blocked",
@@ -1232,6 +1233,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     )
     list_select_related = ("referred_by",)
     list_filter = (
+        "acquisition_source",
         "is_blocked",
         "bot_blocked",
         "money_ops_frozen",
@@ -1267,6 +1269,8 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "last_bot_interaction_at",
         "last_miniapp_at",
         "referred_by_display",
+        "acquisition_source",
+        "acquisition_source_at",
         "reward_balance_summary",
         "invitee_stages_summary",
         "referrer_earnings_summary",
@@ -1317,6 +1321,8 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             {
                 "fields": (
                     "referred_by_display",
+                    "acquisition_source",
+                    "acquisition_source_at",
                     "reward_balance_summary",
                     "invitee_stages_summary",
                     "referrer_earnings_summary",
@@ -1401,6 +1407,11 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         if ref.telegram_username:
             return f"@{ref.telegram_username}"
         return f"#{ref.pk}"
+
+    @admin.display(description=_("Acquisition source"), ordering="acquisition_source")
+    def acquisition_source_list(self, obj: User):
+        src = (obj.acquisition_source or "").strip()
+        return src or "—"
 
     @admin.display(description=_("Referred by"))
     def referred_by_display(self, obj: User | None = None):

@@ -441,3 +441,107 @@ class AdminMarkCompleteUnitTests(SimpleTestCase):
 
         self.assertTrue(callable(services.admin_mark_order_complete))
         self.assertTrue(callable(services.admin_process_order))
+
+
+class AcquisitionSourceTests(TestCase):
+    def test_instagram_sets_source_not_referral(self):
+        from apps.core.services import apply_telegram_start_payload
+
+        user = User.objects.create_user(username="acq_ig", telegram_id=701)
+        result = apply_telegram_start_payload(user, "instagram", is_new_user=True)
+        user.refresh_from_db()
+        self.assertEqual(result["acquisition_source"], "instagram")
+        self.assertFalse(result["referral_attached"])
+        self.assertEqual(user.acquisition_source, "instagram")
+        self.assertIsNotNone(user.acquisition_source_at)
+        self.assertIsNone(user.referred_by_id)
+
+    def test_referral_code_does_not_become_source(self):
+        from apps.core.services import apply_telegram_start_payload, ensure_referral_code
+
+        referrer = User.objects.create_user(username="acq_ref", telegram_id=702)
+        ensure_referral_code(referrer)
+        code = referrer.referral_link.code
+
+        invitee = User.objects.create_user(username="acq_inv", telegram_id=703)
+        result = apply_telegram_start_payload(invitee, code, is_new_user=True)
+        invitee.refresh_from_db()
+        self.assertTrue(result["referral_attached"])
+        self.assertEqual(result["acquisition_source"], "")
+        self.assertEqual(invitee.referred_by_id, referrer.id)
+        self.assertEqual(invitee.acquisition_source, "")
+
+    def test_source_first_touch_only_no_overwrite(self):
+        from apps.core.services import apply_telegram_start_payload
+
+        user = User.objects.create_user(username="acq_ft", telegram_id=704)
+        apply_telegram_start_payload(user, "instagram", is_new_user=True)
+        user.refresh_from_db()
+        first_at = user.acquisition_source_at
+
+        # Even if somehow called again as "new", already-set source stays.
+        apply_telegram_start_payload(user, "ads", is_new_user=True)
+        user.refresh_from_db()
+        self.assertEqual(user.acquisition_source, "instagram")
+        self.assertEqual(user.acquisition_source_at, first_at)
+
+        apply_telegram_start_payload(user, "tiktok", is_new_user=False)
+        user.refresh_from_db()
+        self.assertEqual(user.acquisition_source, "instagram")
+
+    def test_empty_source_stays_empty_forever(self):
+        """Organic create (no payload) must never late-fill from later /start."""
+        from apps.core.services import (
+            apply_telegram_start_payload,
+            set_acquisition_source_if_needed,
+        )
+
+        user = User.objects.create_user(username="acq_org", telegram_id=708)
+        apply_telegram_start_payload(user, "", is_new_user=True)
+        user.refresh_from_db()
+        self.assertEqual(user.acquisition_source, "")
+        self.assertIsNone(user.acquisition_source_at)
+
+        # Returning user opens with marketing deep-link — must stay empty.
+        apply_telegram_start_payload(user, "instagram", is_new_user=False)
+        user.refresh_from_db()
+        self.assertEqual(user.acquisition_source, "")
+        self.assertIsNone(user.acquisition_source_at)
+
+        # Direct setter also refuses without is_new_user / when empty late.
+        self.assertFalse(
+            set_acquisition_source_if_needed(user, "ads", is_new_user=False)
+        )
+        user.refresh_from_db()
+        self.assertEqual(user.acquisition_source, "")
+
+    def test_invalid_payload_ignored(self):
+        from apps.core.services import apply_telegram_start_payload, normalize_acquisition_source
+
+        self.assertEqual(normalize_acquisition_source("Bad Source!"), "")
+        self.assertEqual(normalize_acquisition_source("Instagram"), "instagram")
+
+        user = User.objects.create_user(username="acq_bad", telegram_id=705)
+        result = apply_telegram_start_payload(user, "!!!", is_new_user=True)
+        user.refresh_from_db()
+        self.assertEqual(result["acquisition_source"], "")
+        self.assertEqual(user.acquisition_source, "")
+
+    def test_existing_referral_code_failed_attach_not_source(self):
+        """Valid ReferralLink that cannot attach must not be stored as acquisition_source."""
+        from apps.core.services import apply_telegram_start_payload, ensure_referral_code
+
+        older = User.objects.create_user(username="acq_old", telegram_id=706)
+        ensure_referral_code(older)
+        newer = User.objects.create_user(username="acq_new", telegram_id=707)
+        ensure_referral_code(newer)
+
+        # Older user with newer's code: attach fails (referrer must be older).
+        result = apply_telegram_start_payload(
+            older, newer.referral_link.code, is_new_user=True
+        )
+        older.refresh_from_db()
+        self.assertFalse(result["referral_attached"])
+        self.assertEqual(result["acquisition_source"], "")
+        self.assertEqual(older.acquisition_source, "")
+        self.assertIsNone(older.referred_by_id)

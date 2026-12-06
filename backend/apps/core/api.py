@@ -29,7 +29,7 @@ from .jwt_auth import (
 from .limits import clamp_page_size
 from .models import Asset, BuyOrder, TelegramGift, TreasuryLedgerEntry, WalletLedgerEntry
 from .services import (
-    attach_referral_if_needed,
+    apply_telegram_start_payload,
     build_quote,
     cancel_buy_order,
     create_buy_order,
@@ -366,7 +366,7 @@ def _issue_telegram_login(
         if updated:
             user.save(update_fields=updated)
 
-    attach_referral_if_needed(
+    apply_telegram_start_payload(
         user,
         (payload.referral_code or "").strip(),
         is_new_user=created,
@@ -524,7 +524,7 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
         touch_fields = list(dict.fromkeys([*updated, *touch_fields]))
     user.save(update_fields=touch_fields)
 
-    attach_referral_if_needed(
+    start_result = apply_telegram_start_payload(
         user,
         (payload.referral_code or "").strip(),
         is_new_user=created,
@@ -547,6 +547,9 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
             "telegram_last_name": user.telegram_last_name,
             "telegram_username": user.telegram_username,
             "is_blocked": bool(user.is_blocked),
+            "acquisition_source": (user.acquisition_source or "")
+            or start_result.get("acquisition_source")
+            or "",
         }
     )
 

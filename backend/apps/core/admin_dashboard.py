@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.formats import number_format
@@ -270,10 +270,40 @@ def _metric_cards() -> list[dict[str, Any]]:
     return cards
 
 
+def acquisition_source_stats(*, limit: int = 20) -> list[dict[str, Any]]:
+    """Top acquisition sources among Telegram users (empty → organic / unknown)."""
+    rows = (
+        User.objects.filter(telegram_id__isnull=False)
+        .values("acquisition_source")
+        .annotate(count=Count("id"))
+        .order_by("-count")[: max(1, int(limit))]
+    )
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        src = (row.get("acquisition_source") or "").strip()
+        if src:
+            link = _admin_link("core", "user", query=f"?acquisition_source__exact={src}")
+            label = src
+        else:
+            link = _admin_link("core", "user", query="?acquisition_source__exact=")
+            label = str(_("Organic / unknown"))
+        out.append(
+            {
+                "source": src,
+                "label": label,
+                "count": int(row.get("count") or 0),
+                "count_display": _fmt(row.get("count") or 0),
+                "link": link,
+            }
+        )
+    return out
+
+
 def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
     context.update(
         {
             "dashboard_metric_cards": _metric_cards(),
+            "dashboard_acquisition_sources": acquisition_source_stats(),
             "dashboard_monitoring_apps": build_monitoring_apps(),
             "dashboard_config_apps": build_config_apps(),
             "dashboard_settings_link": build_settings_link(),

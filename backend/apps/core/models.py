@@ -267,6 +267,22 @@ class User(AbstractUser):
         on_delete=models.SET_NULL,
         related_name="referrals",
     )
+    # First-touch marketing / deep-link source (e.g. ?start=instagram). Not referral.
+    acquisition_source = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text=(
+            "Where the user first arrived from (Telegram /start payload that is not a "
+            "referral code), e.g. instagram. Empty = organic / unknown."
+        ),
+    )
+    acquisition_source_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When acquisition_source was first set.",
+    )
 
 
 class AppConfigSingleton(models.Model):
