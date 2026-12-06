@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowClockwise, ChartLine, Clock, Question, Trophy, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, Clock, Question, Trophy, UsersThree, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -35,19 +35,29 @@ export type LeaderboardEntry = {
   prize_image_url?: string | null;
 };
 
-export type LeaderboardPrize = {
+export type LeaderboardCycleBounds = {
   starts_at: string;
   ends_at: string;
+  /** IANA TZ for this cycle (viewer TZ for periodic, Asia/Tashkent for prize). */
+  timezone?: string;
+  /** Authoritative ms left at ``server_now`` — FE only ticks down from this. */
+  remaining_ms?: number;
+};
+
+export type LeaderboardPrize = LeaderboardCycleBounds & {
+  week_key?: string;
   entries: LeaderboardEntry[];
 };
 
 export type LeaderboardsPayload = {
   /** `prize` = contest window, no day/week/month tabs. `periodic` = classic top buyers. */
   mode: "periodic" | "prize";
+  /** Backend clock when this payload was built (ISO UTC). */
+  server_now?: string;
   daily: LeaderboardEntry[];
   weekly: LeaderboardEntry[];
   monthly: LeaderboardEntry[];
-  periods?: Record<LeaderboardPeriod, { starts_at: string; ends_at: string }>;
+  periods?: Record<LeaderboardPeriod, LeaderboardCycleBounds>;
   prize: LeaderboardPrize | null;
 };
 
@@ -56,13 +66,34 @@ const PERIODS: LeaderboardPeriod[] = ["daily", "weekly", "monthly"];
 const REVEAL_PAGE = 10;
 /** Must match backend `LEADERBOARD_LIMIT`. */
 export const LEADERBOARD_MAX = 100;
+/**
+ * Prize contest week is always Asia/Tashkent on backend (`PRIZE_TZ`).
+ * Frontend must never substitute viewer/device TZ for this countdown.
+ */
+export const PRIZE_LEADERBOARD_TIMEZONE = "Asia/Tashkent";
+
+/** Authoritative ms left for a cycle payload (prize or periodic). */
+function cycleRemainingFromBounds(
+  bounds: LeaderboardCycleBounds | null | undefined,
+  serverNow: string | null | undefined,
+): number | null {
+  if (!bounds) return null;
+  const raw = bounds.remaining_ms;
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(0, raw);
+  const end = Date.parse(bounds.ends_at);
+  const now = Date.parse(serverNow || "") || Date.now();
+  if (Number.isFinite(end)) return Math.max(0, end - now);
+  return null;
+}
 
 /**
  * Shared header + row columns — same track sizes on every row (separate grids),
- * so prize/amount line up under titles.
+ * so prize/amount line up under titles. Plain mode drops the prize column.
  */
-const ROW_GRID =
+const ROW_GRID_PRIZE =
   "grid grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-3";
+const ROW_GRID_PLAIN =
+  "grid grid-cols-[minmax(0,1fr)_64px] items-center gap-3";
 
 /**
  * Prize / rank chips.
@@ -92,12 +123,6 @@ const MEDAL_BADGE_CLASS = [
   "bg-[linear-gradient(145deg,#FFE58F_0%,#F9A42F_48%,#E8940F_100%)] text-foreground",
   "bg-[linear-gradient(145deg,#B8BEC8_0%,#8B929E_52%,#6E7582_100%)] text-foreground",
   "bg-[linear-gradient(145deg,#F6C08A_0%,#E09A4A_48%,#C87828_100%)] text-foreground",
-] as const;
-
-const MEDAL_RANK_CLASS = [
-  "text-[#F9A42F]",
-  "text-[#C9CED6]",
-  "text-[#E09A4A]",
 ] as const;
 
 /** Compact amount for the fixed 64×41.6 chip: short number + currency text (USD / …). */
@@ -137,29 +162,53 @@ function formatCountdown(ms: number, template: string): string {
     .replaceAll("{s}", String(s));
 }
 
-function usePeriodCountdown(endsAt: string | null | undefined, template: string): string {
-  const [label, setLabel] = useState(() => {
-    if (!endsAt) return "—";
-    const end = Date.parse(endsAt);
-    if (!Number.isFinite(end)) return "—";
-    return formatCountdown(end - Date.now(), template);
-  });
+/**
+ * Countdown from backend ``remaining_ms`` at payload receipt. Device clock only
+ * ticks the delta — no local day/week/month bound math, no TZ sync with backend.
+ * ``receivedAt`` ages the value so tab/locale remounts don't rewind the clock.
+ */
+function useAuthoritativeCountdown(
+  remainingMs: number | null | undefined,
+  receivedAt: number,
+  template: string,
+  onExpired?: () => void,
+): string {
+  const expiredRef = useRef(false);
+  const baseRef = useRef<{ remaining: number; at: number } | null>(null);
+  const onExpiredRef = useRef(onExpired);
+  const [label, setLabel] = useState("—");
 
   useEffect(() => {
-    if (!endsAt) {
+    onExpiredRef.current = onExpired;
+  }, [onExpired]);
+
+  useEffect(() => {
+    expiredRef.current = false;
+    if (remainingMs == null || !Number.isFinite(remainingMs) || receivedAt <= 0) {
+      baseRef.current = null;
       setLabel("—");
       return;
     }
-    const end = Date.parse(endsAt);
-    if (!Number.isFinite(end)) {
-      setLabel("—");
-      return;
-    }
-    const tick = () => setLabel(formatCountdown(end - Date.now(), template));
+    const aged = Math.max(0, Math.floor(remainingMs) - (Date.now() - receivedAt));
+    baseRef.current = { remaining: aged, at: Date.now() };
+
+    const tick = () => {
+      const base = baseRef.current;
+      if (!base) {
+        setLabel("—");
+        return;
+      }
+      const left = Math.max(0, base.remaining - (Date.now() - base.at));
+      setLabel(formatCountdown(left, template));
+      if (left <= 0 && !expiredRef.current) {
+        expiredRef.current = true;
+        onExpiredRef.current?.();
+      }
+    };
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [endsAt, template]);
+  }, [remainingMs, receivedAt, template]);
 
   return label;
 }
@@ -171,6 +220,7 @@ function PrizeLeaderboardRow({
   locale,
   currencyId,
   publicConfig,
+  showPrize = true,
   className,
 }: {
   entry: LeaderboardEntry;
@@ -179,6 +229,8 @@ function PrizeLeaderboardRow({
   locale: Locale;
   currencyId: AppCurrencyId;
   publicConfig: FxDisplayRates | null | undefined;
+  /** Prize column — only in contest mode. */
+  showPrize?: boolean;
   className?: string;
 }) {
   const prizeLabel = (entry.prize_label ?? "").trim() || "—";
@@ -192,7 +244,7 @@ function PrizeLeaderboardRow({
     <div
       role="row"
       className={cn(
-        ROW_GRID,
+        showPrize ? ROW_GRID_PRIZE : ROW_GRID_PLAIN,
         "rounded-full px-3 py-2 text-foreground",
         medalRow ??
           cn(
@@ -221,39 +273,41 @@ function PrizeLeaderboardRow({
         </span>
         <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
       </div>
-      <div className="flex w-full items-center justify-center">
-        {entry.prize_image_url ? (
-          <span
-            className={cn(
-              "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center overflow-hidden",
-              CHIP_BG,
-            )}
-          >
-            <img src={entry.prize_image_url} alt="" className="h-full w-full object-cover" />
-          </span>
-        ) : prizeLabel !== "—" ? (
-          <span
-            className={cn(
-              "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
-              CHIP_BG,
-            )}
-            title={prizeLabel}
-          >
-            <span className="text-[11px] font-semibold leading-none tabular-nums">{prizeLabel}</span>
-            <StarsMark className="h-3 w-3 shrink-0" />
-          </span>
-        ) : (
-          <span
-            className={cn(
-              "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center text-muted-foreground",
-              CHIP_BG,
-            )}
-            aria-hidden
-          >
-            <X size={16} weight="bold" />
-          </span>
-        )}
-      </div>
+      {showPrize ? (
+        <div className="flex w-full items-center justify-center">
+          {entry.prize_image_url ? (
+            <span
+              className={cn(
+                "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center overflow-hidden",
+                CHIP_BG,
+              )}
+            >
+              <img src={entry.prize_image_url} alt="" className="h-full w-full object-cover" />
+            </span>
+          ) : prizeLabel !== "—" ? (
+            <span
+              className={cn(
+                "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
+                CHIP_BG,
+              )}
+              title={prizeLabel}
+            >
+              <span className="text-[11px] font-semibold leading-none tabular-nums">{prizeLabel}</span>
+              <StarsMark className="h-3 w-3 shrink-0" />
+            </span>
+          ) : (
+            <span
+              className={cn(
+                "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center text-muted-foreground",
+                CHIP_BG,
+              )}
+              aria-hidden
+            >
+              <X size={16} weight="bold" />
+            </span>
+          )}
+        </div>
+      ) : null}
       <span
         className={cn(
           "inline-flex h-[41.6px] w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full px-1 leading-none text-primary",
@@ -301,6 +355,12 @@ export function HomeLeaderboardCard({
     });
   }, [refreshing, reload]);
 
+  const onCycleExpired = useCallback(() => {
+    void reload({ silent: true }).catch(() => {
+      /* keep current list */
+    });
+  }, [reload]);
+
   const prizeMode = data?.mode === "prize" && data.prize != null;
   const entries = useMemo(() => {
     if (prizeMode && data?.prize) {
@@ -309,8 +369,37 @@ export function HomeLeaderboardCard({
     return (data?.[period] ?? []).slice(0, LEADERBOARD_MAX);
   }, [data, period, prizeMode]);
 
-  const endsAt = prizeMode ? data?.prize?.ends_at ?? null : null;
-  const countdown = usePeriodCountdown(endsAt, t.leaderboardCountdown);
+  // Stamp when this payload object arrived so the countdown can age remaining_ms
+  // across tab switches / effect remounts without rewinding to fetch-time.
+  const payloadClockRef = useRef<{ data: LeaderboardsPayload | undefined; receivedAt: number }>({
+    data: undefined,
+    receivedAt: 0,
+  });
+  if (data !== payloadClockRef.current.data) {
+    payloadClockRef.current = { data, receivedAt: Date.now() };
+  }
+  const payloadReceivedAt = payloadClockRef.current.receivedAt;
+
+  const cycleRemainingMs = useMemo(() => {
+    if (prizeMode && data?.prize) {
+      // Prize only: week bounds + remaining_ms from Asia/Tashkent on backend.
+      // Do not use periods[*], user.timezone, or device TZ for this countdown.
+      const prizeClock: LeaderboardCycleBounds = {
+        ...data.prize,
+        timezone: data.prize.timezone || PRIZE_LEADERBOARD_TIMEZONE,
+      };
+      return cycleRemainingFromBounds(prizeClock, data.server_now);
+    }
+    // Periodic: viewer-local day/week/month from periods[period] (not Tashkent).
+    return cycleRemainingFromBounds(data?.periods?.[period], data?.server_now);
+  }, [data, period, prizeMode]);
+
+  const countdown = useAuthoritativeCountdown(
+    cycleRemainingMs,
+    payloadReceivedAt,
+    t.leaderboardCountdown,
+    onCycleExpired,
+  );
   const busy = loading && !data;
 
   useEffect(() => {
@@ -331,7 +420,7 @@ export function HomeLeaderboardCard({
     return { entry: entries[index], index };
   }, [entries, user]);
 
-  const showMeFloat = prizeMode && myStanding != null && !busy;
+  const showMeFloat = myStanding != null && !busy;
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -364,79 +453,64 @@ export function HomeLeaderboardCard({
           "pb-[calc(4.75rem+var(--space-page-y))]",
       )}
     >
-      {prizeMode ? (
-        <div className="rounded-[16px] bg-surface p-4 shadow-none">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <span
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary-foreground"
-                style={{ backgroundColor: "var(--primary)" }}
-                aria-hidden
-              >
-                <Trophy size={20} weight="fill" />
-              </span>
-              <p className="truncate text-base font-semibold tracking-tight text-foreground">
-                {t.navRating}
-              </p>
-            </div>
-            <button
-              type="button"
-              className={cn(
-                "flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full px-0",
-                "bg-surface-elevated text-muted-foreground transition hover:bg-surface-hover hover:text-foreground",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              )}
-              aria-label={t.leaderboardHelpAria}
-              onClick={() => setHelpOpen(true)}
+      <div className="rounded-[16px] bg-surface p-4 shadow-none">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary-foreground"
+              style={{ backgroundColor: "var(--primary)" }}
+              aria-hidden
             >
-              <Question size={22} weight="bold" className="shrink-0" aria-hidden />
-            </button>
+              <Trophy size={20} weight="fill" />
+            </span>
+            <p className="truncate text-base font-semibold tracking-tight text-foreground">
+              {t.navRating}
+            </p>
           </div>
-
-          <div className="mt-4 flex items-start justify-between gap-3">
-            <div className="min-w-0 shrink-0">
-              <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
-              <div
-                className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5"
-                style={{
-                  backgroundColor: "color-mix(in srgb, var(--primary) 14%, transparent)",
-                }}
-              >
-                <Clock size={14} weight="bold" className="shrink-0 text-primary" aria-hidden />
-                <span className="truncate text-sm font-semibold tabular-nums text-primary">
-                  {busy ? "—" : countdown}
-                </span>
-              </div>
-            </div>
-            <div className="min-w-0 shrink-0 text-right">
-              <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
-              <div className="mt-1.5 flex items-center justify-end gap-2">
-                <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
-                <span className="text-sm font-semibold tabular-nums text-foreground">
-                  {busy ? "—" : formatInteger(entries.length)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
-            {t.leaderboardHeroBody}
-          </p>
-        </div>
-      ) : (
-        <div className="flex items-center gap-3 rounded-[16px] bg-surface p-4">
-          <span
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
-            aria-hidden
+          <button
+            type="button"
+            className={cn(
+              "flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full px-0",
+              "bg-surface-elevated text-muted-foreground transition hover:bg-surface-hover hover:text-foreground",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            aria-label={t.leaderboardHelpAria}
+            onClick={() => setHelpOpen(true)}
           >
-            <ChartLine size={22} weight="bold" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-foreground">{t.leaderboardTitle}</p>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{t.leaderboardSubtitle}</p>
+            <Question size={22} weight="bold" className="shrink-0" aria-hidden />
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-start justify-between gap-3">
+          <div className="min-w-0 shrink-0">
+            <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
+            <div
+              className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--primary) 14%, transparent)",
+              }}
+            >
+              <Clock size={14} weight="bold" className="shrink-0 text-primary" aria-hidden />
+              <span className="truncate text-sm font-semibold tabular-nums text-primary">
+                {busy ? "—" : countdown}
+              </span>
+            </div>
+          </div>
+          <div className="min-w-0 shrink-0 text-right">
+            <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
+            <div className="mt-1.5 flex items-center justify-end gap-2">
+              <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
+              <span className="text-sm font-semibold tabular-nums text-foreground">
+                {busy ? "—" : formatInteger(entries.length)}
+              </span>
+            </div>
           </div>
         </div>
-      )}
+
+        <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
+          {t.leaderboardHeroBody}
+        </p>
+      </div>
 
       {!prizeMode ? (
         <div
@@ -476,9 +550,12 @@ export function HomeLeaderboardCard({
           showMeFloat && !browserDesktop && "pb-[4.75rem]",
         )}
       >
-        {prizeMode && !busy && entries.length > 0 ? (
+        {!busy && entries.length > 0 ? (
           <div
-            className={cn(ROW_GRID, "border-b border-border-subtle py-3 pl-3 pr-4")}
+            className={cn(
+              prizeMode ? ROW_GRID_PRIZE : ROW_GRID_PLAIN,
+              "border-b border-border-subtle py-3 pl-3 pr-4",
+            )}
             role="row"
           >
             <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
@@ -511,9 +588,11 @@ export function HomeLeaderboardCard({
                 />
               </button>
             </div>
-            <span className="truncate text-center text-xs font-semibold text-muted-foreground">
-              {t.leaderboardColPrize}
-            </span>
+            {prizeMode ? (
+              <span className="truncate text-center text-xs font-semibold text-muted-foreground">
+                {t.leaderboardColPrize}
+              </span>
+            ) : null}
             <span className="truncate text-center text-xs font-semibold text-muted-foreground">
               {t.leaderboardColAmount}
             </span>
@@ -541,46 +620,17 @@ export function HomeLeaderboardCard({
           <>
             {visible.map((entry, index) => {
               const isMe = user != null && Number(entry.user_id) === Number(user.id);
-              if (prizeMode) {
-                return (
-                  <PrizeLeaderboardRow
-                    key={`${entry.user_id}-${index}`}
-                    entry={entry}
-                    index={index}
-                    isMe={isMe}
-                    locale={locale}
-                    currencyId={currencyId}
-                    publicConfig={publicConfig}
-                  />
-                );
-              }
-
-              const amountFull = formatUzsAsDisplay(
-                entry.total_spent,
-                currencyId,
-                publicConfig,
-                locale,
-              );
               return (
-                <div
+                <PrizeLeaderboardRow
                   key={`${entry.user_id}-${index}`}
-                  className={cn(
-                    "flex h-12 items-center gap-3 rounded-full px-3 shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
-                    isMe ? "bg-primary text-primary-foreground" : "bg-surface-elevated text-foreground",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "w-6 shrink-0 text-center text-xs font-semibold tabular-nums",
-                      MEDAL_RANK_CLASS[index] ??
-                        (isMe ? "text-primary-foreground/80" : "text-muted-foreground"),
-                    )}
-                  >
-                    {formatRankLabel(index)}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.name}</span>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums">{amountFull}</span>
-                </div>
+                  entry={entry}
+                  index={index}
+                  isMe={isMe}
+                  locale={locale}
+                  currencyId={currencyId}
+                  publicConfig={publicConfig}
+                  showPrize={prizeMode}
+                />
               );
             })}
             <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
@@ -615,6 +665,7 @@ export function HomeLeaderboardCard({
               locale={locale}
               currencyId={currencyId}
               publicConfig={publicConfig}
+              showPrize={prizeMode}
             />
           </div>
         </div>

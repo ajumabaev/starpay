@@ -772,24 +772,33 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         photo_url: null as string | null,
         prize_label: withPrizes ? (["+1", "+1", "+1"][i] ?? null) : null,
       }));
+    const serverNow = iso(0);
+    const withCycle = (startsDelta: number, endsDelta: number, timezone: string) => ({
+      starts_at: iso(startsDelta),
+      ends_at: iso(endsDelta),
+      timezone,
+      remaining_ms: Math.max(0, endsDelta),
+    });
     const periods = {
-      daily: { starts_at: iso(-12 * 3_600_000), ends_at: iso(12 * 3_600_000) },
-      weekly: { starts_at: iso(-3 * 86_400_000), ends_at: iso(4 * 86_400_000) },
-      monthly: { starts_at: iso(-10 * 86_400_000), ends_at: iso(20 * 86_400_000) },
+      daily: withCycle(-12 * 3_600_000, 12 * 3_600_000, "Asia/Tashkent"),
+      weekly: withCycle(-3 * 86_400_000, 4 * 86_400_000, "Asia/Tashkent"),
+      monthly: withCycle(-10 * 86_400_000, 20 * 86_400_000, "Asia/Tashkent"),
     };
     // Design preview: NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE=0 → classic periodic tabs.
     const prizeOn = process.env.NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE !== "0";
     const prizeEntries = board(640_000, true);
     return {
       mode: prizeOn ? "prize" : "periodic",
+      server_now: serverNow,
       daily: board(125_000),
       weekly: board(410_000),
       monthly: board(920_000),
       periods,
       prize: prizeOn
         ? {
-            starts_at: iso(-5 * 86_400_000),
-            ends_at: iso(12 * 3_600_000),
+            // Prize contest clock is always Asia/Tashkent on backend.
+            ...withCycle(-5 * 86_400_000, 12 * 3_600_000, "Asia/Tashkent"),
+            week_key: "2026-W10",
             entries: prizeEntries,
           }
         : null,

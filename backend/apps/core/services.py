@@ -2689,6 +2689,12 @@ def _complete_order_from_transfers(
         except Exception:  # noqa: BLE001
             logger.exception("spend_gift_inventory_grant_failed order=%s", order.id)
         try:
+            from .leaderboards import invalidate_leaderboards_cache
+
+            invalidate_leaderboards_cache()
+        except Exception:  # noqa: BLE001
+            logger.exception("leaderboard_cache_invalidate_failed order=%s", order.id)
+        try:
             from .order_notify import enqueue_order_completed_notify
 
             enqueue_order_completed_notify(str(order.id))

@@ -86,6 +86,12 @@ class PrizeLeaderboardTests(TestCase):
         assert payload is not None
         self.assertEqual(payload["starts_at"], start.isoformat())
         self.assertEqual(payload["ends_at"], end.isoformat())
+        self.assertEqual(payload["timezone"], "Asia/Tashkent")
+        self.assertEqual(payload["week_key"], _week_key)
+        self.assertGreaterEqual(payload["remaining_ms"], 0)
+        # remaining_ms must match Tashkent week end, not viewer-local calendar.
+        expected_ms = max(0, int((end - self.now).total_seconds() * 1000))
+        self.assertEqual(payload["remaining_ms"], expected_ms)
         self.assertEqual(len(payload["entries"]), 1)
         self.assertEqual(payload["entries"][0]["prize_label"], "+500")
         self.assertIsNone(payload["entries"][0]["prize_image_url"])
@@ -95,6 +101,7 @@ class PrizeLeaderboardTests(TestCase):
                 data = build_leaderboards(viewer=self.viewer)
         self.assertEqual(data["mode"], "prize")
         self.assertIsNotNone(data["prize"])
+        self.assertEqual(data["server_now"], self.now.isoformat())
         self.assertIn("daily", data)
         self.assertIn("periods", data)
 

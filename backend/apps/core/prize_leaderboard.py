@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from django.db import transaction
 from django.utils import timezone as dj_timezone
 
-from .leaderboards import _top_buyers
+from .leaderboards import cached_top_buyers, remaining_ms
 from .models import (
     AppConfigSingleton,
     NftAsset,
@@ -125,20 +125,36 @@ def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
 
 
 def build_prize_payload(*, now: datetime | None = None) -> dict[str, Any] | None:
-    """Active weekly prize board, or None when disabled (periodic mode)."""
+    """Active weekly prize board, or None when disabled (periodic mode).
+
+    Contest window is always Mon 00:00 → next Mon Asia/Tashkent — independent of
+    the viewer's profile timezone. ``remaining_ms`` is computed against that end.
+    """
     if not _prize_enabled():
         return None
-    _week_key, starts_at, ends_at = tashkent_week_bounds(now=now)
-    entries = annotate_prize_entries(_top_buyers(starts_at, ends_at))
+    aware_now = now or dj_timezone.now()
+    if dj_timezone.is_naive(aware_now):
+        aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
+    week_key, starts_at, ends_at = tashkent_week_bounds(now=aware_now)
+    entries = annotate_prize_entries(
+        cached_top_buyers(starts_at, ends_at, scope=f"prize:{week_key}")
+    )
     return {
         "starts_at": starts_at.isoformat(),
         "ends_at": ends_at.isoformat(),
+        # Fixed contest TZ — clients must use prize.remaining_ms / ends_at, not viewer TZ.
+        "timezone": PRIZE_TZ.key if hasattr(PRIZE_TZ, "key") else "Asia/Tashkent",
+        "week_key": week_key,
+        "remaining_ms": remaining_ms(ends_at, now=aware_now),
         "entries": entries,
     }
 
 
 def _create_awards_for_week(week: PrizeContestWeek) -> int:
+    from .leaderboards import _top_buyers
+
     slots = _slots_by_place()
+    # Payout must see live totals — bypass read cache.
     ranked = _top_buyers(week.starts_at, week.ends_at)
     created = 0
     for index, row in enumerate(ranked):
