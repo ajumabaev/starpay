@@ -20,6 +20,7 @@ from unfold.widgets import (
     UnfoldAdminSelectWidget,
     UnfoldAdminTextInputWidget,
     UnfoldAdminTextareaWidget,
+    UnfoldBooleanSwitchWidget,
 )
 
 from .admin_badges import BrowseOnlyMixin, status_badge
@@ -1001,14 +1002,13 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     """Mostly read-only. Editable: blocked / active / staff. Superuser only via createsuperuser."""
 
     list_display = (
-        "id",
+        "full_name_display",
         "telegram_username",
-        "telegram_first_name",
-        "telegram_last_name",
         "orders_count",
         "list_activity",
         "list_status",
     )
+    list_display_links = ("full_name_display",)
     list_select_related = ()
     list_filter = (
         "is_blocked",
@@ -1028,7 +1028,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     readonly_fields = (
         "username",
         "telegram_id",
-        "telegram_username",
+        "telegram_username_display",
         "telegram_first_name",
         "telegram_last_name",
         "locale",
@@ -1040,8 +1040,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "bot_blocked_at",
         "last_bot_interaction_at",
         "last_miniapp_at",
-        "referred_by_display",
-        "acquisition_source",
+        "acquisition_source_display",
         "acquisition_source_at",
         "reward_balance_summary",
         "invitee_stages_summary",
@@ -1062,8 +1061,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             _("Telegram profile"),
             {
                 "fields": (
-                    "telegram_id",
-                    "telegram_username",
+                    "telegram_username_display",
                     "telegram_first_name",
                     "telegram_last_name",
                 ),
@@ -1084,8 +1082,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             _("Growth / rewards"),
             {
                 "fields": (
-                    "referred_by_display",
-                    "acquisition_source",
+                    "acquisition_source_display",
                     "reward_balance_summary",
                     "invitee_stages_summary",
                     "referrer_earnings_summary",
@@ -1119,8 +1116,6 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         (_("Dates"), {
             "fields": (
                 "last_login",
-                "last_bot_interaction_at",
-                "last_miniapp_at",
                 "bot_blocked",
                 "bot_blocked_at",
                 "date_joined",
@@ -1175,22 +1170,47 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         if online_ids is None:
             from .presence import is_online
 
-            return str(_("Online") if is_online(obj.pk) else _("Offline"))
-        return str(_("Online") if obj.pk in online_ids else _("Offline"))
+            online = is_online(obj.pk)
+        else:
+            online = obj.pk in online_ids
+        if online:
+            return status_badge("online", label=str(_("Online")))
+        return status_badge("offline", label=str(_("Offline")))
 
     @admin.display(description=_("Status"))
     def list_status(self, obj: User):
         if obj.is_blocked:
-            return str(_("Blocked"))
+            return status_badge("blocked", label=str(_("Blocked")))
         if (
             bool(obj.money_ops_frozen)
             or bool(obj.reward_balance_frozen)
             or bool(obj.nft_inventory_frozen)
         ):
-            return str(_("Frozen"))
+            return status_badge("frozen", label=str(_("Frozen")))
         if not obj.is_active:
-            return str(_("Inactive"))
-        return str(_("Active"))
+            return status_badge("inactive", label=str(_("Inactive")))
+        return status_badge("active", label=str(_("Active")))
+
+    @admin.display(description=_("Username"), ordering="telegram_username")
+    def telegram_username_display(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        raw = (obj.telegram_username or "").strip().lstrip("@")
+        if not raw:
+            return "—"
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener noreferrer" '
+            'class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
+            f"https://t.me/{raw}",
+            raw,
+        )
+
+    @admin.display(description=_("First name"), ordering="telegram_first_name")
+    def full_name_display(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        full = f"{(obj.telegram_first_name or '').strip()} {(obj.telegram_last_name or '').strip()}".strip()
+        return full or "—"
 
     @staticmethod
     def _user_admin_link(user: User | None) -> str:
@@ -1227,30 +1247,31 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         src = (obj.acquisition_source or "").strip()
         return src or "—"
 
-    @admin.display(description=_("Referred by"))
-    def referred_by_display(self, obj: User | None = None):
+    @admin.display(description=_("Acquisition source"))
+    def acquisition_source_display(self, obj: User | None = None):
         if obj is None:
             return "—"
-        return self._user_admin_link(obj.referred_by)
+        ref = obj.referred_by
+        if ref is not None:
+            raw = (ref.telegram_username or "").strip().lstrip("@")
+            label = raw if raw else f"#{ref.pk}"
+            return format_html(
+                '<a href="{}" class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
+                reverse("admin:core_user_change", args=[ref.pk]),
+                label,
+            )
+        src = (obj.acquisition_source or "").strip()
+        return src or "—"
 
     @admin.display(description=_("Balance"))
     def reward_balance_summary(self, obj: User | None = None):
         if obj is None:
             return "—"
-        from .rewards import REWARD_ASSET, get_or_create_reward_balance
+        from .admin_stars import stars_amount_html
+        from .rewards import get_or_create_reward_balance
 
         bal = get_or_create_reward_balance(obj)
-        return format_html(
-            "<div>available: <strong>{}</strong> {}</div>"
-            "<div>lifetime earned: {} {}</div>"
-            "<div>lifetime withdrawn: {} {}</div>",
-            format_stars_amount(bal.available),
-            REWARD_ASSET,
-            format_stars_amount(bal.lifetime_earned),
-            REWARD_ASSET,
-            format_stars_amount(bal.lifetime_withdrawn),
-            REWARD_ASSET,
-        )
+        return stars_amount_html(bal.available)
 
     @admin.display(description=_("Invitee stages (first 3 buys)"))
     def invitee_stages_summary(self, obj: User | None = None):
@@ -1712,6 +1733,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 label=_("Frozen"),
                 required=False,
                 help_text="",
+                widget=UnfoldBooleanSwitchWidget,
             )
 
             def __init__(self, *args, **kwargs):
@@ -1727,6 +1749,8 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                     field = self.fields.get(name)
                     if field is not None:
                         field.help_text = ""
+                        if name == "account_frozen":
+                            field.widget = UnfoldBooleanSwitchWidget()
 
             def save(self, commit=True):
                 user_obj = super().save(commit=False)
@@ -2199,10 +2223,57 @@ class AdminSubscriptionManageForm(forms.Form):
 
 @admin.register(Asset, site=admin_site)
 class AssetAdmin(UnfoldModelAdmin):
-    list_display = ("symbol", "name", "chain", "is_enabled", "min_buy_amount", "max_buy_amount")
-    list_filter = ("is_enabled", "chain")
-    search_fields = ("symbol", "name", "contract_address")
-    list_editable = ("is_enabled",)
+    list_display = ("name", "active_display", "min_amount_display", "max_amount_display")
+    list_display_links = ("name",)
+    list_filter = ("is_enabled",)
+    search_fields = ("name", "symbol")
+    fields = ("name", "is_enabled", "min_buy_amount", "max_buy_amount")
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change=change, **kwargs)
+        enabled = form.base_fields.get("is_enabled")
+        if enabled is not None:
+            enabled.label = _("Active_f")
+            enabled.help_text = ""
+        for name in ("min_buy_amount", "max_buy_amount"):
+            field = form.base_fields.get(name)
+            if field is None:
+                continue
+            field.help_text = ""
+            field.decimal_places = 0
+            if obj is not None:
+                raw = getattr(obj, name, None)
+                if raw is not None and raw != "":
+                    try:
+                        field.initial = int(raw)
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+        return form
+
+    @staticmethod
+    def _amount_int(value) -> str:
+        if value is None or value == "":
+            return "—"
+        try:
+            return str(int(value))
+        except (TypeError, ValueError, OverflowError):
+            return str(value)
+
+    @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
+    def active_display(self, obj: Asset | None = None):
+        return bool(obj.is_enabled) if obj is not None else False
+
+    @admin.display(description=_("Min amount"), ordering="min_buy_amount")
+    def min_amount_display(self, obj: Asset | None = None):
+        if obj is None:
+            return "—"
+        return self._amount_int(obj.min_buy_amount)
+
+    @admin.display(description=_("Max amount"), ordering="max_buy_amount")
+    def max_amount_display(self, obj: Asset | None = None):
+        if obj is None:
+            return "—"
+        return self._amount_int(obj.max_buy_amount)
 
 
 @admin.register(StarsPackage, site=admin_site)

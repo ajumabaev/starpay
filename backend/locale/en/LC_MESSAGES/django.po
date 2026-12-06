@@ -1628,6 +1628,12 @@ msgstr "Inactive_f"
 msgid "Error"
 msgstr "Error"
 
+msgid "Max amount"
+msgstr "Max amount"
+
+msgid "Min amount"
+msgstr "Min amount"
+
 msgid "Max buy amount"
 msgstr "Max buy amount"
 

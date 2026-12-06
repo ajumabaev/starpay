@@ -590,6 +590,24 @@ msgstr "Balans"
 msgid "Subscription"
 msgstr "Obuna"
 
+msgid "Process gift"
+msgstr "Jarayon sovg'asi"
+
+msgid "Process gifts"
+msgstr "Jarayon sovg'alari"
+
+msgid "Subscription plan"
+msgstr "Obuna"
+
+msgid "Subscription plans"
+msgstr "Obuna"
+
+msgid "Spend gift tier"
+msgstr "Jarayon sovg'asi"
+
+msgid "Spend gift tiers"
+msgstr "Jarayon sovg'alari"
+
 msgid "Adjust reward balance"
 msgstr "Balans"
 
@@ -1606,11 +1624,17 @@ msgstr "Nofaol"
 msgid "Error"
 msgstr "Xato"
 
+msgid "Max amount"
+msgstr "Maks. miqdor"
+
+msgid "Min amount"
+msgstr "Min. miqdor"
+
 msgid "Max buy amount"
-msgstr "Maks. xarid miqdori"
+msgstr "Maks. miqdor"
 
 msgid "Min buy amount"
-msgstr "Min. xarid miqdori"
+msgstr "Min. miqdor"
 
 msgid "Mnemonic"
 msgstr "Mnemonika"

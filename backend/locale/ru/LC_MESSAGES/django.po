@@ -1634,11 +1634,17 @@ msgstr "Неактивна"
 msgid "Error"
 msgstr "Ошибка"
 
+msgid "Max amount"
+msgstr "Макс. сумма"
+
+msgid "Min amount"
+msgstr "Мин. сумма"
+
 msgid "Max buy amount"
-msgstr "Макс. сумма покупки"
+msgstr "Макс. сумма"
 
 msgid "Min buy amount"
-msgstr "Мин. сумма покупки"
+msgstr "Мин. сумма"
 
 msgid "Mnemonic"
 msgstr "Мнемоника"

@@ -8,6 +8,7 @@ from django.utils.translation import gettext
 
 _STATUS_COLORS: dict[str, str] = {
     "active": "#16A34A",
+    "online": "#16A34A",
     "available": "#16A34A",
     "completed": "#16A34A",
     "paid": "#16A34A",
@@ -31,6 +32,8 @@ _STATUS_COLORS: dict[str, str] = {
     "debit": "#DC2626",
     "failed": "#DC2626",
     "blocked": "#DC2626",
+    "inactive": "#6B7280",
+    "offline": "#9CA3AF",
     "sold": "#9CA3AF",
     "withdrawn": "#9CA3AF",
     "cancelled": "#9CA3AF",
@@ -45,9 +48,15 @@ def status_badge(value: str | None, *, label: str | None = None, colors: dict[st
     palette = colors or _STATUS_COLORS
     color = palette.get(raw.lower(), "#6B7280")
     text = (label or raw or "—").strip() or "—"
+    bg = f"{color}1A" if len(color) == 7 else "#F3F4F6"
+    border = f"{color}40" if len(color) == 7 else "#E5E7EB"
     return format_html(
-        '<span style="color:{};font-weight:600">{}</span>',
+        '<span style="display:inline-flex;align-items:center;border-radius:9999px;'
+        "padding:2px 8px;font-size:12px;font-weight:600;line-height:1.25;"
+        'color:{};background:{};border:1px solid {}">{}</span>',
         color,
+        bg,
+        border,
         gettext(text) if text != "—" else text,
     )
 
