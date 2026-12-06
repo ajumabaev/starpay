@@ -41,6 +41,7 @@ export const SUBSCRIPTION_STATUS_CHANGED = "subscription.status_changed";
 export const CRYPTO_OPERATION_STATUS_CHANGED = "crypto.operation_status_changed";
 export const INVENTORY_CHANGED = "inventory.changed";
 export const SPEND_GIFT_CLAIM_STATUS_CHANGED = "spend_gift.claim_status_changed";
+export const GIVEAWAY_TICKETS_CREDITED = "giveaway.tickets_credited";
 /** Client-side: stream (re)opened — safe to soft-resync (no Redis backlog). */
 export const SSE_CONNECTED = "sse.connected";
 
@@ -71,6 +72,12 @@ export const HOME_DOMAIN_EVENTS = [
 /** Events that mean spend-gifts list/detail may be stale. */
 export const SPEND_GIFTS_DOMAIN_EVENTS = [
   SPEND_GIFT_CLAIM_STATUS_CHANGED,
+  SSE_CONNECTED,
+] as const;
+
+/** Events that mean giveaway ticket balance may be stale. */
+export const GIVEAWAY_TICKETS_DOMAIN_EVENTS = [
+  GIVEAWAY_TICKETS_CREDITED,
   SSE_CONNECTED,
 ] as const;
 

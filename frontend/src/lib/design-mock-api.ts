@@ -104,6 +104,8 @@ const MOCK_CONFIG = {
   bot_username: "starpay_bot",
   referral_enabled: true,
   spend_gifts_enabled: true,
+  giveaway_tickets_enabled: true,
+  giveaway_ticket_spend_uzs: "5000.00",
   reward_withdraw_enabled: true,
   nft_inventory_enabled: true,
   nft_list_min_stars: 1,
@@ -910,6 +912,16 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       page_size: pageSize,
       total: all.length,
       items: all.slice(start, start + pageSize),
+    } as T;
+  }
+
+  if (pathname === "/giveaway/tickets" && method === "GET") {
+    return {
+      available: 0,
+      lifetime_earned: 0,
+      spend_remainder_uzs: "0.00",
+      threshold_uzs: "5000.00",
+      enabled: true,
     } as T;
   }
 

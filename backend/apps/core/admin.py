@@ -59,6 +59,8 @@ from .models import (
     ReferralReward,
     RewardBalance,
     RewardLedgerEntry,
+    GiveawayTicketBalance,
+    GiveawayTicketLedgerEntry,
     RiskAssessment,
     RiskEvent,
     StarsPackage,
@@ -112,6 +114,8 @@ apply_admin_model_labels(
         ReferralReward,
         RewardBalance,
         RewardLedgerEntry,
+        GiveawayTicketBalance,
+        GiveawayTicketLedgerEntry,
         RiskAssessment,
         RiskEvent,
         ActionSnapshot,
@@ -315,6 +319,8 @@ class AppConfigForm(forms.ModelForm):
             "order_notify_chat",
             "referral_enabled",
             "spend_gifts_enabled",
+            "giveaway_tickets_enabled",
+            "giveaway_ticket_spend_uzs",
             "prize_leaderboard_enabled",
             "referral_referrer_percent",
             "referral_invitee_percent_1",
@@ -887,6 +893,8 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "fields": (
                     "referral_enabled",
                     "spend_gifts_enabled",
+                    "giveaway_tickets_enabled",
+                    "giveaway_ticket_spend_uzs",
                     "prize_leaderboard_enabled",
                     "referral_referrer_percent",
                     "referral_invitee_percent_1",
@@ -900,6 +908,8 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "Invitee bonuses apply only to the first 3 completed buys. "
                     "Withdraw min/max follow the STARS asset buy limits. "
                     "Spend gifts: daily USD spend unlocks admin-configured Telegram gifts. "
+                    "Giveaway tickets: UZS spend on completed buys accrues tickets "
+                    "(threshold = UZS per 1 ticket). "
                     "Prize leaderboard: weekly contest (Asia/Tashkent) with admin prize slots."
                 ),
             },
@@ -4347,6 +4357,36 @@ class RewardLedgerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     @admin.display(description=_("Amount"), ordering="amount")
     def amount_display(self, obj: RewardLedgerEntry):
         return format_stars_amount(obj.amount)
+
+
+@admin.register(GiveawayTicketBalance, site=admin_site)
+class GiveawayTicketBalanceAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "user",
+        "available",
+        "lifetime_earned",
+        "spend_remainder_uzs",
+        "updated_at",
+    )
+    search_fields = ("user__telegram_id", "user__username")
+    date_hierarchy = "updated_at"
+
+
+@admin.register(GiveawayTicketLedgerEntry, site=admin_site)
+class GiveawayTicketLedgerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "id",
+        "user",
+        "tickets",
+        "spend_uzs",
+        "remainder_before_uzs",
+        "remainder_after_uzs",
+        "threshold_uzs",
+        "order",
+        "created_at",
+    )
+    search_fields = ("idempotency_key", "user__telegram_id", "user__username", "order__id")
+    date_hierarchy = "created_at"
 
 
 @admin.register(CryptoOperation, site=admin_site)

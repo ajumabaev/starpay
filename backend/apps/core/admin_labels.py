@@ -127,6 +127,8 @@ FIELD_LABELS = {
     "threshold_uzs": "Threshold (UZS)",
     "fx_last_threshold": "FX last edited (threshold)",
     "spend_gifts_enabled": "Daily spend→gift rewards enabled",
+    "giveaway_tickets_enabled": "Giveaway tickets accrual enabled",
+    "giveaway_ticket_spend_uzs": "UZS spend per 1 giveaway ticket",
     "referral_referrer_percent": "Referrer reward %",
     "referral_referrer_percent": "Referrer reward, %",
     "referral_invitee_percent_1": "Invitee bonus 1st buy, %",

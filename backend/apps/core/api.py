@@ -582,6 +582,10 @@ def public_config(request):
         "bot_username": cfg.bot_username or None,
         "referral_enabled": bool(cfg.referral_enabled),
         "spend_gifts_enabled": bool(getattr(cfg, "spend_gifts_enabled", False)),
+        "giveaway_tickets_enabled": bool(getattr(cfg, "giveaway_tickets_enabled", False)),
+        "giveaway_ticket_spend_uzs": str(
+            getattr(cfg, "giveaway_ticket_spend_uzs", None) or "5000.00"
+        ),
         "reward_withdraw_enabled": bool(cfg.reward_withdraw_enabled),
         "nft_inventory_enabled": bool(getattr(cfg, "nft_inventory_enabled", False)),
         "nft_list_min_stars": nft_list_min,
@@ -2076,6 +2080,15 @@ def referral_invitees(request, page: int = 1, page_size: int = 20):
     page = max(int(page or 1), 1)
     page_size = clamp_page_size(page_size)
     return list_invitees(user=user, page=page, page_size=page_size)
+
+
+@router.get("/giveaway/tickets")
+def giveaway_tickets_balance(request):
+    """Authenticated giveaway ticket wallet snapshot."""
+    user = _require_user(request)
+    from .giveaway_tickets import tickets_snapshot
+
+    return tickets_snapshot(user)
 
 
 @router.get("/rewards")

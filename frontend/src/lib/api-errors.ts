@@ -169,6 +169,29 @@ export function showOrderStatusToast(
   );
 }
 
+/** Client toast for SSE `giveaway.tickets_credited` (call after order-toast gap). */
+export function showGiveawayTicketsToast(
+  locale: Locale,
+  opts: { tickets: number; orderId?: string | null },
+) {
+  const count = Math.max(0, Math.floor(Number(opts.tickets) || 0));
+  if (count <= 0) return;
+  const t = dictionaries[locale];
+  const template =
+    count === 1
+      ? t.giveawayTicketsToast || t.giveawayTicketsToast_plural
+      : t.giveawayTicketsToast_plural || t.giveawayTicketsToast;
+  if (!template) return;
+  const message = template.replaceAll("{count}", String(count));
+  showToast(
+    message,
+    "success",
+    4200,
+    `giveaway-tickets:${opts.orderId || "x"}:${count}`,
+    false,
+  );
+}
+
 /**
  * Client-side toast for an SSE `crypto.operation_status_changed` payload.
  * Only final statuses toast — pending/submitting stay silent.

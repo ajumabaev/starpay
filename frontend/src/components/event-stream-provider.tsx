@@ -4,6 +4,7 @@ import { ReactNode, useEffect, useRef } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import {
+  showGiveawayTicketsToast,
   showOrderStatusToast,
   showRewardAutoCreditToast,
   showRewardClaimedToast,
@@ -12,6 +13,7 @@ import {
 import { startDomainEventStream, stopDomainEventStream, subscribeDomainEvents } from "@/lib/domain-events";
 import {
   CRYPTO_OPERATION_STATUS_CHANGED,
+  GIVEAWAY_TICKETS_CREDITED,
   isDomainMutationSuppressed,
   isHomeDomainEvent,
   INVENTORY_CHANGED,
@@ -26,6 +28,9 @@ import { markQueryCacheStale } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
 import { dictionaries } from "@/lib/i18n";
 
+/** After order completed toast (~4s) — delay tickets toast so they don't stack. */
+const GIVEAWAY_TICKETS_TOAST_GAP_MS = 4600;
+
 /**
  * Owns the SSE connection and applies careful global side-effects:
  * - wallet.balance_changed → debounced refreshMe, skip if local mutation just ran
@@ -33,6 +38,7 @@ import { dictionaries } from "@/lib/i18n";
  * - reward.claimed → toast + soft-stale tasks/rewards
  * - crypto.operation_status_changed → withdraw outcome toast + soft-stale rewards
  * - order.status_changed → soft-stale orders/home + toast from event payload
+ * - giveaway.tickets_credited → soft-stale tickets + delayed toast (after order toast gap)
  * - sse.connected → soft-stale orders/subscriptions only (reconnect resync)
  */
 export function EventStreamProvider({ children }: { children: ReactNode }) {
@@ -57,6 +63,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
 
     let walletTimer: number | undefined;
     let rewardTimer: number | undefined;
+    let giveawayTicketsTimer: number | undefined;
 
     const unsub = subscribeDomainEvents((evt) => {
       if (evt.event === "wallet.balance_changed") {
@@ -153,6 +160,23 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (evt.event === GIVEAWAY_TICKETS_CREDITED) {
+        markQueryCacheStale("giveaway-tickets:");
+        const tickets =
+          typeof evt.data?.tickets === "number"
+            ? evt.data.tickets
+            : Number(evt.data?.tickets || 0);
+        const orderId =
+          typeof evt.data?.order_id === "string" ? evt.data.order_id : "";
+        if (tickets > 0) {
+          window.clearTimeout(giveawayTicketsTimer);
+          giveawayTicketsTimer = window.setTimeout(() => {
+            showGiveawayTicketsToast(localeRef.current, { tickets, orderId });
+          }, GIVEAWAY_TICKETS_TOAST_GAP_MS);
+        }
+        return;
+      }
+
       if (evt.event === SSE_CONNECTED) {
         markQueryCacheStale("orders:list:");
         markQueryCacheStale("orders:detail:");
@@ -160,6 +184,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         markQueryCacheStale("inventory:");
         markQueryCacheStale("nfts:");
         markQueryCacheStale("spend-gifts:");
+        markQueryCacheStale("giveaway-tickets:");
         return;
       }
       if (evt.event === ORDER_STATUS_CHANGED) {
@@ -174,6 +199,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
     return () => {
       window.clearTimeout(walletTimer);
       window.clearTimeout(rewardTimer);
+      window.clearTimeout(giveawayTicketsTimer);
       unsub();
     };
   }, [user?.id]);

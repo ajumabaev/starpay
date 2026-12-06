@@ -1,15 +1,17 @@
 "use client";
 
-import { Gift, Trophy } from "@phosphor-icons/react";
+import { Gift, Question, Ticket, Trophy } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
+import { GiveawaysTicketsHelpSheet } from "@/components/tasks/giveaways-tickets-help-sheet";
 import { TaskCard } from "@/components/tasks/task-card";
 import { SegmentedTabNav } from "@/components/ui/segmented-tab-nav";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
+import { useGiveawayTickets } from "@/lib/hooks/use-giveaway-tickets";
 import { useAllTasksSections } from "@/lib/hooks/use-tasks";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
@@ -74,50 +76,115 @@ function EmptyState({
   );
 }
 
-function GiveawaysBox({ t }: { t: Record<string, string> }) {
+function GiveawaysTicketsCard({
+  t,
+  tickets = 0,
+  loading = false,
+}: {
+  t: Record<string, string>;
+  tickets?: number;
+  loading?: boolean;
+}) {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const count = Math.max(0, Math.floor(Number(tickets) || 0));
+
+  return (
+    <>
+      <div className="flex items-center gap-3 rounded-[16px] bg-surface p-3.5">
+        <span
+          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-primary"
+          style={{ backgroundColor: "color-mix(in srgb, var(--primary) 16%, transparent)" }}
+          aria-hidden
+        >
+          <Ticket size={24} weight="fill" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-muted-foreground">{t.giveawaysTicketsTitle}</p>
+          {loading ? (
+            <Skeleton className="mt-1 h-5 w-28" />
+          ) : (
+            <p className="mt-0.5 text-base font-semibold tracking-tight text-foreground">
+              <span className="tabular-nums">{count}</span>
+              <span className="ml-1.5 text-sm font-medium text-muted-foreground">
+                {t.giveawaysTicketsAvailable}
+              </span>
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          className={cn(
+            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+            "bg-surface-elevated text-muted-foreground transition hover:bg-surface-hover hover:text-foreground",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          )}
+          aria-label={t.giveawaysTicketsHelpAria}
+          onClick={() => setHelpOpen(true)}
+        >
+          <Question size={18} weight="bold" aria-hidden />
+        </button>
+      </div>
+
+      <GiveawaysTicketsHelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} t={t} />
+    </>
+  );
+}
+
+function GiveawaysPanel({ t }: { t: Record<string, string> }) {
+  const { user } = useAuth();
+  const ticketsQuery = useGiveawayTickets(Boolean(user));
   const [innerTab, setInnerTab] = useState<GiveawaysInnerTab>("active");
   const emptyMessage =
     innerTab === "active" ? t.tasksEmptyGiveawaysActive : t.tasksEmptyGiveawaysCompleted;
+  const available = ticketsQuery.data?.available ?? 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] bg-surface">
-      <div
-        className="border-b border-border/60 px-2"
-        role="tablist"
-        aria-label={t.tasksTabGiveaways}
-      >
-        <div className="flex items-stretch">
-          {(
-            [
-              { id: "active" as const, label: t.giveawaysTabActive },
-              { id: "completed" as const, label: t.giveawaysTabCompleted },
-            ] as const
-          ).map((row) => {
-            const active = innerTab === row.id;
-            return (
-              <button
-                key={row.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setInnerTab(row.id)}
-                className={cn(
-                  "flex h-11 flex-1 items-center justify-center border-b-2 px-2",
-                  "text-xs font-semibold transition",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? "border-primary text-primary"
-                    : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {row.label}
-              </button>
-            );
-          })}
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <GiveawaysTicketsCard
+        t={t}
+        tickets={available}
+        loading={ticketsQuery.loading && ticketsQuery.data == null}
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] bg-surface">
+        <div
+          className="border-b border-border/60 px-2"
+          role="tablist"
+          aria-label={t.tasksTabGiveaways}
+        >
+          <div className="flex items-stretch">
+            {(
+              [
+                { id: "active" as const, label: t.giveawaysTabActive },
+                { id: "completed" as const, label: t.giveawaysTabCompleted },
+              ] as const
+            ).map((row) => {
+              const active = innerTab === row.id;
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setInnerTab(row.id)}
+                  className={cn(
+                    "flex h-11 flex-1 items-center justify-center border-b-2 px-2",
+                    "text-xs font-semibold transition",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active
+                      ? "border-primary text-primary"
+                      : "border-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {row.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col p-3">
-        <EmptyState message={emptyMessage || t.tasksEmptyGiveaways} compact />
+        <div className="flex min-h-0 flex-1 flex-col p-3">
+          <EmptyState message={emptyMessage || t.tasksEmptyGiveaways} compact />
+        </div>
       </div>
     </div>
   );
@@ -210,7 +277,7 @@ export function TasksTabPage({ tab }: { tab: TasksPageTab }) {
       </div>
 
       {tab === "giveaways" ? (
-        <GiveawaysBox t={t} />
+        <GiveawaysPanel t={t} />
       ) : sections.loading && totalTasks === 0 ? (
         <TaskListSkeleton />
       ) : totalTasks === 0 ? (

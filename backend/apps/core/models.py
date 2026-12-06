@@ -517,6 +517,19 @@ class AppConfigSingleton(models.Model):
         default=False,
         help_text="When True, Mini App home shows daily spend→gift reward carousel.",
     )
+    giveaway_tickets_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "When True, completed BuyOrders accrue giveaway tickets toward the "
+            "spend threshold (UZS)."
+        ),
+    )
+    giveaway_ticket_spend_uzs = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("5000.00"),
+        help_text="UZS spend required for 1 giveaway ticket. Default 5000.",
+    )
     prize_leaderboard_enabled = models.BooleanField(
         default=False,
         help_text=(
@@ -3580,3 +3593,68 @@ class PrizeAward(models.Model):
 
     def __str__(self) -> str:
         return f"award:{self.contest_week.week_key}#{self.place} · {self.status}"
+
+
+class GiveawayTicketBalance(models.Model):
+    """Per-user giveaway ticket wallet (separate from STARS RewardBalance)."""
+
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="giveaway_ticket_balance",
+    )
+    available = models.PositiveIntegerField(default=0)
+    lifetime_earned = models.PositiveIntegerField(default=0)
+    spend_remainder_uzs = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="UZS spend carried toward the next ticket (below threshold).",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Giveaway ticket balance"
+        verbose_name_plural = "Giveaway ticket balances"
+
+    def __str__(self) -> str:
+        return f"user={self.user_id} tickets={self.available}"
+
+
+class GiveawayTicketLedgerEntry(models.Model):
+    """Append-only giveaway ticket accrual journal (one row per credited order)."""
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="giveaway_ticket_ledger_entries",
+    )
+    order = models.ForeignKey(
+        BuyOrder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="giveaway_ticket_ledger_entries",
+    )
+    tickets = models.PositiveIntegerField(default=0)
+    spend_uzs = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    remainder_before_uzs = models.DecimalField(
+        max_digits=18, decimal_places=2, default=Decimal("0.00")
+    )
+    remainder_after_uzs = models.DecimalField(
+        max_digits=18, decimal_places=2, default=Decimal("0.00")
+    )
+    threshold_uzs = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Giveaway ticket ledger entry"
+        verbose_name_plural = "Giveaway ticket ledger entries"
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="gwt_ledger_user_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"+{self.tickets} tickets · {self.idempotency_key}"

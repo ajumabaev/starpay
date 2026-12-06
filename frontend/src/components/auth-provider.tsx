@@ -62,6 +62,9 @@ export type PublicConfig = {
   bot_username?: string;
   referral_enabled?: boolean;
   spend_gifts_enabled?: boolean;
+  giveaway_tickets_enabled?: boolean;
+  /** UZS spend required for 1 giveaway ticket (Decimal string). */
+  giveaway_ticket_spend_uzs?: string;
   reward_withdraw_enabled?: boolean;
   nft_inventory_enabled?: boolean;
   /** Min/max Stars when listing an NFT (defaults 1 … 1_000_000). */
