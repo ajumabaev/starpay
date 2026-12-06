@@ -581,7 +581,7 @@ export function HomeLeaderboardCard({
           showMeFloat && !browserDesktop && "pb-[4.75rem]",
         )}
       >
-        {prizeMode && !busy && entries.length > 0 ? (
+        {prizeMode && !busy ? (
           <div
             className={cn(ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
             role="row"
