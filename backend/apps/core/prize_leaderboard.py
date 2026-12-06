@@ -90,24 +90,31 @@ def _nft_image_url(asset: NftAsset | None) -> str | None:
     return None
 
 
-def format_prize_chip(slot: PrizeSlotConfig | None) -> tuple[str | None, str | None]:
-    """Return (prize_label, prize_image_url) for a leaderboard entry."""
+def format_prize_chip(
+    slot: PrizeSlotConfig | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Return (prize_label, prize_image_url, prize_kind) for a leaderboard entry."""
     if slot is None:
-        return None, None
+        return None, None, None
     override = (slot.label_override or "").strip()
-    if slot.kind == PrizeSlotConfig.KIND_STARS:
+    kind = slot.kind
+    if kind == PrizeSlotConfig.KIND_STARS:
         label = override or (f"+{slot.stars_amount}" if slot.stars_amount > 0 else None)
-        return label, None
-    if slot.kind == PrizeSlotConfig.KIND_GIFT:
+        return label, None, kind
+    if kind == PrizeSlotConfig.KIND_GIFT:
         gift = slot.telegram_gift
         label = override or (gift.resolve_title("en")[:24] if gift else None)
-        return label, _gift_image_url(gift)
-    if slot.kind == PrizeSlotConfig.KIND_NFT:
+        return label, _gift_image_url(gift), kind
+    if kind == PrizeSlotConfig.KIND_NFT:
         asset = slot.nft_asset
         slug = (getattr(asset, "slug", None) or "")[:24]
         label = override or (slug or None)
-        return label, _nft_image_url(asset)
-    return None, None
+        return label, _nft_image_url(asset), kind
+    if kind == PrizeSlotConfig.KIND_PREMIUM:
+        months = int(slot.premium_months or 0)
+        label = override or (f"Prem {months}m" if months in {3, 6, 12} else None)
+        return label, None, kind
+    return None, None, kind
 
 
 def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -116,10 +123,11 @@ def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
     for index, entry in enumerate(entries):
         place = index + 1
         slot = _slot_for_place(place, slots)
-        label, image = format_prize_chip(slot)
+        label, image, kind = format_prize_chip(slot)
         row = dict(entry)
         row["prize_label"] = label
         row["prize_image_url"] = image
+        row["prize_kind"] = kind
         out.append(row)
     return out
 
@@ -171,7 +179,14 @@ def _create_awards_for_week(week: PrizeContestWeek) -> int:
                 "place": place,
                 "total_spent": Decimal(row["total_spent"]),
                 "kind": slot.kind,
-                "stars_amount": int(slot.stars_amount or 0),
+                "stars_amount": int(slot.stars_amount or 0)
+                if slot.kind == PrizeSlotConfig.KIND_STARS
+                else 0,
+                "premium_months": (
+                    int(slot.premium_months)
+                    if slot.kind == PrizeSlotConfig.KIND_PREMIUM and slot.premium_months
+                    else None
+                ),
                 "telegram_gift": slot.telegram_gift if slot.kind == PrizeSlotConfig.KIND_GIFT else None,
                 "nft_asset": slot.nft_asset if slot.kind == PrizeSlotConfig.KIND_NFT else None,
                 "status": PrizeAward.STATUS_PENDING,
@@ -307,6 +322,19 @@ def fulfill_award(award_id) -> PrizeAward:
                     "updated_at",
                 ]
             )
+            return award
+
+        if award.kind == PrizeAward.KIND_PREMIUM:
+            # Display-only prize: shown on the board, not stored in any inventory.
+            months = int(award.premium_months or 0)
+            award.status = PrizeAward.STATUS_SKIPPED
+            award.failure_code = "DISPLAY_ONLY"
+            award.failure_reason = (
+                f"premium {months}m is display-only (no inventory grant)"
+                if months
+                else "premium is display-only (no inventory grant)"
+            )
+            award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
             return award
 
         award.status = PrizeAward.STATUS_FAILED

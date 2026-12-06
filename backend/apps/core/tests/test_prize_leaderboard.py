@@ -138,6 +138,53 @@ class PrizeLeaderboardTests(TestCase):
         bal = RewardBalance.objects.get(user=self.buyer, asset_symbol="STARS")
         self.assertEqual(bal.available, Decimal("250"))
 
+    def test_premium_chip_display_only_no_inventory(self):
+        self.cfg.prize_leaderboard_enabled = True
+        self.cfg.save(update_fields=["prize_leaderboard_enabled"])
+        PrizeSlotConfig.objects.create(
+            place=1,
+            kind=PrizeSlotConfig.KIND_PREMIUM,
+            premium_months=3,
+        )
+        _week_key, start, end = tashkent_week_bounds(now=self.now)
+        self._complete_order(user=self.buyer, amount="10000.00", when=start + (end - start) / 2)
+        with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+            payload = build_prize_payload(now=self.now)
+        self.assertIsNotNone(payload)
+        assert payload is not None
+        self.assertEqual(payload["entries"][0]["prize_kind"], "premium")
+        self.assertEqual(payload["entries"][0]["prize_label"], "Prem 3m")
+        self.assertIsNone(payload["entries"][0]["prize_image_url"])
+
+        ends = self.now - timedelta(hours=1)
+        starts = ends - timedelta(days=7)
+        week = PrizeContestWeek.objects.create(
+            week_key="2026-WPREM",
+            starts_at=starts,
+            ends_at=ends,
+            status=PrizeContestWeek.STATUS_CLOSED,
+        )
+        award = PrizeAward.objects.create(
+            contest_week=week,
+            user=self.buyer,
+            place=1,
+            total_spent=Decimal("1000.00"),
+            kind=PrizeAward.KIND_PREMIUM,
+            premium_months=3,
+            status=PrizeAward.STATUS_PENDING,
+            idempotency_key=f"prize:{week.week_key}:{self.buyer.id}:1",
+        )
+        result = fulfill_award(award.id)
+        self.assertEqual(result.status, PrizeAward.STATUS_SKIPPED)
+        self.assertEqual(result.failure_code, "DISPLAY_ONLY")
+        self.assertEqual(UserGift.objects.filter(user=self.buyer).count(), 0)
+        self.assertEqual(
+            RewardLedgerEntry.objects.filter(
+                idempotency_key=award.idempotency_key,
+            ).count(),
+            0,
+        )
+
 
 class PrizeGiftInventoryTests(TestCase):
     def setUp(self):

@@ -28,6 +28,12 @@ msgstr "Операции"
 msgid "Users"
 msgstr "Пользователи"
 
+msgid "Visitors today"
+msgstr "Посетители сегодня"
+
+msgid "Unique Mini App users · your local day"
+msgstr "Уникальные пользователи Mini App · ваш локальный день"
+
 msgid "Cases"
 msgstr "Кейсы"
 

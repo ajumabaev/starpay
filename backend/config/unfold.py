@@ -30,7 +30,7 @@ UNFOLD = {
     "LANGUAGES": {
         "action": reverse_lazy("admin:set_language"),
     },
-    "ENVIRONMENT": "apps.core.admin_dashboard.environment_callback",
+    # No ENVIRONMENT badge (Production / Development) in the admin chrome.
     "DASHBOARD_CALLBACK": "apps.core.admin_dashboard.dashboard_callback",
     "LOGIN": {
         "redirect_after": lambda request: reverse_lazy("admin:index"),

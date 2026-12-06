@@ -209,15 +209,65 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "icon": "task_alt",
                 "link": _admin_link("core", "taskdefinition"),
             },
+            {
+                "title": _("Prize leaderboard slots"),
+                "icon": "emoji_events",
+                "link": _admin_link("core", "prizeslotconfig"),
+            },
+            {
+                "title": _("Prize contest weeks"),
+                "icon": "calendar_month",
+                "link": _admin_link("core", "prizecontestweek"),
+            },
+            {
+                "title": _("Prize awards"),
+                "icon": "military_tech",
+                "link": _admin_link("core", "prizeaward"),
+            },
         ]
     )
 
 
-def _metric_cards() -> list[dict[str, Any]]:
-    """Dashboard cards — short Redis cache so admin home does not hammer DB/docker on every click."""
+def _tz_key(tz) -> str:
+    return str(getattr(tz, "key", None) or tz)
+
+
+def _today_start_local(*, now=None, tz=None):
+    """Start of calendar day in the admin's active timezone, as aware UTC."""
+    from datetime import timezone as dt_timezone
+
+    aware = now or timezone.now()
+    if timezone.is_naive(aware):
+        aware = timezone.make_aware(aware, dt_timezone.utc)
+    active_tz = tz or timezone.get_current_timezone()
+    local = aware.astimezone(active_tz)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt_timezone.utc)
+
+
+def _visitors_today(*, now=None, tz=None) -> int:
+    """Unique Mini App users with analytics activity since local midnight for ``tz``."""
+    from .models import AnalyticsEvent
+
+    day_start = _today_start_local(now=now, tz=tz)
+    return (
+        AnalyticsEvent.objects.filter(created_at__gte=day_start, user_id__isnull=False)
+        .values("user_id")
+        .distinct()
+        .count()
+    )
+
+
+def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
+    """Dashboard cards — short Redis cache so admin home does not hammer DB/docker on every click.
+
+    Calendar metrics (visitors today) use the staff member's activated timezone
+    (StaffTimezoneMiddleware / browser detect). Rolling 24h metrics stay absolute.
+    """
     from django.core.cache import cache
 
-    cache_key = "admin:dashboard:metric_cards:v1"
+    active_tz = tz or timezone.get_current_timezone()
+    tz_name = _tz_key(active_tz)
+    cache_key = f"admin:dashboard:metric_cards:v3:{tz_name}"
     cached = cache.get(cache_key)
     if isinstance(cached, list) and cached:
         return cached
@@ -240,10 +290,16 @@ def _metric_cards() -> list[dict[str, Any]]:
         or 0
     )
     users = User.objects.filter(telegram_id__isnull=False).count()
+    visitors_today = _visitors_today(now=now, tz=active_tz)
     pending = BuyOrder.objects.filter(status=BuyOrder.STATUS_PENDING_PAYMENT).count()
 
     cards = [
         {"label": str(_("Users")), "value": _fmt(users), "hint": str(_("Telegram accounts"))},
+        {
+            "label": str(_("Visitors today")),
+            "value": _fmt(visitors_today),
+            "hint": str(_("Unique Mini App users · your local day")),
+        },
         {"label": str(_("Orders 24h")), "value": _fmt(orders_24h), "hint": str(_("Created"))},
         {"label": str(_("Completed 24h")), "value": _fmt(completed_24h), "hint": str(_("Fulfilled"))},
         {"label": str(_("USDT volume 24h")), "value": _fmt(volume), "hint": str(_("Completed"))},
@@ -300,20 +356,14 @@ def acquisition_source_stats(*, limit: int = 20) -> list[dict[str, Any]]:
 
 
 def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
+    # StaffTimezoneMiddleware already activated the admin's local TZ for this request.
     context.update(
         {
-            "dashboard_metric_cards": _metric_cards(),
+            "dashboard_metric_cards": _metric_cards(tz=timezone.get_current_timezone()),
             "dashboard_acquisition_sources": acquisition_source_stats(),
             "dashboard_monitoring_apps": build_monitoring_apps(),
             "dashboard_config_apps": build_config_apps(),
             "dashboard_settings_link": build_settings_link(),
-            "dashboard_generated_at": timezone.now(),
         }
     )
     return context
-
-
-def environment_callback(request):
-    from django.conf import settings
-
-    return [_("Production") if not settings.DEBUG else _("Development"), "danger" if not settings.DEBUG else "warning"]

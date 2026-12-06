@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowClockwise, ChartLine, Clock, Question, Trophy, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ChartLine, Clock, Question, Trophy, UsersThree } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -33,6 +33,8 @@ export type LeaderboardEntry = {
   prize_label?: string | null;
   /** Optional gift/NFT cover URL when the prize is an item, not stars. */
   prize_image_url?: string | null;
+  /** Slot kind: stars | gift | nft | premium — controls chip icon (stars mark only for stars). */
+  prize_kind?: string | null;
 };
 
 export type LeaderboardCycleBounds = {
@@ -237,7 +239,10 @@ function PrizeLeaderboardRow({
   showPrize?: boolean;
   className?: string;
 }) {
-  const prizeLabel = (entry.prize_label ?? "").trim() || "—";
+  const prizeLabel = (entry.prize_label ?? "").trim();
+  const hasPrize = Boolean(prizeLabel || entry.prize_image_url);
+  const prizeKind = (entry.prize_kind ?? "").trim().toLowerCase();
+  const showStarsMark = prizeKind === "" || prizeKind === "stars";
   const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
   const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
   const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
@@ -288,7 +293,7 @@ function PrizeLeaderboardRow({
             >
               <img src={entry.prize_image_url} alt="" className="h-full w-full object-cover" />
             </span>
-          ) : prizeLabel !== "—" ? (
+          ) : hasPrize ? (
             <span
               className={cn(
                 "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
@@ -296,20 +301,17 @@ function PrizeLeaderboardRow({
               )}
               title={prizeLabel}
             >
-              <span className="text-[11px] font-semibold leading-none tabular-nums">{prizeLabel}</span>
-              <StarsMark className="h-3 w-3 shrink-0" />
+              <span
+                className={cn(
+                  "font-semibold leading-none",
+                  showStarsMark ? "text-[11px] tabular-nums" : "text-[9px] tracking-tight",
+                )}
+              >
+                {prizeLabel}
+              </span>
+              {showStarsMark ? <StarsMark className="h-3 w-3 shrink-0" /> : null}
             </span>
-          ) : (
-            <span
-              className={cn(
-                "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center text-muted-foreground",
-                CHIP_BG,
-              )}
-              aria-hidden
-            >
-              <X size={16} weight="bold" />
-            </span>
-          )}
+          ) : null}
         </div>
       ) : null}
       <span
@@ -372,6 +374,15 @@ export function HomeLeaderboardCard({
     }
     return (data?.[period] ?? []).slice(0, LEADERBOARD_MAX);
   }, [data, period, prizeMode]);
+  // Hide prize column until at least one active slot is configured (no empty "—" chips).
+  const showPrizeColumn = useMemo(
+    () =>
+      prizeMode &&
+      entries.some(
+        (entry) => Boolean((entry.prize_label ?? "").trim() || entry.prize_image_url),
+      ),
+    [entries, prizeMode],
+  );
 
   // Stamp when this payload object arrived so the countdown can age remaining_ms
   // across tab switches / effect remounts without rewinding to fetch-time.
@@ -644,7 +655,7 @@ export function HomeLeaderboardCard({
                   locale={locale}
                   currencyId={currencyId}
                   publicConfig={publicConfig}
-                  showPrize={prizeMode}
+                  showPrize={showPrizeColumn}
                 />
               );
             })}
@@ -680,7 +691,7 @@ export function HomeLeaderboardCard({
               locale={locale}
               currencyId={currencyId}
               publicConfig={publicConfig}
-              showPrize={prizeMode}
+              showPrize={showPrizeColumn}
             />
           </div>
         </div>

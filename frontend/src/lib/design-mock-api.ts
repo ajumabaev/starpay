@@ -24,6 +24,9 @@ const MOCK_BASIC_PLAN = {
   duration_days: 30,
 };
 
+const MOCK_VIEWER_TZ =
+  (typeof Intl !== "undefined" && Intl.DateTimeFormat().resolvedOptions().timeZone) || "UTC";
+
 const MOCK_ME = {
   id: 1,
   telegram_id: 100001,
@@ -31,7 +34,8 @@ const MOCK_ME = {
   telegram_first_name: "Star",
   telegram_last_name: "Pay",
   locale: "en",
-  timezone: "Asia/Tashkent",
+  // Mini App / market dates follow the viewer's local TZ; only prize week is Tashkent.
+  timezone: MOCK_VIEWER_TZ,
   preferred_currency: "USD",
   privacy_transparent: true,
   privacy_show_channel: true,
@@ -772,7 +776,9 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         name,
         total_spent: (base - i * Math.max(1_500, Math.floor(base / 40))).toFixed(2),
         photo_url: null as string | null,
-        prize_label: withPrizes ? (["+1", "+1", "+1"][i] ?? null) : null,
+        prize_label: withPrizes ? (["+500", "Prem 3m", "+1"][i] ?? null) : null,
+        prize_kind: withPrizes ? (["stars", "premium", "stars"][i] ?? null) : null,
+        prize_image_url: null as string | null,
       }));
     const serverNow = iso(0);
     const withCycle = (startsDelta: number, endsDelta: number, timezone: string) => ({
@@ -782,12 +788,13 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       remaining_ms: Math.max(0, endsDelta),
     });
     const periods = {
-      daily: withCycle(-12 * 3_600_000, 12 * 3_600_000, "Asia/Tashkent"),
-      weekly: withCycle(-3 * 86_400_000, 4 * 86_400_000, "Asia/Tashkent"),
-      monthly: withCycle(-10 * 86_400_000, 20 * 86_400_000, "Asia/Tashkent"),
+      // Periodic boards follow the viewer's local TZ (same as production API).
+      daily: withCycle(-12 * 3_600_000, 12 * 3_600_000, MOCK_VIEWER_TZ),
+      weekly: withCycle(-3 * 86_400_000, 4 * 86_400_000, MOCK_VIEWER_TZ),
+      monthly: withCycle(-10 * 86_400_000, 20 * 86_400_000, MOCK_VIEWER_TZ),
     };
-    // Design preview: NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE=0 → classic periodic tabs.
-    const prizeOn = process.env.NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE !== "0";
+    // Design preview: prizes off by default; set NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE=1 to preview.
+    const prizeOn = process.env.NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE === "1";
     const prizeEntries = board(640_000, true);
     return {
       mode: prizeOn ? "prize" : "periodic",

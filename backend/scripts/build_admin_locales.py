@@ -5,6 +5,8 @@ import polib
 translations = {
     "ru": {
         "Dashboard": "Панель",
+        "Visitors today": "Посетители сегодня",
+        "Unique Mini App users · your local day": "Уникальные пользователи Mini App · ваш локальный день",
         "Metrics": "Метрики",
         "Monitoring": "Мониторинг",
         "Configuration": "Конфигурация",
@@ -64,6 +66,8 @@ translations = {
     },
     "uz": {
         "Dashboard": "Boshqaruv paneli",
+        "Visitors today": "Bugungi tashriflar",
+        "Unique Mini App users · your local day": "Unique Mini App foydalanuvchilar · mahalliy kun",
         "Metrics": "Metrikalar",
         "Monitoring": "Monitoring",
         "Configuration": "Konfiguratsiya",

@@ -10,22 +10,6 @@
   x-data="{ path: (window.location.hash || '#metrics').slice(1) }"
   x-init="window.addEventListener('hashchange', () => { path = (window.location.hash || '#metrics').slice(1) })"
 >
-  <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-    <div>
-      <h1 class="text-xl font-semibold text-font-important-light dark:text-font-important-dark">
-        {% trans "Dashboard" %}
-      </h1>
-      <p class="text-sm text-muted-foreground">
-        {% trans "Metrics, monitoring and configuration shortcuts." %}
-        {% if dashboard_generated_at %}
-          <span class="whitespace-nowrap">
-            {% blocktrans with ts=dashboard_generated_at|date:"Y-m-d H:i" %}Updated {{ ts }}{% endblocktrans %}
-          </span>
-        {% endif %}
-      </p>
-    </div>
-  </div>
-
   <div class="border-b border-base-200 dark:border-base-800">
     <nav class="-mb-px flex flex-wrap items-center gap-1" aria-label="{% trans 'Dashboard sections' %}">
       <a

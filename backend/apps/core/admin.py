@@ -3077,8 +3077,17 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
 
 @admin.register(PrizeSlotConfig, site=admin_site)
 class PrizeSlotConfigAdmin(UnfoldModelAdmin):
-    list_display = ("place", "kind", "stars_amount", "telegram_gift", "nft_asset", "is_active", "updated_at")
-    list_filter = ("kind", "is_active")
+    list_display = (
+        "place",
+        "kind",
+        "stars_amount",
+        "premium_months",
+        "telegram_gift",
+        "nft_asset",
+        "is_active",
+        "updated_at",
+    )
+    list_filter = ("kind", "is_active", "premium_months")
     list_editable = ("is_active",)
     search_fields = ("label_override", "telegram_gift__gift_id", "nft_asset__slug")
     autocomplete_fields = ("telegram_gift", "nft_asset")
@@ -3087,6 +3096,7 @@ class PrizeSlotConfigAdmin(UnfoldModelAdmin):
         "place",
         "kind",
         "stars_amount",
+        "premium_months",
         "telegram_gift",
         "nft_asset",
         "label_override",
@@ -3111,10 +3121,11 @@ class PrizeAwardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user",
         "kind",
         "stars_amount",
+        "premium_months",
         "status",
         "updated_at",
     )
-    list_filter = ("status", "kind")
+    list_filter = ("status", "kind", "premium_months")
     search_fields = ("idempotency_key", "user__telegram_username", "user__id")
     autocomplete_fields = ("user", "contest_week", "telegram_gift", "nft_asset")
     ordering = ("-created_at",)
@@ -3125,6 +3136,7 @@ class PrizeAwardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "total_spent",
         "kind",
         "stars_amount",
+        "premium_months",
         "telegram_gift",
         "nft_asset",
         "status",

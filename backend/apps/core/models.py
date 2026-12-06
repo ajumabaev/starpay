@@ -3364,10 +3364,18 @@ class PrizeSlotConfig(models.Model):
     KIND_STARS = "stars"
     KIND_GIFT = "gift"
     KIND_NFT = "nft"
+    KIND_PREMIUM = "premium"
     KIND_CHOICES = (
         (KIND_STARS, _("Stars (reward balance)")),
         (KIND_GIFT, _("Telegram gift (inventory)")),
         (KIND_NFT, _("NFT (inventory)")),
+        (KIND_PREMIUM, _("Premium (display only — no inventory)")),
+    )
+
+    PREMIUM_MONTHS_CHOICES = (
+        (3, _("3 months")),
+        (6, _("6 months")),
+        (12, _("12 months")),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -3376,6 +3384,12 @@ class PrizeSlotConfig(models.Model):
     stars_amount = models.PositiveIntegerField(
         default=0,
         help_text="Stars credited to reward balance when kind=stars.",
+    )
+    premium_months = models.PositiveSmallIntegerField(
+        choices=PREMIUM_MONTHS_CHOICES,
+        null=True,
+        blank=True,
+        help_text="Premium duration shown on the leaderboard chip. Display only — not granted to inventory.",
     )
     telegram_gift = models.ForeignKey(
         TelegramGift,
@@ -3409,6 +3423,25 @@ class PrizeSlotConfig(models.Model):
 
     def __str__(self) -> str:
         return f"prize-slot place={self.place} kind={self.kind}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        errors: dict[str, str] = {}
+        if self.kind == self.KIND_STARS:
+            if int(self.stars_amount or 0) <= 0:
+                errors["stars_amount"] = "Set stars amount for kind=stars."
+        elif self.kind == self.KIND_GIFT:
+            if self.telegram_gift_id is None:
+                errors["telegram_gift"] = "Pick a Telegram gift for kind=gift."
+        elif self.kind == self.KIND_NFT:
+            if self.nft_asset_id is None:
+                errors["nft_asset"] = "Pick an NFT asset for kind=nft."
+        elif self.kind == self.KIND_PREMIUM:
+            if self.premium_months not in {3, 6, 12}:
+                errors["premium_months"] = "Pick 3 / 6 / 12 months for kind=premium."
+        if errors:
+            raise ValidationError(errors)
 
 
 class PrizeContestWeek(models.Model):
@@ -3503,6 +3536,7 @@ class PrizeAward(models.Model):
     KIND_STARS = PrizeSlotConfig.KIND_STARS
     KIND_GIFT = PrizeSlotConfig.KIND_GIFT
     KIND_NFT = PrizeSlotConfig.KIND_NFT
+    KIND_PREMIUM = PrizeSlotConfig.KIND_PREMIUM
     KIND_CHOICES = PrizeSlotConfig.KIND_CHOICES
 
     STATUS_PENDING = "pending"
@@ -3529,6 +3563,12 @@ class PrizeAward(models.Model):
     total_spent = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0"))
     kind = models.CharField(max_length=16, choices=KIND_CHOICES)
     stars_amount = models.PositiveIntegerField(default=0)
+    premium_months = models.PositiveSmallIntegerField(
+        choices=PrizeSlotConfig.PREMIUM_MONTHS_CHOICES,
+        null=True,
+        blank=True,
+        help_text="Copied from slot when kind=premium. Display-only; payout marks skipped.",
+    )
     telegram_gift = models.ForeignKey(
         TelegramGift,
         on_delete=models.SET_NULL,
