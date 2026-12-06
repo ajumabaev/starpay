@@ -429,9 +429,9 @@ export const ONBOARDING_FLOWS: Record<string, OnboardingFlowDef> = {
     pageMark: "/orders/all",
     stepIds: ["orders.tabs", "orders.card"],
   },
-  "/tasks/special": {
-    id: "/tasks/special",
-    pageMark: "/tasks/special",
+  "/tasks": {
+    id: "/tasks",
+    pageMark: "/tasks",
     stepIds: ["tasks.tabs", "tasks.card"],
   },
   "/gifts/detail": {

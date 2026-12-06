@@ -1,7 +1,14 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { TasksTabPage } from "@/components/tasks/tasks-tab-page";
+import { isLocale } from "@/lib/i18n/locale";
 
-export default function TasksSpecialPage() {
-  return <TasksTabPage tab="special" />;
+/** Legacy tab route → unified tasks page. */
+export default async function TasksSpecialRedirect({
+  params,
+}: {
+  params: Promise<{ lang: string }>;
+}) {
+  const { lang } = await params;
+  const locale = isLocale(lang) ? lang : "en";
+  redirect(`/${locale}/tasks`);
 }

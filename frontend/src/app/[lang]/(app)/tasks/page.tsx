@@ -1,13 +1,7 @@
-import { redirect } from "next/navigation";
+"use client";
 
-import { isLocale } from "@/lib/i18n/locale";
+import { TasksTabPage } from "@/components/tasks/tasks-tab-page";
 
-export default async function TasksIndexPage({
-  params,
-}: {
-  params: Promise<{ lang: string }>;
-}) {
-  const { lang } = await params;
-  const locale = isLocale(lang) ? lang : "en";
-  redirect(`/${locale}/tasks/special`);
+export default function TasksPage() {
+  return <TasksTabPage tab="tasks" />;
 }

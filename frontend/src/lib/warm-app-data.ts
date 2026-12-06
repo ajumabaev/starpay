@@ -143,10 +143,16 @@ export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
       apiFetch<SubscriptionPlansResponse>("/subscriptions/plans"),
     ).catch(() => undefined),
     authed
-      ? fetchQueryCache("tasks:list:special", async () => {
-          const data = await apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=5");
-          return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
-        }).catch(() => undefined)
+      ? Promise.all(
+          (["special", "referrals", "buys"] as const).map((tab) =>
+            fetchQueryCache(`tasks:section:${tab}`, async () => {
+              const data = await apiFetch<TasksPage>(
+                `/tasks?tab=${tab}&page=1&page_size=50`,
+              );
+              return data.items ?? [];
+            }).catch(() => undefined),
+          ),
+        )
       : Promise.resolve(),
     fetchQueryCache(giftsListCacheKey(locale, userKey), async () => {
       const data = await apiFetch<{ items: TelegramGift[]; total: number }>(
@@ -245,12 +251,14 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   }
   if (path.includes("/tasks")) {
     if (userKey == null) return;
-    run(() =>
-      fetchQueryCache("tasks:list:special", async () => {
-        const data = await apiFetch<TasksPage>("/tasks?tab=special&page=1&page_size=5");
-        return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
-      }),
-    );
+    for (const tab of ["special", "referrals", "buys"] as const) {
+      run(() =>
+        fetchQueryCache(`tasks:section:${tab}`, async () => {
+          const data = await apiFetch<TasksPage>(`/tasks?tab=${tab}&page=1&page_size=50`);
+          return data.items ?? [];
+        }),
+      );
+    }
     return;
   }
   if (path.includes("/referral")) {

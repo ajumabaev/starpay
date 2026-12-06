@@ -13,7 +13,7 @@ const DATA_ROUTES = [
   "/nfts",
   "/gifts",
   "/orders/all",
-  "/tasks/special",
+  "/tasks",
   "/referral",
   "/subscriptions",
   "/balance",
@@ -33,8 +33,7 @@ export function RouteWarmup() {
     }
     router.prefetch("/orders/completed");
     router.prefetch("/orders/cancelled");
-    router.prefetch("/tasks/referrals");
-    router.prefetch("/tasks/buys");
+    router.prefetch("/tasks/giveaways");
     router.prefetch("/profile");
     router.prefetch("/rewards/withdraw");
     router.prefetch("/inventory/history");

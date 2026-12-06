@@ -59,7 +59,7 @@ export const APP_PRIMARY_NAV: AppNavItem[] = [
   },
   {
     id: "tasks",
-    href: "/tasks/special",
+    href: "/tasks",
     labelKey: "navTasks",
     match: (p) => p === "/tasks" || p.startsWith("/tasks/"),
     Icon: Coins,

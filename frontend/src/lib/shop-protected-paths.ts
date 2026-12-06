@@ -25,7 +25,7 @@ const PREFIXES = [
   "/rewards/",
   "/subscriptions/",
   "/inventory/",
-  "/tasks/referrals",
+  "/tasks",
 ] as const;
 
 /** Browser guests must sign in before these shop routes (Mini App uses normal boot auth). */

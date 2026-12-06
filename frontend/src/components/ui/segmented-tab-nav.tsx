@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
 
@@ -7,6 +9,8 @@ export type TabNavItem = {
   id: string;
   href: string;
   label: string;
+  /** Optional leading icon (left of label). */
+  icon?: ReactNode;
 };
 
 export function SegmentedTabNav({
@@ -30,7 +34,7 @@ export function SegmentedTabNav({
             role="tab"
             aria-selected={active}
             className={cn(
-              "flex h-[50px] flex-1 items-center justify-center rounded-full px-2 py-2",
+              "flex h-[50px] flex-1 items-center justify-center gap-2 rounded-full px-2 py-2",
               "text-center text-xs font-semibold transition sm:text-sm",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
@@ -38,7 +42,12 @@ export function SegmentedTabNav({
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {item.label}
+            {item.icon ? (
+              <span className="inline-flex shrink-0 items-center justify-center" aria-hidden>
+                {item.icon}
+              </span>
+            ) : null}
+            <span className="truncate">{item.label}</span>
           </LocalizedLink>
         );
       })}
