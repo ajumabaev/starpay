@@ -31,6 +31,9 @@ msgstr "Пользователи"
 msgid "Visitors today"
 msgstr "Посетители сегодня"
 
+msgid "Total visitors"
+msgstr "Всего посетителей"
+
 msgid "Total users"
 msgstr "Всего пользователей"
 
@@ -54,6 +57,9 @@ msgstr "Техработа"
 
 msgid "Acquisition sources"
 msgstr "Источники привлечения"
+
+msgid "Acquisition source"
+msgstr "Источник привлечения"
 
 msgid "Organic"
 msgstr "Органическое"
@@ -565,6 +571,54 @@ msgstr "Фамилия"
 
 msgid "ID"
 msgstr "ID"
+
+msgid "Last login"
+msgstr "Последний вход"
+
+msgid "Last bot interaction"
+msgstr "Последний контакт с ботом"
+
+msgid "Last Mini App activity"
+msgstr "Последняя активность Mini App"
+
+msgid "Bot blocked"
+msgstr "Бот заблокирован"
+
+msgid "Bot blocked at"
+msgstr "Бот заблокирован в"
+
+msgid "Activity"
+msgstr "Активность"
+
+msgid "Last seen at"
+msgstr "Последний раз был"
+
+msgid "Online"
+msgstr "Онлайн"
+
+msgid "Offline"
+msgstr "Офлайн"
+
+msgid "Sessions / presence"
+msgstr "Сессии / присутствие"
+
+msgid "Sessions"
+msgstr "Сессии"
+
+msgid "Frozen"
+msgstr "Заморожен"
+
+msgid "Balance"
+msgstr "Баланс"
+
+msgid "Subscription"
+msgstr "Подписка"
+
+msgid "Adjust reward balance"
+msgstr "Баланс"
+
+msgid "Manage subscription"
+msgstr "Подписка"
 
 msgid "Price, crystals"
 msgstr "Цена, кристаллы"
@@ -1326,10 +1380,19 @@ msgid "Buy margin, %"
 msgstr "Наценка покупки, %"
 
 msgid "Buy order"
-msgstr "Ордер на покупку"
+msgstr "Заказ"
 
 msgid "Buy orders"
-msgstr "Ордера на покупку"
+msgstr "Заказы"
+
+msgid "Order №"
+msgstr "Номер"
+
+msgid "Number"
+msgstr "Номер"
+
+msgid "Id"
+msgstr "ID"
 
 msgid "Cancelled"
 msgstr "Отменён"
@@ -1588,10 +1651,10 @@ msgid "Only one payment card is allowed. Edit the existing card."
 msgstr "Допускается только одна платёжная карта. Измените существующую."
 
 msgid "Orders"
-msgstr "Ордера"
+msgstr "Заказы"
 
 msgid "Orders 24h"
-msgstr "Ордера за 24ч"
+msgstr "Заказы за 24ч"
 
 msgid "Paid"
 msgstr "Оплачен"

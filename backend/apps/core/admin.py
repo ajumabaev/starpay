@@ -1285,8 +1285,9 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "invitee_stages_summary",
         "referrer_earnings_summary",
         "tasks_progress_summary",
-        "presence_summary",
-        "session_stats_summary",
+        "presence_activity",
+        "presence_last_seen_at",
+        "presence_source",
         "recent_sessions_html",
         "risk_summary_html",
         "risk_incentives_html",
@@ -1312,11 +1313,8 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             {
                 "fields": (
                     "is_blocked",
-                    "money_ops_frozen",
-                    "reward_balance_frozen",
-                    "nft_inventory_frozen",
+                    "account_frozen",
                     "is_active",
-                    "is_staff",
                 ),
             },
         ),
@@ -1326,7 +1324,6 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 "fields": (
                     "referred_by_display",
                     "acquisition_source",
-                    "acquisition_source_at",
                     "reward_balance_summary",
                     "invitee_stages_summary",
                     "referrer_earnings_summary",
@@ -1347,11 +1344,12 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             },
         ),
         (
-            _("Sessions / presence"),
+            _("Sessions"),
             {
                 "fields": (
-                    "presence_summary",
-                    "session_stats_summary",
+                    "presence_activity",
+                    "presence_last_seen_at",
+                    "presence_source",
                     "recent_sessions_html",
                 ),
             },
@@ -1423,7 +1421,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             return "—"
         return self._user_admin_link(obj.referred_by)
 
-    @admin.display(description=_("Reward balance"))
+    @admin.display(description=_("Balance"))
     def reward_balance_summary(self, obj: User | None = None):
         if obj is None:
             return "—"
@@ -1786,10 +1784,13 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         )
         return HttpResponseRedirect("../")
 
-    @admin.display(description=_("Online / last seen"))
-    def presence_summary(self, obj: User | None = None):
+    def _presence_snapshot(self, obj: User | None) -> dict:
         if obj is None:
-            return "—"
+            return {"activity": "—", "last_seen": "—", "source": "—"}
+        cached = getattr(obj, "_admin_presence_snapshot", None)
+        if isinstance(cached, dict):
+            return cached
+
         from datetime import datetime, timezone as dt_timezone
 
         from django.utils.formats import localize
@@ -1808,40 +1809,25 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             )
         elif stats.last_session_at:
             last_label = localize(stats.last_session_at.astimezone())
-        status = _("Online now") if online else _("Offline")
-        source = info.get("source") or "—"
-        return format_html(
-            "<div><strong>{}</strong> · source: {}</div><div>last seen: {}</div>",
-            status,
-            source,
-            last_label,
-        )
+        snapshot = {
+            "activity": str(_("Online") if online else _("Offline")),
+            "last_seen": last_label,
+            "source": info.get("source") or "—",
+        }
+        setattr(obj, "_admin_presence_snapshot", snapshot)
+        return snapshot
 
-    @admin.display(description=_("Visit stats"))
-    def session_stats_summary(self, obj: User | None = None):
-        if obj is None:
-            return "—"
-        from django.utils.formats import localize
+    @admin.display(description=_("Activity"))
+    def presence_activity(self, obj: User | None = None):
+        return self._presence_snapshot(obj)["activity"]
 
-        from .user_sessions import compute_session_stats, format_duration
+    @admin.display(description=_("Last seen at"))
+    def presence_last_seen_at(self, obj: User | None = None):
+        return self._presence_snapshot(obj)["last_seen"]
 
-        stats = compute_session_stats(obj.pk)
-        first = localize(stats.first_session_at.astimezone()) if stats.first_session_at else "—"
-        last = localize(stats.last_session_at.astimezone()) if stats.last_session_at else "—"
-        return_rate = f"{float(stats.return_rate_30d or 0):.0%}"
-        return format_html(
-            "<div>sessions: <strong>{}</strong> · 7d: {} · 30d: {}</div>"
-            "<div>avg duration: {} · active days (30d): {} · return rate (30d): {}</div>"
-            "<div>first visit: {} · last visit: {}</div>",
-            stats.total_sessions,
-            stats.sessions_7d,
-            stats.sessions_30d,
-            format_duration(stats.avg_duration_seconds),
-            stats.active_days_30d,
-            return_rate,
-            first,
-            last,
-        )
+    @admin.display(description=_("Source"))
+    def presence_source(self, obj: User | None = None):
+        return self._presence_snapshot(obj)["source"]
 
     @admin.display(description=_("Recent sessions"))
     def recent_sessions_html(self, obj: User | None = None):
@@ -1899,12 +1885,52 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
         # Belt-and-suspenders: never expose privilege fields DjangoUserAdmin may inject.
-        for name in ("is_superuser", "groups", "user_permissions", "password"):
+        for name in ("is_superuser", "groups", "user_permissions", "password", "is_staff"):
             form.base_fields.pop(name, None)
-        return form
+
+        class UserAccessForm(form):
+            account_frozen = forms.BooleanField(
+                label=_("Frozen"),
+                required=False,
+                help_text="",
+            )
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                inst = getattr(self, "instance", None)
+                if inst is not None and getattr(inst, "pk", None):
+                    self.fields["account_frozen"].initial = (
+                        bool(inst.money_ops_frozen)
+                        or bool(inst.reward_balance_frozen)
+                        or bool(inst.nft_inventory_frozen)
+                    )
+                for name in ("is_blocked", "is_active", "account_frozen"):
+                    field = self.fields.get(name)
+                    if field is not None:
+                        field.help_text = ""
+
+            def save(self, commit=True):
+                user_obj = super().save(commit=False)
+                frozen = bool(self.cleaned_data.get("account_frozen"))
+                user_obj.money_ops_frozen = frozen
+                user_obj.reward_balance_frozen = frozen
+                user_obj.nft_inventory_frozen = frozen
+                if commit:
+                    user_obj.save()
+                    self.save_m2m()
+                return user_obj
+
+        return UserAccessForm
 
     def save_model(self, request, obj, form, change):
         from .risk.events import USER_FLAG_EVENTS, record_user_flag_changes
+
+        # Keep freezes in sync when the combined checkbox is submitted.
+        if form is not None and hasattr(form, "cleaned_data") and "account_frozen" in form.cleaned_data:
+            frozen = bool(form.cleaned_data.get("account_frozen"))
+            obj.money_ops_frozen = frozen
+            obj.reward_balance_frozen = frozen
+            obj.nft_inventory_frozen = frozen
 
         previous_frozen = False
         previous_flags: dict[str, bool] = {}
@@ -1957,7 +1983,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     def _user_change_redirect(self, obj):
         return HttpResponseRedirect(reverse("admin:core_user_change", args=[obj.pk]))
 
-    @action(description=_("Adjust reward balance"))
+    @action(description=_("Balance"))
     def adjust_reward(self, request, object_id):
         """Detail action that *is* the form page."""
         obj = self.get_object(request, object_id)
@@ -2119,7 +2145,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         }
         return TemplateResponse(request, "admin/change_form.html", context)
 
-    @action(description=_("Manage subscription"))
+    @action(description=_("Subscription"))
     def manage_subscription(self, request, object_id):
         """Grant or revoke a subscription plan (no payment)."""
         obj = self.get_object(request, object_id)
@@ -2408,8 +2434,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "user",
         "asset",
         "amount_crypto",
-        "recipient",
-        "destination_address",
+        "recipient_display",
         "fiat_currency",
         "amount_fiat",
         "amount_usdt_cost",
@@ -2439,7 +2464,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "updated_at",
         "colored_status",
     )
-    exclude = ("status",)
+    exclude = ("status", "destination_address", "recipient")
     fieldsets = (
         (
             None,
@@ -2451,8 +2476,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "asset",
                     "colored_status",
                     "amount_crypto",
-                    "recipient",
-                    "destination_address",
+                    "recipient_display",
                     "fiat_currency",
                     "amount_fiat",
                     "amount_usdt_cost",
@@ -2495,6 +2519,20 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             },
         ),
     )
+
+    @admin.display(description=_("Recipient"), ordering="recipient")
+    def recipient_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        raw = (obj.recipient or obj.destination_address or "").strip().lstrip("@")
+        if not raw:
+            return "—"
+        url = f"https://t.me/{raw}"
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>',
+            url,
+            url,
+        )
 
     @admin.display(description=_("Status"))
     def colored_status(self, obj):

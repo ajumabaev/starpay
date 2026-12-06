@@ -199,47 +199,14 @@ class User(AbstractUser):
     locale = models.CharField(max_length=5, default="en")
     timezone = models.CharField(max_length=64, default="UTC")
     preferred_currency = models.CharField(max_length=3, default="USD")
-    is_blocked = models.BooleanField(
-        default=False,
-        help_text="Mini App ban: blocks API mutations and money settlement/fulfillment.",
-    )
-    bot_blocked = models.BooleanField(
-        default=False,
-        help_text=(
-            "User blocked the Telegram bot (or chat is inaccessible). "
-            "Broadcasts still attempt delivery; cleared on successful send or inbound touch."
-        ),
-    )
+    is_blocked = models.BooleanField(default=False)
+    bot_blocked = models.BooleanField(default=False)
     bot_blocked_at = models.DateTimeField(null=True, blank=True)
-    last_bot_interaction_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="Last inbound contact with the Telegram bot (e.g. /start).",
-    )
-    last_miniapp_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="Last Mini App / website activity (login, session, page view, heartbeat).",
-    )
-    money_ops_frozen = models.BooleanField(
-        default=False,
-        help_text=(
-            "Soft freeze: user can browse Mini App, but all money ops are blocked "
-            "(buy Stars/Premium/gifts/NFT, top-up, withdraw, subscription, NFT withdraw). "
-            "Does not show the blocked splash screen."
-        ),
-    )
-    reward_balance_frozen = models.BooleanField(
-        default=False,
-        help_text=(
-            "When True, Stars debits (buy, withdraw, NFT fees) and balance top-ups "
-            "are blocked; pending top-up credits are held."
-        ),
-    )
-    nft_inventory_frozen = models.BooleanField(
-        default=False,
-        help_text="When True, user cannot list/unlist/withdraw NFTs or buy from inventory.",
-    )
+    last_bot_interaction_at = models.DateTimeField(null=True, blank=True)
+    last_miniapp_at = models.DateTimeField(null=True, blank=True)
+    money_ops_frozen = models.BooleanField(default=False)
+    reward_balance_frozen = models.BooleanField(default=False)
+    nft_inventory_frozen = models.BooleanField(default=False)
     # Privacy: default True = transparent (appear in public surfaces).
     privacy_transparent = models.BooleanField(default=True)
     privacy_show_channel = models.BooleanField(default=True)
@@ -273,16 +240,8 @@ class User(AbstractUser):
         blank=True,
         default="",
         db_index=True,
-        help_text=(
-            "Where the user first arrived from (Telegram /start payload that is not a "
-            "referral code), e.g. instagram. Empty = organic / unknown."
-        ),
     )
-    acquisition_source_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When acquisition_source was first set.",
-    )
+    acquisition_source_at = models.DateTimeField(null=True, blank=True)
 
 
 class AppConfigSingleton(models.Model):
