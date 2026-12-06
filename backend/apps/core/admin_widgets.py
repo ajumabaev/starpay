@@ -538,3 +538,79 @@ class DepositGiftGuideMediaField(forms.Field):
                     _("Each guide image needs an upload or an existing media file."),
                     code="invalid",
                 )
+
+
+class UzPhoneWidget(forms.TextInput):
+    """Readonly ``+998`` prefix + national ``XX XXX XX XX`` input."""
+
+    class Media:
+        js = ("core/js/admin_uz_phone.js",)
+        css = {"all": ("core/css/admin_uz_phone.css",)}
+
+    def __init__(self, attrs=None):
+        default = {
+            "autocomplete": "tel-national",
+            "inputmode": "numeric",
+            "spellcheck": "false",
+            "data-starpay-uz-phone": "1",
+            "maxlength": "14",
+            "placeholder": "90 123 45 67",
+            "class": _INPUT_CLASS,
+        }
+        if attrs:
+            default.update(attrs)
+        super().__init__(attrs=default)
+
+    def format_value(self, value):
+        from .phone_uz import format_uz_phone_national
+
+        if value in (None, ""):
+            return ""
+        if isinstance(value, str) and " " in value and not value.strip().startswith("+"):
+            return value
+        return format_uz_phone_national(value)
+
+    def render(self, name, value, attrs=None, renderer=None):
+        final_attrs = self.build_attrs(attrs or {}, {"name": name})
+        widget_id = final_attrs.get("id") or f"id_{name}"
+        final_attrs["id"] = widget_id
+        input_html = super().render(name, value, final_attrs, renderer)
+        return format_html(
+            '<div class="starpay-uz-phone">'
+            '<span class="starpay-uz-phone__prefix" aria-hidden="true">+998</span>'
+            '<div class="starpay-uz-phone__input">{}</div>'
+            "</div>",
+            input_html,
+        )
+
+
+class UzPhoneField(forms.CharField):
+    """Stores E.164 ``+998…``; shows national digits with spaces."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("widget", UzPhoneWidget())
+        kwargs.setdefault("required", False)
+        super().__init__(*args, **kwargs)
+
+    def prepare_value(self, value):
+        from .phone_uz import format_uz_phone_national
+
+        if value in self.empty_values:
+            return ""
+        if isinstance(value, str) and " " in value and not value.strip().startswith("+"):
+            return value
+        return format_uz_phone_national(value)
+
+    def to_python(self, value):
+        from .phone_uz import to_e164_uz
+
+        text = super().to_python(value)
+        if text in self.empty_values:
+            return ""
+        try:
+            return to_e164_uz(text)
+        except ValueError as exc:
+            raise forms.ValidationError(
+                _("Enter a valid Uzbekistan phone number (9 digits)."),
+                code="invalid",
+            ) from exc

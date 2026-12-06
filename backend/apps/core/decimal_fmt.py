@@ -83,7 +83,10 @@ def format_uzs_spaced(value: Any, *, max_places: int = 2) -> str:
 
 
 def parse_uzs_amount(value: Any) -> Decimal | None:
-    """Parse spaced / comma UZS amounts into ``Decimal`` (``None`` if empty)."""
+    """Parse spaced / comma amounts into ``Decimal`` (``None`` if empty).
+
+    Accepts leading-dot fractions (``.01``, ``.002``) and thousand spaces.
+    """
     if value is None:
         return None
     if isinstance(value, Decimal):
@@ -92,6 +95,10 @@ def parse_uzs_amount(value: Any) -> Decimal | None:
     if not text:
         return None
     cleaned = text.replace("\u00a0", " ").replace(" ", "").replace(",", ".")
+    if cleaned.startswith("."):
+        cleaned = f"0{cleaned}"
+    elif cleaned.startswith("-."):
+        cleaned = f"-0{cleaned[1:]}"
     try:
         return Decimal(cleaned)
     except (InvalidOperation, ValueError) as exc:

@@ -32,3 +32,12 @@ class DecimalFmtTests(SimpleTestCase):
         self.assertEqual(format_uzs_spaced(Decimal("100000.10")), "100 000.1")
         self.assertEqual(format_uzs_spaced(Decimal("100000.01")), "100 000.01")
         self.assertEqual(parse_uzs_amount("100 000.01"), Decimal("100000.01"))
+
+    def test_uzs_spaced_usdt_precision_and_leading_dot(self):
+        self.assertEqual(format_uzs_spaced(Decimal("5.000000"), max_places=6), "5")
+        self.assertEqual(format_uzs_spaced(Decimal("5.010000"), max_places=6), "5.01")
+        self.assertEqual(format_uzs_spaced(Decimal("0.002"), max_places=6), "0.002")
+        self.assertEqual(format_uzs_spaced(Decimal("1000.5"), max_places=6), "1 000.5")
+        self.assertEqual(parse_uzs_amount(".01"), Decimal("0.01"))
+        self.assertEqual(parse_uzs_amount(".002"), Decimal("0.002"))
+        self.assertEqual(parse_uzs_amount("1 000.5"), Decimal("1000.5"))

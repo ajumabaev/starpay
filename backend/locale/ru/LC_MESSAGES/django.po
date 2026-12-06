@@ -915,7 +915,7 @@ msgid "Type"
 msgstr "Тип"
 
 msgid "Target count"
-msgstr "Целевое количество"
+msgstr "Количество"
 
 msgid "Channel @username"
 msgstr "@username канала"
@@ -1664,6 +1664,9 @@ msgstr "Вручную"
 msgid "Discount"
 msgstr "Скидка"
 
+msgid "Discount (%)"
+msgstr "Скидка (%)"
+
 msgid "Volume discounts"
 msgstr "Скидка"
 
@@ -1681,6 +1684,9 @@ msgstr "12 месяцев (UZS)"
 
 msgid "Enter a valid UZS price."
 msgstr "Введите корректную цену в UZS."
+
+msgid "Enter a valid Uzbekistan phone number (9 digits)."
+msgstr "Введите корректный номер Узбекистана (9 цифр)."
 
 msgid "Send anonymously"
 msgstr "Отправить анонимно"
@@ -1717,6 +1723,48 @@ msgstr "Активна"
 
 msgid "Inactive_f"
 msgstr "Неактивна"
+
+msgid "Cadence"
+msgstr "Повторность"
+
+msgid "Once"
+msgstr "Одноразовая"
+
+msgid "Daily"
+msgstr "Ежедневно"
+
+msgid "Metric"
+msgstr "Метрика"
+
+msgid "Invite count"
+msgstr "Приглашение"
+
+msgid "Buy count"
+msgstr "Покупка"
+
+msgid "Bot open"
+msgstr "Вход"
+
+msgid "Channel join"
+msgstr "Подписка"
+
+msgid "%(count)s invites"
+msgstr "%(count)s приглашения"
+
+msgid "%(count)s purchases"
+msgstr "%(count)s покупка"
+
+msgid "Reward"
+msgstr "Награда"
+
+msgid "Quantity"
+msgstr "Количество"
+
+msgid "Reward amount"
+msgstr "Количество"
+
+msgid "Reward asset"
+msgstr "Актив"
 
 msgid "Error"
 msgstr "Ошибка"

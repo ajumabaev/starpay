@@ -1,39 +1,39 @@
 /**
- * Show only task-type–relevant config fields on TaskDefinition admin forms.
+ * TaskDefinition admin: show target_count only for invite/buy metrics.
  */
 (function () {
-  function syncTaskFields() {
-    var typeSelect = document.getElementById("id_task_type");
-    if (!typeSelect) return;
-    var type = typeSelect.value || "";
-    var map = {
-      target: ["invite_users", "deposit_count"],
-      channel: ["subscribe_channel"],
-      channel_id: ["subscribe_channel"],
-      channel_url: ["subscribe_channel"],
-    };
-    Object.keys(map).forEach(function (name) {
-      var row =
-        document.querySelector(".form-row.field-" + name) ||
-        document.querySelector(".field-" + name) ||
-        document.getElementById("id_" + name)?.closest(".form-row, .flex, div");
-      if (!row) return;
-      var show = map[name].indexOf(type) !== -1;
-      row.style.display = show ? "" : "none";
-    });
-    var configRow =
-      document.querySelector(".form-row.field-config") ||
-      document.querySelector(".field-config");
-    if (configRow) {
-      configRow.style.display = "none";
+  var COUNT_METRICS = { invite_count: true, buy_count: true };
+
+  function targetRow() {
+    return (
+      document.querySelector(".form-row.field-target_count") ||
+      document.querySelector(".field-box.field-target_count") ||
+      document.querySelector("[class*='field-target_count']") ||
+      (document.getElementById("id_target_count") &&
+        document.getElementById("id_target_count").closest(".form-row, .flex, div"))
+    );
+  }
+
+  function syncTargetCount() {
+    var metricSelect = document.getElementById("id_metric");
+    var row = targetRow();
+    if (!metricSelect || !row) return;
+    var show = Boolean(COUNT_METRICS[metricSelect.value || ""]);
+    row.style.display = show ? "" : "none";
+    var input = document.getElementById("id_target_count");
+    if (input) {
+      input.required = show;
+      if (!show && (!input.value || input.value === "0")) {
+        input.value = "1";
+      }
     }
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    syncTaskFields();
-    var typeSelect = document.getElementById("id_task_type");
-    if (typeSelect) {
-      typeSelect.addEventListener("change", syncTaskFields);
+    syncTargetCount();
+    var metricSelect = document.getElementById("id_metric");
+    if (metricSelect) {
+      metricSelect.addEventListener("change", syncTargetCount);
     }
   });
 })();

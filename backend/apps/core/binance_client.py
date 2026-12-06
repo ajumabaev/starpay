@@ -26,6 +26,8 @@ USDT_COIN = "USDT"
 TON_COIN = "TON"
 GRAM_COIN = "GRAM"
 UZS_COIN = "UZS"
+BINANCE_BALANCE_CACHE_KEY = "binance:free_balances_v1"
+BINANCE_BALANCE_CACHE_TTL = 120
 CONVERT_SOURCES = (TON_COIN, GRAM_COIN, UZS_COIN)
 SWEEP_ASSETS = (USDT_COIN, TON_COIN, GRAM_COIN, UZS_COIN)
 USDT_QUANTIZE = Decimal("0.000001")
@@ -163,6 +165,35 @@ def travel_rule_required() -> bool:
     return bool(data)
 
 
+def peek_free_balances() -> dict[str, Decimal] | None:
+    """Cached Binance free balances — never hits the API (admin page load)."""
+    from django.core.cache import cache
+
+    try:
+        cached = cache.get(BINANCE_BALANCE_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(cached, dict):
+        return None
+    try:
+        return {str(coin).upper(): _as_decimal(value) for coin, value in cached.items()}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _remember_free_balances(balances: dict[str, Decimal]) -> None:
+    from django.core.cache import cache
+
+    try:
+        cache.set(
+            BINANCE_BALANCE_CACHE_KEY,
+            {str(coin): str(amount) for coin, amount in balances.items()},
+            timeout=BINANCE_BALANCE_CACHE_TTL,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("binance_balance_cache_set_failed")
+
+
 def list_free_balances() -> dict[str, Decimal]:
     coins = signed_request(method="GET", path="/sapi/v1/capital/config/getall")
     if not isinstance(coins, list):
@@ -174,6 +205,7 @@ def list_free_balances() -> dict[str, Decimal]:
         coin = str(row.get("coin") or "").upper()
         if coin:
             out[coin] = _as_decimal(row.get("free"))
+    _remember_free_balances(out)
     return out
 
 
@@ -193,6 +225,7 @@ def get_usdt_ton_network() -> dict[str, Any]:
     if not isinstance(ton, dict):
         raise ClientError("BINANCE_API", "USDT on TON network is not available on Binance", 502)
     free = {coin: _as_decimal(row.get("free")) for coin, row in by_coin.items()}
+    _remember_free_balances(free)
     return {
         "free": _as_decimal(usdt.get("free")),
         "balances": free,

@@ -1276,7 +1276,7 @@ msgid "Stop bot container"
 msgstr "Bot konteynerini to'xtatish"
 
 msgid "Target count"
-msgstr "Maqsad soni"
+msgstr "Miqdor"
 
 msgid ""
 "Turn on and save to start the bot container. Turn off to stop it. WebApp URL"
@@ -1654,6 +1654,9 @@ msgstr "Qo'lda"
 msgid "Discount"
 msgstr "Chegirma"
 
+msgid "Discount (%)"
+msgstr "Chegirma (%)"
+
 msgid "Volume discounts"
 msgstr "Chegirma"
 
@@ -1671,6 +1674,9 @@ msgstr "12 oy (UZS)"
 
 msgid "Enter a valid UZS price."
 msgstr "To‘g‘ri UZS narxini kiriting."
+
+msgid "Enter a valid Uzbekistan phone number (9 digits)."
+msgstr "O‘zbekiston telefon raqamini to‘g‘ri kiriting (9 raqam)."
 
 msgid "Send anonymously"
 msgstr "Anonim yuborish"
@@ -1707,6 +1713,48 @@ msgstr "Faol"
 
 msgid "Inactive_f"
 msgstr "Nofaol"
+
+msgid "Cadence"
+msgstr "Takroriylik"
+
+msgid "Once"
+msgstr "Bir martalik"
+
+msgid "Daily"
+msgstr "Har kuni"
+
+msgid "Metric"
+msgstr "Metrika"
+
+msgid "Invite count"
+msgstr "Taklif"
+
+msgid "Buy count"
+msgstr "Xarid"
+
+msgid "Bot open"
+msgstr "Kirish"
+
+msgid "Channel join"
+msgstr "Obuna"
+
+msgid "%(count)s invites"
+msgstr "%(count)s taklif"
+
+msgid "%(count)s purchases"
+msgstr "%(count)s xarid"
+
+msgid "Reward"
+msgstr "Mukofot"
+
+msgid "Quantity"
+msgstr "Miqdor"
+
+msgid "Reward amount"
+msgstr "Miqdor"
+
+msgid "Reward asset"
+msgstr "Aktiv"
 
 msgid "Error"
 msgstr "Xato"

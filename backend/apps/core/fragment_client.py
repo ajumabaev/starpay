@@ -46,6 +46,9 @@ STARS_PRICE_LAST_GOOD_KEY = "fragment:stars_price_last_good_v1:{qty}"
 PREMIUM_PRICE_CACHE_KEY = "fragment:premium_price_v1:{months}"
 PREMIUM_PRICE_LAST_GOOD_KEY = "fragment:premium_price_last_good_v1:{months}"
 WALLET_BALANCE_CACHE_KEY = "fragment:wallet_balances_v3"
+# Last admin/celery session probe result — admin Activity reads this, never live on page load.
+FRAGMENT_PROBE_CACHE_KEY = "fragment:session_probe_v1"
+FRAGMENT_PROBE_CACHE_TTL = 30 * 60
 AUTH_LOCK_KEY = "fragment:authenticate_lock"
 AUTH_LOCK_TTL = 90
 AUTH_POLL_TIMEOUT_SEC = 45
@@ -871,6 +874,7 @@ def authenticate(*, phone: str | None = None, force: bool = False) -> dict[str, 
     )
     try:
         cache.delete(WALLET_BALANCE_CACHE_KEY)
+        cache.delete(FRAGMENT_PROBE_CACHE_KEY)
         cache.delete(AUTH_COOLDOWN_KEY)
         cache.delete(AUTH_ALERT_KEY)
     except Exception:  # noqa: BLE001
@@ -896,6 +900,7 @@ def clear_fragment_session() -> None:
         from django.core.cache import cache
 
         cache.delete(WALLET_BALANCE_CACHE_KEY)
+        cache.delete(FRAGMENT_PROBE_CACHE_KEY)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -976,6 +981,51 @@ def _decode_balances(cached: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def peek_wallet_balances() -> dict[str, Any] | None:
+    """Cached Fragment balances only — never hits Fragment/TonAPI (admin page load)."""
+    from django.core.cache import cache
+
+    try:
+        cached = cache.get(WALLET_BALANCE_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(cached, dict) and "balance_usdt" in cached:
+        try:
+            return _decode_balances(cached)
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+    return None
+
+
+def peek_session_probe() -> dict[str, Any] | None:
+    """Last Check/probe result from Redis, if any."""
+    from django.core.cache import cache
+
+    try:
+        cached = cache.get(FRAGMENT_PROBE_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        return None
+    return cached if isinstance(cached, dict) else None
+
+
+def remember_session_probe(*, ok: bool, code: str = "", reason: str = "") -> None:
+    from django.core.cache import cache
+
+    try:
+        cache.set(
+            FRAGMENT_PROBE_CACHE_KEY,
+            {
+                "ok": bool(ok),
+                "code": (code or "")[:64],
+                "reason": (reason or "")[:160],
+                "at": int(time.time()),
+            },
+            timeout=FRAGMENT_PROBE_CACHE_TTL,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("fragment_probe_cache_set_failed")
+
+
 def get_wallet_balances() -> dict[str, Any]:
     """Live Fragment wallet balances.
 
@@ -987,12 +1037,9 @@ def get_wallet_balances() -> dict[str, Any]:
     """
     from django.core.cache import cache
 
-    cached = cache.get(WALLET_BALANCE_CACHE_KEY)
-    if isinstance(cached, dict) and "balance_usdt" in cached:
-        try:
-            return _decode_balances(cached)
-        except (InvalidOperation, ValueError, TypeError):
-            pass
+    cached = peek_wallet_balances()
+    if cached is not None:
+        return cached
 
     async def _fn(client):
         info = await client.get_wallet()
@@ -1056,17 +1103,21 @@ def probe_fragment_session() -> dict[str, Any]:
     """
     wallet = _wallet_row()
     if wallet is None or not (wallet.mnemonic or "").strip():
-        return {
+        result = {
             "ok": False,
             "code": "FRAGMENT_NOT_CONFIGURED",
             "reason": "Fragment wallet is not configured",
         }
+        remember_session_probe(ok=False, code=result["code"], reason=result["reason"])
+        return result
     if not wallet.fragment_cookies:
-        return {
+        result = {
             "ok": False,
             "code": "FRAGMENT_AUTH_REQUIRED",
             "reason": "Not authenticated — use Authenticate in admin",
         }
+        remember_session_probe(ok=False, code=result["code"], reason=result["reason"])
+        return result
 
     async def _fn(client):
         import httpx
@@ -1115,20 +1166,26 @@ def probe_fragment_session() -> dict[str, Any]:
 
     try:
         _run_with_client(_fn, require_cookies=True, allow_auto_auth=False)
-        return {"ok": True, "code": "", "reason": ""}
+        result = {"ok": True, "code": "", "reason": ""}
     except ClientError as exc:
-        return {
+        result = {
             "ok": False,
             "code": exc.code or "FRAGMENT_ERROR",
             "reason": (exc.client_message or str(exc))[:200],
         }
     except Exception as exc:  # noqa: BLE001
         mapped = _map_fragment_error(exc)
-        return {
+        result = {
             "ok": False,
             "code": mapped.code,
             "reason": (mapped.client_message or str(mapped))[:200],
         }
+    remember_session_probe(
+        ok=bool(result.get("ok")),
+        code=str(result.get("code") or ""),
+        reason=str(result.get("reason") or ""),
+    )
+    return result
 
 
 # Fragment HTML historically used icon-ton + $; now often icon-usd + icon-ton/gram.

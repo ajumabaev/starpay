@@ -27,8 +27,10 @@ from unfold.widgets import (
 
 from .admin_badges import status_badge
 from .admin_site import admin_site
+from .admin_widgets import UzPhoneField
 from .masking import mask_phone
 from .models import Account, shared_telethon_api_credentials
+from .phone_uz import format_uz_phone_national
 from .services import (
     get_dedicated_gift_account,
     get_monitor_account,
@@ -65,33 +67,25 @@ class TelethonPasswordForm(forms.Form):
 
 
 class MonitorPhoneForm(forms.Form):
-    phone = forms.CharField(
-        label=_("Phone"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
+    phone = UzPhoneField(label=_("Phone"), required=False)
 
     def __init__(self, *args, account: Account | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.account = account
-        if account and account.phone:
-            self.fields["phone"].widget.attrs["placeholder"] = "••••••••••••••••"
-            self.fields["phone"].help_text = ""
+        self.fields["phone"].help_text = ""
+        if account and account.phone and not self.is_bound:
+            self.fields["phone"].initial = format_uz_phone_national(account.phone)
 
 
 class GiftPhoneForm(forms.Form):
-    phone = forms.CharField(
-        label=_("Phone"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
+    phone = UzPhoneField(label=_("Phone"), required=False)
 
     def __init__(self, *args, account: Account | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.account = account
-        if account and account.phone:
-            self.fields["phone"].widget.attrs["placeholder"] = "••••••••••••••••"
-            self.fields["phone"].help_text = ""
+        self.fields["phone"].help_text = ""
+        if account and account.phone and not self.is_bound:
+            self.fields["phone"].initial = format_uz_phone_national(account.phone)
 
 
 class GiftsUseMonitorForm(forms.Form):
@@ -173,6 +167,10 @@ class AccountAdmin(UnfoldModelAdmin):
         "updated_at",
     )
     actions_detail = []
+
+    class Media:
+        js = ("core/js/admin_uz_phone.js",)
+        css = {"all": ("core/css/admin_uz_phone.css",)}
 
     def has_add_permission(self, request):
         return False

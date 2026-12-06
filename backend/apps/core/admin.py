@@ -30,7 +30,9 @@ from .admin_broadcasts import HiddenBroadcastAdminMixin
 from .admin_widgets import (
     PremiumMonthsVolumeField,
     StarsVolumeMaxWidget,
+    UzPhoneField,
 )
+from .phone_uz import format_uz_phone_national
 from .deposit_gift_guide import sync_deposit_gift_guide_frames
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .decimal_fmt import format_stars_amount, format_uzs_spaced, parse_uzs_amount
@@ -156,6 +158,19 @@ def _usdt_gram_balance_text(*, usdt, gram) -> str:
     usdt_text = "0" if usdt is None or usdt == "" else str(usdt)
     gram_text = "0" if gram is None or gram == "" else str(gram)
     return f"{usdt_text} USDT · {gram_text} GRAM"
+
+
+def _format_discount_percent(value) -> str:
+    """Readonly discount text: ``-5%`` / ``-1.5%``."""
+    try:
+        amount = Decimal(str(value if value is not None else 0))
+    except Exception:  # noqa: BLE001
+        return "-0%"
+    amount = abs(amount)
+    if amount == amount.to_integral_value():
+        return f"-{int(amount)}%"
+    text = format(amount, "f").rstrip("0").rstrip(".")
+    return f"-{text or '0'}%"
 
 
 def _fragment_usdt_amount(balances: dict | None) -> str:
@@ -2053,7 +2068,22 @@ def _asset_margin_input_widget() -> UnfoldAdminTextInputWidget:
     )
 
 
+_ASSET_PRICING_FIELD_NAMES = (
+    "stars_uzs_per_star",
+    "stars_volume_max_percent",
+    "fragment_send_anonymous",
+    "premium_uzs_price_3",
+    "premium_uzs_price_6",
+    "premium_uzs_price_12",
+    "premium_volume_discounts",
+    "buy_margin_percent_gifts",
+    "buy_margin_percent_nft",
+)
+
+
 class AssetAdminForm(forms.ModelForm):
+    """Asset bounds + AppConfig pricing extras (declared so admin fieldsets validate)."""
+
     min_buy_amount = SpacedIntegerField(
         label=_("Min amount"),
         min_value=0,
@@ -2076,6 +2106,18 @@ class AssetAdminForm(forms.ModelForm):
             }
         ),
     )
+    # Declared extras (not Asset columns) — configured per product in __init__.
+    stars_uzs_per_star = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
+    stars_volume_max_percent = forms.DecimalField(
+        required=False, min_value=Decimal("0"), max_value=Decimal("50"), decimal_places=2
+    )
+    fragment_send_anonymous = forms.BooleanField(required=False, widget=UnfoldBooleanSwitchWidget)
+    premium_uzs_price_3 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
+    premium_uzs_price_6 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
+    premium_uzs_price_12 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
+    premium_volume_discounts = PremiumMonthsVolumeField(required=False, hint="")
+    buy_margin_percent_gifts = forms.IntegerField(required=False, min_value=0, max_value=100)
+    buy_margin_percent_nft = forms.IntegerField(required=False, min_value=0, max_value=100)
 
     class Meta:
         model = Asset
@@ -2098,6 +2140,9 @@ class AssetAdminForm(forms.ModelForm):
                 except (TypeError, ValueError, OverflowError):
                     pass
             self._attach_pricing_fields(instance)
+        else:
+            for name in _ASSET_PRICING_FIELD_NAMES:
+                self.fields.pop(name, None)
 
     def _attach_pricing_fields(self, asset: Asset) -> None:
         from .fx import get_usd_uzs_rate
@@ -2117,7 +2162,10 @@ class AssetAdminForm(forms.ModelForm):
         if rate <= 0:
             rate = Decimal("12500")
 
+        keep: set[str] = set()
+
         if product == PRODUCT_STARS:
+            keep = {"stars_uzs_per_star", "stars_volume_max_percent", "fragment_send_anonymous"}
             uzs = Decimal(cfg.stars_uzs_per_star or 0)
             usd = Decimal(cfg.stars_usd_per_star or 0)
             if uzs <= 0 and usd > 0 and rate > 0:
@@ -2131,22 +2179,10 @@ class AssetAdminForm(forms.ModelForm):
                 help_text="",
                 widget=_asset_uzs_input_widget(),
             )
-            self.fields["stars_volume_max_percent"] = forms.DecimalField(
-                label=_("Stars"),
-                required=False,
-                min_value=Decimal("0"),
-                max_value=Decimal("50"),
-                decimal_places=2,
-                initial=Decimal(cfg.stars_volume_max_percent or 0),
-                help_text="",
-            )
-            self.fields["fragment_send_anonymous"] = forms.BooleanField(
-                label=_("Send anonymously"),
-                required=False,
-                initial=bool(cfg.fragment_send_anonymous),
-                help_text="",
-                widget=UnfoldBooleanSwitchWidget,
-            )
+            self.fields["stars_volume_max_percent"].label = _("Stars")
+            self.fields["stars_volume_max_percent"].help_text = ""
+            self.fields["fragment_send_anonymous"].label = _("Send anonymously")
+            self.fields["fragment_send_anonymous"].help_text = ""
             try:
                 package_qtys = [int(p["quantity"]) for p in list_stars_packages()]
             except Exception:  # noqa: BLE001
@@ -2159,9 +2195,14 @@ class AssetAdminForm(forms.ModelForm):
                 self.initial["stars_uzs_per_star"] = format_uzs_spaced(uzs) if uzs > 0 else ""
                 self.initial["stars_volume_max_percent"] = Decimal(cfg.stars_volume_max_percent or 0)
                 self.initial["fragment_send_anonymous"] = bool(cfg.fragment_send_anonymous)
-            return
 
-        if product == PRODUCT_PREMIUM:
+        elif product == PRODUCT_PREMIUM:
+            keep = {
+                "premium_uzs_price_3",
+                "premium_uzs_price_6",
+                "premium_uzs_price_12",
+                "premium_volume_discounts",
+            }
             for months, uzs_attr, usd_attr, label in (
                 (3, "premium_uzs_price_3", "premium_usd_price_3", _("3 months (UZS)")),
                 (6, "premium_uzs_price_6", "premium_usd_price_6", _("6 months (UZS)")),
@@ -2183,39 +2224,32 @@ class AssetAdminForm(forms.ModelForm):
                 )
                 if not self.is_bound:
                     self.initial[field_name] = format_uzs_spaced(uzs) if uzs > 0 else ""
-            self.fields["premium_volume_discounts"] = PremiumMonthsVolumeField(
-                label=_("Premium"),
-                required=False,
-                hint="",
-            )
+            self.fields["premium_volume_discounts"].label = _("Premium")
+            self.fields["premium_volume_discounts"].help_text = ""
             if not self.is_bound:
                 self.initial["premium_volume_discounts"] = cfg.premium_volume_discounts or []
-            return
 
-        if product == PRODUCT_GIFTS:
-            self.fields["buy_margin_percent_gifts"] = forms.IntegerField(
-                label=_("Margin, %"),
-                required=True,
-                min_value=0,
-                max_value=100,
-                help_text="",
-                widget=_asset_margin_input_widget(),
-            )
+        elif product == PRODUCT_GIFTS:
+            keep = {"buy_margin_percent_gifts"}
+            self.fields["buy_margin_percent_gifts"].label = _("Margin, %")
+            self.fields["buy_margin_percent_gifts"].help_text = ""
+            self.fields["buy_margin_percent_gifts"].required = True
+            self.fields["buy_margin_percent_gifts"].widget = _asset_margin_input_widget()
             if not self.is_bound:
                 self.initial["buy_margin_percent_gifts"] = int(cfg.buy_margin_percent_gifts or 0)
-            return
 
-        if product == PRODUCT_NFT:
-            self.fields["buy_margin_percent_nft"] = forms.IntegerField(
-                label=_("Margin, %"),
-                required=True,
-                min_value=0,
-                max_value=100,
-                help_text="",
-                widget=_asset_margin_input_widget(),
-            )
+        elif product == PRODUCT_NFT:
+            keep = {"buy_margin_percent_nft"}
+            self.fields["buy_margin_percent_nft"].label = _("Margin, %")
+            self.fields["buy_margin_percent_nft"].help_text = ""
+            self.fields["buy_margin_percent_nft"].required = True
+            self.fields["buy_margin_percent_nft"].widget = _asset_margin_input_widget()
             if not self.is_bound:
                 self.initial["buy_margin_percent_nft"] = int(cfg.buy_margin_percent_nft or 0)
+
+        for name in _ASSET_PRICING_FIELD_NAMES:
+            if name not in keep:
+                self.fields.pop(name, None)
 
     def clean_min_buy_amount(self):
         return self._clean_amount("min_buy_amount")
@@ -2770,19 +2804,6 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         return f"{obj.margin_percent}%"
 
     @staticmethod
-    def _format_discount_percent(value) -> str:
-        from decimal import Decimal, InvalidOperation
-
-        try:
-            amount = Decimal(str(value if value is not None else 0))
-        except (InvalidOperation, ValueError, TypeError):
-            return "0%"
-        if amount == amount.to_integral_value():
-            return f"{int(amount)}%"
-        text = format(amount, "f").rstrip("0").rstrip(".")
-        return f"{text or '0'}%"
-
-    @staticmethod
     def _volume_discount_percent(obj: BuyOrder):
         from decimal import Decimal, InvalidOperation
 
@@ -2822,7 +2843,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                 after_d = Decimal("0")
             if before_d > 0 and after_d <= before_d:
                 total = (Decimal("1") - (after_d / before_d)) * Decimal("100")
-                return self._format_discount_percent(total)
+                return _format_discount_percent(total)
         try:
             sub = Decimal(str(obj.subscription_discount_percent or 0))
         except (InvalidOperation, ValueError, TypeError):
@@ -2830,13 +2851,13 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         vol = self._volume_discount_percent(obj)
         factor = (Decimal("1") - vol / Decimal("100")) * (Decimal("1") - sub / Decimal("100"))
         total = (Decimal("1") - factor) * Decimal("100")
-        return self._format_discount_percent(total)
+        return _format_discount_percent(total)
 
     @admin.display(description=_("Subscription"), ordering="subscription_plan")
     def subscription_plan_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
-        return self._format_discount_percent(obj.subscription_discount_percent)
+        return _format_discount_percent(obj.subscription_discount_percent)
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         label = str(_("Subscription"))
@@ -2860,7 +2881,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     def purchase_discount_display(self, obj: BuyOrder | None = None):
         if obj is None:
             return "—"
-        return self._format_discount_percent(self._volume_discount_percent(obj))
+        return _format_discount_percent(self._volume_discount_percent(obj))
 
     @admin.display(description=_("Original cost"), ordering="amount_fiat_before_discount")
     def cost_before_discount_display(self, obj: BuyOrder | None = None):
@@ -3411,10 +3432,13 @@ class SpacedUzsDecimalField(forms.DecimalField):
     def prepare_value(self, value):
         if value in (None, ""):
             return value
-        if isinstance(value, str) and any(ch in value for ch in (" ", "\u00a0")):
-            return value
+        if isinstance(value, str) and any(ch in value for ch in (" ", "\u00a0", ".", ",")):
+            # Keep in-progress typed values (``.01``, ``1 000.``) as-is.
+            if any(ch in value for ch in (" ", "\u00a0")) or value.lstrip().startswith((".", ",")):
+                return value
         try:
-            return format_uzs_spaced(value)
+            places = self.decimal_places if self.decimal_places is not None else 2
+            return format_uzs_spaced(value, max_places=places)
         except Exception:  # noqa: BLE001
             return value
 
@@ -4251,6 +4275,17 @@ class UserNftEventAdmin(UnfoldModelAdmin):
         return False
 
 
+def _wallet_usdt_amount_widget() -> UnfoldAdminTextInputWidget:
+    return UnfoldAdminTextInputWidget(
+        attrs={
+            "autocomplete": "off",
+            "inputmode": "decimal",
+            "data-starpay-uzs-format": "1",
+            "spellcheck": "false",
+        }
+    )
+
+
 class WalletForm(forms.ModelForm):
     mnemonic = forms.CharField(
         label=_("Mnemonic"),
@@ -4265,6 +4300,26 @@ class WalletForm(forms.ModelForm):
         help_text="",
         widget=UnfoldAdminSelectWidget(),
     )
+    fragment_phone = UzPhoneField(label=_("Phone"), required=False)
+    binance_usdt_min_threshold = SpacedUzsDecimalField(
+        label=_("Top-up when below"),
+        required=False,
+        min_value=Decimal("0"),
+        decimal_places=6,
+        max_digits=18,
+        help_text="",
+        widget=_wallet_usdt_amount_widget(),
+    )
+    binance_usdt_topup_amount = SpacedUzsDecimalField(
+        label=_("Amount per top-up"),
+        required=False,
+        min_value=Decimal("0"),
+        decimal_places=6,
+        max_digits=18,
+        help_text="",
+        widget=_wallet_usdt_amount_widget(),
+    )
+
     class Meta:
         model = Wallet
         fields = (
@@ -4295,6 +4350,17 @@ class WalletForm(forms.ModelForm):
             self.fields["address"].initial = self.instance.address
         elif choices:
             self.fields["address"].initial = choices[0][0]
+        if self.instance and self.instance.pk and not self.is_bound:
+            if self.instance.fragment_phone:
+                self.initial["fragment_phone"] = format_uz_phone_national(self.instance.fragment_phone)
+            for name in ("binance_usdt_min_threshold", "binance_usdt_topup_amount"):
+                raw = getattr(self.instance, name, None)
+                if raw is None or raw == "":
+                    continue
+                try:
+                    self.initial[name] = format_uzs_spaced(raw, max_places=6)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def clean(self):
         cleaned = super().clean()
@@ -4365,6 +4431,13 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "binance_topup_enabled",
         "updated_at",
     )
+
+    class Media:
+        js = (
+            "core/js/admin_uzs_amount.js",
+            "core/js/admin_uz_phone.js",
+        )
+        css = {"all": ("core/css/admin_uz_phone.css",)}
     readonly_fields = (
         "fragment_status",
         "fragment_activity",
@@ -4473,10 +4546,14 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
         if obj is None or not obj.mnemonic or not obj.fragment_cookies:
             return status_badge("offline", label=str(_("Offline")))
-        probe = fragment_client.probe_fragment_session()
-        if probe.get("ok"):
-            return status_badge("online", label=str(_("Online")))
-        return status_badge("offline", label=str(_("Offline")))
+        # Prefer last Check/probe cached by Celery/admin — never live-hit Fragment on page load.
+        probe = fragment_client.peek_session_probe()
+        if probe is not None:
+            if probe.get("ok"):
+                return status_badge("online", label=str(_("Online")))
+            return status_badge("offline", label=str(_("Offline")))
+        # Cookies in DB, no probe yet — treat as online until Check says otherwise.
+        return status_badge("online", label=str(_("Online")))
 
     @admin.display(description=_("Balance"))
     def fragment_balance(self, obj=None):
@@ -4484,9 +4561,8 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
         if obj is None or not obj.mnemonic:
             return "—"
-        try:
-            balances = fragment_client.get_wallet_balances()
-        except Exception:  # noqa: BLE001
+        balances = fragment_client.peek_wallet_balances()
+        if not balances:
             return "—"
         gram = balances.get("balance_gram") or balances.get("balance_ton") or "0"
         return _usdt_gram_balance_text(usdt=_fragment_usdt_amount(balances), gram=gram)
@@ -4636,9 +4712,8 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         del obj
         if not binance_client.credentials_configured():
             return "—"
-        try:
-            balances = binance_client.list_free_balances()
-        except Exception:  # noqa: BLE001
+        balances = binance_client.peek_free_balances()
+        if not balances:
             return "—"
         usdt = balances.get(binance_client.USDT_COIN, Decimal("0"))
         gram = balances.get(binance_client.GRAM_COIN, Decimal("0")) + balances.get(
@@ -5545,7 +5620,7 @@ class TrimmedPercentField(forms.DecimalField):
 
 class SubscriptionPlanForm(forms.ModelForm):
     discount_percent = TrimmedPercentField(
-        label=_("Discount"),
+        label=_("Discount (%)"),
         min_value=Decimal("0"),
         max_value=Decimal("50"),
         decimal_places=2,
@@ -5634,28 +5709,17 @@ class SubscriptionPlanAdmin(UnfoldModelAdmin):
     def get_fieldsets(self, request, obj=None):
         return [(None, {"fields": self.get_fields(request, obj)})]
 
-    @staticmethod
-    def _format_discount_percent(value) -> str:
-        try:
-            amount = Decimal(str(value if value is not None else 0))
-        except Exception:  # noqa: BLE001
-            return "0%"
-        if amount == amount.to_integral_value():
-            return f"{int(amount)}%"
-        text = format(amount, "f").rstrip("0").rstrip(".")
-        return f"{text or '0'}%"
-
     @admin.display(description=_("Name"), ordering="title")
     def name_display(self, obj: SubscriptionPlan | None = None):
         if obj is None:
             return "—"
         return (obj.title or "").strip() or (obj.code or "").strip() or "—"
 
-    @admin.display(description=_("Discount"), ordering="discount_percent")
+    @admin.display(description=_("Discount (%)"), ordering="discount_percent")
     def discount_display(self, obj: SubscriptionPlan | None = None):
         if obj is None:
             return "—"
-        return self._format_discount_percent(obj.discount_percent)
+        return _format_discount_percent(obj.discount_percent)
 
     @admin.display(description=_("Cost"), ordering="price_uzs")
     def cost_display(self, obj: SubscriptionPlan | None = None):
@@ -5713,37 +5777,153 @@ class UserSubscriptionAdmin(UnfoldModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+class TaskDefinitionForm(forms.ModelForm):
+    reward_asset = forms.ChoiceField(
+        label=_("Asset"),
+        choices=(("STARS", _("Stars")),),
+        initial="STARS",
+        widget=UnfoldAdminSelectWidget,
+    )
+    reward_amount = SpacedIntegerField(
+        label=_("Quantity"),
+        min_value=0,
+        widget=UnfoldAdminTextInputWidget(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "numeric",
+                "data-starpay-uzs-format": "1",
+            }
+        ),
+    )
+
+    class Meta:
+        model = TaskDefinition
+        fields = (
+            "code",
+            "title",
+            "cadence",
+            "metric",
+            "target_count",
+            "reward_asset",
+            "reward_amount",
+            "is_enabled",
+        )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "cadence" in self.fields:
+            self.fields["cadence"].label = _("Cadence")
+            self.fields["cadence"].help_text = ""
+        if "metric" in self.fields:
+            self.fields["metric"].label = _("Metric")
+            self.fields["metric"].help_text = ""
+        if "target_count" in self.fields:
+            self.fields["target_count"].label = _("Quantity")
+            self.fields["target_count"].help_text = ""
+            self.fields["target_count"].required = False
+        if "is_enabled" in self.fields:
+            self.fields["is_enabled"].label = _("Active_f")
+            self.fields["is_enabled"].help_text = ""
+        if "reward_asset" in self.fields:
+            self.fields["reward_asset"].help_text = ""
+            self.fields["reward_asset"].initial = "STARS"
+        if "reward_amount" in self.fields:
+            self.fields["reward_amount"].help_text = ""
+        instance = getattr(self, "instance", None)
+        if instance is not None and instance.pk and not self.is_bound:
+            raw = getattr(instance, "reward_amount", None)
+            try:
+                self.initial["reward_amount"] = format_uzs_spaced(int(Decimal(raw or 0)))
+            except (TypeError, ValueError, OverflowError, ArithmeticError):
+                self.initial["reward_amount"] = format_uzs_spaced(0)
+            self.initial["reward_asset"] = "STARS"
+
+    def clean_reward_asset(self):
+        return "STARS"
+
+    def clean_reward_amount(self):
+        value = self.cleaned_data.get("reward_amount")
+        if value is None:
+            raise ValidationError(_("Enter a valid integer."))
+        return Decimal(int(value))
+
+    def clean(self):
+        cleaned = super().clean()
+        metric = cleaned.get("metric")
+        count_metrics = {
+            TaskDefinition.METRIC_INVITE_COUNT,
+            TaskDefinition.METRIC_BUY_COUNT,
+        }
+        if metric in count_metrics:
+            target = cleaned.get("target_count")
+            if target is None or int(target) < 1:
+                self.add_error("target_count", _("Enter a valid integer."))
+        else:
+            cleaned["target_count"] = 1
+        return cleaned
+
+
 @admin.register(TaskDefinition, site=admin_site)
 class TaskDefinitionAdmin(UnfoldModelAdmin):
+    form = TaskDefinitionForm
     list_display = (
-        "code",
-        "title",
-        "cadence",
-        "metric",
-        "target_count",
-        "reward_amount",
-        "reward_asset",
-        "is_enabled",
-        "sort_order",
+        "task_summary_display",
+        "cadence_display",
+        "reward_display",
+        "active_display",
     )
-    list_editable = ("target_count", "reward_amount", "is_enabled", "sort_order")
     list_filter = ("cadence", "metric", "is_enabled")
     search_fields = ("code", "title")
     ordering = ("sort_order", "id")
-    fields = (
-        "code",
-        "title",
-        "description",
-        "cadence",
-        "metric",
-        "target_count",
-        "reward_amount",
-        "reward_asset",
-        "is_enabled",
-        "sort_order",
-        "requires_proof",
-        "metadata",
-    )
+
+    class Media:
+        js = (
+            "core/js/admin_uzs_amount.js",
+            "core/js/admin_task_form.js",
+        )
+
+    def get_fieldsets(self, request, obj=None):
+        main = ["cadence", "metric", "target_count", "is_enabled"]
+        if obj is None:
+            main = ["code", "title", *main]
+        return [
+            (None, {"fields": main}),
+            (_("Reward"), {"fields": ("reward_asset", "reward_amount")}),
+        ]
+
+    @admin.display(description=_("Tasks"), ordering="metric")
+    def task_summary_display(self, obj: TaskDefinition | None = None):
+        if obj is None:
+            return "—"
+        count = int(obj.target_count or 0)
+        spaced = format_uzs_spaced(count) or "0"
+        if obj.metric == TaskDefinition.METRIC_INVITE_COUNT:
+            return _("%(count)s invites") % {"count": spaced}
+        if obj.metric == TaskDefinition.METRIC_BUY_COUNT:
+            return _("%(count)s purchases") % {"count": spaced}
+        if obj.metric == TaskDefinition.METRIC_BOT_OPEN:
+            return str(_("Bot open"))
+        if obj.metric == TaskDefinition.METRIC_CHANNEL_JOIN:
+            return str(_("Channel join"))
+        return obj.get_metric_display()
+
+    @admin.display(description=_("Cadence"), ordering="cadence")
+    def cadence_display(self, obj: TaskDefinition | None = None):
+        if obj is None:
+            return "—"
+        return obj.get_cadence_display()
+
+    @admin.display(description=_("Reward"), ordering="reward_amount")
+    def reward_display(self, obj: TaskDefinition | None = None):
+        if obj is None:
+            return "—"
+        from .admin_stars import stars_amount_html
+
+        return stars_amount_html(obj.reward_amount)
+
+    @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
+    def active_display(self, obj: TaskDefinition | None = None):
+        return bool(obj.is_enabled) if obj is not None else False
 
 
 @admin.register(UserTaskProgress, site=admin_site)

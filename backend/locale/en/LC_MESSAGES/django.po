@@ -1658,6 +1658,9 @@ msgstr "Manual"
 msgid "Discount"
 msgstr "Discount"
 
+msgid "Discount (%)"
+msgstr "Discount (%)"
+
 msgid "Volume discounts"
 msgstr "Volume discounts"
 
@@ -1675,6 +1678,9 @@ msgstr "12 months (UZS)"
 
 msgid "Enter a valid UZS price."
 msgstr "Enter a valid UZS price."
+
+msgid "Enter a valid Uzbekistan phone number (9 digits)."
+msgstr "Enter a valid Uzbekistan phone number (9 digits)."
 
 msgid "Send anonymously"
 msgstr "Send anonymously"
@@ -1711,6 +1717,48 @@ msgstr "Active_f"
 
 msgid "Inactive_f"
 msgstr "Inactive_f"
+
+msgid "Cadence"
+msgstr "Cadence"
+
+msgid "Once"
+msgstr "Once"
+
+msgid "Daily"
+msgstr "Daily"
+
+msgid "Metric"
+msgstr "Metric"
+
+msgid "Invite count"
+msgstr "Invite count"
+
+msgid "Buy count"
+msgstr "Buy count"
+
+msgid "Bot open"
+msgstr "Bot open"
+
+msgid "Channel join"
+msgstr "Channel join"
+
+msgid "%(count)s invites"
+msgstr "%(count)s invites"
+
+msgid "%(count)s purchases"
+msgstr "%(count)s purchases"
+
+msgid "Reward"
+msgstr "Reward"
+
+msgid "Quantity"
+msgstr "Quantity"
+
+msgid "Reward amount"
+msgstr "Reward amount"
+
+msgid "Reward asset"
+msgstr "Reward asset"
 
 msgid "Error"
 msgstr "Error"
