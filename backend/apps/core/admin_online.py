@@ -14,9 +14,9 @@ from apps.core.models import User
 from apps.core.presence import PRESENCE_TTL_SECONDS, list_online
 
 
-@staff_member_required
-def online_users_view(request):
-    rows = list_online(limit=300)
+def build_online_users_items(*, limit: int = 300) -> list[dict]:
+    """Rows for the online-users table (dashboard metrics + standalone admin page)."""
+    rows = list_online(limit=limit)
     users_by_id = {
         u.pk: u
         for u in User.objects.filter(pk__in=[r["user_id"] for r in rows]).only(
@@ -30,7 +30,7 @@ def online_users_view(request):
             "date_joined",
         )
     }
-    items = []
+    items: list[dict] = []
     for row in rows:
         user = users_by_id.get(row["user_id"])
         last_seen = None
@@ -55,7 +55,12 @@ def online_users_view(request):
                 "change_url": change_url,
             }
         )
+    return items
 
+
+@staff_member_required
+def online_users_view(request):
+    items = build_online_users_items()
     context = {
         **admin_site_each_context(request),
         "title": _("Online users"),

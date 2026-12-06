@@ -1,9 +1,2 @@
 {% extends "admin/change_form.html" %}
 {% load i18n %}
-
-{% block after_field_sets %}
-  {{ block.super }}
-  <p class="help" style="margin-top:1rem">
-    <a href="{% url 'admin:online_users' %}">{% trans "View all users online right now" %}</a>
-  </p>
-{% endblock %}

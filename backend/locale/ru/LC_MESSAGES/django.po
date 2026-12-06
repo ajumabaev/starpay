@@ -31,8 +31,38 @@ msgstr "Пользователи"
 msgid "Visitors today"
 msgstr "Посетители сегодня"
 
-msgid "Unique Mini App users · your local day"
-msgstr "Уникальные пользователи Mini App · ваш локальный день"
+msgid "Total users"
+msgstr "Всего пользователей"
+
+msgid "Total orders"
+msgstr "Всего заказов"
+
+msgid "Completed orders"
+msgstr "Завершенные заказы"
+
+msgid "Revenue"
+msgstr "Выручка"
+
+msgid "In progress"
+msgstr "В обработке"
+
+msgid "Bot"
+msgstr "Бот"
+
+msgid "Maintenance work"
+msgstr "Техработа"
+
+msgid "Acquisition sources"
+msgstr "Источники привлечения"
+
+msgid "Organic"
+msgstr "Органическое"
+
+msgid "Online users"
+msgstr "Онлайн пользователи"
+
+msgid "Nobody online right now."
+msgstr "Сейчас никто не онлайн."
 
 msgid "Cases"
 msgstr "Кейсы"
@@ -521,6 +551,21 @@ msgstr "Путь"
 msgid "Preferred currency"
 msgstr "Предпочитаемая валюта"
 
+msgid "Currency"
+msgstr "Валюта"
+
+msgid "TG username"
+msgstr "Юзернейм"
+
+msgid "First name"
+msgstr "Имя"
+
+msgid "Last name"
+msgstr "Фамилия"
+
+msgid "ID"
+msgstr "ID"
+
 msgid "Price, crystals"
 msgstr "Цена, кристаллы"
 
@@ -597,10 +642,10 @@ msgid "Task type"
 msgstr "Тип задания"
 
 msgid "Telegram ID"
-msgstr "Telegram ID"
+msgstr "ID"
 
 msgid "Telegram username"
-msgstr "Имя в Telegram"
+msgstr "Юзернейм"
 
 msgid "Time zone"
 msgstr "Часовой пояс"
@@ -1732,13 +1777,13 @@ msgid "Telegram bot"
 msgstr "Telegram-бот"
 
 msgid "Telegram first name"
-msgstr "Имя в Telegram"
+msgstr "Имя"
 
 msgid "Telegram last name"
-msgstr "Фамилия в Telegram"
+msgstr "Фамилия"
 
 msgid "Telegram profile"
-msgstr "Профиль Telegram"
+msgstr "Телеграм профиль"
 
 msgid "Telethon authentication successful"
 msgstr "Авторизация Telethon успешна"

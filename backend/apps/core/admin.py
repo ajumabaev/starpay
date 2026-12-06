@@ -1296,12 +1296,6 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     )
     fieldsets = (
         (
-            _("Login"),
-            {
-                "fields": ("username",),
-            },
-        ),
-        (
             _("Telegram profile"),
             {
                 "fields": (

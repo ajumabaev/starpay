@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from django.db.models import Count, Sum
@@ -13,7 +13,6 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.core.bot_docker import status as bot_container_status
 from apps.core.models import Account, AppConfigSingleton, BuyOrder, PaymentCard, User, Wallet
-from apps.core.services import treasury_balance
 
 
 def _admin_link(app_label: str, model_name: str, *, query: str = "") -> str | None:
@@ -48,19 +47,25 @@ def _fmt(value) -> str:
         return str(value)
 
 
+def _fmt_money(value, *, currency: str = "USDT", places: int = 2) -> str:
+    """Compact money for metric cards: ``1.81 USDT`` (no 18dp noise)."""
+    quant = Decimal("1").scaleb(-places)
+    amount = Decimal(value or 0).quantize(quant, rounding=ROUND_HALF_UP)
+    return f"{_fmt(amount)} {currency}"
+
+
+# BuyOrder statuses that finish the order lifecycle (excluded from "In progress").
+_ORDER_TERMINAL_STATUSES = (
+    BuyOrder.STATUS_COMPLETED,
+    BuyOrder.STATUS_FAILED,
+    BuyOrder.STATUS_CANCELLED,
+    BuyOrder.STATUS_EXPIRED,
+)
+
+
 def build_monitoring_apps() -> list[dict[str, Any]]:
-    online_link = None
-    try:
-        online_link = reverse("admin:online_users")
-    except NoReverseMatch:
-        online_link = None
     return _launcher(
         [
-            {
-                "title": _("Online users"),
-                "icon": "sensors",
-                "link": online_link,
-            },
             {
                 "title": _("Analytics events"),
                 "icon": "monitoring",
@@ -258,55 +263,52 @@ def _visitors_today(*, now=None, tz=None) -> int:
 
 
 def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
-    """Dashboard cards — short Redis cache so admin home does not hammer DB/docker on every click.
+    """Dashboard metric cards for the staff member's local calendar day (no help hints).
 
-    Calendar metrics (visitors today) use the staff member's activated timezone
-    (StaffTimezoneMiddleware / browser detect). Rolling 24h metrics stay absolute.
+    Day bounds follow StaffTimezoneMiddleware. Bot / maintenance / in-progress are
+    live snapshots; order counts and revenue are since local midnight.
     """
     from django.core.cache import cache
 
     active_tz = tz or timezone.get_current_timezone()
     tz_name = _tz_key(active_tz)
-    cache_key = f"admin:dashboard:metric_cards:v3:{tz_name}"
+    cache_key = f"admin:dashboard:metric_cards:v4:{tz_name}"
     cached = cache.get(cache_key)
     if isinstance(cached, list) and cached:
         return cached
 
     now = timezone.now()
-    day_ago = now - timedelta(days=1)
+    day_start = _today_start_local(now=now, tz=active_tz)
     cfg = AppConfigSingleton.objects.filter(singleton_key="default").only(
         "bot_token_encrypted", "maintenance_mode"
     ).first()
     bot_st = bot_container_status()
 
-    orders_24h = BuyOrder.objects.filter(created_at__gte=day_ago).count()
-    completed_24h = BuyOrder.objects.filter(
-        status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago
+    users_total = User.objects.filter(telegram_id__isnull=False).count()
+    visitors_today = _visitors_today(now=now, tz=active_tz)
+    orders_today = BuyOrder.objects.filter(created_at__gte=day_start).count()
+    completed_today = BuyOrder.objects.filter(
+        status=BuyOrder.STATUS_COMPLETED,
+        completed_at__gte=day_start,
     ).count()
-    volume = (
+    revenue_today = (
         BuyOrder.objects.filter(
-            status=BuyOrder.STATUS_COMPLETED, completed_at__gte=day_ago
+            status=BuyOrder.STATUS_COMPLETED,
+            completed_at__gte=day_start,
         ).aggregate(v=Sum("amount_usdt_charged"))["v"]
         or 0
     )
-    users = User.objects.filter(telegram_id__isnull=False).count()
-    visitors_today = _visitors_today(now=now, tz=active_tz)
-    pending = BuyOrder.objects.filter(status=BuyOrder.STATUS_PENDING_PAYMENT).count()
+    in_progress = BuyOrder.objects.exclude(status__in=_ORDER_TERMINAL_STATUSES).count()
 
     cards = [
-        {"label": str(_("Users")), "value": _fmt(users), "hint": str(_("Telegram accounts"))},
+        {"label": str(_("Total users")), "value": _fmt(users_total)},
+        {"label": str(_("Visitors today")), "value": _fmt(visitors_today)},
+        {"label": str(_("Total orders")), "value": _fmt(orders_today)},
+        {"label": str(_("Completed orders")), "value": _fmt(completed_today)},
+        {"label": str(_("Revenue")), "value": _fmt_money(revenue_today, currency="USDT")},
+        {"label": str(_("In progress")), "value": _fmt(in_progress)},
         {
-            "label": str(_("Visitors today")),
-            "value": _fmt(visitors_today),
-            "hint": str(_("Unique Mini App users · your local day")),
-        },
-        {"label": str(_("Orders 24h")), "value": _fmt(orders_24h), "hint": str(_("Created"))},
-        {"label": str(_("Completed 24h")), "value": _fmt(completed_24h), "hint": str(_("Fulfilled"))},
-        {"label": str(_("USDT volume 24h")), "value": _fmt(volume), "hint": str(_("Completed"))},
-        {"label": str(_("Treasury USDT")), "value": _fmt(treasury_balance("USDT")), "hint": str(_("Ledger"))},
-        {"label": str(_("Pending payment")), "value": _fmt(pending), "hint": str(_("Awaiting transfer"))},
-        {
-            "label": str(_("Bot container")),
+            "label": str(_("Bot")),
             "value": str(
                 _("Running")
                 if bot_st.running
@@ -314,12 +316,10 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
                 if not bot_st.exists
                 else _("Stopped")
             ),
-            "hint": str(_("Token set")) if (cfg and cfg.bot_token) else str(_("No token")),
         },
         {
-            "label": str(_("Maintenance")),
+            "label": str(_("Maintenance work")),
             "value": str(_("ON") if (cfg and cfg.maintenance_mode) else _("OFF")),
-            "hint": str(_("Platform status")),
         },
     ]
     cache.set(cache_key, cards, timeout=30)
@@ -342,7 +342,7 @@ def acquisition_source_stats(*, limit: int = 20) -> list[dict[str, Any]]:
             label = src
         else:
             link = _admin_link("core", "user", query="?acquisition_source__exact=")
-            label = str(_("Organic / unknown"))
+            label = str(_("Organic"))
         out.append(
             {
                 "source": src,
@@ -357,9 +357,14 @@ def acquisition_source_stats(*, limit: int = 20) -> list[dict[str, Any]]:
 
 def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
     # StaffTimezoneMiddleware already activated the admin's local TZ for this request.
+    from apps.core.admin_online import build_online_users_items
+
+    online_items = build_online_users_items()
     context.update(
         {
             "dashboard_metric_cards": _metric_cards(tz=timezone.get_current_timezone()),
+            "dashboard_online_users": online_items,
+            "dashboard_online_count": len(online_items),
             "dashboard_acquisition_sources": acquisition_source_stats(),
             "dashboard_monitoring_apps": build_monitoring_apps(),
             "dashboard_config_apps": build_config_apps(),
