@@ -10,6 +10,48 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Dashboard"
 
+msgid "Visitors today"
+msgstr "Visitors today"
+
+msgid "Total visitors"
+msgstr "Total visitors"
+
+msgid "Total users"
+msgstr "Total users"
+
+msgid "Total orders"
+msgstr "Total orders"
+
+msgid "Completed orders"
+msgstr "Completed orders"
+
+msgid "Revenue"
+msgstr "Revenue"
+
+msgid "In progress"
+msgstr "In progress"
+
+msgid "Bot"
+msgstr "Bot"
+
+msgid "Maintenance work"
+msgstr "Maintenance work"
+
+msgid "Acquisition sources"
+msgstr "Acquisition sources"
+
+msgid "Acquisition source"
+msgstr "Acquisition source"
+
+msgid "Organic"
+msgstr "Organic"
+
+msgid "Online users"
+msgstr "Online users"
+
+msgid "Nobody online right now."
+msgstr "Nobody online right now."
+
 msgid "Metrics"
 msgstr "Metrics"
 
@@ -75,9 +117,6 @@ msgstr "Crystals"
 
 msgid "Email"
 msgstr "Email"
-
-msgid "Bot"
-msgstr "Bot"
 
 msgid "Economy"
 msgstr "Economy"
@@ -515,6 +554,75 @@ msgstr "Path"
 msgid "Preferred currency"
 msgstr "Preferred currency"
 
+msgid "Currency"
+msgstr "Currency"
+
+msgid "TG username"
+msgstr "TG username"
+
+msgid "First name"
+msgstr "First name"
+
+msgid "Last name"
+msgstr "Last name"
+
+msgid "ID"
+msgstr "ID"
+
+msgid "Last login"
+msgstr "Last login"
+
+msgid "Last bot interaction"
+msgstr "Last bot interaction"
+
+msgid "Last Mini App activity"
+msgstr "Last Mini App activity"
+
+msgid "Bot blocked"
+msgstr "Bot blocked"
+
+msgid "Bot blocked at"
+msgstr "Bot blocked at"
+
+msgid "Activity"
+msgstr "Activity"
+
+msgid "Last seen at"
+msgstr "Last seen at"
+
+msgid "Online"
+msgstr "Online"
+
+msgid "Offline"
+msgstr "Offline"
+
+msgid "Sessions / presence"
+msgstr "Sessions / presence"
+
+msgid "Sessions"
+msgstr "Sessions"
+
+msgid "Frozen"
+msgstr "Frozen"
+
+msgid "Inactive"
+msgstr "Inactive"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Balance"
+msgstr "Balance"
+
+msgid "Subscription"
+msgstr "Subscription"
+
+msgid "Adjust reward balance"
+msgstr "Adjust reward balance"
+
+msgid "Manage subscription"
+msgstr "Manage subscription"
+
 msgid "Price, crystals"
 msgstr "Price, crystals"
 
@@ -577,9 +685,6 @@ msgstr "Sort order"
 
 msgid "Source"
 msgstr "Source"
-
-msgid "Status"
-msgstr "Status"
 
 msgid "Support URL"
 msgstr "Support URL"
@@ -805,12 +910,6 @@ msgstr "Card number is required"
 
 msgid "Cardholder"
 msgstr "Cardholder"
-
-msgid "First name"
-msgstr "First name"
-
-msgid "Last name"
-msgstr "Last name"
 
 msgid "Running"
 msgstr "Running"
@@ -1418,6 +1517,12 @@ msgstr "Logout"
 msgid "Margin, %"
 msgstr "Margin, %"
 
+msgid "Margin"
+msgstr "Margin"
+
+msgid "Manual"
+msgstr "Manual"
+
 msgid "Max buy amount"
 msgstr "Max buy amount"
 
@@ -1535,6 +1640,36 @@ msgstr "Orders"
 
 msgid "Orders 24h"
 msgstr "Orders 24h"
+
+msgid "Order №"
+msgstr "Order №"
+
+msgid "Number"
+msgstr "Number"
+
+msgid "Client"
+msgstr "Client"
+
+msgid "Date"
+msgstr "Date"
+
+msgid "sum"
+msgstr "sum"
+
+msgid "Stars"
+msgstr "Stars"
+
+msgid "Premium"
+msgstr "Premium"
+
+msgid "Gifts"
+msgstr "Gifts"
+
+msgid "NFT"
+msgstr "NFT"
+
+msgid "Id"
+msgstr "Id"
 
 msgid "Paid"
 msgstr "Paid"

@@ -38,6 +38,25 @@ apply_admin_model_labels(
 )
 
 
+class HiddenBroadcastAdminMixin:
+    """Keep broadcast models registered; hide every admin surface until re-enabled."""
+
+    def has_module_permission(self, request):
+        return False
+
+    def has_view_permission(self, request, obj=None):
+        return False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 class BroadcastMessageButtonAdminForm(forms.ModelForm):
     """Inline form — defaults look 'unchanged' to Django, so new rows must force has_changed."""
 
@@ -162,7 +181,7 @@ class BroadcastMessageAdminForm(forms.ModelForm):
 
 
 @admin.register(BroadcastMessage, site=admin_site)
-class BroadcastMessageAdmin(UnfoldModelAdmin):
+class BroadcastMessageAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
     form = BroadcastMessageAdminForm
     list_display = ("id", "name", "content_type", "is_active", "parse_mode", "button_count", "updated_at")
     list_filter = ("is_active", "content_type", "parse_mode")
@@ -215,7 +234,7 @@ class BroadcastMessageAdmin(UnfoldModelAdmin):
 
 
 @admin.register(BroadcastCampaign, site=admin_site)
-class BroadcastCampaignAdmin(UnfoldModelAdmin):
+class BroadcastCampaignAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
     form = BroadcastCampaignAdminForm
     list_display = (
         "id",
@@ -373,7 +392,7 @@ class BroadcastCampaignAdmin(UnfoldModelAdmin):
 
 
 @admin.register(BroadcastRun, site=admin_site)
-class BroadcastRunAdmin(UnfoldModelAdmin):
+class BroadcastRunAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
     list_display = (
         "id",
         "campaign",
@@ -447,7 +466,7 @@ class BroadcastRunAdmin(UnfoldModelAdmin):
 
 
 @admin.register(BroadcastDelivery, site=admin_site)
-class BroadcastDeliveryAdmin(UnfoldModelAdmin):
+class BroadcastDeliveryAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
     list_display = (
         "id",
         "run",

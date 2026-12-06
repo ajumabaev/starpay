@@ -8,6 +8,7 @@ import { LeaderboardHelpSheet } from "@/components/home/leaderboard-help-sheet";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -159,13 +160,26 @@ function formatRankLabel(index: number): string {
 
 function formatCountdown(ms: number, template: string): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
-  return template
-    .replaceAll("{h}", String(h))
-    .replaceAll("{m}", String(m))
-    .replaceAll("{s}", String(s));
+  const omit = new Set<string>();
+  if (d === 0) omit.add("d");
+  if (h === 0) omit.add("h");
+  // Template segments like "{d}д " / "{h} soat " — drop zero day/hour parts.
+  const segments = template.match(/\{[dhms]\}[^{]*/g) ?? [];
+  return segments
+    .filter((seg) => !omit.has(seg.charAt(1)))
+    .map((seg) =>
+      seg
+        .replace("{d}", String(d))
+        .replace("{h}", String(h))
+        .replace("{m}", String(m))
+        .replace("{s}", String(s))
+        .trim(),
+    )
+    .join(" ");
 }
 
 /**
@@ -599,21 +613,21 @@ export function HomeLeaderboardCard({
               <button
                 type="button"
                 className={cn(
-                  "inline-flex shrink-0 items-center justify-center rounded-full p-1 text-primary",
+                  "inline-flex size-6 shrink-0 items-center justify-center rounded-full p-0 text-primary",
                   "transition hover:bg-surface-hover",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   "disabled:pointer-events-none disabled:opacity-40",
                 )}
                 aria-label={t.refresh}
+                aria-busy={refreshing}
                 disabled={refreshing}
                 onClick={() => void onRefresh()}
               >
-                <ArrowClockwise
-                  size={16}
-                  weight="bold"
-                  className={cn("-scale-x-100", refreshing && "animate-spin")}
-                  aria-hidden
-                />
+                {refreshing ? (
+                  <Spinner size={16} className="text-primary" label={t.refresh} />
+                ) : (
+                  <ArrowClockwise size={16} weight="bold" className="-scale-x-100" aria-hidden />
+                )}
               </button>
             </div>
             <span className="truncate text-center text-xs font-semibold text-muted-foreground">

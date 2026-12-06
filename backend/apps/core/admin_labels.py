@@ -168,7 +168,7 @@ FIELD_LABELS = {
     "is_native": "Native asset",
     "locale": "Language",
     "maintenance_mode": "Maintenance mode",
-    "margin_percent": "Margin, %",
+    "margin_percent": "Margin",
     "max_buy_amount": "Max buy amount",
     "metadata": "Metadata",
     "min_buy_amount": "Min buy amount",

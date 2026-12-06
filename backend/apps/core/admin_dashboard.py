@@ -67,11 +67,6 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
     return _launcher(
         [
             {
-                "title": _("Analytics events"),
-                "icon": "monitoring",
-                "link": _admin_link("core", "analyticsevent"),
-            },
-            {
                 "title": _("Treasury ledger"),
                 "icon": "account_balance",
                 "link": _admin_link("core", "treasuryledgerentry"),

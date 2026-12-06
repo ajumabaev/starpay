@@ -243,6 +243,17 @@ class User(AbstractUser):
     )
     acquisition_source_at = models.DateTimeField(null=True, blank=True)
 
+    def __str__(self) -> str:
+        full = f"{(self.telegram_first_name or '').strip()} {(self.telegram_last_name or '').strip()}".strip()
+        if full:
+            return full
+        uname = (self.telegram_username or "").strip()
+        if uname:
+            return f"@{uname}"
+        if self.telegram_id:
+            return f"tg:{self.telegram_id}"
+        return self.username or f"user:{self.pk}"
+
 
 class AppConfigSingleton(models.Model):
     singleton_key = models.CharField(max_length=32, default="default", unique=True)

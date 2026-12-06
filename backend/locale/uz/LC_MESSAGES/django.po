@@ -10,6 +10,48 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Boshqaruv paneli"
 
+msgid "Visitors today"
+msgstr "Bugungi tashriflar"
+
+msgid "Total visitors"
+msgstr "Jami tashriflar"
+
+msgid "Total users"
+msgstr "Jami foydalanuvchilar"
+
+msgid "Total orders"
+msgstr "Jami buyurtmalar"
+
+msgid "Completed orders"
+msgstr "Yakunlangan buyurtmalar"
+
+msgid "Revenue"
+msgstr "Daromad"
+
+msgid "In progress"
+msgstr "Jarayonda"
+
+msgid "Bot"
+msgstr "Bot"
+
+msgid "Maintenance work"
+msgstr "Texnik ish"
+
+msgid "Acquisition sources"
+msgstr "Jalb qilish manbalari"
+
+msgid "Acquisition source"
+msgstr "Jalb qilish manbasi"
+
+msgid "Organic"
+msgstr "Organik"
+
+msgid "Online users"
+msgstr "Onlayn foydalanuvchilar"
+
+msgid "Nobody online right now."
+msgstr "Hozir hech kim onlayn emas."
+
 msgid "Metrics"
 msgstr "Metrikalar"
 
@@ -75,9 +117,6 @@ msgstr "Kristallar"
 
 msgid "Email"
 msgstr "Email"
-
-msgid "Bot"
-msgstr "Bot"
 
 msgid "Economy"
 msgstr "Iqtisod"
@@ -446,6 +485,75 @@ msgstr "Yo'l"
 msgid "Preferred currency"
 msgstr "Tanlangan valyuta"
 
+msgid "Currency"
+msgstr "Valyuta"
+
+msgid "TG username"
+msgstr "Username"
+
+msgid "First name"
+msgstr "Ism"
+
+msgid "Last name"
+msgstr "Familiya"
+
+msgid "ID"
+msgstr "ID"
+
+msgid "Last login"
+msgstr "Oxirgi kirish"
+
+msgid "Last bot interaction"
+msgstr "Bot bilan oxirgi aloqa"
+
+msgid "Last Mini App activity"
+msgstr "Mini App oxirgi faolligi"
+
+msgid "Bot blocked"
+msgstr "Bot bloklangan"
+
+msgid "Bot blocked at"
+msgstr "Bot bloklangan vaqt"
+
+msgid "Activity"
+msgstr "Faollik"
+
+msgid "Last seen at"
+msgstr "Oxirgi ko'rilgan"
+
+msgid "Online"
+msgstr "Onlayn"
+
+msgid "Offline"
+msgstr "Oflayn"
+
+msgid "Sessions / presence"
+msgstr "Sessiyalar / mavjudlik"
+
+msgid "Sessions"
+msgstr "Sessiyalar"
+
+msgid "Frozen"
+msgstr "Muzlatilgan"
+
+msgid "Inactive"
+msgstr "Nofaol"
+
+msgid "Status"
+msgstr "Holat"
+
+msgid "Balance"
+msgstr "Balans"
+
+msgid "Subscription"
+msgstr "Obuna"
+
+msgid "Adjust reward balance"
+msgstr "Balans"
+
+msgid "Manage subscription"
+msgstr "Obuna"
+
 msgid "Price, crystals"
 msgstr "Narx, kristall"
 
@@ -491,9 +599,6 @@ msgstr "Sotuvchi"
 msgid "Source"
 msgstr "Manba"
 
-msgid "Status"
-msgstr "Holat"
-
 msgid "Support URL"
 msgstr "Yordam havolasi"
 
@@ -501,7 +606,7 @@ msgid "Task type"
 msgstr "Vazifa turi"
 
 msgid "Telegram username"
-msgstr "Telegram nomi"
+msgstr "Username"
 
 msgid "Time zone"
 msgstr "Vaqt mintaqasi"
@@ -690,7 +795,7 @@ msgid "Sort order"
 msgstr "Saralash tartibi"
 
 msgid "Telegram ID"
-msgstr "Telegram ID"
+msgstr "ID"
 
 msgid "Trade offer"
 msgstr "Almashuv taklifi"
@@ -748,12 +853,6 @@ msgstr "Karta raqami majburiy"
 
 msgid "Cardholder"
 msgstr "Egasi"
-
-msgid "First name"
-msgstr "Ism"
-
-msgid "Last name"
-msgstr "Familiya"
 
 msgid "Running"
 msgstr "Ishlamoqda"
@@ -1414,6 +1513,12 @@ msgstr "Chiqish"
 msgid "Margin, %"
 msgstr "Marja, %"
 
+msgid "Margin"
+msgstr "Marja"
+
+msgid "Manual"
+msgstr "Qo'lda"
+
 msgid "Max buy amount"
 msgstr "Maks. xarid miqdori"
 
@@ -1531,6 +1636,36 @@ msgstr "Orderlar"
 
 msgid "Orders 24h"
 msgstr "24 soatdagi orderlar"
+
+msgid "Order №"
+msgstr "Raqam"
+
+msgid "Number"
+msgstr "Raqam"
+
+msgid "Client"
+msgstr "Mijoz"
+
+msgid "Date"
+msgstr "Sana"
+
+msgid "sum"
+msgstr "so'm"
+
+msgid "Stars"
+msgstr "Yulduzlar"
+
+msgid "Premium"
+msgstr "Premium"
+
+msgid "Gifts"
+msgstr "Sovg'alar"
+
+msgid "NFT"
+msgstr "NFT"
+
+msgid "Id"
+msgstr "ID"
 
 msgid "Paid"
 msgstr "To'langan"
@@ -1716,13 +1851,13 @@ msgid "Telegram bot"
 msgstr "Telegram bot"
 
 msgid "Telegram first name"
-msgstr "Telegram ismi"
+msgstr "Ism"
 
 msgid "Telegram last name"
-msgstr "Telegram familiyasi"
+msgstr "Familiya"
 
 msgid "Telegram profile"
-msgstr "Telegram profili"
+msgstr "Telegram profil"
 
 msgid "Telethon authentication successful"
 msgstr "Telethon avtorizatsiyasi muvaffaqiyatli"

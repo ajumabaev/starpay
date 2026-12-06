@@ -10,24 +10,6 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Панель"
 
-msgid "Metrics"
-msgstr "Метрики"
-
-msgid "Monitoring"
-msgstr "Мониторинг"
-
-msgid "Configuration"
-msgstr "Конфигурация"
-
-msgid "Settings"
-msgstr "Настройки"
-
-msgid "Operations"
-msgstr "Операции"
-
-msgid "Users"
-msgstr "Пользователи"
-
 msgid "Visitors today"
 msgstr "Посетители сегодня"
 
@@ -69,6 +51,24 @@ msgstr "Онлайн пользователи"
 
 msgid "Nobody online right now."
 msgstr "Сейчас никто не онлайн."
+
+msgid "Metrics"
+msgstr "Метрики"
+
+msgid "Monitoring"
+msgstr "Мониторинг"
+
+msgid "Configuration"
+msgstr "Конфигурация"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Operations"
+msgstr "Операции"
+
+msgid "Users"
+msgstr "Пользователи"
 
 msgid "Cases"
 msgstr "Кейсы"
@@ -117,9 +117,6 @@ msgstr "Кристаллы"
 
 msgid "Email"
 msgstr "Email"
-
-msgid "Bot"
-msgstr "Бот"
 
 msgid "Economy"
 msgstr "Экономика"
@@ -608,6 +605,12 @@ msgstr "Сессии"
 msgid "Frozen"
 msgstr "Заморожен"
 
+msgid "Inactive"
+msgstr "Неактивен"
+
+msgid "Status"
+msgstr "Статус"
+
 msgid "Balance"
 msgstr "Баланс"
 
@@ -682,9 +685,6 @@ msgstr "Порядок сортировки"
 
 msgid "Source"
 msgstr "Источник"
-
-msgid "Status"
-msgstr "Статус"
 
 msgid "Support URL"
 msgstr "Ссылка поддержки"
@@ -914,12 +914,6 @@ msgstr "Номер карты обязателен"
 
 msgid "Cardholder"
 msgstr "Держатель"
-
-msgid "First name"
-msgstr "Имя"
-
-msgid "Last name"
-msgstr "Фамилия"
 
 msgid "Running"
 msgstr "Запущен"
@@ -1385,15 +1379,6 @@ msgstr "Заказ"
 msgid "Buy orders"
 msgstr "Заказы"
 
-msgid "Order №"
-msgstr "Номер"
-
-msgid "Number"
-msgstr "Номер"
-
-msgid "Id"
-msgstr "ID"
-
 msgid "Cancelled"
 msgstr "Отменён"
 
@@ -1538,6 +1523,12 @@ msgstr "Выйти"
 msgid "Margin, %"
 msgstr "Маржа, %"
 
+msgid "Margin"
+msgstr "Маржа"
+
+msgid "Manual"
+msgstr "Вручную"
+
 msgid "Max buy amount"
 msgstr "Макс. сумма покупки"
 
@@ -1655,6 +1646,36 @@ msgstr "Заказы"
 
 msgid "Orders 24h"
 msgstr "Заказы за 24ч"
+
+msgid "Order №"
+msgstr "Номер"
+
+msgid "Number"
+msgstr "Номер"
+
+msgid "Client"
+msgstr "Клиент"
+
+msgid "Date"
+msgstr "Дата"
+
+msgid "sum"
+msgstr "сум"
+
+msgid "Stars"
+msgstr "Звёзды"
+
+msgid "Premium"
+msgstr "Premium"
+
+msgid "Gifts"
+msgstr "Подарки"
+
+msgid "NFT"
+msgstr "NFT"
+
+msgid "Id"
+msgstr "ID"
 
 msgid "Paid"
 msgstr "Оплачен"

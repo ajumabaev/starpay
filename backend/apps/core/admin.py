@@ -1223,36 +1223,19 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
 
     list_display = (
         "id",
-        "username",
-        "telegram_id",
         "telegram_username",
         "telegram_first_name",
         "telegram_last_name",
-        "referred_by_list",
-        "acquisition_source_list",
-        "locale",
-        "preferred_currency",
-        "is_blocked",
-        "bot_blocked",
-        "money_ops_frozen",
-        "reward_balance_frozen",
-        "nft_inventory_frozen",
-        "is_active",
-        "is_staff",
-        "date_joined",
+        "orders_count",
+        "list_activity",
+        "list_status",
     )
-    list_select_related = ("referred_by",)
+    list_select_related = ()
     list_filter = (
-        "acquisition_source",
         "is_blocked",
-        "bot_blocked",
         "money_ops_frozen",
-        "reward_balance_frozen",
-        "nft_inventory_frozen",
         "is_active",
-        "is_staff",
-        "locale",
-        "preferred_currency",
+        "acquisition_source",
     )
     search_fields = (
         "username",
@@ -1379,6 +1362,45 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def get_queryset(self, request):
+        from django.db.models import Count
+
+        qs = super().get_queryset(request)
+        return qs.annotate(_orders_count=Count("buy_orders", distinct=True))
+
+    def changelist_view(self, request, extra_context=None):
+        from .presence import list_online
+
+        self._online_user_ids = {int(row["user_id"]) for row in list_online(limit=1000)}
+        return super().changelist_view(request, extra_context=extra_context)
+
+    @admin.display(description=_("Orders"), ordering="_orders_count")
+    def orders_count(self, obj: User):
+        return int(getattr(obj, "_orders_count", 0) or 0)
+
+    @admin.display(description=_("Activity"))
+    def list_activity(self, obj: User):
+        online_ids = getattr(self, "_online_user_ids", None)
+        if online_ids is None:
+            from .presence import is_online
+
+            return str(_("Online") if is_online(obj.pk) else _("Offline"))
+        return str(_("Online") if obj.pk in online_ids else _("Offline"))
+
+    @admin.display(description=_("Status"))
+    def list_status(self, obj: User):
+        if obj.is_blocked:
+            return str(_("Blocked"))
+        if (
+            bool(obj.money_ops_frozen)
+            or bool(obj.reward_balance_frozen)
+            or bool(obj.nft_inventory_frozen)
+        ):
+            return str(_("Frozen"))
+        if not obj.is_active:
+            return str(_("Inactive"))
+        return str(_("Active"))
 
     @staticmethod
     def _user_admin_link(user: User | None) -> str:
@@ -2398,17 +2420,15 @@ class StarsPackageAdmin(UnfoldModelAdmin):
 class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = (
         "number",
-        "user",
-        "asset",
-        "amount_crypto_display",
-        "recipient",
-        "amount_fiat",
-        "fiat_currency",
+        "client_display",
+        "type_display",
+        "amount_display",
+        "recipient_display",
         "colored_status",
-        "manual_fulfill_only",
-        "dry_run",
-        "created_at",
+        "created_at_display",
     )
+    list_display_links = ("number",)
+    list_select_related = ("user", "asset")
     list_filter = ("status", "freeze_code", "freeze_source", "manual_fulfill_only", "asset", "fiat_currency", "dry_run")
     search_fields = (
         "number",
@@ -2435,11 +2455,10 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "asset",
         "amount_crypto",
         "recipient_display",
-        "fiat_currency",
-        "amount_fiat",
+        "amount_display",
         "amount_usdt_cost",
         "amount_usdt_charged",
-        "margin_percent",
+        "margin_display",
         "subscription_discount_percent",
         "subscription_plan",
         "amount_fiat_before_discount",
@@ -2454,17 +2473,25 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "freeze_reason",
         "freeze_code",
         "freeze_source",
-        "manual_fulfill_only",
+        "manual_fulfill_display",
         "swap_tx_hash",
         "payout_tx_hash",
-        "dry_run",
         "idempotency_key",
         "metadata",
         "created_at",
         "updated_at",
         "colored_status",
     )
-    exclude = ("status", "destination_address", "recipient")
+    exclude = (
+        "status",
+        "destination_address",
+        "recipient",
+        "fiat_currency",
+        "amount_fiat",
+        "margin_percent",
+        "dry_run",
+        "manual_fulfill_only",
+    )
     fieldsets = (
         (
             None,
@@ -2477,16 +2504,14 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "colored_status",
                     "amount_crypto",
                     "recipient_display",
-                    "fiat_currency",
-                    "amount_fiat",
+                    "amount_display",
                     "amount_usdt_cost",
                     "amount_usdt_charged",
-                    "margin_percent",
+                    "margin_display",
                     "subscription_discount_percent",
                     "subscription_plan",
                     "amount_fiat_before_discount",
-                    "dry_run",
-                    "manual_fulfill_only",
+                    "manual_fulfill_display",
                 )
             },
         ),
@@ -2520,6 +2545,49 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         ),
     )
 
+    @admin.display(description=_("Client"), ordering="user")
+    def client_display(self, obj: BuyOrder):
+        return obj.user
+
+    @admin.display(description=_("Type"), ordering="asset__symbol")
+    def type_display(self, obj: BuyOrder):
+        from .order_notify import catalog_product_type
+
+        labels = {
+            "stars": _("Stars"),
+            "premium": _("Premium"),
+            "gifts": _("Gifts"),
+            "nft": _("NFT"),
+        }
+        product = catalog_product_type(obj)
+        if product in labels:
+            return labels[product]
+        symbol = str(getattr(obj.asset, "symbol", "") or "").strip()
+        return symbol or "—"
+
+    @admin.display(description=_("Amount"), ordering="amount_fiat")
+    def amount_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        from .order_notify import _format_uzs_amount
+
+        amount = _format_uzs_amount(obj.amount_fiat)
+        code = (obj.fiat_currency or "UZS").upper()
+        currency = _("sum") if code == "UZS" else code
+        return f"{amount} {currency}"
+
+    @admin.display(description=_("Margin"), ordering="margin_percent")
+    def margin_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return "—"
+        return f"{obj.margin_percent}%"
+
+    @admin.display(description=_("Manual"), boolean=True, ordering="manual_fulfill_only")
+    def manual_fulfill_display(self, obj: BuyOrder | None = None):
+        if obj is None:
+            return False
+        return bool(obj.manual_fulfill_only)
+
     @admin.display(description=_("Recipient"), ordering="recipient")
     def recipient_display(self, obj: BuyOrder | None = None):
         if obj is None:
@@ -2529,9 +2597,10 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return "—"
         url = f"https://t.me/{raw}"
         return format_html(
-            '<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>',
+            '<a href="{}" target="_blank" rel="noopener noreferrer" '
+            'class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
             url,
-            url,
+            raw,
         )
 
     @admin.display(description=_("Status"))
@@ -2556,9 +2625,9 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             return status_badge(obj.status, label=label)
         return status_badge(obj.status, label=obj.get_status_display())
 
-    @admin.display(description=_("Crypto amount"), ordering="amount_crypto")
-    def amount_crypto_display(self, obj: BuyOrder):
-        return format_stars_amount(obj.amount_crypto)
+    @admin.display(description=_("Date"), ordering="created_at")
+    def created_at_display(self, obj: BuyOrder):
+        return obj.created_at
 
     def get_actions_detail(self, request, object_id):
         obj = self.get_object(request, object_id)
