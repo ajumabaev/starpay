@@ -1,6 +1,7 @@
 "use client";
 
 import { ClockCounterClockwise, Cube, Gift } from "@phosphor-icons/react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -66,8 +67,10 @@ function csv(values: string[]) {
 }
 
 export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
-  const { locale, user } = useAuth();
+  const { locale, user, publicConfig } = useAuth();
+  const router = useRouter();
   const t = dictionaries[locale];
+  const nftEnabled = Boolean(publicConfig?.nft_inventory_enabled);
   const [filters, setFilters] = useState<NftCatalogFilters>(DEFAULT_FILTERS);
   const [debouncedQ, setDebouncedQ] = useState("");
   const [facets, setFacets] = useState<NftCatalogFacets>({
@@ -87,7 +90,14 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
   }, [filters.q]);
 
   useEffect(() => {
-    if (tab !== "owned") return;
+    if (nftEnabled) return;
+    if (tab === "owned" || tab === "history") {
+      router.replace("/inventory/gifts");
+    }
+  }, [nftEnabled, router, tab]);
+
+  useEffect(() => {
+    if (!(tab === "owned" && nftEnabled)) return;
     let cancelled = false;
     void fetchQueryCache(FACETS_KEY, async () => {
       const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
@@ -102,7 +112,7 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     return () => {
       cancelled = true;
     };
-  }, [tab]);
+  }, [nftEnabled, tab]);
 
   const queryFilters = useMemo(() => ({ ...filters, q: debouncedQ }), [filters, debouncedQ]);
   const ownedKey = useMemo(
@@ -151,34 +161,42 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     return { items: data.items || [], total: Number(data.total) || 0 };
   }, []);
 
+  const showGifts = tab === "gifts" || !nftEnabled;
+  const showOwned = tab === "owned" && nftEnabled;
+  const showHistory = tab === "history" && nftEnabled;
+
   const owned = useInfinitePagedQuery<NftListing>({
-    key: tab === "owned" ? ownedKey : null,
+    key: showOwned ? ownedKey : null,
     pageSize: PAGE_SIZE,
     staleMs: 3 * 60 * 60_000,
     fetchPage: fetchOwnedPage,
     getItemId: nftRouteId,
   });
+
   const gifts = useInfinitePagedQuery<InventoryGiftItem>({
-    key: tab === "gifts" ? "inventory:gifts" : null,
+    key: showGifts ? "inventory:gifts" : null,
     pageSize: 24,
     staleMs: 60_000,
     fetchPage: fetchGiftsPage,
     getItemId: (item) => item.id,
   });
   const history = useInfinitePagedQuery<InventoryHistoryEvent>({
-    key: tab === "history" ? "inventory:history" : null,
+    key: showHistory ? "inventory:history" : null,
     pageSize: 20,
     staleMs: 60_000,
     fetchPage: fetchHistoryPage,
     getItemId: (item) => item.id,
   });
-  const activeQuery = tab === "owned" ? owned : tab === "gifts" ? gifts : history;
+  const activeQuery = showOwned ? owned : showHistory ? history : gifts;
 
   useDomainEventReload(INVENTORY_DOMAIN_EVENTS, activeQuery.reload, {
     scope: "inventory",
     debounceMs: 180,
-    invalidatePrefix:
-      tab === "owned" ? "inventory:" : tab === "gifts" ? "inventory:gifts" : "inventory:history",
+    invalidatePrefix: showOwned
+      ? "inventory:"
+      : showHistory
+        ? "inventory:history"
+        : "inventory:gifts",
   });
 
   useEffect(() => {
@@ -186,15 +204,14 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
   }, [activeQuery.error, locale]);
 
   usePageOnboardingReady(
-    tab === "owned" ? "/inventory/owned" : tab === "gifts" ? "/inventory/gifts" : "/inventory/history",
-    tab === "owned" ? !owned.loading : tab === "gifts" ? !gifts.loading : !history.loading,
+    showOwned ? "/inventory/owned" : showHistory ? "/inventory/history" : "/inventory/gifts",
+    showOwned ? !owned.loading : showHistory ? !history.loading : !gifts.loading,
     {
-      emptyList:
-        tab === "owned"
-          ? !owned.loading && owned.items.length === 0
-          : tab === "gifts"
-            ? !gifts.loading && gifts.items.length === 0
-            : !history.loading && history.items.length === 0,
+      emptyList: showOwned
+        ? !owned.loading && owned.items.length === 0
+        : showHistory
+          ? !history.loading && history.items.length === 0
+          : !gifts.loading && gifts.items.length === 0,
     },
   );
 
@@ -214,26 +231,34 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
   }, [deposit?.username, locale]);
 
   useBottomCta({
-    enabled: tab === "owned",
+    enabled: showOwned,
     label: t.inventoryAddGift,
     onClick: openDeposit,
   });
 
+  const tabItems = useMemo(() => {
+    const giftsTab = { id: "gifts", href: "/inventory/gifts", label: t.inventoryTabGifts };
+    if (!nftEnabled) return [giftsTab];
+    return [
+      { id: "owned", href: "/inventory/owned", label: t.inventoryTabOwned },
+      giftsTab,
+      { id: "history", href: "/inventory/history", label: t.inventoryTabHistory },
+    ];
+  }, [nftEnabled, t.inventoryTabGifts, t.inventoryTabHistory, t.inventoryTabOwned]);
+
   return (
     <>
       <PageContainer className="flex min-h-0 flex-1 flex-col gap-3 !pt-0">
-        <div data-onboard="inventory-tabs">
-          <UnderlineTabNav
-            ariaLabel={t.inventoryTitle}
-            activeId={tab}
-            items={[
-              { id: "owned", href: "/inventory/owned", label: t.inventoryTabOwned },
-              { id: "gifts", href: "/inventory/gifts", label: t.inventoryTabGifts },
-              { id: "history", href: "/inventory/history", label: t.inventoryTabHistory },
-            ]}
-          />
-        </div>
-        {tab === "owned" ? (
+        {tabItems.length > 1 ? (
+          <div data-onboard="inventory-tabs">
+            <UnderlineTabNav
+              ariaLabel={t.inventoryTitle}
+              activeId={tab}
+              items={tabItems}
+            />
+          </div>
+        ) : null}
+        {showOwned ? (
           <OwnedInventory
             items={owned.items}
             loading={owned.loading}
@@ -246,7 +271,15 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
             userId={user?.id}
             onFiltersChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
           />
-        ) : tab === "gifts" ? (
+        ) : showHistory ? (
+          <InventoryHistory
+            items={history.items}
+            loading={history.loading}
+            loadingMore={history.loadingMore}
+            hasMore={history.hasMore}
+            sentinelRef={history.sentinelRef}
+          />
+        ) : (
           <OwnedGifts
             items={gifts.items}
             loading={gifts.loading}
@@ -254,14 +287,6 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
             hasMore={gifts.hasMore}
             sentinelRef={gifts.sentinelRef}
             emptyLabel={t.inventoryGiftsEmpty}
-          />
-        ) : (
-          <InventoryHistory
-            items={history.items}
-            loading={history.loading}
-            loadingMore={history.loadingMore}
-            hasMore={history.hasMore}
-            sentinelRef={history.sentinelRef}
           />
         )}
       </PageContainer>

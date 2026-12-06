@@ -78,8 +78,14 @@ export default function NftDetailPage() {
   const { locale, publicConfig, user, refreshMe } = useAuth();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
+  const nftEnabled = Boolean(publicConfig?.nft_inventory_enabled);
   const inventoryDetail = pathname.includes("/inventory/");
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
+
+  useEffect(() => {
+    if (nftEnabled) return;
+    router.replace(inventoryDetail ? "/inventory/gifts" : "/gifts");
+  }, [inventoryDetail, nftEnabled, router]);
   const heroRef = useRef<HTMLDivElement>(null);
   const desktopBrowser = useBrowserDesktopShell();
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
@@ -451,6 +457,8 @@ export default function NftDetailPage() {
             onClick: isOwner ? onOwnerSellClick : openBuyConfirm,
           },
   );
+
+  if (!nftEnabled) return null;
 
   if (loading && !nft) {
     return (

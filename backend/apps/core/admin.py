@@ -236,21 +236,11 @@ class AppConfigForm(forms.ModelForm):
     class Meta:
         model = AppConfigSingleton
         fields = (
-            "nft_inventory_enabled",
-            "nft_custody_use_gift_ops_account",
-            "nft_list_min_stars",
-            "nft_list_max_stars",
-            "nft_withdraw_fee_stars",
-            "nft_sale_fee_percent",
-            "nft_sale_fee_min_stars",
             "support_url",
             "community_url",
             "maintenance_mode",
             "ops_alert_telegram_username",
             "order_notify_chat",
-            "referral_enabled",
-            "spend_gifts_enabled",
-            "giveaway_tickets_enabled",
             "giveaway_ticket_spend_uzs",
             "prize_leaderboard_enabled",
             "referral_referrer_percent",
@@ -310,11 +300,42 @@ class AppConfigForm(forms.ModelForm):
             help_text="",
             widget=UnfoldAdminSelect2Widget,
         )
+        self.fields["giveaway_ticket_spend_uzs"] = SpacedUzsDecimalField(
+            label=_("Ticket cost (UZS)"),
+            required=False,
+            min_value=Decimal("0"),
+            decimal_places=2,
+            max_digits=18,
+            help_text="",
+            widget=UnfoldAdminTextInputWidget(
+                attrs={
+                    "autocomplete": "off",
+                    "inputmode": "decimal",
+                    "data-starpay-uzs-format": "1",
+                }
+            ),
+        )
+        if "prize_leaderboard_enabled" in self.fields:
+            self.fields["prize_leaderboard_enabled"].label = _("Prize leaderboard")
+            self.fields["prize_leaderboard_enabled"].help_text = ""
+        if "reward_withdraw_enabled" in self.fields:
+            self.fields["reward_withdraw_enabled"].label = _("Reward withdraw")
+            self.fields["reward_withdraw_enabled"].help_text = ""
+        for _ref_field in (
+            "referral_referrer_percent",
+            "referral_invitee_percent_1",
+            "referral_invitee_percent_2",
+            "referral_invitee_percent_3",
+        ):
+            if _ref_field in self.fields:
+                self.fields[_ref_field].help_text = ""
         if not self.is_bound:
             self.fields["support_url"].initial = current_support
             self.fields["community_url"].initial = current_community
             self.fields["order_notify_chat"].initial = current_notify
             self.fields["ops_alert_telegram_username"].initial = current_ops
+            if cfg is not None:
+                self.fields["giveaway_ticket_spend_uzs"].initial = cfg.giveaway_ticket_spend_uzs
 
     def _clean_referral_percent(self, field: str):
         value = self.cleaned_data.get(field)
@@ -388,6 +409,9 @@ class AppConfigForm(forms.ModelForm):
 class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     form = AppConfigForm
 
+    class Media:
+        js = ("core/js/admin_uzs_amount.js",)
+
     list_display = (
         "singleton_key",
         "bot_username_display",
@@ -401,8 +425,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "bot_username",
         "ops_alert_binding_status",
         "order_notify_status_display",
-        "config_version",
-        "updated_at",
         "bot_container_status",
         "bot_controls",
     )
@@ -436,28 +458,11 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             },
         ),
         (
-            _("NFT inventory marketplace"),
+            _("Rewards"),
             {
                 "fields": (
-                    "nft_inventory_enabled",
-                    "nft_custody_use_gift_ops_account",
-                    "nft_list_min_stars",
-                    "nft_list_max_stars",
-                    "nft_withdraw_fee_stars",
-                    "nft_sale_fee_percent",
-                    "nft_sale_fee_min_stars",
-                ),
-            },
-        ),
-        (
-            _("Referral rewards"),
-            {
-                "fields": (
-                    "referral_enabled",
-                    "spend_gifts_enabled",
-                    "giveaway_tickets_enabled",
-                    "giveaway_ticket_spend_uzs",
                     "prize_leaderboard_enabled",
+                    "giveaway_ticket_spend_uzs",
                     "referral_referrer_percent",
                     "referral_invitee_percent_1",
                     "referral_invitee_percent_2",
@@ -466,8 +471,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 ),
             },
         ),
-        (_("Maintenance"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
-        (_("Meta"), {"fields": ("config_version", "updated_at"), "classes": ("collapse",)}),
+        (_("Configuration"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
     )
 
     def get_fieldsets(self, request, obj=None):
@@ -2171,7 +2175,7 @@ class AssetAdminForm(forms.ModelForm):
             if uzs <= 0 and usd > 0 and rate > 0:
                 uzs = (usd * rate).quantize(Decimal("0.01"))
             self.fields["stars_uzs_per_star"] = SpacedUzsDecimalField(
-                label=_("Price per star (UZS)"),
+                label=_("Price (UZS)"),
                 required=True,
                 min_value=Decimal("0.01"),
                 decimal_places=2,
@@ -2179,7 +2183,7 @@ class AssetAdminForm(forms.ModelForm):
                 help_text="",
                 widget=_asset_uzs_input_widget(),
             )
-            self.fields["stars_volume_max_percent"].label = _("Stars")
+            self.fields["stars_volume_max_percent"].label = _("Max discount (%)")
             self.fields["stars_volume_max_percent"].help_text = ""
             self.fields["fragment_send_anonymous"].label = _("Send anonymously")
             self.fields["fragment_send_anonymous"].help_text = ""
@@ -2202,6 +2206,7 @@ class AssetAdminForm(forms.ModelForm):
                 "premium_uzs_price_6",
                 "premium_uzs_price_12",
                 "premium_volume_discounts",
+                "fragment_send_anonymous",
             }
             for months, uzs_attr, usd_attr, label in (
                 (3, "premium_uzs_price_3", "premium_usd_price_3", _("3 months (UZS)")),
@@ -2224,14 +2229,17 @@ class AssetAdminForm(forms.ModelForm):
                 )
                 if not self.is_bound:
                     self.initial[field_name] = format_uzs_spaced(uzs) if uzs > 0 else ""
-            self.fields["premium_volume_discounts"].label = _("Premium")
+            self.fields["premium_volume_discounts"].label = _("Discount (%)")
             self.fields["premium_volume_discounts"].help_text = ""
+            self.fields["fragment_send_anonymous"].label = _("Send anonymously")
+            self.fields["fragment_send_anonymous"].help_text = ""
             if not self.is_bound:
                 self.initial["premium_volume_discounts"] = cfg.premium_volume_discounts or []
+                self.initial["fragment_send_anonymous"] = bool(cfg.fragment_send_anonymous)
 
         elif product == PRODUCT_GIFTS:
             keep = {"buy_margin_percent_gifts"}
-            self.fields["buy_margin_percent_gifts"].label = _("Margin, %")
+            self.fields["buy_margin_percent_gifts"].label = _("Margin (%)")
             self.fields["buy_margin_percent_gifts"].help_text = ""
             self.fields["buy_margin_percent_gifts"].required = True
             self.fields["buy_margin_percent_gifts"].widget = _asset_margin_input_widget()
@@ -2240,7 +2248,7 @@ class AssetAdminForm(forms.ModelForm):
 
         elif product == PRODUCT_NFT:
             keep = {"buy_margin_percent_nft"}
-            self.fields["buy_margin_percent_nft"].label = _("Margin, %")
+            self.fields["buy_margin_percent_nft"].label = _("Margin (%)")
             self.fields["buy_margin_percent_nft"].help_text = ""
             self.fields["buy_margin_percent_nft"].required = True
             self.fields["buy_margin_percent_nft"].widget = _asset_margin_input_widget()
@@ -2442,6 +2450,7 @@ class AssetAdminForm(forms.ModelForm):
                     (uzs / rate).quantize(Decimal("0.000001")) if uzs > 0 else Decimal("0"),
                 )
             cfg.premium_volume_discounts = self.cleaned_data.get("premium_volume_discounts") or []
+            cfg.fragment_send_anonymous = bool(self.cleaned_data.get("fragment_send_anonymous"))
             update_fields = [
                 "buy_price_fixed_premium",
                 "premium_uzs_price_3",
@@ -2451,6 +2460,7 @@ class AssetAdminForm(forms.ModelForm):
                 "premium_uzs_price_12",
                 "premium_usd_price_12",
                 "premium_volume_discounts",
+                "fragment_send_anonymous",
                 "updated_at",
             ]
         elif product == PRODUCT_GIFTS:
@@ -2478,7 +2488,14 @@ class AssetAdminForm(forms.ModelForm):
 @admin.register(Asset, site=admin_site)
 class AssetAdmin(UnfoldModelAdmin):
     form = AssetAdminForm
-    list_display = ("name_display", "active_display", "min_amount_display", "max_amount_display")
+    list_display = (
+        "name_display",
+        "price_display",
+        "margin_display",
+        "min_amount_display",
+        "max_amount_display",
+        "active_display",
+    )
     list_display_links = ("name_display",)
     list_filter = ("is_enabled",)
     search_fields = ("name", "symbol")
@@ -2488,8 +2505,100 @@ class AssetAdmin(UnfoldModelAdmin):
     class Media:
         js = ("core/js/admin_uzs_amount.js",)
 
+    def changelist_view(self, request, extra_context=None):
+        self._warm_list_pricing_cache()
+        return super().changelist_view(request, extra_context)
+
+    def _warm_list_pricing_cache(self) -> None:
+        from .fragment_client import STARS_MIN, peek_premium_usd_price, peek_stars_usd_price
+        from .services import get_or_create_app_config, get_usd_uzs_rate
+
+        cfg = get_or_create_app_config()
+        self._list_cfg = cfg
+        try:
+            self._list_usd_uzs = get_usd_uzs_rate(cfg.usd_uzs_rate)
+        except Exception:  # noqa: BLE001
+            self._list_usd_uzs = Decimal("0")
+        sample = peek_stars_usd_price(STARS_MIN)
+        if sample is not None and sample > 0 and STARS_MIN > 0:
+            self._list_star_cost_usd = (sample / Decimal(STARS_MIN)).quantize(Decimal("0.000001"))
+        else:
+            self._list_star_cost_usd = None
+        self._list_premium_cost_usd = {
+            months: peek_premium_usd_price(months) for months in (3, 6, 12)
+        }
+
+    def _list_config(self):
+        cfg = getattr(self, "_list_cfg", None)
+        if cfg is not None:
+            return cfg
+        from .services import get_or_create_app_config
+
+        cfg = get_or_create_app_config()
+        self._list_cfg = cfg
+        return cfg
+
+    @staticmethod
+    def _format_margin_pct(value: Decimal | None) -> str:
+        if value is None:
+            return "—"
+        quantized = value.quantize(Decimal("0.01"))
+        if quantized == quantized.to_integral_value():
+            return f"{int(quantized)}%"
+        text = format(quantized, "f").rstrip("0").rstrip(".")
+        return f"{text}%"
+
+    @staticmethod
+    def _implied_margin_pct(*, retail_usd: Decimal, cost_usd: Decimal | None) -> Decimal | None:
+        if cost_usd is None or cost_usd <= 0 or retail_usd <= 0:
+            return None
+        return ((retail_usd - cost_usd) / cost_usd * Decimal("100")).quantize(Decimal("0.01"))
+
+    def _stars_retail_usd(self, cfg) -> Decimal:
+        usd = Decimal(getattr(cfg, "stars_usd_per_star", 0) or 0)
+        if usd > 0:
+            return usd
+        uzs = Decimal(getattr(cfg, "stars_uzs_per_star", 0) or 0)
+        rate = Decimal(getattr(self, "_list_usd_uzs", 0) or 0)
+        if uzs > 0 and rate > 0:
+            return (uzs / rate).quantize(Decimal("0.000001"))
+        return Decimal("0")
+
+    def _premium_retail_usd(self, cfg, months: int) -> Decimal:
+        field_usd = {3: "premium_usd_price_3", 6: "premium_usd_price_6", 12: "premium_usd_price_12"}[
+            months
+        ]
+        usd = Decimal(getattr(cfg, field_usd, 0) or 0)
+        if usd > 0:
+            return usd
+        field_uzs = {3: "premium_uzs_price_3", 6: "premium_uzs_price_6", 12: "premium_uzs_price_12"}[
+            months
+        ]
+        uzs = Decimal(getattr(cfg, field_uzs, 0) or 0)
+        rate = Decimal(getattr(self, "_list_usd_uzs", 0) or 0)
+        if uzs > 0 and rate > 0:
+            return (uzs / rate).quantize(Decimal("0.000001"))
+        return Decimal("0")
+
+    def get_queryset(self, request):
+        from .services import DEFAULT_NFT_ASSET, PRODUCT_NFT
+
+        qs = super().get_queryset(request)
+        return qs.exclude(symbol__iexact=DEFAULT_NFT_ASSET).exclude(
+            metadata__product_type__iexact=PRODUCT_NFT
+        )
+
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def has_change_permission(self, request, obj=None):
+        if obj is None:
+            return super().has_change_permission(request, obj)
+        from .services import PRODUCT_NFT, asset_product_type
+
+        if asset_product_type(obj) == PRODUCT_NFT:
+            return False
+        return super().has_change_permission(request, obj)
 
     def get_fields(self, request, obj=None):
         base = ["name_display", "is_enabled", "min_buy_amount", "max_buy_amount"]
@@ -2497,7 +2606,6 @@ class AssetAdmin(UnfoldModelAdmin):
             return base
         from .services import (
             PRODUCT_GIFTS,
-            PRODUCT_NFT,
             PRODUCT_PREMIUM,
             PRODUCT_STARS,
             asset_product_type,
@@ -2518,11 +2626,10 @@ class AssetAdmin(UnfoldModelAdmin):
                 "premium_uzs_price_6",
                 "premium_uzs_price_12",
                 "premium_volume_discounts",
+                "fragment_send_anonymous",
             ]
         if product == PRODUCT_GIFTS:
             return [*base, "buy_margin_percent_gifts"]
-        if product == PRODUCT_NFT:
-            return [*base, "buy_margin_percent_nft"]
         return base
 
     def get_fieldsets(self, request, obj=None):
@@ -2537,9 +2644,80 @@ class AssetAdmin(UnfoldModelAdmin):
         except (TypeError, ValueError, OverflowError):
             return format_uzs_spaced(value)
 
-    @admin.display(description=_("Name"), ordering="name")
+    @admin.display(description=_("Asset"), ordering="name")
     def name_display(self, obj: Asset | None = None):
         return asset_display_name(obj)
+
+    @admin.display(description=_("Price"))
+    def price_display(self, obj: Asset | None = None):
+        if obj is None:
+            return "—"
+        from .services import PRODUCT_GIFTS, PRODUCT_PREMIUM, PRODUCT_STARS, asset_product_type
+
+        product = asset_product_type(obj)
+        cfg = self._list_config()
+        if product == PRODUCT_STARS:
+            uzs = Decimal(getattr(cfg, "stars_uzs_per_star", 0) or 0)
+            if uzs <= 0:
+                return "—"
+            return f"{format_uzs_spaced(uzs)} {_('sum')}"
+        if product == PRODUCT_PREMIUM:
+            parts: list[str] = []
+            for field in ("premium_uzs_price_3", "premium_uzs_price_6", "premium_uzs_price_12"):
+                uzs = Decimal(getattr(cfg, field, 0) or 0)
+                parts.append(format_uzs_spaced(uzs) if uzs > 0 else "—")
+            if all(part == "—" for part in parts):
+                return "—"
+            return f"{' / '.join(parts)} {_('sum')}"
+        if product == PRODUCT_GIFTS:
+            return "—"
+        return "—"
+
+    @admin.display(description=_("Margin"))
+    def margin_display(self, obj: Asset | None = None):
+        if obj is None:
+            return "—"
+        from .services import (
+            PRODUCT_GIFTS,
+            PRODUCT_PREMIUM,
+            PRODUCT_STARS,
+            asset_product_type,
+            normalize_buy_margin_percent,
+        )
+
+        product = asset_product_type(obj)
+        cfg = self._list_config()
+        if product == PRODUCT_GIFTS:
+            return self._format_margin_pct(
+                Decimal(normalize_buy_margin_percent(getattr(cfg, "buy_margin_percent_gifts", None)))
+            )
+        if product == PRODUCT_STARS:
+            retail = self._stars_retail_usd(cfg)
+            cost = getattr(self, "_list_star_cost_usd", None)
+            return self._format_margin_pct(
+                self._implied_margin_pct(retail_usd=retail, cost_usd=cost)
+            )
+        if product == PRODUCT_PREMIUM:
+            costs = getattr(self, "_list_premium_cost_usd", {}) or {}
+            margins: list[Decimal] = []
+            for months in (3, 6, 12):
+                retail = self._premium_retail_usd(cfg, months)
+                implied = self._implied_margin_pct(
+                    retail_usd=retail,
+                    cost_usd=costs.get(months),
+                )
+                if implied is not None:
+                    margins.append(implied)
+            if not margins:
+                return "—"
+            if len(margins) == 1:
+                return self._format_margin_pct(margins[0])
+            lo = min(margins)
+            hi = max(margins)
+            if lo == hi:
+                return self._format_margin_pct(lo)
+            return f"{self._format_margin_pct(lo)}–{self._format_margin_pct(hi)}"
+        return "—"
 
     @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
     def active_display(self, obj: Asset | None = None):
@@ -5715,7 +5893,7 @@ class SubscriptionPlanAdmin(UnfoldModelAdmin):
             return "—"
         return (obj.title or "").strip() or (obj.code or "").strip() or "—"
 
-    @admin.display(description=_("Discount (%)"), ordering="discount_percent")
+    @admin.display(description=_("Discount"), ordering="discount_percent")
     def discount_display(self, obj: SubscriptionPlan | None = None):
         if obj is None:
             return "—"
@@ -5883,7 +6061,7 @@ class TaskDefinitionAdmin(UnfoldModelAdmin):
         )
 
     def get_fieldsets(self, request, obj=None):
-        main = ["cadence", "metric", "target_count", "is_enabled"]
+        main = ["metric", "target_count", "cadence", "is_enabled"]
         if obj is None:
             main = ["code", "title", *main]
         return [

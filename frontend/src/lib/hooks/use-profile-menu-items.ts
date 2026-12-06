@@ -89,9 +89,11 @@ export function useProfileMenuItems() {
     });
   }
 
-  const inventoryItem: ProfileMenuItem | null = publicConfig?.nft_inventory_enabled
-    ? { id: "inventory", label: t.inventoryTitle, href: "/inventory/owned" }
-    : null;
+  const inventoryItem: ProfileMenuItem = {
+    id: "inventory",
+    label: t.inventoryTitle,
+    href: publicConfig?.nft_inventory_enabled ? "/inventory/owned" : "/inventory/gifts",
+  };
 
   const settingsItem: ProfileMenuItem = {
     id: "settings",

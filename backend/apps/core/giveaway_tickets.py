@@ -32,7 +32,7 @@ def _app_config() -> AppConfigSingleton:
 
 def giveaway_tickets_enabled() -> bool:
     cfg = _app_config()
-    return bool(getattr(cfg, "giveaway_tickets_enabled", False))
+    return bool(getattr(cfg, "giveaway_tickets_enabled", True))
 
 
 def giveaway_ticket_threshold_uzs() -> Decimal:

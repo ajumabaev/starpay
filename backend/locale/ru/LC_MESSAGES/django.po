@@ -190,6 +190,9 @@ msgstr "Реферальные ссылки"
 msgid "Referral rewards"
 msgstr "Реферальные награды"
 
+msgid "Rewards"
+msgstr "Награды"
+
 msgid "Steam accounts"
 msgstr "Steam аккаунты"
 
@@ -543,7 +546,7 @@ msgid "Language"
 msgstr "Язык"
 
 msgid "Maintenance mode"
-msgstr "Режим техработ"
+msgstr "Техработа"
 
 msgid "Skin buy margin, %"
 msgstr "Наценка покупки скина, %"
@@ -583,6 +586,18 @@ msgstr "Порог"
 
 msgid "Threshold (UZS)"
 msgstr "Порог (UZS)"
+
+msgid "Ticket cost (UZS)"
+msgstr "Билет стоимость (UZS)"
+
+msgid "Prize leaderboard"
+msgstr "Призовой рейтинг"
+
+msgid "Reward withdraw"
+msgstr "Вывод награды"
+
+msgid "Reward withdraw enabled"
+msgstr "Вывод награды"
 
 msgid "Threshold (USD)"
 msgstr "Порог (USD)"
@@ -1655,8 +1670,17 @@ msgstr "Выйти"
 msgid "Margin, %"
 msgstr "Маржа, %"
 
+msgid "Margin (%)"
+msgstr "Маржа (%)"
+
 msgid "Margin"
 msgstr "Маржа"
+
+msgid "Price"
+msgstr "Цена"
+
+msgid "Max discount (%)"
+msgstr "Макс скидка (%)"
 
 msgid "Manual"
 msgstr "Вручную"
@@ -1672,6 +1696,18 @@ msgstr "Скидка"
 
 msgid "Price per star (UZS)"
 msgstr "Цена за звезду (UZS)"
+
+msgid "Price (UZS)"
+msgstr "Цена (UZS)"
+
+msgid "3 months"
+msgstr "3 месяца"
+
+msgid "6 months"
+msgstr "6 месяцев"
+
+msgid "12 months"
+msgstr "12 месяцев"
 
 msgid "3 months (UZS)"
 msgstr "3 месяца (UZS)"

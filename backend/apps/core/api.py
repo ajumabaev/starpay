@@ -582,7 +582,7 @@ def public_config(request):
         "bot_username": cfg.bot_username or None,
         "referral_enabled": bool(cfg.referral_enabled),
         "spend_gifts_enabled": bool(getattr(cfg, "spend_gifts_enabled", False)),
-        "giveaway_tickets_enabled": bool(getattr(cfg, "giveaway_tickets_enabled", False)),
+        "giveaway_tickets_enabled": bool(getattr(cfg, "giveaway_tickets_enabled", True)),
         "giveaway_ticket_spend_uzs": str(
             getattr(cfg, "giveaway_ticket_spend_uzs", None) or "5000.00"
         ),

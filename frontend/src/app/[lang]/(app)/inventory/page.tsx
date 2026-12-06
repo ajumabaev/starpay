@@ -9,5 +9,5 @@ export default async function InventoryPage({
 }) {
   const { lang } = await params;
   const locale = isLocale(lang) ? lang : "en";
-  redirect(`/${locale}/inventory/owned`);
+  redirect(`/${locale}/inventory/gifts`);
 }

@@ -65,7 +65,7 @@
     return String(Math.round(n * 100) / 100);
   }
 
-  function renderPreview(list, tiers) {
+  function renderPreview(list, tiers, starSrc) {
     list.innerHTML = "";
     if (!tiers.length) {
       var empty = document.createElement("li");
@@ -78,7 +78,17 @@
       var li = document.createElement("li");
       var qty = document.createElement("span");
       qty.className = "vol-disc-preview-qty";
-      qty.textContent = row.qty + " ★";
+      qty.appendChild(document.createTextNode(String(row.qty)));
+      if (starSrc) {
+        var img = document.createElement("img");
+        img.className = "vol-disc-preview-star";
+        img.src = starSrc;
+        img.alt = "";
+        img.width = 14;
+        img.height = 14;
+        img.loading = "lazy";
+        qty.appendChild(img);
+      }
       var pct = document.createElement("span");
       pct.className = "vol-disc-preview-pct";
       pct.textContent = "−" + formatPct(row.pct) + "%";
@@ -91,6 +101,7 @@
   function bindWidget(root) {
     var inputId = root.getAttribute("data-input-id");
     var packagesCsv = root.getAttribute("data-packages") || "";
+    var starSrc = root.getAttribute("data-star-src") || "";
     var quantities = packagesCsv
       ? packagesCsv.split(",").map(function (s) {
           return s.trim();
@@ -101,7 +112,7 @@
     if (!input || !list) return;
 
     function refresh() {
-      renderPreview(list, buildTiers(input.value, quantities));
+      renderPreview(list, buildTiers(input.value, quantities), starSrc);
     }
 
     input.addEventListener("input", refresh);

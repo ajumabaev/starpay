@@ -190,6 +190,9 @@ msgstr "Referal havolalar"
 msgid "Referral rewards"
 msgstr "Referal mukofotlar"
 
+msgid "Rewards"
+msgstr "Mukofotlar"
+
 msgid "Steam accounts"
 msgstr "Steam akkauntlar"
 
@@ -477,7 +480,7 @@ msgid "Language"
 msgstr "Til"
 
 msgid "Maintenance mode"
-msgstr "Texnik ishlar rejimi"
+msgstr "Texnik ish"
 
 msgid "Skin buy margin, %"
 msgstr "Skin xarid ustamasi, %"
@@ -514,6 +517,18 @@ msgstr "Chegara"
 
 msgid "Threshold (UZS)"
 msgstr "Chegara (UZS)"
+
+msgid "Ticket cost (UZS)"
+msgstr "Bilet narxi (UZS)"
+
+msgid "Prize leaderboard"
+msgstr "Mukofot reytingi"
+
+msgid "Reward withdraw"
+msgstr "Mukofotni yechib olish"
+
+msgid "Reward withdraw enabled"
+msgstr "Mukofotni yechib olish"
 
 msgid "Threshold (USD)"
 msgstr "Chegara (USD)"
@@ -1645,6 +1660,12 @@ msgstr "Chiqish"
 msgid "Margin, %"
 msgstr "Marja, %"
 
+msgid "Margin (%)"
+msgstr "Marja (%)"
+
+msgid "Price"
+msgstr "Narx"
+
 msgid "Margin"
 msgstr "Marja"
 
@@ -1662,6 +1683,18 @@ msgstr "Chegirma"
 
 msgid "Price per star (UZS)"
 msgstr "Yulduz narxi (UZS)"
+
+msgid "Price (UZS)"
+msgstr "Narx (UZS)"
+
+msgid "3 months"
+msgstr "3 oy"
+
+msgid "6 months"
+msgstr "6 oy"
+
+msgid "12 months"
+msgstr "12 oy"
 
 msgid "3 months (UZS)"
 msgstr "3 oy (UZS)"

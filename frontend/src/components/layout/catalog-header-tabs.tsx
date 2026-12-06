@@ -21,10 +21,13 @@ export function isCatalogListPath(pathname: string): boolean {
  */
 export function CatalogHeaderPill({ className }: { className?: string }) {
   const pathname = stripLocale(usePathname() || "/");
-  const { locale, user } = useAuth();
+  const { locale, user, publicConfig } = useAuth();
   const t = dictionaries[locale];
+  const nftEnabled = Boolean(publicConfig?.nft_inventory_enabled);
 
   if (!isCatalogListPath(pathname)) return null;
+  // Without NFT marketplace, gifts list is a normal titled page (no switcher).
+  if (!nftEnabled) return null;
 
   const tabs = [
     { id: "gifts", href: "/gifts", label: t.navGifts },

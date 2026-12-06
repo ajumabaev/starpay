@@ -488,7 +488,7 @@ class AppConfigSingleton(models.Model):
         help_text="When True, Mini App home shows daily spend→gift reward carousel.",
     )
     giveaway_tickets_enabled = models.BooleanField(
-        default=False,
+        default=True,
         help_text=(
             "When True, completed BuyOrders accrue giveaway tickets toward the "
             "spend threshold (UZS)."
@@ -498,38 +498,27 @@ class AppConfigSingleton(models.Model):
         max_digits=18,
         decimal_places=2,
         default=Decimal("5000.00"),
-        help_text="UZS spend required for 1 giveaway ticket. Default 5000.",
     )
-    prize_leaderboard_enabled = models.BooleanField(
-        default=False,
-        help_text=(
-            "When True, Mini App /rating shows the weekly prize contest "
-            "(Asia/Tashkent week) instead of day/week/month tabs."
-        ),
-    )
+    prize_leaderboard_enabled = models.BooleanField(default=False)
     referral_referrer_percent = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("5"),
-        help_text="Referrer reward %% of invitee's purchased Stars. Default 5.",
     )
     referral_invitee_percent_1 = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("1"),
-        help_text="Invitee bonus %% on their 1st completed buy.",
     )
     referral_invitee_percent_2 = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("2"),
-        help_text="Invitee bonus %% on their 2nd completed buy.",
     )
     referral_invitee_percent_3 = models.DecimalField(
         max_digits=5,
         decimal_places=2,
         default=Decimal("3"),
-        help_text="Invitee bonus %% on their 3rd completed buy.",
     )
     reward_withdraw_enabled = models.BooleanField(default=True)
 
@@ -1585,13 +1574,13 @@ class Wallet(models.Model):
     binance_usdt_min_threshold = models.DecimalField(
         max_digits=18,
         decimal_places=6,
-        default=Decimal("20"),
+        default=Decimal("5"),
         help_text="Trigger a Binance USDT (TON) withdraw when Fragment wallet USDT is below this.",
     )
     binance_usdt_topup_amount = models.DecimalField(
         max_digits=18,
         decimal_places=6,
-        default=Decimal("50"),
+        default=Decimal("10"),
         help_text=(
             "USDT that must arrive on the Fragment TON wallet per top-up. "
             "Withdraw fee is added on Binance. Floor is Binance USDT/TON withdrawMin."

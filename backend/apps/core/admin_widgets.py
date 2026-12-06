@@ -224,16 +224,24 @@ class StarsVolumeMaxWidget(forms.NumberInput):
             max_pct = Decimal(str(value if value not in (None, "") else "0"))
         except (ArithmeticError, ValueError, TypeError):
             max_pct = Decimal("0")
+        from django.templatetags.static import static
+
         tiers = build_auto_stars_volume_tiers(max_pct, quantities=self.package_quantities)
         packages_csv = ",".join(str(q) for q in self.package_quantities)
+        star_src = static("core/img/telegram-star.svg")
+        star_img = format_html(
+            '<img class="vol-disc-preview-star" src="{}" alt="" width="14" height="14" '
+            'loading="lazy" />',
+            star_src,
+        )
 
         input_html = super().render(name, value, final_attrs, renderer)
         if tiers:
             preview_rows = format_html_join(
                 "",
-                '<li><span class="vol-disc-preview-qty">{} ★</span>'
+                '<li><span class="vol-disc-preview-qty">{}{}</span>'
                 '<span class="vol-disc-preview-pct">−{}%</span></li>',
-                ((qty, f"{percent:g}") for qty, percent in tiers),
+                ((qty, star_img, f"{percent:g}") for qty, percent in tiers),
             )
         else:
             preview_rows = format_html(
@@ -245,13 +253,15 @@ class StarsVolumeMaxWidget(forms.NumberInput):
             format_html('<p class="vol-disc-hint help">{}</p>', self.hint) if self.hint else ""
         )
         return format_html(
-            '<div class="vol-disc-max-widget" data-packages="{}" data-input-id="{}">'
+            '<div class="vol-disc-max-widget" data-packages="{}" data-input-id="{}" '
+            'data-star-src="{}">'
             '<div class="vol-disc-max-input">{}</div>'
             "{}"
             '<ul class="vol-disc-preview" aria-live="polite">{}</ul>'
             "</div>",
             packages_csv,
             widget_id,
+            star_src,
             input_html,
             hint_html,
             preview_rows,

@@ -11,7 +11,7 @@ import {
   type NftSortId,
 } from "@/components/nfts/nft-catalog-toolbar";
 import { PageContainer } from "@/components/layout/page-section";
-import { LocalizedLink } from "@/components/ui/localized-link";
+import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
@@ -96,9 +96,15 @@ function filtersActive(f: NftCatalogFilters): boolean {
 }
 
 export default function NftsPage() {
-  const { locale, user } = useAuth();
+  const { locale, user, publicConfig } = useAuth();
+  const router = useLocalizedRouter();
   const t = dictionaries[locale];
+  const nftEnabled = Boolean(publicConfig?.nft_inventory_enabled);
   const priceUserKey = user?.id != null ? String(user.id) : "anon";
+
+  useEffect(() => {
+    if (!nftEnabled) router.replace("/gifts");
+  }, [nftEnabled, router]);
 
   const [filters, setFilters] = useState<NftCatalogFilters>(hydrateFiltersFromSession);
   const [debouncedQ, setDebouncedQ] = useState(() => hydrateFiltersFromSession().q.trim());
@@ -290,6 +296,8 @@ export default function NftsPage() {
   const emptyText = filtersActive(queryFilters) ? t.nftsNoResults : t.nftsEmpty;
   const listReady = scrollReady && !showSkeleton;
   usePageOnboardingReady("/nfts", listReady, { emptyList: listReady && items.length === 0 });
+
+  if (!nftEnabled) return null;
 
   return (
     <PageContainer className="flex min-h-0 flex-1 flex-col gap-3">

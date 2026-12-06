@@ -190,6 +190,9 @@ msgstr "Referral links"
 msgid "Referral rewards"
 msgstr "Referral rewards"
 
+msgid "Rewards"
+msgstr "Rewards"
+
 msgid "Steam accounts"
 msgstr "Steam accounts"
 
@@ -583,6 +586,18 @@ msgstr "Threshold"
 
 msgid "Threshold (UZS)"
 msgstr "Threshold (UZS)"
+
+msgid "Ticket cost (UZS)"
+msgstr "Ticket cost (UZS)"
+
+msgid "Prize leaderboard"
+msgstr "Prize leaderboard"
+
+msgid "Reward withdraw"
+msgstr "Reward withdraw"
+
+msgid "Reward withdraw enabled"
+msgstr "Reward withdraw enabled"
 
 msgid "Threshold (USD)"
 msgstr "Threshold (USD)"
@@ -1649,8 +1664,17 @@ msgstr "Logout"
 msgid "Margin, %"
 msgstr "Margin, %"
 
+msgid "Margin (%)"
+msgstr "Margin (%)"
+
 msgid "Margin"
 msgstr "Margin"
+
+msgid "Price"
+msgstr "Price"
+
+msgid "Max discount (%)"
+msgstr "Max discount (%)"
 
 msgid "Manual"
 msgstr "Manual"
@@ -1666,6 +1690,18 @@ msgstr "Volume discounts"
 
 msgid "Price per star (UZS)"
 msgstr "Price per star (UZS)"
+
+msgid "Price (UZS)"
+msgstr "Price (UZS)"
+
+msgid "3 months"
+msgstr "3 months"
+
+msgid "6 months"
+msgstr "6 months"
+
+msgid "12 months"
+msgstr "12 months"
 
 msgid "3 months (UZS)"
 msgstr "3 months (UZS)"

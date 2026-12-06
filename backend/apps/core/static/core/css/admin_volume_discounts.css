@@ -38,7 +38,18 @@
 }
 
 .vol-disc-preview-qty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vol-disc-preview-star {
+  display: block;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
 }
 
 .vol-disc-preview-pct {

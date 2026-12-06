@@ -83,7 +83,7 @@ function BalanceControl({
 export function AppHeader() {
   const pathname = usePathname() || "/";
   const path = stripLocale(pathname);
-  const { user, locale, photoUrl } = useAuth();
+  const { user, locale, photoUrl, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const { desktopSidebar, sidebarExpanded, onSidebarToggle } = useAppShellChrome();
   const routeTitle = resolveAppHeaderTitle(pathname, t);
@@ -95,7 +95,8 @@ export function AppHeader() {
   const { data: rewards } = useRewardsBalance(Boolean(user));
   const available = rewards?.available ?? user?.reward_stars ?? "0";
   const name = displayNameFromAuth(user);
-  const showCatalogPill = isCatalogListPath(path);
+  const nftEnabled = Boolean(publicConfig?.nft_inventory_enabled);
+  const showCatalogPill = isCatalogListPath(path) && nftEnabled;
   const headerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
