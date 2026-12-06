@@ -1457,6 +1457,9 @@ msgstr "Ошибка авторизации: %(error)s"
 msgid "Authorized"
 msgstr "Авторизован"
 
+msgid "Unauthorized"
+msgstr "Неавторизован"
+
 msgid "Awaiting transfer"
 msgstr "Ожидает перевод"
 
@@ -1917,8 +1920,14 @@ msgstr "Платёж"
 msgid "Payment card"
 msgstr "Платёжная карта"
 
+msgid "Payment monitor"
+msgstr "Оплата монитор"
+
 msgid "Payments"
 msgstr "Платежи"
+
+msgid "Use payment monitor"
+msgstr "Использовать оплата монитор"
 
 msgid "Payout"
 msgstr "Выплата"

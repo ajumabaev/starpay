@@ -9,6 +9,7 @@ from django.contrib import admin, messages
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from telethon.errors import (
     FloodWaitError,
@@ -18,8 +19,13 @@ from telethon.errors import (
     SessionPasswordNeededError,
 )
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
-from unfold.widgets import UnfoldAdminPasswordWidget, UnfoldAdminTextInputWidget
+from unfold.widgets import (
+    UnfoldAdminPasswordWidget,
+    UnfoldAdminTextInputWidget,
+    UnfoldBooleanSwitchWidget,
+)
 
+from .admin_badges import status_badge
 from .admin_site import admin_site
 from .masking import mask_phone
 from .models import Account, shared_telethon_api_credentials
@@ -71,8 +77,8 @@ class MonitorPhoneForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.account = account
         if account and account.phone:
-            self.fields["phone"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-            self.fields["phone"].help_text = _("Leave empty to keep the current phone.")
+            self.fields["phone"].widget.attrs["placeholder"] = "••••••••••••••••"
+            self.fields["phone"].help_text = ""
 
 
 class GiftPhoneForm(forms.Form):
@@ -86,18 +92,15 @@ class GiftPhoneForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.account = account
         if account and account.phone:
-            self.fields["phone"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-            self.fields["phone"].help_text = _("Leave empty to keep the current phone.")
+            self.fields["phone"].widget.attrs["placeholder"] = "••••••••••••••••"
+            self.fields["phone"].help_text = ""
 
 
 class GiftsUseMonitorForm(forms.Form):
     gifts_use_monitor_account = forms.BooleanField(
-        label=_("Use monitor account for gifts"),
+        label=_("Use payment monitor"),
         required=False,
-        help_text=_(
-            "When enabled, gift catalog sync and sends use the payment monitor Telethon session. "
-            "Separate gift phone/Auth stay disabled."
-        ),
+        widget=UnfoldBooleanSwitchWidget,
     )
 
 
@@ -127,90 +130,27 @@ class CustodyPhoneForm(forms.Form):
             self.fields["phone"].help_text = _("Leave empty to keep the current phone.")
 
 
-class NftParseReuseForm(forms.Form):
-    use_monitor_session = forms.BooleanField(
-        label=_("Also use payment monitor for NFT parse"),
-        required=False,
-        help_text=_(
-            "Additional role only: the monitor keeps listening for HUMO payments. "
-            "The same Telethon session is also used in the NFT parse pool when free "
-            "(sessions take turns via lock — not a full switch to parse-only)."
-        ),
-    )
-    use_gifts_session = forms.BooleanField(
-        label=_("Also use gifts account for NFT parse"),
-        required=False,
-        help_text=_(
-            "Additional role only: gift catalog/send keep working on this account. "
-            "It is also eligible for NFT catalog parse. "
-            "If gifts already use the monitor, this enables parse on that shared monitor session."
-        ),
-    )
-
-
-class ParsePhoneForm(forms.Form):
-    phone = forms.CharField(
-        label=_("Phone"),
-        required=True,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-
-
-def _ensure_parse_account() -> Account:
-    parse_count = Account.objects.filter(nft_parse=True).count()
-    if parse_count >= Account.MAX_NFT_PARSE_ACCOUNTS:
-        raise ValueError(
-            f"At most {Account.MAX_NFT_PARSE_ACCOUNTS} NFT parse accounts are allowed"
-        )
-    if Account.objects.count() >= Account.MAX_ACCOUNTS:
-        raise ValueError(f"At most {Account.MAX_ACCOUNTS} Telethon accounts are allowed")
-    return Account.objects.create(nft_parse=True, gift_ops=False, monitor_enabled=False)
-
-
-def _set_account_nft_parse(account: Account | None, enabled: bool) -> bool:
-    """Toggle only ``nft_parse`` — never clears monitor/gift roles.
-
-    Enabling means the account keeps its primary job and is additionally
-    eligible for NFT catalog parse (shared session file, exclusive lock).
-    """
-    if account is None:
-        return False
-    want = bool(enabled)
-    if bool(account.nft_parse) == want:
-        return False
-    if want:
-        parse_count = Account.objects.filter(nft_parse=True).count()
-        if parse_count >= Account.MAX_NFT_PARSE_ACCOUNTS:
-            raise ValueError(
-                f"At most {Account.MAX_NFT_PARSE_ACCOUNTS} NFT parse accounts are allowed"
-            )
-    account.nft_parse = want
-    account.save(update_fields=["nft_parse", "updated_at"])
-    return True
-
-
 class TelethonApiForm(forms.Form):
     api_id = forms.CharField(
         label=_("API ID"),
         required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off"}),
     )
     api_hash = forms.CharField(
         label=_("API hash"),
         required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off"}),
     )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         api_id, api_hash = shared_telethon_api_credentials()
-        keep = _("Leave empty to keep the current value. Shared by monitor and gift accounts.")
         if api_id:
-            self.fields["api_id"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-            self.fields["api_id"].help_text = keep
+            self.fields["api_id"].widget.attrs["placeholder"] = "••••••••••••••••"
+            self.fields["api_id"].help_text = ""
         if api_hash:
-            self.fields["api_hash"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-            self.fields["api_hash"].help_text = keep
+            self.fields["api_hash"].widget.attrs["placeholder"] = "••••••••••••••••"
+            self.fields["api_hash"].help_text = ""
 
 
 def _api_home_account() -> Account | None:
@@ -311,11 +251,6 @@ class AccountAdmin(UnfoldModelAdmin):
                 name="core_account_nft_custody",
             ),
             path(
-                "nft-parse/",
-                self.admin_site.admin_view(self.nft_parse_view),
-                name="core_account_nft_parse",
-            ),
-            path(
                 "api/",
                 self.admin_site.admin_view(self.api_view),
                 name="core_account_api",
@@ -352,17 +287,15 @@ class AccountAdmin(UnfoldModelAdmin):
             return HttpResponseRedirect(reverse("admin:core_account_gifts"))
         if next_role == "nft_custody":
             return HttpResponseRedirect(reverse("admin:core_account_nft_custody"))
-        if next_role == "nft_parse":
-            return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
         if next_role == "api":
             return HttpResponseRedirect(reverse("admin:core_account_api"))
-        if next_role == "hub":
+        if next_role in {"hub", "nft_parse"}:
             return HttpResponseRedirect(reverse("admin:core_account_hub"))
         return HttpResponseRedirect(reverse("admin:core_account_monitor"))
 
     def _next_role(self, request) -> str:
         role = (request.GET.get("next") or request.POST.get("next") or "monitor").strip()
-        if role in {"monitor", "gifts", "nft_custody", "nft_parse", "api", "hub"}:
+        if role in {"monitor", "gifts", "nft_custody", "api", "hub"}:
             return role
         return "monitor"
 
@@ -388,7 +321,6 @@ class AccountAdmin(UnfoldModelAdmin):
         gift = get_dedicated_gift_account()
         custody = get_dedicated_nft_custody_account()
         custody_active = get_nft_custody_account()
-        parse_accounts = list(Account.objects.filter(nft_parse=True).order_by("id"))
         api_id, api_hash = shared_telethon_api_credentials()
         context = {
             **self.admin_site.each_context(request),
@@ -398,9 +330,6 @@ class AccountAdmin(UnfoldModelAdmin):
             "gift": gift,
             "custody": custody,
             "custody_active": custody_active,
-            "parse_accounts": parse_accounts,
-            "parse_count": len(parse_accounts),
-            "parse_authorized": sum(1 for a in parse_accounts if a.is_authorized),
             "use_monitor_for_gifts": bool(cfg.gifts_use_monitor_account),
             "use_gift_ops_for_custody": bool(cfg.nft_custody_use_gift_ops_account),
             "nft_inventory_enabled": bool(cfg.nft_inventory_enabled),
@@ -411,47 +340,99 @@ class AccountAdmin(UnfoldModelAdmin):
             "custody_username": (
                 (custody_active.telegram_username or "").lstrip("@") if custody_active else ""
             ),
+            "monitor_status_badge": status_badge(
+                "active" if monitor and monitor.monitor_enabled else "inactive",
+                label=str(
+                    _("Active_f") if monitor and monitor.monitor_enabled else _("Inactive_f")
+                ),
+            ),
+            "gifts_status_badge": status_badge(
+                "active"
+                if (
+                    (bool(cfg.gifts_use_monitor_account) and monitor and monitor.is_authorized)
+                    or (
+                        not bool(cfg.gifts_use_monitor_account)
+                        and gift
+                        and gift.is_authorized
+                    )
+                )
+                else "inactive",
+                label=str(
+                    _("Active_f")
+                    if (
+                        (bool(cfg.gifts_use_monitor_account) and monitor and monitor.is_authorized)
+                        or (
+                            not bool(cfg.gifts_use_monitor_account)
+                            and gift
+                            and gift.is_authorized
+                        )
+                    )
+                    else _("Inactive_f")
+                ),
+            ),
         }
         return TemplateResponse(request, "admin/core/account/hub.html", context)
+
+    def _save_monitor_phone_from_post(self, request, account: Account | None) -> Account | None:
+        """Persist phone when posted with Auth / Check / monitor actions (no Save button)."""
+        form = MonitorPhoneForm(request.POST, account=account)
+        if not form.is_valid():
+            return account
+        phone = (form.cleaned_data.get("phone") or "").strip()
+        if not phone and not (account and account.phone):
+            return account
+        try:
+            account = account or _ensure_monitor_account()
+        except ValueError as exc:
+            messages.error(request, str(exc))
+            return account
+        if phone:
+            account.phone = phone
+        account.gift_ops = False
+        account.save()
+        return account
 
     def monitor_view(self, request):
         account = get_monitor_account()
         if request.method == "POST":
-            action_name = (request.POST.get("action") or "save").strip()
-            if action_name == "save":
-                form = MonitorPhoneForm(request.POST, account=account)
-                if form.is_valid():
-                    phone = (form.cleaned_data.get("phone") or "").strip()
-                    if not phone and not (account and account.phone):
-                        messages.error(request, _("Phone is required"))
-                    else:
-                        try:
-                            account = account or _ensure_monitor_account()
-                        except ValueError as exc:
-                            messages.error(request, str(exc))
-                        else:
-                            if phone:
-                                account.phone = phone
-                            # Monitor role; clear dedicated gift flag on this row.
-                            account.gift_ops = False
-                            account.save()
-                            messages.success(request, _("Monitor account saved"))
-                            return HttpResponseRedirect(reverse("admin:core_account_monitor"))
-            elif account:
-                if action_name == "monitor_start":
-                    return self._monitor_start(request, account)
-                if action_name == "monitor_stop":
-                    return self._monitor_stop(request, account)
-                if action_name == "auth":
-                    return HttpResponseRedirect(
-                        reverse("admin:core_account_telethon_auth", args=[account.pk]) + "?next=monitor"
-                    )
-                if action_name == "check":
-                    return self.telethon_check_view(request, str(account.pk), next_role="monitor")
-                if action_name == "logout":
-                    return self.telethon_logout_view(request, str(account.pk), next_role="monitor")
-        else:
-            form = MonitorPhoneForm(account=account)
+            action_name = (request.POST.get("action") or "").strip()
+            account = self._save_monitor_phone_from_post(request, account)
+            if action_name == "monitor_start" and account:
+                return self._monitor_start(request, account)
+            if action_name == "monitor_stop" and account:
+                return self._monitor_stop(request, account)
+            if action_name == "auth" and account:
+                if not account.phone:
+                    messages.error(request, _("Phone is required"))
+                    return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+                return HttpResponseRedirect(
+                    reverse("admin:core_account_telethon_auth", args=[account.pk]) + "?next=monitor"
+                )
+            if action_name == "check" and account:
+                return self.telethon_check_view(request, str(account.pk), next_role="monitor")
+            if action_name == "logout" and account:
+                return self.telethon_logout_view(request, str(account.pk), next_role="monitor")
+            return HttpResponseRedirect(reverse("admin:core_account_monitor"))
+
+        form = MonitorPhoneForm(account=account)
+        activity_badge = status_badge(
+            "online" if account and account.is_authorized else "offline",
+            label=str(_("Authorized") if account and account.is_authorized else _("Unauthorized")),
+        )
+        status_row_badge = status_badge(
+            "active" if account and account.monitor_enabled else "inactive",
+            label=str(_("Active_f") if account and account.monitor_enabled else _("Inactive_f")),
+        )
+        username_html = "—"
+        if account:
+            raw = (account.telegram_username or "").strip().lstrip("@")
+            if raw:
+                username_html = format_html(
+                    '<a href="{}" target="_blank" rel="noopener noreferrer" '
+                    'class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
+                    f"https://t.me/{raw}",
+                    raw,
+                )
 
         context = {
             **self.admin_site.each_context(request),
@@ -461,8 +442,29 @@ class AccountAdmin(UnfoldModelAdmin):
             "account": account,
             "hub_url": reverse("admin:core_account_hub"),
             "api_ready": bool(shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]),
+            "activity_badge": activity_badge,
+            "status_badge": status_row_badge,
+            "username_html": username_html,
         }
         return TemplateResponse(request, "admin/core/account/monitor.html", context)
+
+    def _save_gift_phone_from_post(self, request, gift: Account | None, monitor: Account | None) -> Account | None:
+        form = GiftPhoneForm(request.POST, account=gift)
+        if not form.is_valid():
+            return gift
+        phone = (form.cleaned_data.get("phone") or "").strip()
+        if not phone and not (gift and gift.phone):
+            return gift
+        gift = gift or _ensure_gift_account(monitor=monitor)
+        if gift is None:
+            messages.error(request, _("Cannot create a gift account (limit reached)"))
+            return None
+        if phone:
+            gift.phone = phone
+        gift.gift_ops = True
+        gift.monitor_enabled = False
+        gift.save()
+        return gift
 
     def gifts_view(self, request):
         cfg = get_or_create_app_config()
@@ -471,7 +473,7 @@ class AccountAdmin(UnfoldModelAdmin):
         use_monitor = bool(cfg.gifts_use_monitor_account)
 
         if request.method == "POST":
-            action_name = (request.POST.get("action") or "save").strip()
+            action_name = (request.POST.get("action") or "").strip()
             if action_name == "save_toggle":
                 toggle_form = GiftsUseMonitorForm(request.POST)
                 if toggle_form.is_valid():
@@ -479,43 +481,41 @@ class AccountAdmin(UnfoldModelAdmin):
                         toggle_form.cleaned_data.get("gifts_use_monitor_account")
                     )
                     cfg.save(update_fields=["gifts_use_monitor_account", "updated_at"])
-                    if cfg.gifts_use_monitor_account and gift and gift.gift_ops:
-                        # Dedicated gift account idle while monitor is used.
-                        pass
-                    messages.success(request, _("Gift account settings saved"))
-                    return HttpResponseRedirect(reverse("admin:core_account_gifts"))
-            elif action_name == "save_phone" and not use_monitor:
-                phone_form = GiftPhoneForm(request.POST, account=gift)
-                if phone_form.is_valid():
-                    phone = (phone_form.cleaned_data.get("phone") or "").strip()
-                    if not phone and not (gift and gift.phone):
+                return HttpResponseRedirect(reverse("admin:core_account_gifts"))
+
+            if not use_monitor:
+                gift = self._save_gift_phone_from_post(request, gift, monitor)
+                if action_name == "auth" and gift:
+                    if not gift.phone:
                         messages.error(request, _("Phone is required"))
-                    else:
-                        gift = gift or _ensure_gift_account(monitor=monitor)
-                        if gift is None:
-                            messages.error(request, _("Cannot create a gift account (limit reached)"))
-                        else:
-                            if phone:
-                                gift.phone = phone
-                            gift.gift_ops = True
-                            gift.monitor_enabled = False
-                            gift.save()
-                            messages.success(request, _("Gift account saved"))
-                            return HttpResponseRedirect(reverse("admin:core_account_gifts"))
-            elif gift and not use_monitor:
-                if action_name == "auth":
+                        return HttpResponseRedirect(reverse("admin:core_account_gifts"))
                     return HttpResponseRedirect(
                         reverse("admin:core_account_telethon_auth", args=[gift.pk]) + "?next=gifts"
                     )
-                if action_name == "check":
+                if action_name == "check" and gift:
                     return self.telethon_check_view(request, str(gift.pk), next_role="gifts")
-                if action_name == "logout":
+                if action_name == "logout" and gift:
                     return self.telethon_logout_view(request, str(gift.pk), next_role="gifts")
+            return HttpResponseRedirect(reverse("admin:core_account_gifts"))
 
         toggle_form = GiftsUseMonitorForm(
             initial={"gifts_use_monitor_account": use_monitor}
         )
         phone_form = GiftPhoneForm(account=gift)
+        activity_badge = status_badge(
+            "online" if gift and gift.is_authorized else "offline",
+            label=str(_("Authorized") if gift and gift.is_authorized else _("Unauthorized")),
+        )
+        username_html = "—"
+        if gift:
+            raw = (gift.telegram_username or "").strip().lstrip("@")
+            if raw:
+                username_html = format_html(
+                    '<a href="{}" target="_blank" rel="noopener noreferrer" '
+                    'class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
+                    f"https://t.me/{raw}",
+                    raw,
+                )
         context = {
             **self.admin_site.each_context(request),
             "title": _("Gifts account"),
@@ -527,6 +527,8 @@ class AccountAdmin(UnfoldModelAdmin):
             "monitor": monitor,
             "hub_url": reverse("admin:core_account_hub"),
             "api_ready": bool(shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]),
+            "activity_badge": activity_badge,
+            "username_html": username_html,
         }
         return TemplateResponse(request, "admin/core/account/gifts.html", context)
 
@@ -600,125 +602,6 @@ class AccountAdmin(UnfoldModelAdmin):
         }
         return TemplateResponse(request, "admin/core/account/nft_custody.html", context)
 
-    def nft_parse_view(self, request):
-        cfg = get_or_create_app_config()
-        monitor = get_monitor_account()
-        gift = get_dedicated_gift_account()
-        use_monitor_for_gifts = bool(cfg.gifts_use_monitor_account)
-        accounts = list(Account.objects.filter(nft_parse=True).order_by("id"))
-
-        if request.method == "POST":
-            action_name = (request.POST.get("action") or "").strip()
-            if action_name == "save_reuse":
-                reuse_form = NftParseReuseForm(request.POST)
-                if reuse_form.is_valid():
-                    want_monitor = bool(reuse_form.cleaned_data.get("use_monitor_session"))
-                    want_gifts = bool(reuse_form.cleaned_data.get("use_gifts_session"))
-                    # When gifts share the monitor phone, both checkboxes map to that row.
-                    monitor_should = want_monitor or (want_gifts and use_monitor_for_gifts)
-                    gift_should = want_gifts and not use_monitor_for_gifts
-                    try:
-                        if monitor_should and (not monitor or not monitor.phone):
-                            messages.error(
-                                request,
-                                _("Set up the payment monitor phone first (Accounts → Payment monitor)."),
-                            )
-                        elif gift_should and (not gift or not gift.phone):
-                            messages.error(
-                                request,
-                                _("Set up a dedicated gifts phone first (Accounts → Gifts), or enable monitor for gifts."),
-                            )
-                        else:
-                            changed = False
-                            if monitor is not None:
-                                changed = _set_account_nft_parse(monitor, monitor_should) or changed
-                            if gift is not None and (not monitor or gift.pk != monitor.pk):
-                                changed = _set_account_nft_parse(gift, gift_should) or changed
-                            if changed:
-                                messages.success(request, _("NFT parse pool roles updated"))
-                            else:
-                                messages.info(request, _("No changes"))
-                            if want_gifts and use_monitor_for_gifts and monitor_should:
-                                messages.info(
-                                    request,
-                                    _("Gifts already use the monitor session — NFT parse enabled on that shared account."),
-                                )
-                    except ValueError as exc:
-                        messages.error(request, str(exc))
-                return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
-
-            if action_name == "add":
-                form = ParsePhoneForm(request.POST)
-                if form.is_valid():
-                    phone = (form.cleaned_data.get("phone") or "").strip()
-                    try:
-                        row = _ensure_parse_account()
-                        row.phone = phone
-                        row.nft_parse = True
-                        # Dedicated parse phone — do not steal monitor/gift role flags.
-                        row.gift_ops = False
-                        row.monitor_enabled = False
-                        row.save()
-                        messages.success(request, _("NFT parse account added"))
-                    except ValueError as exc:
-                        messages.error(request, str(exc))
-                    return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
-            account_id = (request.POST.get("account_id") or "").strip()
-            account = Account.objects.filter(pk=account_id, nft_parse=True).first()
-            if account:
-                if action_name == "auth":
-                    return HttpResponseRedirect(
-                        reverse("admin:core_account_telethon_auth", args=[account.pk])
-                        + "?next=nft_parse"
-                    )
-                if action_name == "check":
-                    return self.telethon_check_view(
-                        request, str(account.pk), next_role="nft_parse"
-                    )
-                if action_name == "logout":
-                    return self.telethon_logout_view(
-                        request, str(account.pk), next_role="nft_parse"
-                    )
-                if action_name == "remove":
-                    account.nft_parse = False
-                    account.save(update_fields=["nft_parse", "updated_at"])
-                    # Soft-remove from pool; keep row if also used as monitor/gifts.
-                    if not account.monitor_enabled and not account.gift_ops and not account.phone:
-                        account.delete()
-                    messages.success(request, _("Removed from NFT parse pool"))
-                    return HttpResponseRedirect(reverse("admin:core_account_nft_parse"))
-
-        gifts_session_in_pool = bool(
-            (gift and gift.nft_parse)
-            or (use_monitor_for_gifts and monitor and monitor.nft_parse)
-        )
-        reuse_form = NftParseReuseForm(
-            initial={
-                "use_monitor_session": bool(monitor and monitor.nft_parse),
-                "use_gifts_session": gifts_session_in_pool,
-            }
-        )
-        context = {
-            **self.admin_site.each_context(request),
-            "title": _("NFT parse pool"),
-            "opts": self.model._meta,
-            "accounts": accounts,
-            "add_form": ParsePhoneForm(),
-            "reuse_form": reuse_form,
-            "monitor": monitor,
-            "gift": gift,
-            "use_monitor_for_gifts": use_monitor_for_gifts,
-            "hub_url": reverse("admin:core_account_hub"),
-            "api_ready": bool(
-                shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]
-            ),
-            "max_parse": Account.MAX_NFT_PARSE_ACCOUNTS,
-            "fallback_note": _(
-                "If the pool is empty, catalog sync uses the gifts/monitor Telethon session."
-            ),
-        }
-        return TemplateResponse(request, "admin/core/account/nft_parse.html", context)
-
     def api_view(self, request):
         home = _api_home_account()
         if request.method == "POST":
@@ -752,7 +635,7 @@ class AccountAdmin(UnfoldModelAdmin):
 
         context = {
             **self.admin_site.each_context(request),
-            "title": _("Telethon API credentials"),
+            "title": _("Configuration"),
             "opts": self.model._meta,
             "form": form,
             "hub_url": reverse("admin:core_account_hub"),

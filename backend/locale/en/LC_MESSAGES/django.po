@@ -1451,6 +1451,9 @@ msgstr "Auth failed: %(error)s"
 msgid "Authorized"
 msgstr "Authorized"
 
+msgid "Unauthorized"
+msgstr "Unauthorized"
+
 msgid "Awaiting transfer"
 msgstr "Awaiting transfer"
 
@@ -1911,8 +1914,14 @@ msgstr "Payment"
 msgid "Payment card"
 msgstr "Payment card"
 
+msgid "Payment monitor"
+msgstr "Payment monitor"
+
 msgid "Payments"
 msgstr "Payments"
+
+msgid "Use payment monitor"
+msgstr "Use payment monitor"
 
 msgid "Payout"
 msgstr "Payout"

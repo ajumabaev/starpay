@@ -1447,6 +1447,9 @@ msgstr "Avtorizatsiya xatosi: %(error)s"
 msgid "Authorized"
 msgstr "Avtorizatsiya qilingan"
 
+msgid "Unauthorized"
+msgstr "Avtorizatsiya qilinmagan"
+
 msgid "Awaiting transfer"
 msgstr "O'tkazma kutilmoqda"
 
@@ -1798,6 +1801,9 @@ msgstr "Binance to'ldirish"
 msgid "Check Binance top-up"
 msgstr "Binance ni tekshirish"
 
+msgid "Top up"
+msgstr "To'ldirish"
+
 msgid "Top up USDT now"
 msgstr "USDT ni hozir to'ldirish"
 
@@ -1903,6 +1909,9 @@ msgstr "To'lov"
 
 msgid "Payment card"
 msgstr "To'lov kartasi"
+
+msgid "Payment monitor"
+msgstr "To'lov monitori"
 
 msgid "Payments"
 msgstr "To'lovlar"
