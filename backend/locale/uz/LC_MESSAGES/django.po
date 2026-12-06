@@ -68,7 +68,10 @@ msgid "Operations"
 msgstr "Operatsiyalar"
 
 msgid "Users"
-msgstr "Foydalanuvchilar"
+msgstr "Mijozlar"
+
+msgid "Clients"
+msgstr "Mijozlar"
 
 msgid "Cases"
 msgstr "Keyslar"
@@ -209,7 +212,7 @@ msgid "Cancel"
 msgstr "Bekor qilish"
 
 msgid "User"
-msgstr "Foydalanuvchi"
+msgstr "Mijoz"
 
 msgid "Dashboard sections"
 msgstr "Panel bo'limlari"
@@ -381,7 +384,7 @@ msgid "Code"
 msgstr "Kod"
 
 msgid "Community URL"
-msgstr "Hamjamiyat havolasi"
+msgstr "Jamiyat"
 
 msgid "Completed at"
 msgstr "Yakunlangan vaqt"
@@ -600,7 +603,7 @@ msgid "Source"
 msgstr "Manba"
 
 msgid "Support URL"
-msgstr "Yordam havolasi"
+msgstr "Qo'llab-quvvatlash"
 
 msgid "Task type"
 msgstr "Vazifa turi"
@@ -1490,7 +1493,7 @@ msgid "Last 4 digits"
 msgstr "Oxirgi 4 raqam"
 
 msgid "Links & maintenance"
-msgstr "Havolalar va texnik ishlar"
+msgstr "Texnik ishlar"
 
 msgid "Logged out"
 msgstr "Sessiya yakunlandi"
@@ -1663,6 +1666,12 @@ msgstr "Sovg'alar"
 
 msgid "NFT"
 msgstr "NFT"
+
+msgid "Support"
+msgstr "Qo'llab-quvvatlash"
+
+msgid "Community"
+msgstr "Jamiyat"
 
 msgid "Id"
 msgstr "ID"

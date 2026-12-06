@@ -132,6 +132,31 @@ def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+def ensure_current_open_week(*, now: datetime | None = None) -> PrizeContestWeek | None:
+    """Materialize the current Tashkent week as OPEN when prize mode is enabled.
+
+    Public leaderboard reads compute the window live and do not need a DB row, but
+    admin / payout workflows list PrizeContestWeek — without this, a new week never
+    appears until the previous week is closed by the payout task (which only
+    get_or_creates the *previous* week as CLOSED).
+    """
+    if not _prize_enabled():
+        return None
+    aware_now = now or dj_timezone.now()
+    if dj_timezone.is_naive(aware_now):
+        aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
+    week_key, starts_at, ends_at = tashkent_week_bounds(now=aware_now)
+    week, _created = PrizeContestWeek.objects.get_or_create(
+        week_key=week_key,
+        defaults={
+            "starts_at": starts_at,
+            "ends_at": ends_at,
+            "status": PrizeContestWeek.STATUS_OPEN,
+        },
+    )
+    return week
+
+
 def build_prize_payload(*, now: datetime | None = None) -> dict[str, Any] | None:
     """Active weekly prize board, or None when disabled (periodic mode).
 
@@ -144,6 +169,7 @@ def build_prize_payload(*, now: datetime | None = None) -> dict[str, Any] | None
     if dj_timezone.is_naive(aware_now):
         aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
     week_key, starts_at, ends_at = tashkent_week_bounds(now=aware_now)
+    ensure_current_open_week(now=aware_now)
     entries = annotate_prize_entries(
         cached_top_buyers(starts_at, ends_at, scope=f"prize:{week_key}")
     )
@@ -200,9 +226,10 @@ def _create_awards_for_week(week: PrizeContestWeek) -> int:
 @transaction.atomic
 def fulfill_award(award_id) -> PrizeAward:
     """Idempotent single-award fulfillment (stars → balance, gift/nft → inventory)."""
+    # Only lock non-nullable joins: nullable select_related + FOR UPDATE fails on Postgres.
     award = (
         PrizeAward.objects.select_for_update()
-        .select_related("user", "telegram_gift", "nft_asset", "contest_week")
+        .select_related("user", "contest_week")
         .get(pk=award_id)
     )
     if award.status in {
@@ -362,22 +389,10 @@ def payout_closed_weeks(*, now: datetime | None = None) -> dict[str, Any]:
     fulfilled = 0
     failed = 0
 
-    # Materialize previous Tashkent week when prize mode is on and week already ended.
+    # Keep the live Tashkent week materialized as OPEN. Ended weeks are closed below
+    # from existing OPEN rows — do not resurrect a deleted previous week_key.
     if _prize_enabled():
-        _week_key, starts_at, _ends_at = tashkent_week_bounds(now=aware_now)
-        prev_end = starts_at
-        prev_start = prev_end - timedelta(days=7)
-        prev_local = prev_start.astimezone(PRIZE_TZ)
-        iso = prev_local.isocalendar()
-        prev_key = f"{iso.year}-W{iso.week:02d}"
-        PrizeContestWeek.objects.get_or_create(
-            week_key=prev_key,
-            defaults={
-                "starts_at": prev_start,
-                "ends_at": prev_end,
-                "status": PrizeContestWeek.STATUS_CLOSED,
-            },
-        )
+        ensure_current_open_week(now=aware_now)
 
     due_weeks = list(
         PrizeContestWeek.objects.filter(

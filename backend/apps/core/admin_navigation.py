@@ -16,7 +16,7 @@ def admin_sidebar_navigation() -> list[dict]:
             "separator": False,
             "items": [
                 {
-                    "title": _("Users"),
+                    "title": _("Clients"),
                     "icon": "group",
                     "link": lambda request: _reverse_admin("admin:core_user_changelist"),
                 },

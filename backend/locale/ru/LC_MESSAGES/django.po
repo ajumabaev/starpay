@@ -68,7 +68,10 @@ msgid "Operations"
 msgstr "Операции"
 
 msgid "Users"
-msgstr "Пользователи"
+msgstr "Клиенты"
+
+msgid "Clients"
+msgstr "Клиенты"
 
 msgid "Cases"
 msgstr "Кейсы"
@@ -209,7 +212,7 @@ msgid "Cancel"
 msgstr "Отмена"
 
 msgid "User"
-msgstr "Пользователь"
+msgstr "Клиент"
 
 msgid "Dashboard sections"
 msgstr "Разделы панели"
@@ -432,7 +435,7 @@ msgid "Code"
 msgstr "Код"
 
 msgid "Community URL"
-msgstr "Ссылка на сообщество"
+msgstr "Сообщество"
 
 msgid "Completed at"
 msgstr "Завершено"
@@ -687,7 +690,7 @@ msgid "Source"
 msgstr "Источник"
 
 msgid "Support URL"
-msgstr "Ссылка поддержки"
+msgstr "Поддержка"
 
 msgid "Items requested"
 msgstr "Запрошенные предметы"
@@ -1500,7 +1503,7 @@ msgid "Last 4 digits"
 msgstr "Последние 4 цифры"
 
 msgid "Links & maintenance"
-msgstr "Ссылки и техработы"
+msgstr "Техработы"
 
 msgid "Logged out"
 msgstr "Сессия завершена"
@@ -1673,6 +1676,12 @@ msgstr "Подарки"
 
 msgid "NFT"
 msgstr "NFT"
+
+msgid "Support"
+msgstr "Поддержка"
+
+msgid "Community"
+msgstr "Сообщество"
 
 msgid "Id"
 msgstr "ID"

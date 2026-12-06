@@ -70,6 +70,9 @@ msgstr "Operations"
 msgid "Users"
 msgstr "Users"
 
+msgid "Clients"
+msgstr "Clients"
+
 msgid "Cases"
 msgstr "Cases"
 
@@ -1667,6 +1670,12 @@ msgstr "Gifts"
 
 msgid "NFT"
 msgstr "NFT"
+
+msgid "Support"
+msgstr "Support"
+
+msgid "Community"
+msgstr "Community"
 
 msgid "Id"
 msgstr "Id"

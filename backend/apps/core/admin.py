@@ -26,12 +26,11 @@ from .admin_badges import BrowseOnlyMixin, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .admin_widgets import (
-    DepositGiftGuideMediaField,
     NftCollectionIdsField,
     PremiumMonthsVolumeField,
     StarsVolumeMaxWidget,
 )
-from .deposit_gift_guide import deposit_gift_guide_frame_rows, sync_deposit_gift_guide_frames
+from .deposit_gift_guide import sync_deposit_gift_guide_frames
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .decimal_fmt import format_stars_amount
 from .masking import mask_card_number, mask_ton_address
@@ -196,40 +195,6 @@ class AppConfigForm(forms.ModelForm):
         required=False,
         widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
     )
-    inpay_merchant_token = forms.CharField(
-        label=_("inPAY merchant token"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-    inpay_webhook_secret = forms.CharField(
-        label=_("inPAY webhook secret / SALT"),
-        required=False,
-        help_text=_(
-            "Optional kassa SALT from inPAY cabinet. Settlement always re-checks "
-            "paid status via merchant API (id+token). Leave empty if SALT is not shown."
-        ),
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-    whop_api_key = forms.CharField(
-        label=_("Whop API key"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-    whop_webhook_secret = forms.CharField(
-        label=_("Whop webhook secret"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-    prime_secret1 = forms.CharField(
-        label=_("PrimePayments secret 1"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-    prime_secret2 = forms.CharField(
-        label=_("PrimePayments secret 2"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
     nft_collections = NftCollectionIdsField(
         label=_("NFT gift IDs (optional override)"),
         required=False,
@@ -255,14 +220,6 @@ class AppConfigForm(forms.ModelForm):
         required=False,
         hint=_(
             "Discount %% for 3 / 6 / 12 month Premium. Empty or 0 = no volume discount for that duration."
-        ),
-    )
-    deposit_gift_guide_media = DepositGiftGuideMediaField(
-        label=_("Deposit guide images"),
-        required=False,
-        help_text=_(
-            "Step 2 carousel in the Mini App deposit guide. Upload square images; "
-            "use Add image for each frame. Stored as MediaAsset records."
         ),
     )
     # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
@@ -327,18 +284,6 @@ class AppConfigForm(forms.ModelForm):
             "referral_invitee_percent_2",
             "referral_invitee_percent_3",
             "reward_withdraw_enabled",
-            "pay_click_enabled",
-            "pay_payme_enabled",
-            "pay_whop_enabled",
-            "pay_prime_enabled",
-            "pay_p2p_fee_percent",
-            "pay_click_fee_percent",
-            "pay_payme_fee_percent",
-            "pay_whop_fee_percent",
-            "pay_prime_fee_percent",
-            "inpay_merchant_id",
-            "whop_company_id",
-            "prime_project_id",
         )
 
     _FIXED_FX_PAIRS = (
@@ -348,15 +293,6 @@ class AppConfigForm(forms.ModelForm):
         ("premium_usd_price_3", "premium_uzs_price_3", "fx_last_premium_3"),
         ("premium_usd_price_6", "premium_uzs_price_6", "fx_last_premium_6"),
         ("premium_usd_price_12", "premium_uzs_price_12", "fx_last_premium_12"),
-    )
-
-    _SECRET_SETTERS = (
-        ("inpay_merchant_token", "set_inpay_merchant_token", "inpay_merchant_token"),
-        ("inpay_webhook_secret", "set_inpay_webhook_secret", "inpay_webhook_secret"),
-        ("whop_api_key", "set_whop_api_key", "whop_api_key"),
-        ("whop_webhook_secret", "set_whop_webhook_secret", "whop_webhook_secret"),
-        ("prime_secret1", "set_prime_secret1", "prime_secret1"),
-        ("prime_secret2", "set_prime_secret2", "prime_secret2"),
     )
 
     def __init__(self, *args, **kwargs):
@@ -427,11 +363,6 @@ class AppConfigForm(forms.ModelForm):
             "admin with permission to post, then paste @username, -100… id, or t.me link. "
             "Use Verify after saving. Notifications stay off until verification succeeds."
         )
-        secret_help = _("Leave empty to keep existing value. Stored encrypted in the database.")
-        for field_name, _setter, prop_name in self._SECRET_SETTERS:
-            self.fields[field_name].help_text = secret_help
-            if self.instance and self.instance.pk and getattr(self.instance, prop_name, ""):
-                self.fields[field_name].widget.attrs["placeholder"] = "•••••••• (set)"
         if self.instance and self.instance.pk and self.instance.bot_token:
             self.fields["bot_token"].widget.attrs["placeholder"] = "•••••••• (set)"
         try:
@@ -446,28 +377,37 @@ class AppConfigForm(forms.ModelForm):
         if "stars_volume_discounts" in self.fields:
             self.fields["stars_volume_discounts"].widget = forms.HiddenInput()
             self.fields["stars_volume_discounts"].required = False
-        if self.instance and self.instance.pk and not self.is_bound:
-            self.fields["deposit_gift_guide_media"].initial = deposit_gift_guide_frame_rows(
-                self.instance
-            )
+
+        from .admin_link_choices import community_url_choices, support_url_choices
+
+        current_support = ""
+        current_community = ""
+        if self.instance and self.instance.pk:
+            current_support = (self.instance.support_url or "").strip()
+            current_community = (self.instance.community_url or "").strip()
+        self.fields["support_url"] = forms.ChoiceField(
+            label=_("Support"),
+            required=False,
+            choices=support_url_choices(current=current_support),
+            help_text="",
+            widget=UnfoldAdminSelectWidget,
+        )
+        self.fields["community_url"] = forms.ChoiceField(
+            label=_("Community"),
+            required=False,
+            choices=community_url_choices(cfg=self.instance if self.instance and self.instance.pk else None),
+            help_text="",
+            widget=UnfoldAdminSelectWidget,
+        )
+        if not self.is_bound:
+            self.fields["support_url"].initial = current_support
+            self.fields["community_url"].initial = current_community
 
     def _clean_margin_percent(self, field: str):
         value = int(self.cleaned_data.get(field) or 0)
         if value < 0 or value > 100:
             raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
         return value
-
-    def _clean_checkout_fee_percent(self, field: str):
-        from decimal import Decimal, InvalidOperation
-
-        raw = self.cleaned_data.get(field)
-        try:
-            value = Decimal(str(raw if raw is not None else 0))
-        except (InvalidOperation, TypeError, ValueError) as exc:
-            raise ValidationError(_("Fee must be a number between 0 and 100.")) from exc
-        if value < 0 or value > 100:
-            raise ValidationError(_("Fee must be between 0 and 100 (5 = 5%)."))
-        return value.quantize(Decimal("0.01"))
 
     def clean_buy_margin_percent(self):
         return self._clean_margin_percent("buy_margin_percent")
@@ -480,21 +420,6 @@ class AppConfigForm(forms.ModelForm):
 
     def clean_buy_margin_percent_nft(self):
         return self._clean_margin_percent("buy_margin_percent_nft")
-
-    def clean_pay_p2p_fee_percent(self):
-        return self._clean_checkout_fee_percent("pay_p2p_fee_percent")
-
-    def clean_pay_click_fee_percent(self):
-        return self._clean_checkout_fee_percent("pay_click_fee_percent")
-
-    def clean_pay_payme_fee_percent(self):
-        return self._clean_checkout_fee_percent("pay_payme_fee_percent")
-
-    def clean_pay_whop_fee_percent(self):
-        return self._clean_checkout_fee_percent("pay_whop_fee_percent")
-
-    def clean_pay_prime_fee_percent(self):
-        return self._clean_checkout_fee_percent("pay_prime_fee_percent")
 
     def clean(self):
         cleaned = super().clean()
@@ -647,34 +572,10 @@ class AppConfigForm(forms.ModelForm):
             previous = AppConfigSingleton.objects.filter(pk=obj.pk).first()
         if token:
             obj.set_bot_token(token)
-        inpay_secret_changed = False
-        for field_name, setter_name, _prop in self._SECRET_SETTERS:
-            value = (self.cleaned_data.get(field_name) or "").strip()
-            if value:
-                getattr(obj, setter_name)(value)
-                if field_name.startswith("inpay_"):
-                    inpay_secret_changed = True
         token_changed = previous is None or (
             previous is not None and previous.bot_token_encrypted != obj.bot_token_encrypted
         )
-        payment_fields = (
-            "pay_click_enabled",
-            "pay_payme_enabled",
-            "pay_whop_enabled",
-            "pay_prime_enabled",
-            "pay_p2p_fee_percent",
-            "pay_click_fee_percent",
-            "pay_payme_fee_percent",
-            "pay_whop_fee_percent",
-            "pay_prime_fee_percent",
-            "inpay_merchant_id",
-            "inpay_merchant_token_encrypted",
-            "inpay_webhook_secret_encrypted",
-        )
-        payment_changed = previous is None or any(
-            getattr(previous, name, None) != getattr(obj, name, None) for name in payment_fields
-        )
-        if token_changed or payment_changed:
+        if token_changed:
             obj.bump_version()
 
         new_alert = normalize_ops_alert_username(obj.ops_alert_telegram_username)
@@ -694,16 +595,6 @@ class AppConfigForm(forms.ModelForm):
 
         if commit:
             obj.save()
-            if payment_changed or inpay_secret_changed:
-                from .payment_methods import invalidate_payment_methods_cache
-                from .providers.inpay import invalidate_bearer_cache
-
-                invalidate_payment_methods_cache()
-                if inpay_secret_changed or (
-                    previous is not None
-                    and previous.inpay_merchant_id != obj.inpay_merchant_id
-                ):
-                    invalidate_bearer_cache()
         return obj
 
 
@@ -847,43 +738,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "nft_withdraw_fee_stars",
                     "nft_sale_fee_percent",
                     "nft_sale_fee_min_stars",
-                    "deposit_gift_guide_media",
-                ),
-                "description": _(
-                    "User custody marketplace: deposit → inventory → list on /nfts. "
-                    "Requires a custody Telethon account (gift-ops by default)."
-                ),
-            },
-        ),
-        (
-            _("Payment methods"),
-            {
-                "fields": (
-                    "pay_click_enabled",
-                    "pay_payme_enabled",
-                    "pay_whop_enabled",
-                    "pay_prime_enabled",
-                    "pay_p2p_fee_percent",
-                    "pay_click_fee_percent",
-                    "pay_payme_fee_percent",
-                    "pay_whop_fee_percent",
-                    "pay_prime_fee_percent",
-                    "inpay_merchant_id",
-                    "inpay_merchant_token",
-                    "inpay_webhook_secret",
-                    "whop_company_id",
-                    "whop_api_key",
-                    "whop_webhook_secret",
-                    "prime_project_id",
-                    "prime_secret1",
-                    "prime_secret2",
-                ),
-                "description": _(
-                    "P2P (UZ card) stays available whenever a Payment Card is configured. "
-                    "Click / Payme / Whop / Prime need the toggle ON and credentials "
-                    "(admin fields or environment variables). "
-                    "Fees are added on top of the order/top-up amount at checkout "
-                    "(defaults: card 0%, Click/Payme 5%)."
                 ),
             },
         ),
@@ -902,19 +756,9 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "referral_invitee_percent_3",
                     "reward_withdraw_enabled",
                 ),
-                "description": _(
-                    "Percents are of purchased Stars. For Premium buys, "
-                    "amount_usdt_charged is converted to a Stars equivalent. "
-                    "Invitee bonuses apply only to the first 3 completed buys. "
-                    "Withdraw min/max follow the STARS asset buy limits. "
-                    "Spend gifts: daily USD spend unlocks admin-configured Telegram gifts. "
-                    "Giveaway tickets: UZS spend on completed buys accrues tickets "
-                    "(threshold = UZS per 1 ticket). "
-                    "Prize leaderboard: weekly contest (Asia/Tashkent) with admin prize slots."
-                ),
             },
         ),
-        (_("Links & maintenance"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
+        (_("Maintenance"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
         (_("Meta"), {"fields": ("config_version", "updated_at"), "classes": ("collapse",)}),
     )
 
@@ -1363,10 +1207,21 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
+    def has_view_permission(self, request, obj=None):
+        if obj is not None and getattr(obj, "is_superuser", False):
+            return False
+        return super().has_view_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and getattr(obj, "is_superuser", False):
+            return False
+        return super().has_change_permission(request, obj)
+
     def get_queryset(self, request):
         from django.db.models import Count
 
-        qs = super().get_queryset(request)
+        # Superusers stay out of the clients list and detail (direct URL → 404).
+        qs = super().get_queryset(request).filter(is_superuser=False)
         return qs.annotate(_orders_count=Count("buy_orders", distinct=True))
 
     def changelist_view(self, request, extra_context=None):
@@ -1905,6 +1760,13 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         return format_html("{}{}</tbody></table>", head, body)
 
     def get_form(self, request, obj=None, **kwargs):
+        # account_frozen is form-only (not a User column) — strip before ModelForm factory.
+        fields = kwargs.get("fields")
+        if fields is not None:
+            kwargs = {
+                **kwargs,
+                "fields": [name for name in fields if name != "account_frozen"],
+            }
         form = super().get_form(request, obj, **kwargs)
         # Belt-and-suspenders: never expose privilege fields DjangoUserAdmin may inject.
         for name in ("is_superuser", "groups", "user_permissions", "password", "is_staff"):

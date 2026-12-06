@@ -82,9 +82,14 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "spendgiftclaim"),
             },
             {
-                "title": _("Frozen orders"),
-                "icon": "ac_unit",
-                "link": _admin_link("core", "buyorder", query="?status__exact=frozen"),
+                "title": _("Prize contest weeks"),
+                "icon": "calendar_month",
+                "link": _admin_link("core", "prizecontestweek"),
+            },
+            {
+                "title": _("Prize awards"),
+                "icon": "military_tech",
+                "link": _admin_link("core", "prizeaward"),
             },
             {
                 "title": _("Risk history"),
@@ -213,16 +218,6 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "title": _("Prize leaderboard slots"),
                 "icon": "emoji_events",
                 "link": _admin_link("core", "prizeslotconfig"),
-            },
-            {
-                "title": _("Prize contest weeks"),
-                "icon": "calendar_month",
-                "link": _admin_link("core", "prizecontestweek"),
-            },
-            {
-                "title": _("Prize awards"),
-                "icon": "military_tech",
-                "link": _admin_link("core", "prizeaward"),
             },
         ]
     )

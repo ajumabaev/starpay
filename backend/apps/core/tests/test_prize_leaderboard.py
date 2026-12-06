@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.test import TestCase
 
@@ -24,7 +25,9 @@ from apps.core.models import (
 )
 from apps.core.prize_leaderboard import (
     build_prize_payload,
+    ensure_current_open_week,
     fulfill_award,
+    payout_closed_weeks,
     tashkent_week_bounds,
 )
 
@@ -95,6 +98,10 @@ class PrizeLeaderboardTests(TestCase):
         self.assertEqual(len(payload["entries"]), 1)
         self.assertEqual(payload["entries"][0]["prize_label"], "+500")
         self.assertIsNone(payload["entries"][0]["prize_image_url"])
+        week_row = PrizeContestWeek.objects.get(week_key=_week_key)
+        self.assertEqual(week_row.status, PrizeContestWeek.STATUS_OPEN)
+        self.assertEqual(week_row.starts_at, start)
+        self.assertEqual(week_row.ends_at, end)
 
         with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now):
             with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
@@ -104,6 +111,31 @@ class PrizeLeaderboardTests(TestCase):
         self.assertEqual(data["server_now"], self.now.isoformat())
         self.assertIn("daily", data)
         self.assertIn("periods", data)
+
+    def test_ensure_current_open_week_and_payout_does_not_resurrect_prev(self):
+        self.cfg.prize_leaderboard_enabled = True
+        self.cfg.save(update_fields=["prize_leaderboard_enabled"])
+        self.assertEqual(PrizeContestWeek.objects.count(), 0)
+        with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+            week = ensure_current_open_week(now=self.now)
+        self.assertIsNotNone(week)
+        assert week is not None
+        week_key, start, end = tashkent_week_bounds(now=self.now)
+        self.assertEqual(week.week_key, week_key)
+        self.assertEqual(week.status, PrizeContestWeek.STATUS_OPEN)
+        self.assertEqual(week.starts_at, start)
+        self.assertEqual(week.ends_at, end)
+
+        with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+            payout_closed_weeks(now=self.now)
+        # Current week stays OPEN; a missing previous week is not recreated.
+        current = PrizeContestWeek.objects.get(week_key=week_key)
+        self.assertEqual(current.status, PrizeContestWeek.STATUS_OPEN)
+        prev_start = start - timedelta(days=7)
+        prev_iso = prev_start.astimezone(ZoneInfo("Asia/Tashkent")).isocalendar()
+        prev_key = f"{prev_iso.year}-W{prev_iso.week:02d}"
+        self.assertFalse(PrizeContestWeek.objects.filter(week_key=prev_key).exists())
+        self.assertEqual(PrizeContestWeek.objects.count(), 1)
 
     def test_stars_payout_idempotent(self):
         ends = self.now - timedelta(hours=1)
