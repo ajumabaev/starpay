@@ -11,7 +11,6 @@ import {
 
 import { useAuth } from "@/components/auth-provider";
 import { StarsMark } from "@/components/icons/stars-mark";
-import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { apiFetch, ClientApiError } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
@@ -20,7 +19,6 @@ import { REWARD_CLAIMED } from "@/lib/domain-sync";
 import { formatCrypto } from "@/lib/format";
 import { dictionaries } from "@/lib/i18n";
 import { markQueryCacheStale } from "@/lib/query-cache";
-import { shareReferralLink } from "@/lib/referral-share";
 import { openTelegramContactLink } from "@/lib/telegram-channel";
 import { showToast } from "@/lib/toast-store";
 import { localizedTaskCopy, type TaskItem } from "@/lib/tasks";
@@ -64,7 +62,6 @@ type Props = {
 export function TaskCard({ task, onChanged }: Props) {
   const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
-  const router = useLocalizedRouter();
   const [busy, setBusy] = useState(false);
   const { title, description } = localizedTaskCopy(task, t);
 
@@ -126,21 +123,13 @@ export function TaskCard({ task, onChanged }: Props) {
       }
 
       if (!ready) {
+        // Incomplete: toast only — no share / redirect side-effects.
         if (task.metric === "invite_count") {
           showToast(t.taskIncompleteInvite, "info", 3200, `task-incomplete:${task.code}`);
-          const referral = await apiFetch<{ deep_link?: string | null }>("/referral");
-          const link = referral.deep_link || "";
-          if (link) {
-            const result = await shareReferralLink(locale, link);
-            if (result === "clipboard") showToast(t.copied, "success", 1800, "task:invite-copy");
-          } else {
-            router.push("/referral");
-          }
           return;
         }
         if (task.metric === "buy_count") {
           showToast(t.taskIncompleteBuy, "info", 3200, `task-incomplete:${task.code}`);
-          router.push("/shop");
           return;
         }
         showToast(t.taskIncompleteDefault, "info", 3200, `task-incomplete:${task.code}`);
