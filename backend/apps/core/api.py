@@ -1233,6 +1233,106 @@ def _inventory_row_payload(row, *, user):
     return out
 
 
+def _serialize_user_gift(row, *, locale: str = "en") -> dict:
+    gift = row.telegram_gift
+    gift_payload = _serialize_gift(gift, locale=locale)
+    meta = row.metadata if isinstance(row.metadata, dict) else {}
+    withdraw = meta.get("withdraw") if isinstance(meta.get("withdraw"), dict) else {}
+    return {
+        "id": str(row.id),
+        "gift_id": gift.gift_id,
+        "title": gift_payload.get("title") or "",
+        "star_count": int(gift.star_count or 0),
+        "source": row.source,
+        "status": row.status,
+        "is_animated": bool(gift.is_animated),
+        "thumb_url": gift_payload.get("thumb_url"),
+        "preview_url": gift_payload.get("preview_url"),
+        "animated_url": gift_payload.get("animated_url"),
+        "gift": gift_payload,
+        "recipient": (withdraw.get("recipient") or "") if withdraw else "",
+        "anonymous": bool(withdraw.get("anonymous")) if withdraw else False,
+        "message": (withdraw.get("message") or "") if withdraw else "",
+        "completed_at": withdraw.get("completed_at") if withdraw else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+class InventoryGiftWithdrawIn(Schema):
+    recipient: str
+    anonymous: bool = False
+    message: str = ""
+
+
+@router.get("/inventory/gifts")
+def inventory_gifts_list(request, page: int = 1, page_size: int = 24):
+    """Ordinary Telegram gifts in inventory (separate from NFT /inventory)."""
+    user = _require_user(request)
+    from .models import UserGift
+
+    page = max(int(page or 1), 1)
+    page_size = min(clamp_page_size(page_size or 24), 48)
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    qs = (
+        UserGift.objects.filter(user=user, status=UserGift.STATUS_IN_INVENTORY)
+        .select_related("telegram_gift", "telegram_gift__media_revision")
+        .order_by("-created_at", "-id")
+    )
+    total = qs.count()
+    start = (page - 1) * page_size
+    rows = list(qs[start : start + page_size])
+    items = [_serialize_user_gift(row, locale=locale) for row in rows]
+    return {
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "has_more": start + len(items) < total,
+    }
+
+
+@router.get("/inventory/gifts/{gift_row_id}")
+def inventory_gift_detail(request, gift_row_id: str):
+    user = _require_user(request)
+    from .models import UserGift
+
+    row = (
+        UserGift.objects.filter(id=gift_row_id, user=user)
+        .exclude(status=UserGift.STATUS_WITHDRAWN)
+        .select_related("telegram_gift", "telegram_gift__media_revision")
+        .first()
+    )
+    if not row:
+        # Allow success page to read a just-withdrawn gift briefly.
+        row = (
+            UserGift.objects.filter(id=gift_row_id, user=user, status=UserGift.STATUS_WITHDRAWN)
+            .select_related("telegram_gift", "telegram_gift__media_revision")
+            .first()
+        )
+    if not row:
+        raise ClientError("USER_GIFT_NOT_FOUND", "Gift not found", 404)
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    return _serialize_user_gift(row, locale=locale)
+
+
+@router.post("/inventory/gifts/{gift_row_id}/withdraw")
+def inventory_gift_withdraw(request, gift_row_id: str, payload: InventoryGiftWithdrawIn):
+    user = _require_user(request)
+    from .gift_send import start_user_gift_withdraw
+    from .tasks import execute_user_gift_withdraw_task
+
+    row = start_user_gift_withdraw(
+        user=user,
+        user_gift_id=gift_row_id,
+        recipient=payload.recipient,
+        anonymous=bool(payload.anonymous),
+        message=payload.message or "",
+    )
+    execute_user_gift_withdraw_task.delay(str(row.id))
+    locale = (getattr(user, "locale", None) or "en").lower()[:2]
+    return _serialize_user_gift(row, locale=locale)
+
+
 @router.get("/inventory")
 def inventory_list(
     request,

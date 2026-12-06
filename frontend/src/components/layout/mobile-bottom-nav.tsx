@@ -19,7 +19,7 @@ import { useVirtualKeyboardOpen } from "@/lib/hooks/use-virtual-keyboard";
 import { warmRouteData } from "@/lib/warm-app-data";
 import { APP_PRIMARY_NAV, ORDERS_LIST_PATHS } from "@/lib/app-nav";
 
-/** Default home/gifts(+nfts)/orders/tasks chrome — nowhere else. */
+/** Default home/gifts(+nfts)/orders/rating/tasks chrome — nowhere else. */
 function isDefaultNavPath(pathname: string): boolean {
   return (
     pathname === "/shop" ||
@@ -28,6 +28,7 @@ function isDefaultNavPath(pathname: string): boolean {
     pathname === "/nfts" ||
     pathname.startsWith("/nfts/") ||
     ORDERS_LIST_PATHS.has(pathname) ||
+    pathname === "/rating" ||
     pathname === "/tasks" ||
     pathname.startsWith("/tasks/")
   );
@@ -87,7 +88,7 @@ function DefaultNav({ pathname }: { pathname: string }) {
       aria-label="Mobile navigation"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      <ul className="grid h-[var(--mobile-bottom-nav-height)] w-full grid-cols-4 gap-1 p-0.5">
+      <ul className="grid h-[var(--mobile-bottom-nav-height)] w-full grid-cols-5 gap-0.5 p-0.5">
         {APP_PRIMARY_NAV.map((item) => {
           const isActive = item.match(pathname);
           const itemClassName = cn(

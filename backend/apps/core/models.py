@@ -501,6 +501,13 @@ class AppConfigSingleton(models.Model):
         default=False,
         help_text="When True, Mini App home shows daily spend→gift reward carousel.",
     )
+    prize_leaderboard_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "When True, Mini App /rating shows the weekly prize contest "
+            "(Asia/Tashkent week) instead of day/week/month tabs."
+        ),
+    )
     referral_referrer_percent = models.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -2710,6 +2717,7 @@ class RewardLedgerEntry(models.Model):
     REASON_BALANCE_TOPUP = "balance_topup"
     REASON_GIFT_ORDER_REFUND = "gift_order_refund"
     REASON_REFERRAL_CLAWBACK = "referral_clawback"
+    REASON_PRIZE_LEADERBOARD = "prize_leaderboard"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reward_ledger_entries")
     entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)
@@ -3311,3 +3319,248 @@ class BroadcastDelivery(models.Model):
 
     def __str__(self) -> str:
         return f"delivery:{self.pk}:{self.status}"
+
+
+class PrizeSlotConfig(models.Model):
+    """Admin template for weekly prize-leaderboard awards (places 1/2/3/others)."""
+
+    PLACE_OTHERS = 0
+    PLACE_CHOICES = (
+        (1, _("1st place")),
+        (2, _("2nd place")),
+        (3, _("3rd place")),
+        (PLACE_OTHERS, _("Others (4+)")),
+    )
+
+    KIND_STARS = "stars"
+    KIND_GIFT = "gift"
+    KIND_NFT = "nft"
+    KIND_CHOICES = (
+        (KIND_STARS, _("Stars (reward balance)")),
+        (KIND_GIFT, _("Telegram gift (inventory)")),
+        (KIND_NFT, _("NFT (inventory)")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    place = models.PositiveSmallIntegerField(choices=PLACE_CHOICES, unique=True, db_index=True)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_STARS)
+    stars_amount = models.PositiveIntegerField(
+        default=0,
+        help_text="Stars credited to reward balance when kind=stars.",
+    )
+    telegram_gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="prize_slots",
+    )
+    nft_asset = models.ForeignKey(
+        "NftAsset",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="prize_slots",
+        help_text="Optional NFT template/asset for kind=nft (assigned on payout if available).",
+    )
+    label_override = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Optional prize chip label (e.g. +500). Empty → auto from kind.",
+    )
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["place"]
+        verbose_name = "Prize leaderboard slot"
+        verbose_name_plural = "Prize leaderboard slots"
+
+    def __str__(self) -> str:
+        return f"prize-slot place={self.place} kind={self.kind}"
+
+
+class PrizeContestWeek(models.Model):
+    """Immutable weekly prize contest window (Asia/Tashkent calendar week)."""
+
+    STATUS_OPEN = "open"
+    STATUS_CLOSED = "closed"
+    STATUS_PAID_OUT = "paid_out"
+    STATUS_CHOICES = (
+        (STATUS_OPEN, _("Open")),
+        (STATUS_CLOSED, _("Closed")),
+        (STATUS_PAID_OUT, _("Paid out")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    week_key = models.CharField(max_length=16, unique=True, db_index=True)
+    starts_at = models.DateTimeField(db_index=True)
+    ends_at = models.DateTimeField(db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_OPEN,
+        db_index=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-starts_at"]
+        verbose_name = "Prize contest week"
+        verbose_name_plural = "Prize contest weeks"
+
+    def __str__(self) -> str:
+        return f"{self.week_key} · {self.status}"
+
+
+class UserGift(models.Model):
+    """User-owned ordinary Telegram gift in inventory (never mixed with UserNft)."""
+
+    SOURCE_PRIZE = "prize"
+    SOURCE_SPEND = "spend"
+    SOURCE_ADMIN = "admin"
+    SOURCE_CHOICES = (
+        (SOURCE_PRIZE, _("Prize leaderboard")),
+        (SOURCE_SPEND, _("Spend rewards")),
+        (SOURCE_ADMIN, _("Admin")),
+    )
+
+    STATUS_IN_INVENTORY = "in_inventory"
+    STATUS_WITHDRAWING = "withdrawing"
+    STATUS_WITHDRAWN = "withdrawn"
+    STATUS_CHOICES = (
+        (STATUS_IN_INVENTORY, _("In inventory")),
+        (STATUS_WITHDRAWING, _("Withdrawing")),
+        (STATUS_WITHDRAWN, _("Withdrawn")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="owned_gifts")
+    telegram_gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.PROTECT,
+        related_name="user_gifts",
+    )
+    source = models.CharField(max_length=16, choices=SOURCE_CHOICES, default=SOURCE_PRIZE, db_index=True)
+    status = models.CharField(
+        max_length=24,
+        choices=STATUS_CHOICES,
+        default=STATUS_IN_INVENTORY,
+        db_index=True,
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "User gift"
+        verbose_name_plural = "User gifts"
+        indexes = [
+            models.Index(fields=["user", "status"]),
+            models.Index(fields=["source", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"gift:{self.telegram_gift_id} · {self.status}"
+
+
+class PrizeAward(models.Model):
+    """One payout row per user×week×place for the prize leaderboard."""
+
+    KIND_STARS = PrizeSlotConfig.KIND_STARS
+    KIND_GIFT = PrizeSlotConfig.KIND_GIFT
+    KIND_NFT = PrizeSlotConfig.KIND_NFT
+    KIND_CHOICES = PrizeSlotConfig.KIND_CHOICES
+
+    STATUS_PENDING = "pending"
+    STATUS_CREDITED = "credited"
+    STATUS_INVENTORY = "inventory"
+    STATUS_FAILED = "failed"
+    STATUS_SKIPPED = "skipped"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, _("Pending")),
+        (STATUS_CREDITED, _("Stars credited")),
+        (STATUS_INVENTORY, _("In inventory")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_SKIPPED, _("Skipped")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    contest_week = models.ForeignKey(
+        PrizeContestWeek,
+        on_delete=models.CASCADE,
+        related_name="awards",
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="prize_awards")
+    place = models.PositiveIntegerField(db_index=True)
+    total_spent = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0"))
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    stars_amount = models.PositiveIntegerField(default=0)
+    telegram_gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prize_awards",
+    )
+    nft_asset = models.ForeignKey(
+        "NftAsset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prize_awards",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    reward_ledger_entry = models.ForeignKey(
+        RewardLedgerEntry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prize_awards",
+    )
+    user_gift = models.ForeignKey(
+        UserGift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prize_awards",
+    )
+    user_nft = models.ForeignKey(
+        UserNft,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prize_awards",
+    )
+    failure_code = models.CharField(max_length=64, blank=True, default="")
+    failure_reason = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["contest_week", "place"]
+        verbose_name = "Prize award"
+        verbose_name_plural = "Prize awards"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["contest_week", "user", "place"],
+                name="prize_award_week_user_place_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status", "created_at"]),
+            models.Index(fields=["contest_week", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"award:{self.contest_week.week_key}#{self.place} · {self.status}"

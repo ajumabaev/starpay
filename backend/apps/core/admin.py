@@ -64,12 +64,16 @@ from .models import (
     StarsPackage,
     SpendGiftClaim,
     SpendGiftTier,
+    PrizeAward,
+    PrizeContestWeek,
+    PrizeSlotConfig,
     SubscriptionOrder,
     SubscriptionPlan,
     TaskDefinition,
     TelegramGift,
     TreasuryLedgerEntry,
     User,
+    UserGift,
     UserNft,
     UserNftEvent,
     UserRiskProfile,
@@ -115,8 +119,12 @@ apply_admin_model_labels(
         SubscriptionPlan,
         TaskDefinition,
         TelegramGift,
+        PrizeAward,
+        PrizeContestWeek,
+        PrizeSlotConfig,
         TreasuryLedgerEntry,
         User,
+        UserGift,
         UserNft,
         UserNftEvent,
         UserRiskProfile,
@@ -307,6 +315,7 @@ class AppConfigForm(forms.ModelForm):
             "order_notify_chat",
             "referral_enabled",
             "spend_gifts_enabled",
+            "prize_leaderboard_enabled",
             "referral_referrer_percent",
             "referral_invitee_percent_1",
             "referral_invitee_percent_2",
@@ -878,6 +887,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 "fields": (
                     "referral_enabled",
                     "spend_gifts_enabled",
+                    "prize_leaderboard_enabled",
                     "referral_referrer_percent",
                     "referral_invitee_percent_1",
                     "referral_invitee_percent_2",
@@ -889,7 +899,8 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "amount_usdt_charged is converted to a Stars equivalent. "
                     "Invitee bonuses apply only to the first 3 completed buys. "
                     "Withdraw min/max follow the STARS asset buy limits. "
-                    "Spend gifts: daily USD spend unlocks admin-configured Telegram gifts."
+                    "Spend gifts: daily USD spend unlocks admin-configured Telegram gifts. "
+                    "Prize leaderboard: weekly contest (Asia/Tashkent) with admin prize slots."
                 ),
             },
         ),
@@ -3041,6 +3052,79 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
         from .spend_gift_rewards import tier_is_active_for_app
 
         return tier_is_active_for_app(obj)
+
+
+@admin.register(PrizeSlotConfig, site=admin_site)
+class PrizeSlotConfigAdmin(UnfoldModelAdmin):
+    list_display = ("place", "kind", "stars_amount", "telegram_gift", "nft_asset", "is_active", "updated_at")
+    list_filter = ("kind", "is_active")
+    list_editable = ("is_active",)
+    search_fields = ("label_override", "telegram_gift__gift_id", "nft_asset__slug")
+    autocomplete_fields = ("telegram_gift", "nft_asset")
+    ordering = ("place",)
+    fields = (
+        "place",
+        "kind",
+        "stars_amount",
+        "telegram_gift",
+        "nft_asset",
+        "label_override",
+        "is_active",
+    )
+
+
+@admin.register(PrizeContestWeek, site=admin_site)
+class PrizeContestWeekAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("week_key", "starts_at", "ends_at", "status", "updated_at")
+    list_filter = ("status",)
+    search_fields = ("week_key",)
+    ordering = ("-starts_at",)
+    readonly_fields = ("week_key", "starts_at", "ends_at", "status", "created_at", "updated_at")
+
+
+@admin.register(PrizeAward, site=admin_site)
+class PrizeAwardAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = (
+        "contest_week",
+        "place",
+        "user",
+        "kind",
+        "stars_amount",
+        "status",
+        "updated_at",
+    )
+    list_filter = ("status", "kind")
+    search_fields = ("idempotency_key", "user__telegram_username", "user__id")
+    autocomplete_fields = ("user", "contest_week", "telegram_gift", "nft_asset")
+    ordering = ("-created_at",)
+    readonly_fields = (
+        "contest_week",
+        "user",
+        "place",
+        "total_spent",
+        "kind",
+        "stars_amount",
+        "telegram_gift",
+        "nft_asset",
+        "status",
+        "idempotency_key",
+        "reward_ledger_entry",
+        "user_gift",
+        "user_nft",
+        "failure_code",
+        "failure_reason",
+        "created_at",
+        "updated_at",
+    )
+
+
+@admin.register(UserGift, site=admin_site)
+class UserGiftAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
+    list_display = ("user", "telegram_gift", "source", "status", "created_at")
+    list_filter = ("source", "status")
+    search_fields = ("user__telegram_username", "telegram_gift__gift_id", "id")
+    autocomplete_fields = ("user", "telegram_gift")
+    ordering = ("-created_at",)
 
 
 @admin.register(SpendGiftClaim, site=admin_site)

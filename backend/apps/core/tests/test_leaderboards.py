@@ -76,8 +76,11 @@ class LeaderboardTests(TestCase):
         with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now_utc):
             data = build_leaderboards(viewer=self.viewer)
 
+        self.assertEqual(data["mode"], "periodic")
+        self.assertIsNone(data["prize"])
         daily = data["daily"]
-        self.assertEqual(len(daily), LEADERBOARD_LIMIT)
+        self.assertEqual(len(daily), 7)
+        self.assertLessEqual(len(daily), LEADERBOARD_LIMIT)
         amounts = [Decimal(row["total_spent"]) for row in daily]
         self.assertEqual(amounts, sorted(amounts, reverse=True))
         self.assertEqual(daily[0]["name"], "U6")

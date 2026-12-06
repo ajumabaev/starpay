@@ -1,0 +1,154 @@
+"""Prize leaderboard (Asia/Tashkent) — mode switch, annotate, stars payout idempotency."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.test import TestCase
+
+from apps.core.leaderboards import build_leaderboards
+from apps.core.models import (
+    AppConfigSingleton,
+    Asset,
+    BuyOrder,
+    PrizeAward,
+    PrizeContestWeek,
+    PrizeSlotConfig,
+    RewardBalance,
+    RewardLedgerEntry,
+    TelegramGift,
+    User,
+    UserGift,
+)
+from apps.core.prize_leaderboard import (
+    build_prize_payload,
+    fulfill_award,
+    tashkent_week_bounds,
+)
+
+
+class PrizeLeaderboardTests(TestCase):
+    def setUp(self):
+        self.cfg = AppConfigSingleton.objects.create(singleton_key="default")
+        self.viewer = User.objects.create_user(username="prize_viewer", telegram_id=9001)
+        self.viewer.timezone = "Asia/Tashkent"
+        self.viewer.save(update_fields=["timezone"])
+        self.asset, _ = Asset.objects.update_or_create(
+            symbol="STARS",
+            defaults={"name": "Telegram Stars", "is_enabled": True},
+        )
+        self.buyer = User.objects.create_user(username="prize_buyer", telegram_id=9002)
+        self.now = datetime(2026, 3, 4, 12, 0, 0, tzinfo=dt_timezone.utc)
+
+    def _complete_order(self, *, user: User, amount: str, when: datetime):
+        return BuyOrder.objects.create(
+            user=user,
+            asset=self.asset,
+            number=BuyOrder.objects.count() + 5000,
+            status=BuyOrder.STATUS_COMPLETED,
+            amount_crypto=Decimal("50"),
+            recipient=user.telegram_username or "user",
+            destination_address=user.telegram_username or "user",
+            fiat_currency="UZS",
+            amount_fiat=Decimal(amount),
+            amount_usdt_cost=Decimal("1"),
+            amount_usdt_charged=Decimal("1.03"),
+            margin_percent=3,
+            completed_at=when,
+            idempotency_key=f"prize-lb-{user.id}-{amount}-{when.timestamp()}",
+        )
+
+    def test_disabled_stays_periodic(self):
+        self.cfg.prize_leaderboard_enabled = False
+        self.cfg.save(update_fields=["prize_leaderboard_enabled"])
+        with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now):
+            with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+                data = build_leaderboards(viewer=self.viewer)
+        self.assertEqual(data["mode"], "periodic")
+        self.assertIsNone(data["prize"])
+
+    def test_enabled_uses_tashkent_week(self):
+        self.cfg.prize_leaderboard_enabled = True
+        self.cfg.save(update_fields=["prize_leaderboard_enabled"])
+        PrizeSlotConfig.objects.create(
+            place=1,
+            kind=PrizeSlotConfig.KIND_STARS,
+            stars_amount=500,
+            label_override="+500",
+        )
+        _week_key, start, end = tashkent_week_bounds(now=self.now)
+        self._complete_order(user=self.buyer, amount="10000.00", when=start + (end - start) / 2)
+        with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+            payload = build_prize_payload(now=self.now)
+        self.assertIsNotNone(payload)
+        assert payload is not None
+        self.assertEqual(payload["starts_at"], start.isoformat())
+        self.assertEqual(payload["ends_at"], end.isoformat())
+        self.assertEqual(len(payload["entries"]), 1)
+        self.assertEqual(payload["entries"][0]["prize_label"], "+500")
+        self.assertIsNone(payload["entries"][0]["prize_image_url"])
+
+        with patch("apps.core.leaderboards.dj_timezone.now", return_value=self.now):
+            with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+                data = build_leaderboards(viewer=self.viewer)
+        self.assertEqual(data["mode"], "prize")
+        self.assertIsNotNone(data["prize"])
+        self.assertIn("daily", data)
+        self.assertIn("periods", data)
+
+    def test_stars_payout_idempotent(self):
+        ends = self.now - timedelta(hours=1)
+        starts = ends - timedelta(days=7)
+        week = PrizeContestWeek.objects.create(
+            week_key="2026-WTEST",
+            starts_at=starts,
+            ends_at=ends,
+            status=PrizeContestWeek.STATUS_CLOSED,
+        )
+        award = PrizeAward.objects.create(
+            contest_week=week,
+            user=self.buyer,
+            place=1,
+            total_spent=Decimal("1000.00"),
+            kind=PrizeAward.KIND_STARS,
+            stars_amount=250,
+            status=PrizeAward.STATUS_PENDING,
+            idempotency_key=f"prize:{week.week_key}:{self.buyer.id}:1",
+        )
+        first = fulfill_award(award.id)
+        second = fulfill_award(award.id)
+        self.assertEqual(first.status, PrizeAward.STATUS_CREDITED)
+        self.assertEqual(second.status, PrizeAward.STATUS_CREDITED)
+        self.assertEqual(
+            RewardLedgerEntry.objects.filter(
+                idempotency_key=award.idempotency_key,
+                reason=RewardLedgerEntry.REASON_PRIZE_LEADERBOARD,
+            ).count(),
+            1,
+        )
+        bal = RewardBalance.objects.get(user=self.buyer, asset_symbol="STARS")
+        self.assertEqual(bal.available, Decimal("250"))
+
+
+class PrizeGiftInventoryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="gift_owner", telegram_id=9100)
+        self.gift = TelegramGift.objects.create(
+            gift_id="gift-test-1",
+            star_count=50,
+            title_en="Test Gift",
+            title_ru="Тест",
+            title_uz="Test",
+            is_available=True,
+        )
+
+    def test_user_gift_separate_from_nft_path(self):
+        row = UserGift.objects.create(
+            user=self.user,
+            telegram_gift=self.gift,
+            source=UserGift.SOURCE_PRIZE,
+        )
+        self.assertEqual(row.status, UserGift.STATUS_IN_INVENTORY)
+        self.assertEqual(self.user.owned_gifts.count(), 1)

@@ -14,9 +14,16 @@ export function resolveAppHeaderTitle(
   if (/^\/gifts\/[^/]+$/.test(path)) return t.productGifts;
   if (path === "/nfts") return t.productNfts;
   if (/^\/nfts\/[^/]+$/.test(path)) return t.productNfts;
-  if (path === "/inventory" || path === "/inventory/owned" || path === "/inventory/history") {
+  if (
+    path === "/inventory" ||
+    path === "/inventory/owned" ||
+    path === "/inventory/gifts" ||
+    path === "/inventory/history"
+  ) {
     return t.inventoryTitle;
   }
+  if (/^\/inventory\/gifts\/[^/]+\/success$/.test(path)) return t.spendGiftSuccessHeader;
+  if (/^\/inventory\/gifts\/[^/]+$/.test(path)) return t.inventoryWithdraw;
   if (/^\/inventory\/[^/]+\/withdraw$/.test(path)) return t.inventoryWithdraw;
   if (/^\/inventory\/[^/]+$/.test(path)) return t.inventoryTitle;
   if (
@@ -45,6 +52,7 @@ export function resolveAppHeaderTitle(
   if (path === "/referral") return t.referralTitle;
   if (path === "/subscriptions") return t.subscriptionTitle;
   if (/^\/subscriptions\/orders\/[^/]+\/pay$/.test(path)) return t.payTitle;
+  if (path === "/rating") return t.ratingTitle;
   if (path === "/tasks" || path.startsWith("/tasks/")) return t.tasksTitle;
   if (path.startsWith("/rewards/withdraw")) return t.withdrawTitle;
   return t.navBrand;

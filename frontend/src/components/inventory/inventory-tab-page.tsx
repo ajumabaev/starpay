@@ -1,6 +1,6 @@
 "use client";
 
-import { ClockCounterClockwise, Cube } from "@phosphor-icons/react";
+import { ClockCounterClockwise, Cube, Gift } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -16,6 +16,7 @@ import {
   InventoryHistoryDetailSheet,
 } from "@/components/inventory/inventory-history-card";
 import type { InventoryDepositInfo } from "@/lib/inventory-deposit";
+import type { InventoryGiftItem, InventoryGiftsPage } from "@/lib/inventory-gifts";
 import type { InventoryHistoryEvent } from "@/lib/inventory-history-ui";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
@@ -39,14 +40,15 @@ import {
   type NftListing,
   type NftsPage,
 } from "@/lib/nfts";
-import { fetchQueryCache } from "@/lib/query-cache";
+import { fetchQueryCache, writeQueryCache } from "@/lib/query-cache";
 import { seedInventoryDetailCache } from "@/lib/warm-app-data";
 import { warmImageUrl, warmImageUrls } from "@/lib/warm-media";
 
-export type InventoryTab = "owned" | "history";
+export type InventoryTab = "owned" | "gifts" | "history";
 
 type DepositInfo = InventoryDepositInfo;
 type HistoryPage = { items: InventoryHistoryEvent[]; total: number };
+type GiftsPage = InventoryGiftsPage;
 
 const PAGE_SIZE = 12;
 const FACETS_KEY = "inventory:facets:v1";
@@ -142,12 +144,26 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     return { items: data.items || [], total: Number(data.total) || 0 };
   }, []);
 
+  const fetchGiftsPage = useCallback(async (page: number, pageSize: number) => {
+    const data = await apiFetch<GiftsPage>(
+      `/inventory/gifts?page=${page}&page_size=${pageSize}`,
+    );
+    return { items: data.items || [], total: Number(data.total) || 0 };
+  }, []);
+
   const owned = useInfinitePagedQuery<NftListing>({
     key: tab === "owned" ? ownedKey : null,
     pageSize: PAGE_SIZE,
     staleMs: 3 * 60 * 60_000,
     fetchPage: fetchOwnedPage,
     getItemId: nftRouteId,
+  });
+  const gifts = useInfinitePagedQuery<InventoryGiftItem>({
+    key: tab === "gifts" ? "inventory:gifts" : null,
+    pageSize: 24,
+    staleMs: 60_000,
+    fetchPage: fetchGiftsPage,
+    getItemId: (item) => item.id,
   });
   const history = useInfinitePagedQuery<InventoryHistoryEvent>({
     key: tab === "history" ? "inventory:history" : null,
@@ -156,12 +172,13 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     fetchPage: fetchHistoryPage,
     getItemId: (item) => item.id,
   });
-  const activeQuery = tab === "owned" ? owned : history;
+  const activeQuery = tab === "owned" ? owned : tab === "gifts" ? gifts : history;
 
   useDomainEventReload(INVENTORY_DOMAIN_EVENTS, activeQuery.reload, {
     scope: "inventory",
     debounceMs: 180,
-    invalidatePrefix: tab === "owned" ? "inventory:" : "inventory:history",
+    invalidatePrefix:
+      tab === "owned" ? "inventory:" : tab === "gifts" ? "inventory:gifts" : "inventory:history",
   });
 
   useEffect(() => {
@@ -169,13 +186,15 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
   }, [activeQuery.error, locale]);
 
   usePageOnboardingReady(
-    tab === "owned" ? "/inventory/owned" : "/inventory/history",
-    tab === "owned" ? !owned.loading : !history.loading,
+    tab === "owned" ? "/inventory/owned" : tab === "gifts" ? "/inventory/gifts" : "/inventory/history",
+    tab === "owned" ? !owned.loading : tab === "gifts" ? !gifts.loading : !history.loading,
     {
       emptyList:
         tab === "owned"
           ? !owned.loading && owned.items.length === 0
-          : !history.loading && history.items.length === 0,
+          : tab === "gifts"
+            ? !gifts.loading && gifts.items.length === 0
+            : !history.loading && history.items.length === 0,
     },
   );
 
@@ -209,6 +228,7 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
             activeId={tab}
             items={[
               { id: "owned", href: "/inventory/owned", label: t.inventoryTabOwned },
+              { id: "gifts", href: "/inventory/gifts", label: t.inventoryTabGifts },
               { id: "history", href: "/inventory/history", label: t.inventoryTabHistory },
             ]}
           />
@@ -225,6 +245,15 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
             facetsReady={facetsReady}
             userId={user?.id}
             onFiltersChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+          />
+        ) : tab === "gifts" ? (
+          <OwnedGifts
+            items={gifts.items}
+            loading={gifts.loading}
+            loadingMore={gifts.loadingMore}
+            hasMore={gifts.hasMore}
+            sentinelRef={gifts.sentinelRef}
+            emptyLabel={t.inventoryGiftsEmpty}
           />
         ) : (
           <InventoryHistory
@@ -298,6 +327,72 @@ function OwnedInventory({
               userId={userId}
               onboard={index === 0}
             />
+          ))}
+          {loadingMore ? (
+            <>
+              <Skeleton className="aspect-square rounded-[14px]" />
+              <Skeleton className="aspect-square rounded-[14px]" />
+            </>
+          ) : null}
+          <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function OwnedGifts({
+  items,
+  loading,
+  loadingMore,
+  hasMore,
+  sentinelRef,
+  emptyLabel,
+}: {
+  items: InventoryGiftItem[];
+  loading: boolean;
+  loadingMore: boolean;
+  hasMore: boolean;
+  sentinelRef: (node: HTMLDivElement | null) => void;
+  emptyLabel: string;
+}) {
+  return (
+    <>
+      {loading && items.length === 0 ? (
+        <InventoryGridSkeleton />
+      ) : items.length === 0 ? (
+        <InventoryEmpty icon={<Gift size={34} weight="duotone" />} copy={emptyLabel} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          {items.map((item) => (
+            <LocalizedLink
+              key={item.id}
+              href={`/inventory/gifts/${encodeURIComponent(item.id)}`}
+              prefetch
+              onPointerEnter={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
+              onFocus={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
+              className={cn(
+                "flex flex-col overflow-hidden rounded-[14px] bg-surface transition hover:bg-surface-hover",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+            >
+              <div className="relative aspect-square bg-surface-elevated">
+                <CatalogMediaImage
+                  src={item.preview_url || item.thumb_url || ""}
+                  variant="gift"
+                  fit="contain"
+                  className="h-full w-full"
+                  imgClassName="p-4"
+                  loading="lazy"
+                />
+              </div>
+              <div className="flex flex-col gap-0.5 px-3 py-2.5">
+                <p className="truncate text-sm font-semibold text-foreground">{item.title}</p>
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  {item.star_count} ★
+                </p>
+              </div>
+            </LocalizedLink>
           ))}
           {loadingMore ? (
             <>

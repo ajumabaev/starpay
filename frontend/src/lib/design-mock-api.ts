@@ -732,28 +732,67 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     return order as T;
   }
   if (pathname === "/leaderboards" && method === "GET") {
+    const mockNames = [
+      "Star Pay",
+      "Alice Johnson",
+      "Bob Smith",
+      "Carol Nguyen",
+      "Dave Lee",
+      "Elena Petrova",
+      "Farid Karimov",
+      "Gina Park",
+      "Hassan Ali",
+      "Inna Volkova",
+      "Jasur Rakhimov",
+      "Kate Brown",
+      "Leo Martins",
+      "Maya Chen",
+      "Nigora Saidova",
+      "Omar Hassan",
+      "Paula Reed",
+      "Qobil Tursunov",
+      "Rita Gomez",
+      "Sam Wilson",
+      "Tina Ortega",
+      "Ulugbek Yusupov",
+      "Vera Sokolova",
+      "Wade Cole",
+      "Xena Wright",
+      "Yuri Ivanov",
+      "Zara Ahmed",
+      "Alex Kim",
+      "Bella Cruz",
+      "Chris Ng",
+    ];
+    const board = (base: number, withPrizes = false) =>
+      mockNames.map((name, i) => ({
+        user_id: i + 1,
+        name,
+        total_spent: (base - i * Math.max(1_500, Math.floor(base / 40))).toFixed(2),
+        photo_url: null as string | null,
+        prize_label: withPrizes ? (["+1", "+1", "+1"][i] ?? null) : null,
+      }));
+    const periods = {
+      daily: { starts_at: iso(-12 * 3_600_000), ends_at: iso(12 * 3_600_000) },
+      weekly: { starts_at: iso(-3 * 86_400_000), ends_at: iso(4 * 86_400_000) },
+      monthly: { starts_at: iso(-10 * 86_400_000), ends_at: iso(20 * 86_400_000) },
+    };
+    // Design preview: NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE=0 → classic periodic tabs.
+    const prizeOn = process.env.NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE !== "0";
+    const prizeEntries = board(640_000, true);
     return {
-      daily: [
-        { user_id: 1, name: "Star Pay", total_spent: "125000.00" },
-        { user_id: 2, name: "Alice Johnson", total_spent: "98000.00" },
-        { user_id: 3, name: "Bob Smith", total_spent: "54000.00" },
-      ],
-      weekly: [
-        { user_id: 2, name: "Alice Johnson", total_spent: "210000.00" },
-        { user_id: 1, name: "Star Pay", total_spent: "180000.00" },
-      ],
-      monthly: [
-        { user_id: 1, name: "Star Pay", total_spent: "920000.00" },
-        { user_id: 2, name: "Alice Johnson", total_spent: "640000.00" },
-        { user_id: 3, name: "Bob Smith", total_spent: "410000.00" },
-        { user_id: 4, name: "Carol Nguyen", total_spent: "220000.00" },
-        { user_id: 5, name: "Dave Lee", total_spent: "150000.00" },
-      ],
-      periods: {
-        daily: { starts_at: iso(-86_400_000), ends_at: iso(86_400_000) },
-        weekly: { starts_at: iso(-604_800_000), ends_at: iso(86_400_000) },
-        monthly: { starts_at: iso(-2_592_000_000), ends_at: iso(86_400_000) },
-      },
+      mode: prizeOn ? "prize" : "periodic",
+      daily: board(125_000),
+      weekly: board(410_000),
+      monthly: board(920_000),
+      periods,
+      prize: prizeOn
+        ? {
+            starts_at: iso(-5 * 86_400_000),
+            ends_at: iso(12 * 3_600_000),
+            entries: prizeEntries,
+          }
+        : null,
     } as T;
   }
   if (pathname === "/orders" && method === "GET") {

@@ -23,8 +23,7 @@ export function UserAvatar({ photoUrl, className, name }: UserAvatarProps) {
       <img
         src={photoUrl}
         alt={name || "User"}
-        className={cn("object-cover", className)}
-        style={{ background: "var(--avatar-bg)" }}
+        className={cn("object-cover bg-[var(--avatar-bg)]", className)}
         onError={() => setFailedUrl(photoUrl)}
       />
     );
@@ -35,8 +34,10 @@ export function UserAvatar({ photoUrl, className, name }: UserAvatarProps) {
 
   return (
     <div
-      className={cn("flex items-center justify-center text-sm font-semibold text-[var(--avatar-figure)]", className)}
-      style={{ background: "var(--avatar-bg)" }}
+      className={cn(
+        "flex items-center justify-center bg-[var(--avatar-bg)] text-sm font-semibold text-[var(--avatar-figure)]",
+        className,
+      )}
       aria-hidden={!name}
     >
       {initial}

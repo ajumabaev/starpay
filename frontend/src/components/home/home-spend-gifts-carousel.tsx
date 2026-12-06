@@ -4,9 +4,7 @@ import { CaretLeft, CaretRight, Gift } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { Button } from "@/components/ui/button";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
-import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { formatSpendThresholdAsDisplay, formatUsdAsDisplay } from "@/lib/fx-display";
@@ -30,7 +28,6 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
   const { locale, publicConfig, user } = useAuth();
   const t = dictionaries[locale];
   const { currencyId } = useAppCurrency();
-  const router = useLocalizedRouter();
   const enabled = Boolean(user) && Boolean(publicConfig?.spend_gifts_enabled);
   const { data, loading } = useSpendGifts(enabled);
   const [index, setIndex] = useState(0);
@@ -69,11 +66,8 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
   // No tiers configured → hide the whole card (also while loading).
   if (items.length === 0) return null;
 
-  const claimed = Boolean(current?.claimed_today);
-  const canClaim = Boolean(current?.unlocked) && !claimed;
   const thumb = (current?.gift?.thumb_url || current?.gift?.preview_url || "").trim();
   const title = current ? giftDisplayTitle(current.gift, locale) : "";
-  const buttonInactive = !canClaim || loading;
 
   return (
     <section
@@ -166,21 +160,6 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
           )}
         </div>
       </div>
-
-      <Button
-        type="button"
-        className={cn(
-          "mt-4 w-full shrink-0 lg:mt-auto",
-          buttonInactive && "opacity-45 disabled:opacity-45",
-        )}
-        disabled={buttonInactive}
-        onClick={() => {
-          if (!current || !canClaim) return;
-          router.push(`/rewards/spend-gifts/${encodeURIComponent(current.id)}`);
-        }}
-      >
-        {claimed ? t.homeSpendGiftsClaimed : t.homeSpendGiftsClaim}
-      </Button>
     </section>
   );
 }

@@ -15,6 +15,7 @@ const PRIVATE_APP_SEGMENTS = [
   "orders",
   "premium",
   "profile",
+  "rating",
   "referral",
   "rewards",
   "stars",

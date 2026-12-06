@@ -1,19 +1,26 @@
 "use client";
 
-import { ChartLine, Trophy } from "@phosphor-icons/react";
+import { ArrowClockwise, ChartLine, Clock, Question, Trophy, UsersThree, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { LeaderboardHelpSheet } from "@/components/home/leaderboard-help-sheet";
+import { StarsMark } from "@/components/icons/stars-mark";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
+import { UserAvatar } from "@/components/ui/user-avatar";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { ORDER_STATUS_CHANGED } from "@/lib/domain-sync";
-import { formatUzsAsDisplay } from "@/lib/fx-display";
+import { getCurrencyShortLabel } from "@/lib/currency-labels";
+import { convertUzsToDisplay, formatUzsAsDisplay, type FxDisplayRates } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
+import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
-import { dictionaries } from "@/lib/i18n";
+import { dictionaries, type Locale } from "@/lib/i18n";
+import type { AppCurrencyId } from "@/lib/i18n/locale";
+import { formatInteger } from "@/lib/numbers";
 
 export type LeaderboardPeriod = "daily" | "weekly" | "monthly";
 
@@ -21,18 +28,249 @@ export type LeaderboardEntry = {
   user_id: number;
   name: string;
   total_spent: string;
+  photo_url?: string | null;
+  /** Contest prize label for this place (e.g. "+1"); empty/null = no prize. */
+  prize_label?: string | null;
+  /** Optional gift/NFT cover URL when the prize is an item, not stars. */
+  prize_image_url?: string | null;
+};
+
+export type LeaderboardPrize = {
+  starts_at: string;
+  ends_at: string;
+  entries: LeaderboardEntry[];
 };
 
 export type LeaderboardsPayload = {
+  /** `prize` = contest window, no day/week/month tabs. `periodic` = classic top buyers. */
+  mode: "periodic" | "prize";
   daily: LeaderboardEntry[];
   weekly: LeaderboardEntry[];
   monthly: LeaderboardEntry[];
   periods?: Record<LeaderboardPeriod, { starts_at: string; ends_at: string }>;
+  prize: LeaderboardPrize | null;
 };
 
 const PERIODS: LeaderboardPeriod[] = ["daily", "weekly", "monthly"];
-/** Reveal page size — matches tasks/referral progressive feel; API may return more. */
-const REVEAL_PAGE = 5;
+/** Reveal page size — progressive list; API returns up to LEADERBOARD_MAX. */
+const REVEAL_PAGE = 10;
+/** Must match backend `LEADERBOARD_LIMIT`. */
+export const LEADERBOARD_MAX = 100;
+
+/**
+ * Shared header + row columns — same track sizes on every row (separate grids),
+ * so prize/amount line up under titles.
+ */
+const ROW_GRID =
+  "grid grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-3";
+
+/**
+ * Prize / rank chips.
+ * Mobile (no outer list box): elevated on surface rows.
+ * Desktop (`lg:` list panel is surface): recessed surface so chips don’t blend with elevated rows.
+ */
+const CHIP_BG =
+  "rounded-full bg-surface-elevated text-foreground lg:bg-surface";
+
+/** Non-medal rank badge — same nest rule as CHIP_BG. */
+const RANK_BADGE_BG = "bg-surface-elevated text-foreground lg:bg-surface";
+
+/** Non-medal / non-me row fill — elevated inside the desktop list panel. */
+const ROW_BG = "bg-surface text-foreground lg:bg-surface-elevated";
+
+/**
+ * Top-3 — same layout; colors tuned like competitive leaderboards:
+ * dark metallic wash + left light + saturated rim + bright medal chip.
+ */
+const MEDAL_ROW_CLASS = [
+  "bg-[linear-gradient(105deg,#6B5420_0%,#3F3418_42%,#2A2414_100%)] shadow-[0_0_0_1px_rgba(212,175,55,0.4)]",
+  "bg-[linear-gradient(105deg,#555B68_0%,#3A3E48_42%,#2A2C32_100%)] shadow-[0_0_0_1px_rgba(168,174,184,0.35)]",
+  "bg-[linear-gradient(105deg,#6A4020_0%,#3F2A18_42%,#2A1E14_100%)] shadow-[0_0_0_1px_rgba(224,154,74,0.38)]",
+] as const;
+
+const MEDAL_BADGE_CLASS = [
+  "bg-[linear-gradient(145deg,#FFE58F_0%,#F9A42F_48%,#E8940F_100%)] text-foreground",
+  "bg-[linear-gradient(145deg,#B8BEC8_0%,#8B929E_52%,#6E7582_100%)] text-foreground",
+  "bg-[linear-gradient(145deg,#F6C08A_0%,#E09A4A_48%,#C87828_100%)] text-foreground",
+] as const;
+
+const MEDAL_RANK_CLASS = [
+  "text-[#F9A42F]",
+  "text-[#C9CED6]",
+  "text-[#E09A4A]",
+] as const;
+
+/** Compact amount for the fixed 64×41.6 chip: short number + currency text (USD / …). */
+function formatLeaderboardChipAmount(
+  amountUzs: string,
+  currency: AppCurrencyId,
+  rates: FxDisplayRates | null | undefined,
+  locale: Locale,
+): { value: string; currencyLabel: string } {
+  const currencyLabel = getCurrencyShortLabel(locale, currency);
+  const n = convertUzsToDisplay(amountUzs, currency, rates);
+  if (!Number.isFinite(n)) return { value: "—", currencyLabel };
+  const abs = Math.abs(n);
+  let value: string;
+  if (abs >= 1_000_000) value = `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  else if (abs >= 10_000) value = `${Math.round(n / 1000)}K`;
+  else if (abs >= 1000) value = `${(n / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+  else if (currency === "UZS") value = String(Math.round(n));
+  else value = abs >= 100 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, "");
+  return { value, currencyLabel };
+}
+
+/** Rank badge label — cap very large places so the chip stays readable. */
+function formatRankLabel(index: number): string {
+  const rank = index + 1;
+  return rank > 999 ? "999+" : String(rank);
+}
+
+function formatCountdown(ms: number, template: string): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return template
+    .replaceAll("{h}", String(h))
+    .replaceAll("{m}", String(m))
+    .replaceAll("{s}", String(s));
+}
+
+function usePeriodCountdown(endsAt: string | null | undefined, template: string): string {
+  const [label, setLabel] = useState(() => {
+    if (!endsAt) return "—";
+    const end = Date.parse(endsAt);
+    if (!Number.isFinite(end)) return "—";
+    return formatCountdown(end - Date.now(), template);
+  });
+
+  useEffect(() => {
+    if (!endsAt) {
+      setLabel("—");
+      return;
+    }
+    const end = Date.parse(endsAt);
+    if (!Number.isFinite(end)) {
+      setLabel("—");
+      return;
+    }
+    const tick = () => setLabel(formatCountdown(end - Date.now(), template));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [endsAt, template]);
+
+  return label;
+}
+
+function PrizeLeaderboardRow({
+  entry,
+  index,
+  isMe,
+  locale,
+  currencyId,
+  publicConfig,
+  className,
+}: {
+  entry: LeaderboardEntry;
+  index: number;
+  isMe: boolean;
+  locale: Locale;
+  currencyId: AppCurrencyId;
+  publicConfig: FxDisplayRates | null | undefined;
+  className?: string;
+}) {
+  const prizeLabel = (entry.prize_label ?? "").trim() || "—";
+  const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
+  const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
+  const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
+  const medalRow = MEDAL_ROW_CLASS[index];
+  const medalBadge = MEDAL_BADGE_CLASS[index];
+
+  return (
+    <div
+      role="row"
+      className={cn(
+        ROW_GRID,
+        "rounded-full px-3 py-2 text-foreground",
+        medalRow ??
+          cn(
+            "shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
+            isMe ? "bg-primary text-primary-foreground" : ROW_BG,
+          ),
+        className,
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span
+          className={cn(
+            "inline-flex size-8 shrink-0 aspect-square items-center justify-center rounded-full text-sm font-semibold tabular-nums",
+            medalBadge ?? RANK_BADGE_BG,
+          )}
+        >
+          {formatRankLabel(index)}
+        </span>
+        <span className="hidden size-10 shrink-0 aspect-square min-[420px]:inline-flex">
+          <UserAvatar
+            photoUrl={entry.photo_url}
+            name={entry.name}
+            /* Desktop list panel uses elevated rows — default avatar must not match them. */
+            className="size-full rounded-full lg:bg-surface"
+          />
+        </span>
+        <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
+      </div>
+      <div className="flex w-full items-center justify-center">
+        {entry.prize_image_url ? (
+          <span
+            className={cn(
+              "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center overflow-hidden",
+              CHIP_BG,
+            )}
+          >
+            <img src={entry.prize_image_url} alt="" className="h-full w-full object-cover" />
+          </span>
+        ) : prizeLabel !== "—" ? (
+          <span
+            className={cn(
+              "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
+              CHIP_BG,
+            )}
+            title={prizeLabel}
+          >
+            <span className="text-[11px] font-semibold leading-none tabular-nums">{prizeLabel}</span>
+            <StarsMark className="h-3 w-3 shrink-0" />
+          </span>
+        ) : (
+          <span
+            className={cn(
+              "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center text-muted-foreground",
+              CHIP_BG,
+            )}
+            aria-hidden
+          >
+            <X size={16} weight="bold" />
+          </span>
+        )}
+      </div>
+      <span
+        className={cn(
+          "inline-flex h-[41.6px] w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full px-1 leading-none text-primary",
+          "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)]",
+        )}
+        title={amountFull || amountChipTitle}
+      >
+        <span className="max-w-full truncate text-[11px] font-semibold tabular-nums">
+          {amountChip.value}
+        </span>
+        <span className="max-w-full truncate text-[9px] font-semibold uppercase tracking-wide text-primary/70">
+          {amountChip.currencyLabel}
+        </span>
+      </span>
+    </div>
+  );
+}
 
 export function HomeLeaderboardCard({
   onReadyChange,
@@ -41,18 +279,38 @@ export function HomeLeaderboardCard({
 }) {
   const { locale, user, publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
+  const browserDesktop = useBrowserDesktopShell();
   const t = dictionaries[locale];
   const [period, setPeriod] = useState<LeaderboardPeriod>("daily");
   const [visibleCount, setVisibleCount] = useState(REVEAL_PAGE);
+  const [helpOpen, setHelpOpen] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>("/leaderboards"), []);
-  const { data, loading, reload } = useCachedQuery<LeaderboardsPayload>("home:leaderboards", fetcher, {
-    staleMs: 120_000,
-  });
+  const { data, loading, refreshing, reload } = useCachedQuery<LeaderboardsPayload>(
+    "home:leaderboards",
+    fetcher,
+    { staleMs: 120_000 },
+  );
   useDomainEventReload([ORDER_STATUS_CHANGED], reload, { invalidatePrefix: "home:leaderboards" });
 
-  const entries = useMemo(() => data?.[period] ?? [], [data, period]);
+  const onRefresh = useCallback(() => {
+    if (refreshing) return;
+    void reload({ silent: true }).catch(() => {
+      /* keep current list */
+    });
+  }, [refreshing, reload]);
+
+  const prizeMode = data?.mode === "prize" && data.prize != null;
+  const entries = useMemo(() => {
+    if (prizeMode && data?.prize) {
+      return data.prize.entries.slice(0, LEADERBOARD_MAX);
+    }
+    return (data?.[period] ?? []).slice(0, LEADERBOARD_MAX);
+  }, [data, period, prizeMode]);
+
+  const endsAt = prizeMode ? data?.prize?.ends_at ?? null : null;
+  const countdown = usePeriodCountdown(endsAt, t.leaderboardCountdown);
   const busy = loading && !data;
 
   useEffect(() => {
@@ -61,10 +319,19 @@ export function HomeLeaderboardCard({
 
   useEffect(() => {
     setVisibleCount(REVEAL_PAGE);
-  }, [period, data]);
+  }, [period, data, prizeMode]);
 
   const visible = entries.slice(0, visibleCount);
   const hasMore = visibleCount < entries.length;
+
+  const myStanding = useMemo(() => {
+    if (!user) return null;
+    const index = entries.findIndex((entry) => Number(entry.user_id) === Number(user.id));
+    if (index < 0) return null;
+    return { entry: entries[index], index };
+  }, [entries, user]);
+
+  const showMeFloat = prizeMode && myStanding != null && !busy;
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -88,50 +355,171 @@ export function HomeLeaderboardCard({
   };
 
   return (
-    <section className="rounded-[16px] bg-surface p-4">
-      <div className="flex items-center gap-3">
-        <span
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
-          aria-hidden
-        >
-          <ChartLine size={22} weight="bold" />
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-foreground">{t.leaderboardTitle}</p>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{t.leaderboardSubtitle}</p>
+    <section
+      className={cn(
+        "flex flex-col gap-4",
+        /* Desktop: clear space under the list so the fixed “me” card does not cover rows. */
+        showMeFloat &&
+          browserDesktop &&
+          "pb-[calc(4.75rem+var(--space-page-y))]",
+      )}
+    >
+      {prizeMode ? (
+        <div className="rounded-[16px] bg-surface p-4 shadow-none">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary-foreground"
+                style={{ backgroundColor: "var(--primary)" }}
+                aria-hidden
+              >
+                <Trophy size={20} weight="fill" />
+              </span>
+              <p className="truncate text-base font-semibold tracking-tight text-foreground">
+                {t.navRating}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={cn(
+                "flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full px-0",
+                "bg-surface-elevated text-muted-foreground transition hover:bg-surface-hover hover:text-foreground",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              )}
+              aria-label={t.leaderboardHelpAria}
+              onClick={() => setHelpOpen(true)}
+            >
+              <Question size={22} weight="bold" className="shrink-0" aria-hidden />
+            </button>
+          </div>
+
+          <div className="mt-4 flex items-start justify-between gap-3">
+            <div className="min-w-0 shrink-0">
+              <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
+              <div
+                className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5"
+                style={{
+                  backgroundColor: "color-mix(in srgb, var(--primary) 14%, transparent)",
+                }}
+              >
+                <Clock size={14} weight="bold" className="shrink-0 text-primary" aria-hidden />
+                <span className="truncate text-sm font-semibold tabular-nums text-primary">
+                  {busy ? "—" : countdown}
+                </span>
+              </div>
+            </div>
+            <div className="min-w-0 shrink-0 text-right">
+              <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
+              <div className="mt-1.5 flex items-center justify-end gap-2">
+                <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
+                <span className="text-sm font-semibold tabular-nums text-foreground">
+                  {busy ? "—" : formatInteger(entries.length)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
+            {t.leaderboardHeroBody}
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center gap-3 rounded-[16px] bg-surface p-4">
+          <span
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
+            aria-hidden
+          >
+            <ChartLine size={22} weight="bold" />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-foreground">{t.leaderboardTitle}</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{t.leaderboardSubtitle}</p>
+          </div>
+        </div>
+      )}
+
+      {!prizeMode ? (
+        <div
+          className="flex gap-1 rounded-full bg-surface p-1"
+          role="tablist"
+          aria-label={t.leaderboardTitle}
+        >
+          {PERIODS.map((id) => {
+            const active = id === period;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setPeriod(id)}
+                className={cn(
+                  "flex h-10 flex-1 items-center justify-center rounded-full px-2",
+                  "text-center text-xs font-semibold transition",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {periodLabels[id]}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       <div
-        className="mt-3 flex gap-1 rounded-full bg-surface-elevated p-1"
-        role="tablist"
-        aria-label={t.leaderboardTitle}
+        className={cn(
+          "relative flex flex-col gap-1.5 lg:rounded-[16px] lg:bg-surface lg:p-3",
+          /* Mobile: float sits above bottom nav — pad inside the list. */
+          showMeFloat && !browserDesktop && "pb-[4.75rem]",
+        )}
       >
-        {PERIODS.map((id) => {
-          const active = id === period;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setPeriod(id)}
-              className={cn(
-                "flex h-10 flex-1 items-center justify-center rounded-full px-2",
-                "text-center text-xs font-semibold transition",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                active
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {periodLabels[id]}
-            </button>
-          );
-        })}
-      </div>
+        {prizeMode && !busy && entries.length > 0 ? (
+          <div
+            className={cn(ROW_GRID, "border-b border-border-subtle py-3 pl-3 pr-4")}
+            role="row"
+          >
+            <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
+              <Trophy
+                size={20}
+                weight="fill"
+                className="ml-1 shrink-0 text-primary"
+                aria-hidden
+              />
+              <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+                {t.leaderboardColBuyers}
+              </span>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex shrink-0 items-center justify-center rounded-full p-1 text-primary",
+                  "transition hover:bg-surface-hover",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "disabled:pointer-events-none disabled:opacity-40",
+                )}
+                aria-label={t.refresh}
+                disabled={refreshing}
+                onClick={() => void onRefresh()}
+              >
+                <ArrowClockwise
+                  size={16}
+                  weight="bold"
+                  className={cn("-scale-x-100", refreshing && "animate-spin")}
+                  aria-hidden
+                />
+              </button>
+            </div>
+            <span className="truncate text-center text-xs font-semibold text-muted-foreground">
+              {t.leaderboardColPrize}
+            </span>
+            <span className="truncate text-center text-xs font-semibold text-muted-foreground">
+              {t.leaderboardColAmount}
+            </span>
+          </div>
+        ) : null}
 
-      <div className="relative mt-3 flex flex-col gap-1.5">
         {busy ? (
           <>
             <Skeleton className="h-12 w-full rounded-full" />
@@ -153,26 +541,45 @@ export function HomeLeaderboardCard({
           <>
             {visible.map((entry, index) => {
               const isMe = user != null && Number(entry.user_id) === Number(user.id);
+              if (prizeMode) {
+                return (
+                  <PrizeLeaderboardRow
+                    key={`${entry.user_id}-${index}`}
+                    entry={entry}
+                    index={index}
+                    isMe={isMe}
+                    locale={locale}
+                    currencyId={currencyId}
+                    publicConfig={publicConfig}
+                  />
+                );
+              }
+
+              const amountFull = formatUzsAsDisplay(
+                entry.total_spent,
+                currencyId,
+                publicConfig,
+                locale,
+              );
               return (
                 <div
                   key={`${entry.user_id}-${index}`}
                   className={cn(
-                    "flex h-12 items-center gap-3 rounded-full px-3",
+                    "flex h-12 items-center gap-3 rounded-full px-3 shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
                     isMe ? "bg-primary text-primary-foreground" : "bg-surface-elevated text-foreground",
                   )}
                 >
                   <span
                     className={cn(
                       "w-6 shrink-0 text-center text-xs font-semibold tabular-nums",
-                      isMe ? "text-primary-foreground/80" : "text-muted-foreground",
+                      MEDAL_RANK_CLASS[index] ??
+                        (isMe ? "text-primary-foreground/80" : "text-muted-foreground"),
                     )}
                   >
-                    {index + 1}
+                    {formatRankLabel(index)}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{entry.name}</span>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums">
-                    {formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale)}
-                  </span>
+                  <span className="shrink-0 text-sm font-semibold tabular-nums">{amountFull}</span>
                 </div>
               );
             })}
@@ -180,6 +587,40 @@ export function HomeLeaderboardCard({
           </>
         )}
       </div>
+
+      {showMeFloat && myStanding ? (
+        <div
+          className={cn(
+            "starpay-fixed-frame pointer-events-none fixed z-[35]",
+            browserDesktop
+              ? "px-[var(--space-page-x)]"
+              : "left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
+          )}
+          style={{
+            bottom: browserDesktop
+              ? "var(--space-page-y)"
+              : "calc(var(--mobile-bottom-nav-offset) + var(--mobile-bottom-nav-height) + 0.5rem + env(safe-area-inset-bottom, 0px) + var(--tg-safe-bottom, 0px) + var(--tg-content-safe-bottom, 0px))",
+          }}
+        >
+          <div
+            className={cn(
+              "pointer-events-auto rounded-full shadow-[var(--nav-float-shadow)]",
+              browserDesktop && "mx-auto w-full max-w-[600px]",
+            )}
+          >
+            <PrizeLeaderboardRow
+              entry={myStanding.entry}
+              index={myStanding.index}
+              isMe
+              locale={locale}
+              currencyId={currencyId}
+              publicConfig={publicConfig}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <LeaderboardHelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} />
     </section>
   );
 }

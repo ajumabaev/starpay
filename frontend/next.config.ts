@@ -1,13 +1,18 @@
 import type { NextConfig } from "next";
 
-function devAllowedOrigins(): string[] | undefined {
-  const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.PUBLIC_ORIGIN || "";
-  if (!raw) return undefined;
-  try {
-    return [new URL(raw).hostname];
-  } catch {
-    return undefined;
+function devAllowedOrigins(): string[] {
+  // Next 16 blocks cross-origin HMR by default — opening http://127.0.0.1 while
+  // the server advertises "localhost" (or the reverse) kills the websocket.
+  const hosts = new Set(["127.0.0.1", "localhost"]);
+  for (const raw of [process.env.NEXT_PUBLIC_SITE_URL, process.env.PUBLIC_ORIGIN]) {
+    if (!raw) continue;
+    try {
+      hosts.add(new URL(raw).hostname);
+    } catch {
+      // ignore invalid origins
+    }
   }
+  return [...hosts];
 }
 
 const designMode = process.env.NEXT_PUBLIC_DESIGN_MODE === "1";

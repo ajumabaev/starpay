@@ -7,7 +7,6 @@ import { useAuth } from "@/components/auth-provider";
 import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarIcon } from "@/components/icons/star-icon";
 import { HomeDiscountCard } from "@/components/home/home-discount-card";
-import { HomeLeaderboardCard } from "@/components/home/home-leaderboard-card";
 import { HomeSpendGiftsCarousel } from "@/components/home/home-spend-gifts-carousel";
 import { PageContainer } from "@/components/layout/page-section";
 import { Button } from "@/components/ui/button";
@@ -157,15 +156,6 @@ export default function ShopHomePage() {
                   <CopySimple size={20} weight="bold" aria-hidden />
                 </button>
               </div>
-              <Button
-                type="button"
-                className="w-full"
-                disabled={actionsDisabled}
-                loading={sharing}
-                onClick={() => void onShare()}
-              >
-                {t.referralShare}
-              </Button>
             </div>
 
             <div className="mt-4 flex gap-2 lg:hidden">
@@ -193,8 +183,6 @@ export default function ShopHomePage() {
           <HomeSpendGiftsCarousel className="lg:min-w-0" />
         </div>
       ) : null}
-
-      <HomeLeaderboardCard />
     </PageContainer>
   );
 }

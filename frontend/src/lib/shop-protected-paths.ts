@@ -14,6 +14,7 @@ const EXACT = new Set([
   "/subscriptions",
   "/inventory",
   "/inventory/owned",
+  "/inventory/gifts",
   "/inventory/history",
 ]);
 

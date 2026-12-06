@@ -1,4 +1,4 @@
-"""Top buyers leaderboards for the Mini App home hub."""
+"""Top buyers leaderboards for the Mini App rating page."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from django.utils import timezone as dj_timezone
 
 from .models import BuyOrder, User
 
-LEADERBOARD_LIMIT = 5
+LEADERBOARD_LIMIT = 100
 FIAT_DECIMALS = Decimal("0.01")
 
 
@@ -87,17 +87,21 @@ def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
         user = users.get(uid)
         if not user:
             continue
+        tg_id = getattr(user, "telegram_id", None)
+        photo_url = f"/api/recipients/photo/{int(tg_id)}" if tg_id else None
         out.append(
             {
                 "user_id": int(user.id),
                 "name": _display_name(user),
                 "total_spent": str(total.quantize(FIAT_DECIMALS)),
+                "photo_url": photo_url,
             }
         )
     return out
 
 
 def build_leaderboards(*, viewer: User | None) -> dict[str, Any]:
+    """Return periodic boards; ``mode=prize`` when an active contest window is configured later."""
     tz = resolve_user_timezone(viewer)
     bounds = period_bounds_utc(tz=tz)
     periods: dict[str, dict[str, str]] = {}
@@ -108,9 +112,16 @@ def build_leaderboards(*, viewer: User | None) -> dict[str, Any]:
             "starts_at": start.isoformat(),
             "ends_at": end.isoformat(),
         }
+    # Prize week uses Asia/Tashkent only; periodic bounds above stay viewer-local.
+    from .prize_leaderboard import build_prize_payload
+
+    prize = build_prize_payload()
+    mode = "prize" if prize is not None else "periodic"
     return {
+        "mode": mode,
         "daily": boards["daily"],
         "weekly": boards["weekly"],
         "monthly": boards["monthly"],
         "periods": periods,
+        "prize": prize,
     }

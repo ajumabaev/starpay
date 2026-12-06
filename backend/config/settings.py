@@ -213,6 +213,10 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 30.0,
         "options": {"queue": "broadcasts"},
     },
+    "payout-prize-leaderboard-every-5-min": {
+        "task": "apps.core.tasks.payout_prize_leaderboard_task",
+        "schedule": 300.0,
+    },
 }
 CELERY_TASK_ROUTES = {
     "apps.core.tasks.tick_broadcast_campaigns": {"queue": "broadcasts"},

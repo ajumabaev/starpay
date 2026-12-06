@@ -1,0 +1,386 @@
+"""Weekly prize leaderboard (Asia/Tashkent) — read path + payout."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from django.db import transaction
+from django.utils import timezone as dj_timezone
+
+from .leaderboards import _top_buyers
+from .models import (
+    AppConfigSingleton,
+    NftAsset,
+    PrizeAward,
+    PrizeContestWeek,
+    PrizeSlotConfig,
+    RewardLedgerEntry,
+    UserGift,
+    UserNft,
+)
+from .rewards import apply_reward_ledger_entry
+
+logger = logging.getLogger(__name__)
+
+PRIZE_TZ = ZoneInfo("Asia/Tashkent")
+
+
+def tashkent_week_bounds(*, now: datetime | None = None) -> tuple[str, datetime, datetime]:
+    """Return (week_key, starts_at_utc, ends_at_utc) for Mon 00:00 Asia/Tashkent week."""
+    aware_now = now or dj_timezone.now()
+    if dj_timezone.is_naive(aware_now):
+        aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
+    local = aware_now.astimezone(PRIZE_TZ)
+    day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start_local = day_start - timedelta(days=day_start.weekday())
+    week_end_local = week_start_local + timedelta(days=7)
+    iso = week_start_local.isocalendar()
+    week_key = f"{iso.year}-W{iso.week:02d}"
+    starts_at = week_start_local.astimezone(dt_timezone.utc)
+    ends_at = week_end_local.astimezone(dt_timezone.utc)
+    return week_key, starts_at, ends_at
+
+
+def _prize_enabled() -> bool:
+    cfg = AppConfigSingleton.objects.order_by("id").first()
+    return bool(cfg and getattr(cfg, "prize_leaderboard_enabled", False))
+
+
+def _slots_by_place() -> dict[int, PrizeSlotConfig]:
+    rows = PrizeSlotConfig.objects.filter(is_active=True).select_related(
+        "telegram_gift",
+        "telegram_gift__media_revision",
+        "nft_asset",
+    )
+    return {int(row.place): row for row in rows}
+
+
+def _slot_for_place(place: int, slots: dict[int, PrizeSlotConfig]) -> PrizeSlotConfig | None:
+    if place in (1, 2, 3):
+        return slots.get(place)
+    return slots.get(PrizeSlotConfig.PLACE_OTHERS)
+
+
+def _gift_image_url(gift) -> str | None:
+    if gift is None:
+        return None
+    try:
+        from .gift_media_proxy import gift_public_media_urls
+
+        media = gift_public_media_urls(gift)
+        url = media.get("thumb_url") or media.get("preview_url") or None
+        return url
+    except Exception:  # noqa: BLE001
+        logger.exception("prize_gift_media_failed gift_id=%s", getattr(gift, "gift_id", None))
+        return None
+
+
+def _nft_image_url(asset: NftAsset | None) -> str | None:
+    if asset is None:
+        return None
+    meta = asset.metadata if isinstance(getattr(asset, "metadata", None), dict) else {}
+    for key in ("preview_url", "thumb_url", "image_url"):
+        val = (meta.get(key) or "").strip()
+        if val:
+            return val
+    return None
+
+
+def format_prize_chip(slot: PrizeSlotConfig | None) -> tuple[str | None, str | None]:
+    """Return (prize_label, prize_image_url) for a leaderboard entry."""
+    if slot is None:
+        return None, None
+    override = (slot.label_override or "").strip()
+    if slot.kind == PrizeSlotConfig.KIND_STARS:
+        label = override or (f"+{slot.stars_amount}" if slot.stars_amount > 0 else None)
+        return label, None
+    if slot.kind == PrizeSlotConfig.KIND_GIFT:
+        gift = slot.telegram_gift
+        label = override or (gift.resolve_title("en")[:24] if gift else None)
+        return label, _gift_image_url(gift)
+    if slot.kind == PrizeSlotConfig.KIND_NFT:
+        asset = slot.nft_asset
+        slug = (getattr(asset, "slug", None) or "")[:24]
+        label = override or (slug or None)
+        return label, _nft_image_url(asset)
+    return None, None
+
+
+def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    slots = _slots_by_place()
+    out: list[dict[str, Any]] = []
+    for index, entry in enumerate(entries):
+        place = index + 1
+        slot = _slot_for_place(place, slots)
+        label, image = format_prize_chip(slot)
+        row = dict(entry)
+        row["prize_label"] = label
+        row["prize_image_url"] = image
+        out.append(row)
+    return out
+
+
+def build_prize_payload(*, now: datetime | None = None) -> dict[str, Any] | None:
+    """Active weekly prize board, or None when disabled (periodic mode)."""
+    if not _prize_enabled():
+        return None
+    _week_key, starts_at, ends_at = tashkent_week_bounds(now=now)
+    entries = annotate_prize_entries(_top_buyers(starts_at, ends_at))
+    return {
+        "starts_at": starts_at.isoformat(),
+        "ends_at": ends_at.isoformat(),
+        "entries": entries,
+    }
+
+
+def _create_awards_for_week(week: PrizeContestWeek) -> int:
+    slots = _slots_by_place()
+    ranked = _top_buyers(week.starts_at, week.ends_at)
+    created = 0
+    for index, row in enumerate(ranked):
+        place = index + 1
+        slot = _slot_for_place(place, slots)
+        if slot is None:
+            continue
+        key = f"prize:{week.week_key}:{row['user_id']}:{place}"
+        _award, was_created = PrizeAward.objects.get_or_create(
+            idempotency_key=key,
+            defaults={
+                "contest_week": week,
+                "user_id": int(row["user_id"]),
+                "place": place,
+                "total_spent": Decimal(row["total_spent"]),
+                "kind": slot.kind,
+                "stars_amount": int(slot.stars_amount or 0),
+                "telegram_gift": slot.telegram_gift if slot.kind == PrizeSlotConfig.KIND_GIFT else None,
+                "nft_asset": slot.nft_asset if slot.kind == PrizeSlotConfig.KIND_NFT else None,
+                "status": PrizeAward.STATUS_PENDING,
+            },
+        )
+        if was_created:
+            created += 1
+    return created
+
+
+@transaction.atomic
+def fulfill_award(award_id) -> PrizeAward:
+    """Idempotent single-award fulfillment (stars → balance, gift/nft → inventory)."""
+    award = (
+        PrizeAward.objects.select_for_update()
+        .select_related("user", "telegram_gift", "nft_asset", "contest_week")
+        .get(pk=award_id)
+    )
+    if award.status in {
+        PrizeAward.STATUS_CREDITED,
+        PrizeAward.STATUS_INVENTORY,
+        PrizeAward.STATUS_SKIPPED,
+    }:
+        return award
+
+    try:
+        if award.kind == PrizeAward.KIND_STARS:
+            if award.stars_amount <= 0:
+                award.status = PrizeAward.STATUS_SKIPPED
+                award.failure_code = "EMPTY_STARS"
+                award.failure_reason = "stars_amount is 0"
+                award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+                return award
+            entry = apply_reward_ledger_entry(
+                user=award.user,
+                entry_type=RewardLedgerEntry.CREDIT,
+                amount=Decimal(award.stars_amount),
+                reason=RewardLedgerEntry.REASON_PRIZE_LEADERBOARD,
+                idempotency_key=award.idempotency_key,
+                metadata={
+                    "week_key": award.contest_week.week_key,
+                    "place": award.place,
+                },
+            )
+            award.reward_ledger_entry = entry
+            award.status = PrizeAward.STATUS_CREDITED
+            award.failure_code = ""
+            award.failure_reason = ""
+            award.save(
+                update_fields=[
+                    "reward_ledger_entry",
+                    "status",
+                    "failure_code",
+                    "failure_reason",
+                    "updated_at",
+                ]
+            )
+            return award
+
+        if award.kind == PrizeAward.KIND_GIFT:
+            gift = award.telegram_gift
+            if gift is None:
+                award.status = PrizeAward.STATUS_FAILED
+                award.failure_code = "MISSING_GIFT"
+                award.failure_reason = "telegram_gift is null"
+                award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+                return award
+            if award.user_gift_id:
+                award.status = PrizeAward.STATUS_INVENTORY
+                award.save(update_fields=["status", "updated_at"])
+                return award
+            user_gift = UserGift.objects.create(
+                user=award.user,
+                telegram_gift=gift,
+                source=UserGift.SOURCE_PRIZE,
+                status=UserGift.STATUS_IN_INVENTORY,
+                metadata={"week_key": award.contest_week.week_key, "place": award.place},
+            )
+            award.user_gift = user_gift
+            award.status = PrizeAward.STATUS_INVENTORY
+            award.failure_code = ""
+            award.failure_reason = ""
+            award.save(
+                update_fields=[
+                    "user_gift",
+                    "status",
+                    "failure_code",
+                    "failure_reason",
+                    "updated_at",
+                ]
+            )
+            return award
+
+        if award.kind == PrizeAward.KIND_NFT:
+            asset = award.nft_asset
+            if asset is None:
+                award.status = PrizeAward.STATUS_FAILED
+                award.failure_code = "MISSING_NFT"
+                award.failure_reason = "nft_asset is null"
+                award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+                return award
+            ownership = UserNft.objects.select_for_update().filter(asset=asset).first()
+            if ownership is None:
+                ownership = UserNft.objects.create(
+                    asset=asset,
+                    owner=award.user,
+                    status=UserNft.STATUS_IN_INVENTORY,
+                    metadata={
+                        "source": "prize_leaderboard",
+                        "week_key": award.contest_week.week_key,
+                    },
+                )
+            elif ownership.owner_id and ownership.owner_id != award.user_id:
+                award.status = PrizeAward.STATUS_FAILED
+                award.failure_code = "NFT_OWNED"
+                award.failure_reason = "nft already owned by another user"
+                award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+                return award
+            else:
+                ownership.owner = award.user
+                ownership.status = UserNft.STATUS_IN_INVENTORY
+                ownership.save(update_fields=["owner", "status", "updated_at"])
+            award.user_nft = ownership
+            award.status = PrizeAward.STATUS_INVENTORY
+            award.failure_code = ""
+            award.failure_reason = ""
+            award.save(
+                update_fields=[
+                    "user_nft",
+                    "status",
+                    "failure_code",
+                    "failure_reason",
+                    "updated_at",
+                ]
+            )
+            return award
+
+        award.status = PrizeAward.STATUS_FAILED
+        award.failure_code = "UNKNOWN_KIND"
+        award.failure_reason = f"unsupported kind={award.kind}"
+        award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+        return award
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("prize_award_fulfill_failed award=%s", award.pk)
+        award.status = PrizeAward.STATUS_FAILED
+        award.failure_code = "FULFILL_ERROR"
+        award.failure_reason = str(exc)[:240]
+        award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+        return award
+
+
+def payout_closed_weeks(*, now: datetime | None = None) -> dict[str, Any]:
+    """Close ended open weeks, create awards, fulfill pending/failed rows."""
+    aware_now = now or dj_timezone.now()
+    if dj_timezone.is_naive(aware_now):
+        aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
+
+    closed = 0
+    created = 0
+    fulfilled = 0
+    failed = 0
+
+    # Materialize previous Tashkent week when prize mode is on and week already ended.
+    if _prize_enabled():
+        _week_key, starts_at, _ends_at = tashkent_week_bounds(now=aware_now)
+        prev_end = starts_at
+        prev_start = prev_end - timedelta(days=7)
+        prev_local = prev_start.astimezone(PRIZE_TZ)
+        iso = prev_local.isocalendar()
+        prev_key = f"{iso.year}-W{iso.week:02d}"
+        PrizeContestWeek.objects.get_or_create(
+            week_key=prev_key,
+            defaults={
+                "starts_at": prev_start,
+                "ends_at": prev_end,
+                "status": PrizeContestWeek.STATUS_CLOSED,
+            },
+        )
+
+    due_weeks = list(
+        PrizeContestWeek.objects.filter(
+            status__in=[PrizeContestWeek.STATUS_OPEN, PrizeContestWeek.STATUS_CLOSED],
+            ends_at__lte=aware_now,
+        ).exclude(status=PrizeContestWeek.STATUS_PAID_OUT)
+    )
+
+    for week in due_weeks:
+        with transaction.atomic():
+            locked = PrizeContestWeek.objects.select_for_update().get(pk=week.pk)
+            if locked.status == PrizeContestWeek.STATUS_OPEN and locked.ends_at <= aware_now:
+                locked.status = PrizeContestWeek.STATUS_CLOSED
+                locked.save(update_fields=["status", "updated_at"])
+                closed += 1
+            created += _create_awards_for_week(locked)
+
+    pending_ids = list(
+        PrizeAward.objects.filter(
+            status__in=[PrizeAward.STATUS_PENDING, PrizeAward.STATUS_FAILED],
+            contest_week__ends_at__lte=aware_now,
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[:500]
+    )
+    for award_id in pending_ids:
+        result = fulfill_award(award_id)
+        if result.status in {PrizeAward.STATUS_CREDITED, PrizeAward.STATUS_INVENTORY, PrizeAward.STATUS_SKIPPED}:
+            fulfilled += 1
+        elif result.status == PrizeAward.STATUS_FAILED:
+            failed += 1
+
+    # Mark weeks paid_out when no pending/failed remain.
+    for week in due_weeks:
+        remaining = PrizeAward.objects.filter(
+            contest_week_id=week.pk,
+            status__in=[PrizeAward.STATUS_PENDING, PrizeAward.STATUS_FAILED],
+        ).exists()
+        if not remaining:
+            PrizeContestWeek.objects.filter(pk=week.pk).exclude(
+                status=PrizeContestWeek.STATUS_PAID_OUT
+            ).update(status=PrizeContestWeek.STATUS_PAID_OUT)
+
+    return {
+        "ok": True,
+        "closed": closed,
+        "created": created,
+        "fulfilled": fulfilled,
+        "failed": failed,
+    }

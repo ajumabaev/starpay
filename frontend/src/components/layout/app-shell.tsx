@@ -37,6 +37,7 @@ function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
   if (pathname === "/nfts" || pathname.startsWith("/nfts/")) return true;
   if (pathname === "/inventory" || pathname.startsWith("/inventory/")) return true;
   if (ORDERS_LIST.has(pathname)) return true;
+  if (pathname === "/rating") return true;
   if (pathname === "/tasks" || pathname.startsWith("/tasks/")) return true;
   // Pay / success keep room for the copy/pay CTA while the order awaits payment.
   if (/^\/orders\/[^/]+\/(pay|success)\/?$/.test(pathname)) return true;

@@ -351,6 +351,30 @@ def execute_spend_gift_claim_task(self, claim_id: str) -> dict:
     return result
 
 
+@shared_task(acks_late=True, bind=True, max_retries=8, default_retry_delay=45)
+def execute_user_gift_withdraw_task(self, user_gift_id: str) -> dict:
+    from .exceptions import ClientError
+    from .gift_send import execute_user_gift_withdraw
+
+    try:
+        result = execute_user_gift_withdraw(user_gift_id)
+    except ClientError as exc:
+        logger.warning(
+            "user_gift_withdraw_task_client_error id=%s code=%s msg=%s",
+            user_gift_id,
+            exc.code,
+            exc.client_message,
+        )
+        return {"ok": False, "error": exc.code, "message": exc.client_message}
+    except Exception:  # noqa: BLE001
+        logger.exception("user_gift_withdraw_task_crashed id=%s", user_gift_id)
+        return {"ok": False, "error": "internal"}
+
+    if result.get("retry"):
+        raise self.retry()
+    return result
+
+
 @shared_task
 def expire_subscriptions_task() -> dict:
     from .subscriptions import expire_pending_subscription_orders, expire_subscriptions
@@ -546,3 +570,11 @@ def retry_broadcast_deliveries_task(delivery_ids: list[int]) -> dict:
             time.sleep(BATCH_PAUSE_SECONDS)
             since_pause = 0
     return {"ok": True, "sent": sent, "failed": failed, "total": len(delivery_ids)}
+
+
+@shared_task(acks_late=True, soft_time_limit=240, time_limit=300)
+def payout_prize_leaderboard_task() -> dict:
+    """Close ended Tashkent prize weeks and fulfill awards (idempotent)."""
+    from .prize_leaderboard import payout_closed_weeks
+
+    return payout_closed_weeks()

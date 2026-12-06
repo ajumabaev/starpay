@@ -2683,6 +2683,12 @@ def _complete_order_from_transfers(
         except Exception:  # noqa: BLE001
             logger.exception("task_progress_buy_failed order=%s", order.id)
         try:
+            from .spend_gift_rewards import grant_unlocked_spend_gifts_to_inventory
+
+            grant_unlocked_spend_gifts_to_inventory(order.user)
+        except Exception:  # noqa: BLE001
+            logger.exception("spend_gift_inventory_grant_failed order=%s", order.id)
+        try:
             from .order_notify import enqueue_order_completed_notify
 
             enqueue_order_completed_notify(str(order.id))

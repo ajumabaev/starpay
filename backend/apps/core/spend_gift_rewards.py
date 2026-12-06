@@ -15,7 +15,7 @@ from django.utils import timezone
 from .domain_events import SPEND_GIFT_CLAIM_STATUS_CHANGED
 from .event_bus import publish_user_event
 from .exceptions import ClientError
-from .models import BuyOrder, SpendGiftClaim, SpendGiftTier, TelegramGift, User
+from .models import BuyOrder, SpendGiftClaim, SpendGiftTier, TelegramGift, User, UserGift
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +170,116 @@ def serialize_tier_progress(
     }
 
 
+def grant_unlocked_spend_gifts_to_inventory(user: User) -> int:
+    """Auto-credit unlocked daily spend tiers into UserGift inventory (no claim CTA).
+
+    Idempotent per user×tier×local day via SpendGiftClaim unique slot.
+    """
+    if not spend_gifts_enabled():
+        return 0
+    if getattr(user, "is_blocked", False):
+        return 0
+
+    today = user_local_today(user)
+    spent = user_daily_spend_usd(user, today)
+    tiers = enabled_tiers()
+    if not tiers:
+        return 0
+
+    claimed_ids = set(
+        SpendGiftClaim.objects.filter(
+            user=user,
+            claim_date=today,
+            status__in=SpendGiftClaim.ACTIVE_STATUSES,
+            tier_id__in=[t.id for t in tiers],
+        ).values_list("tier_id", flat=True)
+    )
+    granted = 0
+    from .numbering import LOCK_SPEND_GIFT_CLAIM, create_with_unique_number, next_number_for
+
+    for tier in tiers:
+        threshold = Decimal(tier.threshold_usd or 0)
+        if threshold <= 0 or spent < threshold:
+            continue
+        if tier.id in claimed_ids:
+            continue
+        gift = tier.telegram_gift
+        if gift is None:
+            continue
+
+        def _allocate() -> int:
+            return next_number_for(SpendGiftClaim, lock_key=LOCK_SPEND_GIFT_CLAIM)
+
+        def _create(number: int) -> SpendGiftClaim:
+            try:
+                with transaction.atomic():
+                    user_gift = UserGift.objects.create(
+                        user=user,
+                        telegram_gift=gift,
+                        source=UserGift.SOURCE_SPEND,
+                        status=UserGift.STATUS_IN_INVENTORY,
+                        metadata={
+                            "tier_id": str(tier.id),
+                            "claim_date": today.isoformat(),
+                            "mode": "inventory_auto",
+                        },
+                    )
+                    return SpendGiftClaim.objects.create(
+                        number=number,
+                        user=user,
+                        tier=tier,
+                        telegram_gift=gift,
+                        claim_date=today,
+                        status=SpendGiftClaim.STATUS_COMPLETED,
+                        recipient="",
+                        recipient_telegram_id=0,
+                        anonymous=False,
+                        message="",
+                        spent_usd_at_claim=spent,
+                        threshold_usd=threshold,
+                        provider_ref="inventory_auto",
+                        completed_at=timezone.now(),
+                        metadata={"user_gift_id": str(user_gift.id), "mode": "inventory_auto"},
+                    )
+            except IntegrityError as exc:
+                if _active_claim_exists(user=user, tier=tier, day=today):
+                    raise ClientError("SPEND_GIFT_CLAIMED", "Already claimed today", 409) from exc
+                raise
+
+        try:
+            claim = create_with_unique_number(
+                lock_key=LOCK_SPEND_GIFT_CLAIM,
+                allocate=_allocate,
+                create=_create,
+                label="spend_gift_inventory",
+            )
+        except ClientError as exc:
+            if exc.code == "SPEND_GIFT_CLAIMED":
+                continue
+            raise
+        claimed_ids.add(tier.id)
+        granted += 1
+        _publish_claim_status(claim)
+        try:
+            from .domain_events import INVENTORY_CHANGED
+
+            ug_id = (claim.metadata or {}).get("user_gift_id")
+            publish_user_event(
+                int(user.id),
+                INVENTORY_CHANGED,
+                data={"user_gift_id": ug_id, "status": UserGift.STATUS_IN_INVENTORY},
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("spend_gift_inventory_event_failed claim=%s", claim.id)
+        logger.info(
+            "spend_gift_inventory_granted user=%s tier=%s claim=%s",
+            user.id,
+            tier.id,
+            claim.id,
+        )
+    return granted
+
+
 def list_spend_gift_progress(user: User, *, locale: str = "en") -> dict[str, Any]:
     if not spend_gifts_enabled():
         return {
@@ -178,6 +288,11 @@ def list_spend_gift_progress(user: User, *, locale: str = "en") -> dict[str, Any
             "resets_at": day_resets_at(user).isoformat(),
             "items": [],
         }
+    # Unlock → inventory before serializing so FE sees claimed_today immediately.
+    try:
+        grant_unlocked_spend_gifts_to_inventory(user)
+    except Exception:  # noqa: BLE001
+        logger.exception("spend_gift_inventory_sync_failed user=%s", user.id)
     today = user_local_today(user)
     spent = user_daily_spend_usd(user, today)
     tiers = enabled_tiers()
@@ -346,34 +461,14 @@ def create_spend_gift_claim(
 
 
 def _deliver_claim(claim: SpendGiftClaim) -> None:
-    from .gift_fulfillment import (
-        ensure_gift_account_star_balance,
-        _gift_ops_account,
-    )
-    from .telethon_gifts import assert_recipient_accepts_gifts, send_telegram_gift_via_telethon
+    from .gift_send import deliver_unlimited_gift
 
     gift = claim.telegram_gift
-    star_cost = int(gift.star_count or 0)
-    recipient_id = int(claim.recipient_telegram_id or 0)
-    if star_cost <= 0 or recipient_id <= 0:
-        raise ClientError("SPEND_GIFT_NOT_FOUND", "Gift snapshot invalid", 400)
-
-    account = _gift_ops_account()
-    if not account:
-        raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
-
-    assert_recipient_accepts_gifts(
-        telegram_id=recipient_id,
+    deliver_unlimited_gift(
         gift_id=gift.gift_id,
-        gift_kind="unlimited",
-        account=account,
-    )
-    ensure_gift_account_star_balance(required=star_cost)
-    send_telegram_gift_via_telethon(
-        account,
-        recipient_telegram_id=recipient_id,
-        gift_id=gift.gift_id,
-        hide_name=bool(claim.anonymous),
+        star_count=int(gift.star_count or 0),
+        recipient_telegram_id=int(claim.recipient_telegram_id or 0),
+        anonymous=bool(claim.anonymous),
         message=claim.message or None,
     )
 

@@ -20,9 +20,11 @@ import type { TasksPage } from "@/lib/tasks";
 type AssetsPayload = { items: Asset[] };
 type PackagesPayload = { items: StarsPackage[] };
 type LeaderboardsPayload = {
+  mode?: "periodic" | "prize";
   daily: unknown[];
   weekly: unknown[];
   monthly: unknown[];
+  prize?: unknown;
 };
 
 const INVENTORY_OWNED_LIST_KEY = "inventory:list:mix::::";
@@ -204,6 +206,9 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     if (userKey != null) {
       run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
     }
+    return;
+  }
+  if (path === "/rating") {
     run(() => fetchQueryCache("home:leaderboards", () => apiFetch("/leaderboards")));
     return;
   }
