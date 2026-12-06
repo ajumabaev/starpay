@@ -27,31 +27,6 @@
     </a>
 
     <a
-      href="{% url 'admin:core_account_nft_custody' %}"
-      class="group flex items-start gap-3 rounded-default border border-base-200 bg-white p-4 shadow-xs transition-colors hover:border-primary-500 dark:border-base-800 dark:bg-base-900"
-    >
-      <span class="material-symbols-outlined text-primary-600 dark:text-primary-500" aria-hidden="true">inventory_2</span>
-      <span class="min-w-0 flex-1">
-        <span class="block text-sm font-semibold text-font-important-light group-hover:text-primary-600 dark:text-font-important-dark">
-          {% trans "NFT custody" %}
-        </span>
-        <span class="mt-1 block text-xs text-muted-foreground">
-          {% if use_gift_ops_for_custody %}
-            {% trans "Using gift-ops account" %}
-            {% if custody_username %} · @{{ custody_username }}{% endif %}
-          {% elif custody %}
-            {% if custody_phone %}{{ custody_phone }} · {% endif %}
-            {% if custody.is_authorized %}{% trans "Authorized" %}{% else %}{% trans "Not authorized" %}{% endif %}
-            {% if custody_username %} · @{{ custody_username }}{% endif %}
-          {% else %}
-            {% trans "Dedicated custody account not configured" %}
-          {% endif %}
-          {% if nft_inventory_enabled %} · {% trans "Marketplace on" %}{% else %} · {% trans "Marketplace off" %}{% endif %}
-        </span>
-      </span>
-    </a>
-
-    <a
       href="{% url 'admin:core_account_api' %}"
       class="group flex items-center gap-3 rounded-default border border-base-200 bg-white p-4 shadow-xs transition-colors hover:border-primary-500 dark:border-base-800 dark:bg-base-900"
     >
@@ -59,6 +34,7 @@
       <span class="min-w-0 flex-1 text-sm font-semibold text-font-important-light group-hover:text-primary-600 dark:text-font-important-dark">
         {% trans "Configuration" %}
       </span>
+      {{ api_status_badge }}
     </a>
   </div>
 </div>

@@ -569,6 +569,9 @@ msgstr "Обложка"
 msgid "Cost"
 msgstr "Стоимость"
 
+msgid "Cost (UZS)"
+msgstr "Стоимость (UZS)"
+
 msgid "Gift"
 msgstr "Подарок"
 
@@ -1663,6 +1666,21 @@ msgstr "Скидка"
 
 msgid "Volume discounts"
 msgstr "Скидка"
+
+msgid "Price per star (UZS)"
+msgstr "Цена за звезду (UZS)"
+
+msgid "3 months (UZS)"
+msgstr "3 месяца (UZS)"
+
+msgid "6 months (UZS)"
+msgstr "6 месяцев (UZS)"
+
+msgid "12 months (UZS)"
+msgstr "12 месяцев (UZS)"
+
+msgid "Enter a valid UZS price."
+msgstr "Введите корректную цену в UZS."
 
 msgid "Send anonymously"
 msgstr "Отправить анонимно"

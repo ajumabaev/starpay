@@ -2,7 +2,12 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase
 
-from apps.core.decimal_fmt import format_decimal_plain, format_stars_amount
+from apps.core.decimal_fmt import (
+    format_decimal_plain,
+    format_stars_amount,
+    format_uzs_spaced,
+    parse_uzs_amount,
+)
 
 
 class DecimalFmtTests(SimpleTestCase):
@@ -20,3 +25,10 @@ class DecimalFmtTests(SimpleTestCase):
     def test_fractional_trimmed(self):
         self.assertEqual(format_decimal_plain(Decimal("1.230000")), "1.23")
         self.assertEqual(format_stars_amount(Decimal("1.5")), "1.5")
+
+    def test_uzs_spaced_no_trailing_zeros(self):
+        self.assertEqual(format_uzs_spaced(Decimal("100000")), "100 000")
+        self.assertEqual(format_uzs_spaced(Decimal("100000.00")), "100 000")
+        self.assertEqual(format_uzs_spaced(Decimal("100000.10")), "100 000.1")
+        self.assertEqual(format_uzs_spaced(Decimal("100000.01")), "100 000.01")
+        self.assertEqual(parse_uzs_amount("100 000.01"), Decimal("100000.01"))

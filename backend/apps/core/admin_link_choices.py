@@ -19,6 +19,17 @@ def _empty_choice() -> tuple[str, str]:
     return ("", "—")
 
 
+def _client_display_label(*, first_name: str = "", last_name: str = "", username: str = "") -> str:
+    """``{first} {last} · {username}``, or name-only / username-only fallbacks."""
+    name = f"{(first_name or '').strip()} {(last_name or '').strip()}".strip()
+    handle = (username or "").strip().lstrip("@")
+    if name and handle:
+        return f"{name} · {handle}"
+    if name:
+        return name
+    return handle
+
+
 def _client_username_rows() -> list[tuple[str, str]]:
     """Return [(username_without_at, label), ...] for non-superuser clients."""
     rows = (
@@ -34,10 +45,11 @@ def _client_username_rows() -> list[tuple[str, str]]:
         if not username or username.casefold() in seen:
             continue
         seen.add(username.casefold())
-        label = f"@{username}"
-        name = f"{(user.telegram_first_name or '').strip()} {(user.telegram_last_name or '').strip()}".strip()
-        if name:
-            label = f"{label} · {name}"
+        label = _client_display_label(
+            first_name=user.telegram_first_name or "",
+            last_name=user.telegram_last_name or "",
+            username=username,
+        )
         out.append((username, label))
     return out
 
@@ -76,7 +88,7 @@ def ops_alert_username_choices(*, current: str = "") -> list[tuple[str, str]]:
         choices.append((key, label))
 
     if current_name and current_name.casefold() not in seen:
-        choices.insert(1, (current_name, f"@{current_name}"))
+        choices.insert(1, (current_name, _client_display_label(username=current_name)))
     return choices
 
 

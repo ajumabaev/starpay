@@ -107,11 +107,6 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "rewardledgerentry"),
             },
             {
-                "title": _("Reward balances"),
-                "icon": "account_balance_wallet",
-                "link": _admin_link("core", "rewardbalance"),
-            },
-            {
                 "title": _("Referral accruals"),
                 "icon": "group_add",
                 "link": _admin_link("core", "referralreward"),

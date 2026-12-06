@@ -33,7 +33,14 @@
 
   function fmtUzs(n) {
     if (!Number.isFinite(n) || n <= 0) return "0";
-    return (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, "");
+    var rounded = Math.round(n * 100) / 100;
+    if (typeof window.starpayFormatUzsAmount === "function") {
+      return window.starpayFormatUzsAmount(String(rounded));
+    }
+    var text = rounded.toFixed(2).replace(/\.?0+$/, "");
+    var parts = text.split(".");
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+    return parts.join(".");
   }
 
   function bindPair(pair) {

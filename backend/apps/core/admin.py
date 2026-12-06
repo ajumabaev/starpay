@@ -16,6 +16,7 @@ from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.decorators import action
 from unfold.widgets import (
+    UnfoldAdminSelect2Widget,
     UnfoldAdminSelectWidget,
     UnfoldAdminTextInputWidget,
     UnfoldAdminTextareaWidget,
@@ -32,7 +33,7 @@ from .admin_widgets import (
 )
 from .deposit_gift_guide import sync_deposit_gift_guide_frames
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
-from .decimal_fmt import format_stars_amount
+from .decimal_fmt import format_stars_amount, format_uzs_spaced, parse_uzs_amount
 from .masking import mask_card_number, mask_ton_address
 from .ton_addresses import address_choices, derive_addresses
 from .models import (
@@ -216,56 +217,10 @@ class AppConfigForm(forms.ModelForm):
             attrs={"autocomplete": "off", "spellcheck": "false"},
         ),
     )
-    stars_volume_max_percent = forms.DecimalField(
-        label=_("Stars"),
-        required=False,
-        min_value=Decimal("0"),
-        max_value=Decimal("50"),
-        decimal_places=2,
-        initial=Decimal("0"),
-        help_text="",
-    )
-    premium_volume_discounts = PremiumMonthsVolumeField(
-        label=_("Premium"),
-        required=False,
-        hint="",
-    )
-    # Hidden FX helpers for fixed USD ↔ UZS admin sync (see admin_fixed_price_fx.js).
-    # Empty last = do not re-sync that pair on save (avoids wiping exact UZS on unrelated edits).
-    fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
-    fx_last_stars = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
-    fx_last_gifts = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
-    fx_last_nft = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
-    fx_last_premium_3 = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
-    fx_last_premium_6 = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
-    fx_last_premium_12 = forms.CharField(required=False, widget=forms.HiddenInput, initial="")
 
     class Meta:
         model = AppConfigSingleton
         fields = (
-            "buy_margin_percent",
-            "buy_price_fixed_stars",
-            "stars_usd_per_star",
-            "stars_uzs_per_star",
-            "buy_margin_percent_premium",
-            "buy_price_fixed_premium",
-            "premium_usd_price_3",
-            "premium_uzs_price_3",
-            "premium_usd_price_6",
-            "premium_uzs_price_6",
-            "premium_usd_price_12",
-            "premium_uzs_price_12",
-            "buy_margin_percent_gifts",
-            "buy_price_fixed_gifts",
-            "gifts_usd_per_star",
-            "gifts_uzs_per_star",
-            "buy_margin_percent_nft",
-            "buy_price_fixed_nft",
-            "nft_usd_per_star",
-            "nft_uzs_per_star",
-            "stars_volume_max_percent",
-            "stars_volume_discounts",
-            "premium_volume_discounts",
             "nft_inventory_enabled",
             "nft_custody_use_gift_ops_account",
             "nft_list_min_stars",
@@ -273,7 +228,6 @@ class AppConfigForm(forms.ModelForm):
             "nft_withdraw_fee_stars",
             "nft_sale_fee_percent",
             "nft_sale_fee_min_stars",
-            "fragment_send_anonymous",
             "support_url",
             "community_url",
             "maintenance_mode",
@@ -291,75 +245,13 @@ class AppConfigForm(forms.ModelForm):
             "reward_withdraw_enabled",
         )
 
-    _FIXED_FX_PAIRS = (
-        ("stars_usd_per_star", "stars_uzs_per_star", "fx_last_stars"),
-        ("gifts_usd_per_star", "gifts_uzs_per_star", "fx_last_gifts"),
-        ("nft_usd_per_star", "nft_uzs_per_star", "fx_last_nft"),
-        ("premium_usd_price_3", "premium_uzs_price_3", "fx_last_premium_3"),
-        ("premium_usd_price_6", "premium_uzs_price_6", "fx_last_premium_6"),
-        ("premium_usd_price_12", "premium_uzs_price_12", "fx_last_premium_12"),
-    )
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["bot_token"].help_text = ""
-        pricing_help_clear = (
-            "buy_price_fixed_stars",
-            "buy_margin_percent",
-            "stars_usd_per_star",
-            "stars_uzs_per_star",
-            "buy_price_fixed_premium",
-            "buy_margin_percent_premium",
-            "premium_usd_price_3",
-            "premium_uzs_price_3",
-            "premium_usd_price_6",
-            "premium_uzs_price_6",
-            "premium_usd_price_12",
-            "premium_uzs_price_12",
-            "buy_price_fixed_gifts",
-            "buy_margin_percent_gifts",
-            "gifts_usd_per_star",
-            "gifts_uzs_per_star",
-            "buy_price_fixed_nft",
-            "buy_margin_percent_nft",
-            "nft_usd_per_star",
-            "nft_uzs_per_star",
-            "fragment_send_anonymous",
-        )
-        for name in pricing_help_clear:
-            if name in self.fields:
-                self.fields[name].help_text = ""
-        self.fields["fragment_send_anonymous"].label = _("Send anonymously")
-        from .fx import get_usd_uzs_rate
-
-        rate = get_usd_uzs_rate(getattr(self.instance, "usd_uzs_rate", None) if self.instance else None)
-        self.fields["fx_usd_uzs_rate"].initial = rate
-        # Fill empty UZS from USD for display when opening the form.
-        if self.instance and self.instance.pk and not self.is_bound:
-            for usd_f, uzs_f, _last in self._FIXED_FX_PAIRS:
-                usd = Decimal(getattr(self.instance, usd_f, 0) or 0)
-                uzs = Decimal(getattr(self.instance, uzs_f, 0) or 0)
-                if usd > 0 and uzs <= 0 and rate > 0:
-                    self.initial[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
         # Never show the stored token; empty field + placeholder when one exists.
         self.fields["bot_token"].initial = ""
         if self.instance and self.instance.pk and self.instance.bot_token:
             self.fields["bot_token"].widget.attrs["placeholder"] = "••••••••••••••••••••"
-        try:
-            from .services import list_stars_packages
-
-            package_qtys = [int(p["quantity"]) for p in list_stars_packages()]
-        except Exception:
-            package_qtys = []
-        self.fields["stars_volume_max_percent"].widget = StarsVolumeMaxWidget(
-            package_quantities=package_qtys,
-            hint="",
-        )
-        self.fields["stars_volume_max_percent"].help_text = ""
-        self.fields["premium_volume_discounts"].help_text = ""
-        if "stars_volume_discounts" in self.fields:
-            self.fields["stars_volume_discounts"].widget = forms.HiddenInput()
-            self.fields["stars_volume_discounts"].required = False
 
         from .admin_link_choices import (
             community_url_choices,
@@ -380,161 +272,34 @@ class AppConfigForm(forms.ModelForm):
             required=False,
             choices=support_url_choices(current=current_support),
             help_text="",
-            widget=UnfoldAdminSelectWidget,
+            widget=UnfoldAdminSelect2Widget,
         )
         self.fields["community_url"] = forms.ChoiceField(
             label=_("Community"),
             required=False,
             choices=community_url_choices(cfg=cfg),
             help_text="",
-            widget=UnfoldAdminSelectWidget,
+            widget=UnfoldAdminSelect2Widget,
         )
         self.fields["order_notify_chat"] = forms.ChoiceField(
             label=_("Chat"),
             required=False,
             choices=order_notify_chat_choices(cfg=cfg),
             help_text="",
-            widget=UnfoldAdminSelectWidget,
+            widget=UnfoldAdminSelect2Widget,
         )
         self.fields["ops_alert_telegram_username"] = forms.ChoiceField(
             label=_("Chat"),
             required=False,
             choices=ops_alert_username_choices(current=current_ops),
             help_text="",
-            widget=UnfoldAdminSelectWidget,
+            widget=UnfoldAdminSelect2Widget,
         )
         if not self.is_bound:
             self.fields["support_url"].initial = current_support
             self.fields["community_url"].initial = current_community
             self.fields["order_notify_chat"].initial = current_notify
             self.fields["ops_alert_telegram_username"].initial = current_ops
-
-    def _clean_margin_percent(self, field: str):
-        value = int(self.cleaned_data.get(field) or 0)
-        if value < 0 or value > 100:
-            raise ValidationError(_("Margin must be between 0 and 100 (3 = 3%)."))
-        return value
-
-    def clean_buy_margin_percent(self):
-        return self._clean_margin_percent("buy_margin_percent")
-
-    def clean_buy_margin_percent_premium(self):
-        return self._clean_margin_percent("buy_margin_percent_premium")
-
-    def clean_buy_margin_percent_gifts(self):
-        return self._clean_margin_percent("buy_margin_percent_gifts")
-
-    def clean_buy_margin_percent_nft(self):
-        return self._clean_margin_percent("buy_margin_percent_nft")
-
-    def clean(self):
-        cleaned = super().clean()
-        errors = {}
-
-        from .fx import get_usd_uzs_rate
-
-        rate = cleaned.get("fx_usd_uzs_rate")
-        try:
-            rate = Decimal(rate if rate is not None else 0)
-        except Exception:  # noqa: BLE001
-            rate = Decimal("0")
-        if rate <= 0:
-            rate = get_usd_uzs_rate(getattr(self.instance, "usd_uzs_rate", None))
-        if rate <= 0:
-            rate = Decimal("12500")
-
-        for usd_f, uzs_f, last_f in self._FIXED_FX_PAIRS:
-            last = str(cleaned.get(last_f) or "").strip().lower()
-            try:
-                usd = Decimal(cleaned.get(usd_f) if cleaned.get(usd_f) is not None else 0)
-            except Exception:  # noqa: BLE001
-                usd = Decimal("0")
-            try:
-                uzs = Decimal(cleaned.get(uzs_f) if cleaned.get(uzs_f) is not None else 0)
-            except Exception:  # noqa: BLE001
-                uzs = Decimal("0")
-            if last == "uzs":
-                if uzs > 0:
-                    cleaned[usd_f] = (uzs / rate).quantize(Decimal("0.000001"))
-                    cleaned[uzs_f] = uzs.quantize(Decimal("0.01"))
-            elif last == "usd":
-                if usd > 0:
-                    cleaned[usd_f] = usd.quantize(Decimal("0.000001"))
-                    cleaned[uzs_f] = (usd * rate).quantize(Decimal("0.01"))
-            # else: leave both sides as submitted — do not drift UZS on unrelated saves
-
-        def _require_positive(flag: str, *fields: str) -> None:
-            if not cleaned.get(flag):
-                return
-            for field in fields:
-                value = cleaned.get(field)
-                try:
-                    amount = Decimal(value if value is not None else 0)
-                except Exception:  # noqa: BLE001
-                    amount = Decimal("0")
-                if amount <= 0:
-                    errors[field] = _("Set a USD price greater than 0 when fixed price is enabled.")
-
-        _require_positive("buy_price_fixed_stars", "stars_usd_per_star")
-        _require_positive("buy_price_fixed_gifts", "gifts_usd_per_star")
-        _require_positive("buy_price_fixed_nft", "nft_usd_per_star")
-        _require_positive(
-            "buy_price_fixed_premium",
-            "premium_usd_price_3",
-            "premium_usd_price_6",
-            "premium_usd_price_12",
-        )
-
-        from .services import build_auto_stars_volume_tiers, parse_volume_discount_tiers
-
-        max_pct = cleaned.get("stars_volume_max_percent")
-        try:
-            max_pct = Decimal(str(max_pct if max_pct is not None else "0"))
-        except (ArithmeticError, ValueError, TypeError):
-            max_pct = Decimal("0")
-        if max_pct < 0 or max_pct > 50:
-            errors["stars_volume_max_percent"] = _("Stars volume max %% must be between 0 and 50.")
-        else:
-            cleaned["stars_volume_max_percent"] = max_pct.quantize(Decimal("0.01"))
-            # Cache auto tiers so DB / legacy readers stay in sync with packages.
-            auto_tiers = build_auto_stars_volume_tiers(cleaned["stars_volume_max_percent"])
-            cleaned["stars_volume_discounts"] = [
-                {"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in auto_tiers
-            ]
-
-        raw_premium = cleaned.get("premium_volume_discounts")
-        if raw_premium in (None, "", []):
-            cleaned["premium_volume_discounts"] = []
-        else:
-            if isinstance(raw_premium, str):
-                import json
-
-                try:
-                    raw_premium = json.loads(raw_premium.strip() or "[]")
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    errors["premium_volume_discounts"] = _("Invalid Premium volume discounts.")
-                    raw_premium = None
-            if raw_premium is not None:
-                if not isinstance(raw_premium, list):
-                    errors["premium_volume_discounts"] = _("Invalid Premium volume discounts.")
-                else:
-                    tiers = parse_volume_discount_tiers(raw_premium)
-                    cleaned["premium_volume_discounts"] = [
-                        {"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in tiers
-                    ]
-
-        ttl = cleaned.get("order_pending_ttl_minutes")
-        if ttl is not None:
-            try:
-                ttl_int = int(ttl)
-            except (TypeError, ValueError):
-                ttl_int = 0
-            if ttl_int < 5 or ttl_int > 24 * 60:
-                errors["order_pending_ttl_minutes"] = _("TTL must be between 5 and 1440 minutes.")
-
-        if errors:
-            raise ValidationError(errors)
-        return cleaned
 
     def _clean_referral_percent(self, field: str):
         value = self.cleaned_data.get(field)
@@ -607,8 +372,6 @@ class AppConfigForm(forms.ModelForm):
 @admin.register(AppConfigSingleton, site=admin_site)
 class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     form = AppConfigForm
-    class Media:
-        js = ("core/js/admin_fixed_price_fx.js",)
 
     list_display = (
         "singleton_key",
@@ -655,50 +418,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             _("Proof"),
             {
                 "fields": ("order_notify_chat", "order_notify_status_display"),
-            },
-        ),
-        (
-            _("Pricing"),
-            {
-                "fields": (
-                    "fx_usd_uzs_rate",
-                    "fx_last_stars",
-                    "fx_last_gifts",
-                    "fx_last_nft",
-                    "fx_last_premium_3",
-                    "fx_last_premium_6",
-                    "fx_last_premium_12",
-                    "buy_price_fixed_stars",
-                    "buy_margin_percent",
-                    "stars_usd_per_star",
-                    "stars_uzs_per_star",
-                    "buy_price_fixed_premium",
-                    "buy_margin_percent_premium",
-                    "premium_usd_price_3",
-                    "premium_uzs_price_3",
-                    "premium_usd_price_6",
-                    "premium_uzs_price_6",
-                    "premium_usd_price_12",
-                    "premium_uzs_price_12",
-                    "buy_price_fixed_gifts",
-                    "buy_margin_percent_gifts",
-                    "gifts_usd_per_star",
-                    "gifts_uzs_per_star",
-                    "buy_price_fixed_nft",
-                    "buy_margin_percent_nft",
-                    "nft_usd_per_star",
-                    "nft_uzs_per_star",
-                    "fragment_send_anonymous",
-                ),
-            },
-        ),
-        (
-            _("Discount"),
-            {
-                "fields": (
-                    "stars_volume_max_percent",
-                    "premium_volume_discounts",
-                ),
             },
         ),
         (
@@ -2291,16 +2010,71 @@ def asset_display_name(obj: Asset | None) -> str:
     return (obj.name or "").strip() or (obj.symbol or "").strip() or "—"
 
 
+class SpacedIntegerField(forms.IntegerField):
+    """Integer field that shows ``1 000`` and accepts spaced input."""
+
+    def prepare_value(self, value):
+        if value in (None, ""):
+            return value
+        if isinstance(value, str) and any(ch in value for ch in (" ", "\u00a0")):
+            return value
+        try:
+            return format_uzs_spaced(int(value))
+        except (TypeError, ValueError, OverflowError):
+            return value
+
+    def to_python(self, value):
+        if value in self.empty_values:
+            return None
+        try:
+            parsed = parse_uzs_amount(value)
+        except ValueError as exc:
+            raise forms.ValidationError(self.error_messages["invalid"], code="invalid") from exc
+        if parsed is None:
+            return None
+        if parsed != parsed.to_integral_value():
+            raise forms.ValidationError(_("Enter a valid integer."), code="invalid")
+        return super().to_python(int(parsed))
+
+
+def _asset_uzs_input_widget() -> UnfoldAdminTextInputWidget:
+    return UnfoldAdminTextInputWidget(
+        attrs={
+            "autocomplete": "off",
+            "inputmode": "decimal",
+            "data-starpay-uzs-format": "1",
+        }
+    )
+
+
+def _asset_margin_input_widget() -> UnfoldAdminTextInputWidget:
+    return UnfoldAdminTextInputWidget(
+        attrs={"autocomplete": "off", "inputmode": "numeric"},
+    )
+
+
 class AssetAdminForm(forms.ModelForm):
-    min_buy_amount = forms.IntegerField(
+    min_buy_amount = SpacedIntegerField(
         label=_("Min amount"),
         min_value=0,
-        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+        widget=UnfoldAdminTextInputWidget(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "numeric",
+                "data-starpay-uzs-format": "1",
+            }
+        ),
     )
-    max_buy_amount = forms.IntegerField(
+    max_buy_amount = SpacedIntegerField(
         label=_("Max amount"),
         min_value=0,
-        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "numeric"}),
+        widget=UnfoldAdminTextInputWidget(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "numeric",
+                "data-starpay-uzs-format": "1",
+            }
+        ),
     )
 
     class Meta:
@@ -2320,9 +2094,128 @@ class AssetAdminForm(forms.ModelForm):
                 if raw is None or raw == "":
                     continue
                 try:
-                    self.fields[field_name].initial = int(raw)
+                    self.fields[field_name].initial = format_uzs_spaced(int(raw))
                 except (TypeError, ValueError, OverflowError):
                     pass
+            self._attach_pricing_fields(instance)
+
+    def _attach_pricing_fields(self, asset: Asset) -> None:
+        from .fx import get_usd_uzs_rate
+        from .services import (
+            PRODUCT_GIFTS,
+            PRODUCT_NFT,
+            PRODUCT_PREMIUM,
+            PRODUCT_STARS,
+            asset_product_type,
+            get_or_create_app_config,
+            list_stars_packages,
+        )
+
+        product = asset_product_type(asset)
+        cfg = get_or_create_app_config()
+        rate = get_usd_uzs_rate(cfg.usd_uzs_rate)
+        if rate <= 0:
+            rate = Decimal("12500")
+
+        if product == PRODUCT_STARS:
+            uzs = Decimal(cfg.stars_uzs_per_star or 0)
+            usd = Decimal(cfg.stars_usd_per_star or 0)
+            if uzs <= 0 and usd > 0 and rate > 0:
+                uzs = (usd * rate).quantize(Decimal("0.01"))
+            self.fields["stars_uzs_per_star"] = SpacedUzsDecimalField(
+                label=_("Price per star (UZS)"),
+                required=True,
+                min_value=Decimal("0.01"),
+                decimal_places=2,
+                max_digits=18,
+                help_text="",
+                widget=_asset_uzs_input_widget(),
+            )
+            self.fields["stars_volume_max_percent"] = forms.DecimalField(
+                label=_("Stars"),
+                required=False,
+                min_value=Decimal("0"),
+                max_value=Decimal("50"),
+                decimal_places=2,
+                initial=Decimal(cfg.stars_volume_max_percent or 0),
+                help_text="",
+            )
+            self.fields["fragment_send_anonymous"] = forms.BooleanField(
+                label=_("Send anonymously"),
+                required=False,
+                initial=bool(cfg.fragment_send_anonymous),
+                help_text="",
+                widget=UnfoldBooleanSwitchWidget,
+            )
+            try:
+                package_qtys = [int(p["quantity"]) for p in list_stars_packages()]
+            except Exception:  # noqa: BLE001
+                package_qtys = []
+            self.fields["stars_volume_max_percent"].widget = StarsVolumeMaxWidget(
+                package_quantities=package_qtys,
+                hint="",
+            )
+            if not self.is_bound:
+                self.initial["stars_uzs_per_star"] = format_uzs_spaced(uzs) if uzs > 0 else ""
+                self.initial["stars_volume_max_percent"] = Decimal(cfg.stars_volume_max_percent or 0)
+                self.initial["fragment_send_anonymous"] = bool(cfg.fragment_send_anonymous)
+            return
+
+        if product == PRODUCT_PREMIUM:
+            for months, uzs_attr, usd_attr, label in (
+                (3, "premium_uzs_price_3", "premium_usd_price_3", _("3 months (UZS)")),
+                (6, "premium_uzs_price_6", "premium_usd_price_6", _("6 months (UZS)")),
+                (12, "premium_uzs_price_12", "premium_usd_price_12", _("12 months (UZS)")),
+            ):
+                uzs = Decimal(getattr(cfg, uzs_attr, 0) or 0)
+                usd = Decimal(getattr(cfg, usd_attr, 0) or 0)
+                if uzs <= 0 and usd > 0 and rate > 0:
+                    uzs = (usd * rate).quantize(Decimal("0.01"))
+                field_name = f"premium_uzs_price_{months}"
+                self.fields[field_name] = SpacedUzsDecimalField(
+                    label=label,
+                    required=False,
+                    min_value=Decimal("0"),
+                    decimal_places=2,
+                    max_digits=18,
+                    help_text="",
+                    widget=_asset_uzs_input_widget(),
+                )
+                if not self.is_bound:
+                    self.initial[field_name] = format_uzs_spaced(uzs) if uzs > 0 else ""
+            self.fields["premium_volume_discounts"] = PremiumMonthsVolumeField(
+                label=_("Premium"),
+                required=False,
+                hint="",
+            )
+            if not self.is_bound:
+                self.initial["premium_volume_discounts"] = cfg.premium_volume_discounts or []
+            return
+
+        if product == PRODUCT_GIFTS:
+            self.fields["buy_margin_percent_gifts"] = forms.IntegerField(
+                label=_("Margin, %"),
+                required=True,
+                min_value=0,
+                max_value=100,
+                help_text="",
+                widget=_asset_margin_input_widget(),
+            )
+            if not self.is_bound:
+                self.initial["buy_margin_percent_gifts"] = int(cfg.buy_margin_percent_gifts or 0)
+            return
+
+        if product == PRODUCT_NFT:
+            self.fields["buy_margin_percent_nft"] = forms.IntegerField(
+                label=_("Margin, %"),
+                required=True,
+                min_value=0,
+                max_value=100,
+                help_text="",
+                widget=_asset_margin_input_widget(),
+            )
+            if not self.is_bound:
+                self.initial["buy_margin_percent_nft"] = int(cfg.buy_margin_percent_nft or 0)
 
     def clean_min_buy_amount(self):
         return self._clean_amount("min_buy_amount")
@@ -2331,8 +2224,6 @@ class AssetAdminForm(forms.ModelForm):
         return self._clean_amount("max_buy_amount")
 
     def _clean_amount(self, field_name: str):
-        from decimal import Decimal
-
         value = self.cleaned_data.get(field_name)
         if value is None:
             raise ValidationError(_("Enter a valid integer."))
@@ -2344,7 +2235,210 @@ class AssetAdminForm(forms.ModelForm):
         hi = cleaned.get("max_buy_amount")
         if lo is not None and hi is not None and hi < lo:
             self.add_error("max_buy_amount", _("Max amount must be ≥ min amount."))
+
+        from .services import (
+            PRODUCT_GIFTS,
+            PRODUCT_NFT,
+            PRODUCT_PREMIUM,
+            PRODUCT_STARS,
+            asset_product_type,
+            build_auto_stars_volume_tiers,
+            parse_volume_discount_tiers,
+        )
+
+        instance = getattr(self, "instance", None)
+        if instance is None or not instance.pk:
+            return cleaned
+        product = asset_product_type(instance)
+
+        if product == PRODUCT_STARS:
+            uzs = cleaned.get("stars_uzs_per_star")
+            try:
+                uzs = Decimal(uzs if uzs is not None else 0)
+            except Exception:  # noqa: BLE001
+                uzs = Decimal("0")
+            if uzs <= 0:
+                self.add_error("stars_uzs_per_star", _("Enter a valid UZS price."))
+            else:
+                cleaned["stars_uzs_per_star"] = uzs.quantize(Decimal("0.01"))
+            max_pct = cleaned.get("stars_volume_max_percent")
+            try:
+                max_pct = Decimal(str(max_pct if max_pct is not None else "0"))
+            except (ArithmeticError, TypeError, ValueError):
+                max_pct = Decimal("0")
+            if max_pct < 0 or max_pct > 50:
+                self.add_error(
+                    "stars_volume_max_percent",
+                    _("Stars volume max %% must be between 0 and 50."),
+                )
+            else:
+                cleaned["stars_volume_max_percent"] = max_pct.quantize(Decimal("0.01"))
+                auto_tiers = build_auto_stars_volume_tiers(cleaned["stars_volume_max_percent"])
+                cleaned["stars_volume_discounts"] = [
+                    {"min_qty": min_qty, "percent": float(percent)} for min_qty, percent in auto_tiers
+                ]
+
+        elif product == PRODUCT_PREMIUM:
+            for months in (3, 6, 12):
+                field_name = f"premium_uzs_price_{months}"
+                raw = cleaned.get(field_name)
+                try:
+                    uzs = Decimal(raw if raw is not None else 0)
+                except Exception:  # noqa: BLE001
+                    uzs = Decimal("0")
+                if uzs < 0:
+                    self.add_error(field_name, _("Enter a valid UZS price."))
+                else:
+                    cleaned[field_name] = uzs.quantize(Decimal("0.01"))
+            raw_premium = cleaned.get("premium_volume_discounts")
+            if raw_premium in (None, "", []):
+                cleaned["premium_volume_discounts"] = []
+            else:
+                if isinstance(raw_premium, str):
+                    import json
+
+                    try:
+                        raw_premium = json.loads(raw_premium.strip() or "[]")
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        self.add_error(
+                            "premium_volume_discounts",
+                            _("Invalid Premium volume discounts."),
+                        )
+                        raw_premium = None
+                if raw_premium is not None:
+                    if not isinstance(raw_premium, list):
+                        self.add_error(
+                            "premium_volume_discounts",
+                            _("Invalid Premium volume discounts."),
+                        )
+                    else:
+                        tiers = parse_volume_discount_tiers(raw_premium)
+                        cleaned["premium_volume_discounts"] = [
+                            {"min_qty": min_qty, "percent": float(percent)}
+                            for min_qty, percent in tiers
+                        ]
+
+        elif product == PRODUCT_GIFTS:
+            margin = cleaned.get("buy_margin_percent_gifts")
+            try:
+                margin_int = int(margin if margin is not None else 0)
+            except (TypeError, ValueError):
+                margin_int = -1
+            if margin_int < 0 or margin_int > 100:
+                self.add_error(
+                    "buy_margin_percent_gifts",
+                    _("Margin must be between 0 and 100 (3 = 3%)."),
+                )
+            else:
+                cleaned["buy_margin_percent_gifts"] = margin_int
+
+        elif product == PRODUCT_NFT:
+            margin = cleaned.get("buy_margin_percent_nft")
+            try:
+                margin_int = int(margin if margin is not None else 0)
+            except (TypeError, ValueError):
+                margin_int = -1
+            if margin_int < 0 or margin_int > 100:
+                self.add_error(
+                    "buy_margin_percent_nft",
+                    _("Margin must be between 0 and 100 (3 = 3%)."),
+                )
+            else:
+                cleaned["buy_margin_percent_nft"] = margin_int
+
         return cleaned
+
+    def save(self, commit=True):
+        asset = super().save(commit=commit)
+        if commit:
+            self._save_pricing_to_config(asset)
+        return asset
+
+    def _save_pricing_to_config(self, asset: Asset) -> None:
+        from .fx import get_usd_uzs_rate
+        from .services import (
+            PRODUCT_GIFTS,
+            PRODUCT_NFT,
+            PRODUCT_PREMIUM,
+            PRODUCT_STARS,
+            asset_product_type,
+            get_or_create_app_config,
+        )
+
+        product = asset_product_type(asset)
+        cfg = get_or_create_app_config()
+        rate = get_usd_uzs_rate(cfg.usd_uzs_rate)
+        if rate <= 0:
+            rate = Decimal("12500")
+        update_fields: list[str] = []
+
+        if product == PRODUCT_STARS:
+            uzs = Decimal(self.cleaned_data.get("stars_uzs_per_star") or 0).quantize(Decimal("0.01"))
+            cfg.buy_price_fixed_stars = True
+            cfg.stars_uzs_per_star = uzs
+            cfg.stars_usd_per_star = (uzs / rate).quantize(Decimal("0.000001")) if uzs > 0 else Decimal("0")
+            cfg.stars_volume_max_percent = Decimal(
+                self.cleaned_data.get("stars_volume_max_percent") or 0
+            ).quantize(Decimal("0.01"))
+            cfg.stars_volume_discounts = self.cleaned_data.get("stars_volume_discounts") or []
+            cfg.fragment_send_anonymous = bool(self.cleaned_data.get("fragment_send_anonymous"))
+            update_fields = [
+                "buy_price_fixed_stars",
+                "stars_uzs_per_star",
+                "stars_usd_per_star",
+                "stars_volume_max_percent",
+                "stars_volume_discounts",
+                "fragment_send_anonymous",
+                "updated_at",
+            ]
+        elif product == PRODUCT_PREMIUM:
+            cfg.buy_price_fixed_premium = True
+            for months, uzs_attr, usd_attr in (
+                (3, "premium_uzs_price_3", "premium_usd_price_3"),
+                (6, "premium_uzs_price_6", "premium_usd_price_6"),
+                (12, "premium_uzs_price_12", "premium_usd_price_12"),
+            ):
+                uzs = Decimal(self.cleaned_data.get(f"premium_uzs_price_{months}") or 0).quantize(
+                    Decimal("0.01")
+                )
+                setattr(cfg, uzs_attr, uzs)
+                setattr(
+                    cfg,
+                    usd_attr,
+                    (uzs / rate).quantize(Decimal("0.000001")) if uzs > 0 else Decimal("0"),
+                )
+            cfg.premium_volume_discounts = self.cleaned_data.get("premium_volume_discounts") or []
+            update_fields = [
+                "buy_price_fixed_premium",
+                "premium_uzs_price_3",
+                "premium_usd_price_3",
+                "premium_uzs_price_6",
+                "premium_usd_price_6",
+                "premium_uzs_price_12",
+                "premium_usd_price_12",
+                "premium_volume_discounts",
+                "updated_at",
+            ]
+        elif product == PRODUCT_GIFTS:
+            cfg.buy_price_fixed_gifts = False
+            cfg.buy_margin_percent_gifts = int(self.cleaned_data.get("buy_margin_percent_gifts") or 0)
+            update_fields = [
+                "buy_price_fixed_gifts",
+                "buy_margin_percent_gifts",
+                "updated_at",
+            ]
+        elif product == PRODUCT_NFT:
+            cfg.buy_price_fixed_nft = False
+            cfg.buy_margin_percent_nft = int(self.cleaned_data.get("buy_margin_percent_nft") or 0)
+            update_fields = [
+                "buy_price_fixed_nft",
+                "buy_margin_percent_nft",
+                "updated_at",
+            ]
+        else:
+            return
+
+        cfg.save(update_fields=update_fields)
 
 
 @admin.register(Asset, site=admin_site)
@@ -2355,20 +2449,59 @@ class AssetAdmin(UnfoldModelAdmin):
     list_filter = ("is_enabled",)
     search_fields = ("name", "symbol")
     readonly_fields = ("name_display",)
-    fields = ("name_display", "is_enabled", "min_buy_amount", "max_buy_amount")
     actions = []
+
+    class Media:
+        js = ("core/js/admin_uzs_amount.js",)
 
     def has_delete_permission(self, request, obj=None):
         return False
 
+    def get_fields(self, request, obj=None):
+        base = ["name_display", "is_enabled", "min_buy_amount", "max_buy_amount"]
+        if obj is None:
+            return base
+        from .services import (
+            PRODUCT_GIFTS,
+            PRODUCT_NFT,
+            PRODUCT_PREMIUM,
+            PRODUCT_STARS,
+            asset_product_type,
+        )
+
+        product = asset_product_type(obj)
+        if product == PRODUCT_STARS:
+            return [
+                *base,
+                "stars_uzs_per_star",
+                "stars_volume_max_percent",
+                "fragment_send_anonymous",
+            ]
+        if product == PRODUCT_PREMIUM:
+            return [
+                *base,
+                "premium_uzs_price_3",
+                "premium_uzs_price_6",
+                "premium_uzs_price_12",
+                "premium_volume_discounts",
+            ]
+        if product == PRODUCT_GIFTS:
+            return [*base, "buy_margin_percent_gifts"]
+        if product == PRODUCT_NFT:
+            return [*base, "buy_margin_percent_nft"]
+        return base
+
+    def get_fieldsets(self, request, obj=None):
+        return [(None, {"fields": self.get_fields(request, obj)})]
+
     @staticmethod
-    def _amount_int(value) -> str:
+    def _amount_spaced(value) -> str:
         if value is None or value == "":
             return "—"
         try:
-            return str(int(value))
+            return format_uzs_spaced(int(value))
         except (TypeError, ValueError, OverflowError):
-            return str(value)
+            return format_uzs_spaced(value)
 
     @admin.display(description=_("Name"), ordering="name")
     def name_display(self, obj: Asset | None = None):
@@ -2382,13 +2515,13 @@ class AssetAdmin(UnfoldModelAdmin):
     def min_amount_display(self, obj: Asset | None = None):
         if obj is None:
             return "—"
-        return self._amount_int(obj.min_buy_amount)
+        return self._amount_spaced(obj.min_buy_amount)
 
     @admin.display(description=_("Max amount"), ordering="max_buy_amount")
     def max_amount_display(self, obj: Asset | None = None):
         if obj is None:
             return "—"
-        return self._amount_int(obj.max_buy_amount)
+        return self._amount_spaced(obj.max_buy_amount)
 
 
 @admin.register(StarsPackage, site=admin_site)
@@ -3272,17 +3405,46 @@ class TelegramGiftAdmin(UnfoldModelAdmin):
         return HttpResponseRedirect(reverse("admin:core_telegramgift_changelist"))
 
 
+class SpacedUzsDecimalField(forms.DecimalField):
+    """Decimal field that shows ``100 000`` / ``100 000.01`` (no trailing ``.00``)."""
+
+    def prepare_value(self, value):
+        if value in (None, ""):
+            return value
+        if isinstance(value, str) and any(ch in value for ch in (" ", "\u00a0")):
+            return value
+        try:
+            return format_uzs_spaced(value)
+        except Exception:  # noqa: BLE001
+            return value
+
+    def to_python(self, value):
+        if value in self.empty_values:
+            return None
+        try:
+            parsed = parse_uzs_amount(value)
+        except Exception as exc:  # noqa: BLE001
+            raise forms.ValidationError(self.error_messages["invalid"], code="invalid") from exc
+        return super().to_python(parsed)
+
+
 class SpendGiftTierForm(forms.ModelForm):
     """Edit threshold in UZS; unlock still stores ``threshold_usd`` (synced via FX)."""
 
-    threshold_uzs = forms.DecimalField(
+    threshold_uzs = SpacedUzsDecimalField(
         label=_("Threshold (UZS)"),
         required=False,
         min_value=Decimal("0"),
         decimal_places=2,
         max_digits=18,
         help_text="",
-        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "decimal"}),
+        widget=UnfoldAdminTextInputWidget(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "decimal",
+                "data-starpay-uzs-format": "1",
+            }
+        ),
     )
     fx_usd_uzs_rate = forms.DecimalField(required=False, widget=forms.HiddenInput)
     fx_last_threshold = forms.CharField(required=False, widget=forms.HiddenInput, initial="uzs")
@@ -3321,9 +3483,9 @@ class SpendGiftTierForm(forms.ModelForm):
             usd = Decimal(self.instance.threshold_usd or 0)
             uzs = Decimal(self.instance.threshold_uzs or 0)
             if uzs > 0:
-                self.initial["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
+                self.initial["threshold_uzs"] = format_uzs_spaced(uzs)
             elif usd > 0 and rate > 0:
-                self.initial["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+                self.initial["threshold_uzs"] = format_uzs_spaced((usd * rate).quantize(Decimal("0.01")))
             if usd > 0:
                 self.initial["threshold_usd"] = usd.quantize(Decimal("0.000001"))
 
@@ -3395,7 +3557,7 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
     )
 
     class Media:
-        js = ("core/js/admin_fixed_price_fx.js",)
+        js = ("core/js/admin_uzs_amount.js", "core/js/admin_fixed_price_fx.js")
 
     @admin.display(description=_("Gift"), ordering="telegram_gift")
     def gift_display(self, obj: SpendGiftTier | None = None):
@@ -3407,9 +3569,7 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
     def threshold_display(self, obj: SpendGiftTier | None = None):
         if obj is None:
             return "—"
-        from .order_notify import _format_uzs_amount
-
-        return f"{_format_uzs_amount(obj.threshold_uzs)} {_('sum')}"
+        return f"{format_uzs_spaced(obj.threshold_uzs)} {_('sum')}"
 
     @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
     def active_display(self, obj: SpendGiftTier | None = None):
@@ -5361,7 +5521,51 @@ class RiskEventAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         )
 
 
+class TrimmedPercentField(forms.DecimalField):
+    """Percent input without trailing ``.00`` (keeps ``.5`` / ``.25``)."""
+
+    def prepare_value(self, value):
+        if value in (None, ""):
+            return value
+        if isinstance(value, str):
+            return value
+        try:
+            amount = Decimal(str(value))
+        except Exception:  # noqa: BLE001
+            return value
+        if amount == amount.to_integral_value():
+            return str(int(amount))
+        return format(amount, "f").rstrip("0").rstrip(".")
+
+    def to_python(self, value):
+        if isinstance(value, str):
+            value = value.replace(" ", "").replace(",", ".")
+        return super().to_python(value)
+
+
 class SubscriptionPlanForm(forms.ModelForm):
+    discount_percent = TrimmedPercentField(
+        label=_("Discount"),
+        min_value=Decimal("0"),
+        max_value=Decimal("50"),
+        decimal_places=2,
+        max_digits=5,
+        widget=UnfoldAdminTextInputWidget(attrs={"autocomplete": "off", "inputmode": "decimal"}),
+    )
+    price_uzs = SpacedUzsDecimalField(
+        label=_("Cost (UZS)"),
+        min_value=Decimal("0.01"),
+        decimal_places=2,
+        max_digits=18,
+        widget=UnfoldAdminTextInputWidget(
+            attrs={
+                "autocomplete": "off",
+                "inputmode": "decimal",
+                "data-starpay-uzs-format": "1",
+            }
+        ),
+    )
+
     class Meta:
         model = SubscriptionPlan
         fields = (
@@ -5369,27 +5573,36 @@ class SubscriptionPlanForm(forms.ModelForm):
             "title",
             "discount_percent",
             "price_uzs",
-            "duration_days",
             "is_enabled",
-            "sort_order",
         )
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "title" in self.fields:
+            self.fields["title"].label = _("Name")
+            self.fields["title"].help_text = ""
+        if "discount_percent" in self.fields:
+            self.fields["discount_percent"].help_text = ""
+        if "price_uzs" in self.fields:
+            self.fields["price_uzs"].help_text = ""
+        if "is_enabled" in self.fields:
+            self.fields["is_enabled"].label = _("Active_f")
+            self.fields["is_enabled"].help_text = ""
+        if "code" in self.fields:
+            self.fields["code"].help_text = ""
+
     def clean_discount_percent(self):
-        raw = self.cleaned_data.get("discount_percent")
-        try:
-            pct = Decimal(str(raw).replace(",", "."))
-        except (ArithmeticError, ValueError, TypeError) as exc:
-            raise ValidationError(_("Enter a valid discount percent.")) from exc
+        pct = self.cleaned_data.get("discount_percent")
+        if pct is None:
+            raise ValidationError(_("Enter a valid discount percent."))
         if pct < 0 or pct > Decimal("50"):
             raise ValidationError(_("Discount must be between 0 and 50."))
         return pct.quantize(Decimal("0.01"))
 
     def clean_price_uzs(self):
-        raw = self.cleaned_data.get("price_uzs")
-        try:
-            price = Decimal(str(raw).replace(",", "."))
-        except (ArithmeticError, ValueError, TypeError) as exc:
-            raise ValidationError(_("Enter a valid UZS price.")) from exc
+        price = self.cleaned_data.get("price_uzs")
+        if price is None:
+            raise ValidationError(_("Enter a valid UZS price."))
         if price <= 0:
             raise ValidationError(_("Price must be greater than zero."))
         return price.quantize(Decimal("0.01"))
@@ -5398,21 +5611,61 @@ class SubscriptionPlanForm(forms.ModelForm):
 @admin.register(SubscriptionPlan, site=admin_site)
 class SubscriptionPlanAdmin(UnfoldModelAdmin):
     form = SubscriptionPlanForm
-    list_display = ("code", "title", "discount_percent", "price_uzs", "duration_days", "is_enabled", "sort_order")
-    list_display_links = ("code", "title")
+    list_display = (
+        "name_display",
+        "discount_display",
+        "cost_display",
+        "active_display",
+    )
+    list_display_links = ("name_display",)
     list_filter = ("is_enabled",)
     search_fields = ("code", "title")
     ordering = ("sort_order", "id")
-    fieldsets = (
-        (None, {"fields": ("code", "title")}),
-        (_("Pricing"), {"fields": ("discount_percent", "price_uzs", "duration_days")}),
-        (_("Visibility"), {"fields": ("is_enabled", "sort_order")}),
-    )
 
-    def get_readonly_fields(self, request, obj=None):
-        if obj is not None:
-            return ("code",)
-        return ()
+    class Media:
+        js = ("core/js/admin_uzs_amount.js",)
+
+    def get_fields(self, request, obj=None):
+        fields = ["title", "discount_percent", "price_uzs", "is_enabled"]
+        if obj is None:
+            return ["code", *fields]
+        return fields
+
+    def get_fieldsets(self, request, obj=None):
+        return [(None, {"fields": self.get_fields(request, obj)})]
+
+    @staticmethod
+    def _format_discount_percent(value) -> str:
+        try:
+            amount = Decimal(str(value if value is not None else 0))
+        except Exception:  # noqa: BLE001
+            return "0%"
+        if amount == amount.to_integral_value():
+            return f"{int(amount)}%"
+        text = format(amount, "f").rstrip("0").rstrip(".")
+        return f"{text or '0'}%"
+
+    @admin.display(description=_("Name"), ordering="title")
+    def name_display(self, obj: SubscriptionPlan | None = None):
+        if obj is None:
+            return "—"
+        return (obj.title or "").strip() or (obj.code or "").strip() or "—"
+
+    @admin.display(description=_("Discount"), ordering="discount_percent")
+    def discount_display(self, obj: SubscriptionPlan | None = None):
+        if obj is None:
+            return "—"
+        return self._format_discount_percent(obj.discount_percent)
+
+    @admin.display(description=_("Cost"), ordering="price_uzs")
+    def cost_display(self, obj: SubscriptionPlan | None = None):
+        if obj is None:
+            return "—"
+        return f"{format_uzs_spaced(obj.price_uzs)} {_('sum')}"
+
+    @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
+    def active_display(self, obj: SubscriptionPlan | None = None):
+        return bool(obj.is_enabled) if obj is not None else False
 
 
 @admin.register(SubscriptionOrder, site=admin_site)

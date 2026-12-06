@@ -500,6 +500,9 @@ msgstr "Muqova"
 msgid "Cost"
 msgstr "Narxi"
 
+msgid "Cost (UZS)"
+msgstr "Narx (UZS)"
+
 msgid "Gift"
 msgstr "Sovg'a"
 
@@ -1654,6 +1657,21 @@ msgstr "Chegirma"
 msgid "Volume discounts"
 msgstr "Chegirma"
 
+msgid "Price per star (UZS)"
+msgstr "Yulduz narxi (UZS)"
+
+msgid "3 months (UZS)"
+msgstr "3 oy (UZS)"
+
+msgid "6 months (UZS)"
+msgstr "6 oy (UZS)"
+
+msgid "12 months (UZS)"
+msgstr "12 oy (UZS)"
+
+msgid "Enter a valid UZS price."
+msgstr "To‘g‘ri UZS narxini kiriting."
+
 msgid "Send anonymously"
 msgstr "Anonim yuborish"
 
@@ -1915,6 +1933,9 @@ msgstr "To'lov monitori"
 
 msgid "Payments"
 msgstr "To'lovlar"
+
+msgid "Use payment monitor"
+msgstr "To'lov monitoridan foydalanish"
 
 msgid "Payout"
 msgstr "To'lov chiqarish"

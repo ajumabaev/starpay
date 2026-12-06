@@ -569,6 +569,9 @@ msgstr "Cover"
 msgid "Cost"
 msgstr "Cost"
 
+msgid "Cost (UZS)"
+msgstr "Cost (UZS)"
+
 msgid "Gift"
 msgstr "Gift"
 
@@ -1657,6 +1660,21 @@ msgstr "Discount"
 
 msgid "Volume discounts"
 msgstr "Volume discounts"
+
+msgid "Price per star (UZS)"
+msgstr "Price per star (UZS)"
+
+msgid "3 months (UZS)"
+msgstr "3 months (UZS)"
+
+msgid "6 months (UZS)"
+msgstr "6 months (UZS)"
+
+msgid "12 months (UZS)"
+msgstr "12 months (UZS)"
+
+msgid "Enter a valid UZS price."
+msgstr "Enter a valid UZS price."
 
 msgid "Send anonymously"
 msgstr "Send anonymously"

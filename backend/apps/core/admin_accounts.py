@@ -31,9 +31,7 @@ from .masking import mask_phone
 from .models import Account, shared_telethon_api_credentials
 from .services import (
     get_dedicated_gift_account,
-    get_dedicated_nft_custody_account,
     get_monitor_account,
-    get_nft_custody_account,
     get_or_create_app_config,
 )
 from .telethon_auth import (
@@ -104,32 +102,6 @@ class GiftsUseMonitorForm(forms.Form):
     )
 
 
-class NftCustodyUseGiftOpsForm(forms.Form):
-    nft_custody_use_gift_ops_account = forms.BooleanField(
-        label=_("Reuse gift-ops account for NFT custody"),
-        required=False,
-        help_text=_(
-            "When enabled, deposited collectibles are held on the gift-ops Telethon session "
-            "(or monitor when gifts use the monitor). Disable to configure a dedicated custody phone."
-        ),
-    )
-
-
-class CustodyPhoneForm(forms.Form):
-    phone = forms.CharField(
-        label=_("Phone"),
-        required=False,
-        widget=UnfoldAdminPasswordWidget(render_value=False, attrs={"autocomplete": "off"}),
-    )
-
-    def __init__(self, *args, account: Account | None = None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.account = account
-        if account and account.phone:
-            self.fields["phone"].widget.attrs["placeholder"] = "•••••••• (encrypted)"
-            self.fields["phone"].help_text = _("Leave empty to keep the current phone.")
-
-
 class TelethonApiForm(forms.Form):
     api_id = forms.CharField(
         label=_("API ID"),
@@ -187,21 +159,6 @@ def _ensure_gift_account(*, monitor: Account | None) -> Account | None:
     return Account.objects.create(gift_ops=True, monitor_enabled=False)
 
 
-def _ensure_custody_account() -> Account | None:
-    row = get_dedicated_nft_custody_account()
-    if row:
-        return row
-    if Account.objects.count() >= Account.MAX_ACCOUNTS:
-        return (
-            Account.objects.filter(nft_custody=False, gift_ops=False, monitor_enabled=False)
-            .order_by("id")
-            .first()
-        )
-    return Account.objects.create(
-        nft_custody=True, gift_ops=False, monitor_enabled=False, nft_parse=False
-    )
-
-
 @admin.register(Account, site=admin_site)
 class AccountAdmin(UnfoldModelAdmin):
     list_display = (
@@ -246,11 +203,6 @@ class AccountAdmin(UnfoldModelAdmin):
                 name="core_account_gifts",
             ),
             path(
-                "nft-custody/",
-                self.admin_site.admin_view(self.nft_custody_view),
-                name="core_account_nft_custody",
-            ),
-            path(
                 "api/",
                 self.admin_site.admin_view(self.api_view),
                 name="core_account_api",
@@ -285,17 +237,15 @@ class AccountAdmin(UnfoldModelAdmin):
     def _role_redirect(self, next_role: str | None):
         if next_role == "gifts":
             return HttpResponseRedirect(reverse("admin:core_account_gifts"))
-        if next_role == "nft_custody":
-            return HttpResponseRedirect(reverse("admin:core_account_nft_custody"))
         if next_role == "api":
             return HttpResponseRedirect(reverse("admin:core_account_api"))
-        if next_role in {"hub", "nft_parse"}:
+        if next_role in {"hub", "nft_parse", "nft_custody"}:
             return HttpResponseRedirect(reverse("admin:core_account_hub"))
         return HttpResponseRedirect(reverse("admin:core_account_monitor"))
 
     def _next_role(self, request) -> str:
         role = (request.GET.get("next") or request.POST.get("next") or "monitor").strip()
-        if role in {"monitor", "gifts", "nft_custody", "api", "hub"}:
+        if role in {"monitor", "gifts", "api", "hub"}:
             return role
         return "monitor"
 
@@ -319,8 +269,6 @@ class AccountAdmin(UnfoldModelAdmin):
         cfg = get_or_create_app_config()
         monitor = get_monitor_account()
         gift = get_dedicated_gift_account()
-        custody = get_dedicated_nft_custody_account()
-        custody_active = get_nft_custody_account()
         api_id, api_hash = shared_telethon_api_credentials()
         context = {
             **self.admin_site.each_context(request),
@@ -328,18 +276,10 @@ class AccountAdmin(UnfoldModelAdmin):
             "opts": self.model._meta,
             "monitor": monitor,
             "gift": gift,
-            "custody": custody,
-            "custody_active": custody_active,
             "use_monitor_for_gifts": bool(cfg.gifts_use_monitor_account),
-            "use_gift_ops_for_custody": bool(cfg.nft_custody_use_gift_ops_account),
-            "nft_inventory_enabled": bool(cfg.nft_inventory_enabled),
             "api_configured": bool(api_id and api_hash),
             "monitor_phone": mask_phone(monitor.phone) if monitor else "",
             "gift_phone": mask_phone(gift.phone) if gift else "",
-            "custody_phone": mask_phone(custody.phone) if custody else "",
-            "custody_username": (
-                (custody_active.telegram_username or "").lstrip("@") if custody_active else ""
-            ),
             "monitor_status_badge": status_badge(
                 "active" if monitor and monitor.monitor_enabled else "inactive",
                 label=str(
@@ -369,6 +309,10 @@ class AccountAdmin(UnfoldModelAdmin):
                     )
                     else _("Inactive_f")
                 ),
+            ),
+            "api_status_badge": status_badge(
+                "active" if api_id and api_hash else "inactive",
+                label=str(_("Active_f") if api_id and api_hash else _("Inactive_f")),
             ),
         }
         return TemplateResponse(request, "admin/core/account/hub.html", context)
@@ -531,76 +475,6 @@ class AccountAdmin(UnfoldModelAdmin):
             "username_html": username_html,
         }
         return TemplateResponse(request, "admin/core/account/gifts.html", context)
-
-    def nft_custody_view(self, request):
-        cfg = get_or_create_app_config()
-        custody = get_dedicated_nft_custody_account()
-        use_gift_ops = bool(cfg.nft_custody_use_gift_ops_account)
-        active = get_nft_custody_account()
-
-        if request.method == "POST":
-            action_name = (request.POST.get("action") or "save").strip()
-            if action_name == "save_toggle":
-                toggle_form = NftCustodyUseGiftOpsForm(request.POST)
-                if toggle_form.is_valid():
-                    cfg.nft_custody_use_gift_ops_account = bool(
-                        toggle_form.cleaned_data.get("nft_custody_use_gift_ops_account")
-                    )
-                    cfg.save(update_fields=["nft_custody_use_gift_ops_account", "updated_at"])
-                    messages.success(request, _("NFT custody settings saved"))
-                    return HttpResponseRedirect(reverse("admin:core_account_nft_custody"))
-            elif action_name == "save_phone" and not use_gift_ops:
-                phone_form = CustodyPhoneForm(request.POST, account=custody)
-                if phone_form.is_valid():
-                    phone = (phone_form.cleaned_data.get("phone") or "").strip()
-                    if not phone and not (custody and custody.phone):
-                        messages.error(request, _("Phone is required"))
-                    else:
-                        custody = custody or _ensure_custody_account()
-                        if custody is None:
-                            messages.error(request, _("Cannot create a custody account (limit reached)"))
-                        else:
-                            if phone:
-                                custody.phone = phone
-                            custody.nft_custody = True
-                            custody.save()
-                            messages.success(request, _("NFT custody account saved"))
-                            return HttpResponseRedirect(reverse("admin:core_account_nft_custody"))
-            elif custody and not use_gift_ops:
-                if action_name == "auth":
-                    return HttpResponseRedirect(
-                        reverse("admin:core_account_telethon_auth", args=[custody.pk])
-                        + "?next=nft_custody"
-                    )
-                if action_name == "check":
-                    return self.telethon_check_view(
-                        request, str(custody.pk), next_role="nft_custody"
-                    )
-                if action_name == "logout":
-                    return self.telethon_logout_view(
-                        request, str(custody.pk), next_role="nft_custody"
-                    )
-
-        toggle_form = NftCustodyUseGiftOpsForm(
-            initial={"nft_custody_use_gift_ops_account": use_gift_ops}
-        )
-        phone_form = CustodyPhoneForm(account=custody)
-        context = {
-            **self.admin_site.each_context(request),
-            "title": _("NFT custody"),
-            "opts": self.model._meta,
-            "toggle_form": toggle_form,
-            "phone_form": phone_form,
-            "account": custody,
-            "active": active,
-            "use_gift_ops": use_gift_ops,
-            "deposit_username": (
-                (active.telegram_username or "").lstrip("@") if active else ""
-            ),
-            "hub_url": reverse("admin:core_account_hub"),
-            "api_ready": bool(shared_telethon_api_credentials()[0] and shared_telethon_api_credentials()[1]),
-        }
-        return TemplateResponse(request, "admin/core/account/nft_custody.html", context)
 
     def api_view(self, request):
         home = _api_home_account()
