@@ -87,7 +87,7 @@ from .models import (
     WalletLedgerEntry,
 )
 from .exceptions import ClientError
-from .services import admin_cancel_order, admin_mark_order_complete, admin_process_order, treasury_balance
+from .services import admin_cancel_order, admin_mark_order_complete, admin_process_order
 
 
 logger = logging.getLogger(__name__)
@@ -5168,12 +5168,6 @@ class TreasuryLedgerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = ("id", "entry_type", "asset_symbol", "amount", "reason", "balance_after", "created_at")
     list_filter = ("entry_type", "asset_symbol", "reason")
     search_fields = ("idempotency_key", "reason")
-    change_list_template = "admin/core/treasuryledgerentry/change_list.html"
-
-    def changelist_view(self, request, extra_context=None):
-        extra_context = extra_context or {}
-        extra_context["treasury_balance"] = str(treasury_balance("USDT"))
-        return super().changelist_view(request, extra_context=extra_context)
 
 
 @admin.register(WalletLedgerEntry, site=admin_site)
