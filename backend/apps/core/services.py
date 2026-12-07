@@ -257,12 +257,18 @@ def _fixed_usd_per_star(config: AppConfigSingleton, product: str) -> Decimal | N
 
 
 def _fixed_premium_usd(config: AppConfigSingleton, months: int) -> Decimal | None:
+    """Fixed USD for a Premium term when mode is on and that term is priced (> 0).
+
+    A zero term is treated as unset so quote falls back to margin on Fragment cost
+    instead of raising QUOTE_UNAVAILABLE for only that duration (e.g. empty 12 mo).
+    """
     if not getattr(config, "buy_price_fixed_premium", False):
         return None
     field = {3: "premium_usd_price_3", 6: "premium_usd_price_6", 12: "premium_usd_price_12"}.get(int(months))
     if not field:
         return None
-    return Decimal(getattr(config, field, 0) or 0)
+    value = Decimal(getattr(config, field, 0) or 0)
+    return value if value > 0 else None
 
 
 def _fixed_uzs_per_star(config: AppConfigSingleton, product: str) -> Decimal | None:

@@ -2220,8 +2220,8 @@ class AssetAdminForm(forms.ModelForm):
                 field_name = f"premium_uzs_price_{months}"
                 self.fields[field_name] = SpacedUzsDecimalField(
                     label=label,
-                    required=False,
-                    min_value=Decimal("0"),
+                    required=True,
+                    min_value=Decimal("0.01"),
                     decimal_places=2,
                     max_digits=18,
                     help_text="",
@@ -2328,7 +2328,7 @@ class AssetAdminForm(forms.ModelForm):
                     uzs = Decimal(raw if raw is not None else 0)
                 except Exception:  # noqa: BLE001
                     uzs = Decimal("0")
-                if uzs < 0:
+                if uzs <= 0:
                     self.add_error(field_name, _("Enter a valid UZS price."))
                 else:
                     cleaned[field_name] = uzs.quantize(Decimal("0.01"))
@@ -2668,7 +2668,7 @@ class AssetAdmin(UnfoldModelAdmin):
                 parts.append(format_uzs_spaced(uzs) if uzs > 0 else "—")
             if all(part == "—" for part in parts):
                 return "—"
-            return f"{' / '.join(parts)} {_('sum')}"
+            return f"{' · '.join(parts)} {_('sum')}"
         if product == PRODUCT_GIFTS:
             return "—"
         return "—"
@@ -2699,24 +2699,16 @@ class AssetAdmin(UnfoldModelAdmin):
             )
         if product == PRODUCT_PREMIUM:
             costs = getattr(self, "_list_premium_cost_usd", {}) or {}
-            margins: list[Decimal] = []
+            parts: list[str] = []
             for months in (3, 6, 12):
-                retail = self._premium_retail_usd(cfg, months)
                 implied = self._implied_margin_pct(
-                    retail_usd=retail,
+                    retail_usd=self._premium_retail_usd(cfg, months),
                     cost_usd=costs.get(months),
                 )
-                if implied is not None:
-                    margins.append(implied)
-            if not margins:
+                parts.append(self._format_margin_pct(implied))
+            if all(part == "—" for part in parts):
                 return "—"
-            if len(margins) == 1:
-                return self._format_margin_pct(margins[0])
-            lo = min(margins)
-            hi = max(margins)
-            if lo == hi:
-                return self._format_margin_pct(lo)
-            return f"{self._format_margin_pct(lo)}–{self._format_margin_pct(hi)}"
+            return " · ".join(parts)
         return "—"
 
     @admin.display(description=_("Active_f"), boolean=True, ordering="is_enabled")
