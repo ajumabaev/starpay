@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { LeaderboardHelpSheet } from "@/components/home/leaderboard-help-sheet";
+import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -257,6 +258,7 @@ function PrizeLeaderboardRow({
   const hasPrize = Boolean(prizeLabel || entry.prize_image_url);
   const prizeKind = (entry.prize_kind ?? "").trim().toLowerCase();
   const showStarsMark = prizeKind === "" || prizeKind === "stars";
+  const showPremiumMark = prizeKind === "premium";
   const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
   const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
   const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
@@ -317,13 +319,18 @@ function PrizeLeaderboardRow({
             >
               <span
                 className={cn(
-                  "font-semibold leading-none",
-                  showStarsMark ? "text-[11px] tabular-nums" : "text-[9px] tracking-tight",
+                  "font-semibold leading-none tabular-nums",
+                  showStarsMark || showPremiumMark
+                    ? "text-[11px]"
+                    : "text-[9px] tracking-tight",
                 )}
               >
                 {prizeLabel}
               </span>
               {showStarsMark ? <StarsMark className="h-3 w-3 shrink-0" /> : null}
+              {showPremiumMark ? (
+                <CrownIcon className="h-3 w-3 shrink-0" color="currentColor" />
+              ) : null}
             </span>
           ) : null}
         </div>

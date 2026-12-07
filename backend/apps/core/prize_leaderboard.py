@@ -112,7 +112,8 @@ def format_prize_chip(
         return label, _nft_image_url(asset), kind
     if kind == PrizeSlotConfig.KIND_PREMIUM:
         months = int(slot.premium_months or 0)
-        label = override or (f"Prem {months}m" if months in {3, 6, 12} else None)
+        # Compact chip text; FE appends CrownIcon (same mark as home Premium CTA).
+        label = override or (f"{months}m" if months in {3, 6, 12} else None)
         return label, None, kind
     return None, None, kind
 

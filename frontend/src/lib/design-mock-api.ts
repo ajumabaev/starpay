@@ -776,7 +776,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         name,
         total_spent: (base - i * Math.max(1_500, Math.floor(base / 40))).toFixed(2),
         photo_url: null as string | null,
-        prize_label: withPrizes ? (["+500", "Prem 3m", "+1"][i] ?? null) : null,
+        prize_label: withPrizes ? (["+500", "3m", "+1"][i] ?? null) : null,
         prize_kind: withPrizes ? (["stars", "premium", "stars"][i] ?? null) : null,
         prize_image_url: null as string | null,
       }));
