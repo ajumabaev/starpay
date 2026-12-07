@@ -185,7 +185,7 @@ class PrizeLeaderboardTests(TestCase):
         self.assertIsNotNone(payload)
         assert payload is not None
         self.assertEqual(payload["entries"][0]["prize_kind"], "premium")
-        self.assertEqual(payload["entries"][0]["prize_label"], "Prem 3m")
+        self.assertEqual(payload["entries"][0]["prize_label"], "3m")
         self.assertIsNone(payload["entries"][0]["prize_image_url"])
 
         ends = self.now - timedelta(hours=1)
