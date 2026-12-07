@@ -2482,6 +2482,9 @@ class AssetAdminForm(forms.ModelForm):
         else:
             return
 
+        cfg.bump_version()
+        if "config_version" not in update_fields:
+            update_fields.append("config_version")
         cfg.save(update_fields=update_fields)
 
 
@@ -2504,6 +2507,14 @@ class AssetAdmin(UnfoldModelAdmin):
 
     class Media:
         js = ("core/js/admin_uzs_amount.js",)
+
+    def save_model(self, request, obj, form, change):
+        # Django admin always uses form.save(commit=False) then this hook — pricing
+        # lives on AppConfig, so persist it here (form.save(commit=True) also covers
+        # non-admin callers).
+        super().save_model(request, obj, form, change)
+        if isinstance(form, AssetAdminForm):
+            form._save_pricing_to_config(obj)
 
     def changelist_view(self, request, extra_context=None):
         self._warm_list_pricing_cache()
