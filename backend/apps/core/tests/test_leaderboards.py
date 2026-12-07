@@ -7,7 +7,7 @@ from decimal import Decimal
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.core.leaderboards import LEADERBOARD_LIMIT, build_leaderboards, period_bounds_utc
 from apps.core.models import Asset, BuyOrder, User
@@ -157,3 +157,25 @@ class LeaderboardTests(TestCase):
         self.assertEqual(daily[0]["total_spent"], "3500.00")
         self.assertEqual(daily[1]["name"], "Single")
         self.assertEqual(daily[1]["total_spent"], "2000.00")
+
+
+class LeaderboardEventBusTests(SimpleTestCase):
+    @patch("apps.core.event_bus.get_redis")
+    def test_publish_leaderboard_updated_fanout(self, mock_get_redis):
+        import json
+        from unittest.mock import MagicMock
+
+        from apps.core.domain_events import LEADERBOARD_UPDATED
+        from apps.core.event_bus import leaderboard_events_channel, publish_leaderboard_updated
+
+        client = MagicMock()
+        mock_get_redis.return_value = client
+
+        publish_leaderboard_updated(order_id="00000000-0000-0000-0000-000000000001")
+
+        client.publish.assert_called_once()
+        channel, body = client.publish.call_args.args
+        self.assertEqual(channel, leaderboard_events_channel())
+        wire = json.loads(body)
+        self.assertEqual(wire["event"], LEADERBOARD_UPDATED)
+        self.assertEqual(wire["data"]["order_id"], "00000000-0000-0000-0000-000000000001")

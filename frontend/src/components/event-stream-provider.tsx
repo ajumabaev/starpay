@@ -16,6 +16,7 @@ import {
   GIVEAWAY_TICKETS_CREDITED,
   isDomainMutationSuppressed,
   isHomeDomainEvent,
+  LEADERBOARD_UPDATED,
   INVENTORY_CHANGED,
   ORDER_STATUS_CHANGED,
   REWARD_BALANCE_CHANGED,
@@ -177,6 +178,11 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (evt.event === LEADERBOARD_UPDATED) {
+        markQueryCacheStale("home:leaderboards");
+        return;
+      }
+
       if (evt.event === SSE_CONNECTED) {
         markQueryCacheStale("orders:list:");
         markQueryCacheStale("orders:detail:");
@@ -185,6 +191,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         markQueryCacheStale("nfts:");
         markQueryCacheStale("spend-gifts:");
         markQueryCacheStale("giveaway-tickets:");
+        markQueryCacheStale("home:leaderboards");
         return;
       }
       if (evt.event === ORDER_STATUS_CHANGED) {

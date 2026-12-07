@@ -2790,9 +2790,11 @@ def _complete_order_from_transfers(
         except Exception:  # noqa: BLE001
             logger.exception("giveaway_tickets_credit_failed order=%s", order.id)
         try:
+            from .event_bus import publish_leaderboard_updated
             from .leaderboards import invalidate_leaderboards_cache
 
             invalidate_leaderboards_cache()
+            publish_leaderboard_updated(order_id=str(order.id))
         except Exception:  # noqa: BLE001
             logger.exception("leaderboard_cache_invalidate_failed order=%s", order.id)
         try:

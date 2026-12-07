@@ -13,7 +13,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { ORDER_STATUS_CHANGED } from "@/lib/domain-sync";
+import { LEADERBOARD_DOMAIN_EVENTS } from "@/lib/domain-sync";
+import { isQueryCacheFresh } from "@/lib/query-cache";
 import { getCurrencyShortLabel } from "@/lib/currency-labels";
 import { convertUzsToDisplay, formatUzsAsDisplay, type FxDisplayRates } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
@@ -368,12 +369,26 @@ export function HomeLeaderboardCard({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>("/leaderboards"), []);
+  const leaderboardStaleMs = 45_000;
   const { data, loading, refreshing, reload } = useCachedQuery<LeaderboardsPayload>(
     "home:leaderboards",
     fetcher,
-    { staleMs: 120_000 },
+    { staleMs: leaderboardStaleMs },
   );
-  useDomainEventReload([ORDER_STATUS_CHANGED], reload, { invalidatePrefix: "home:leaderboards" });
+  useDomainEventReload([...LEADERBOARD_DOMAIN_EVENTS], reload, {
+    invalidatePrefix: "home:leaderboards",
+    debounceMs: 350,
+  });
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (isQueryCacheFresh("home:leaderboards", leaderboardStaleMs)) return;
+      void reload({ silent: true }).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [reload]);
 
   const onRefresh = useCallback(() => {
     if (refreshing) return;

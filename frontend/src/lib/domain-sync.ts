@@ -42,8 +42,12 @@ export const CRYPTO_OPERATION_STATUS_CHANGED = "crypto.operation_status_changed"
 export const INVENTORY_CHANGED = "inventory.changed";
 export const SPEND_GIFT_CLAIM_STATUS_CHANGED = "spend_gift.claim_status_changed";
 export const GIVEAWAY_TICKETS_CREDITED = "giveaway.tickets_credited";
+/** All clients: top-buyers / prize ranks may have changed (global SSE fan-out). */
+export const LEADERBOARD_UPDATED = "leaderboard.updated";
 /** Client-side: stream (re)opened — safe to soft-resync (no Redis backlog). */
 export const SSE_CONNECTED = "sse.connected";
+
+export const LEADERBOARD_DOMAIN_EVENTS = [LEADERBOARD_UPDATED, SSE_CONNECTED] as const;
 
 /** Events that mean order lists/details may be stale. */
 export const ORDERS_DOMAIN_EVENTS = [ORDER_STATUS_CHANGED, SSE_CONNECTED] as const;

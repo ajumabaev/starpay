@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from django.conf import settings
 
-from .event_bus import get_redis, user_events_channel
+from .event_bus import get_redis, leaderboard_events_channel, user_events_channel
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,8 @@ def iter_user_event_stream(user_id: int, *, heartbeat_seconds: float = HEARTBEAT
     """
     from .presence import touch_presence
 
-    channel = user_events_channel(user_id)
+    user_channel = user_events_channel(user_id)
+    lb_channel = leaderboard_events_channel()
     limit = sse_max_duration()
     started = time.monotonic()
     touch_presence(user_id, source="sse")
@@ -44,7 +45,7 @@ def iter_user_event_stream(user_id: int, *, heartbeat_seconds: float = HEARTBEAT
     try:
         client = get_redis()
         pubsub = client.pubsub(ignore_subscribe_messages=True)
-        pubsub.subscribe(channel)
+        pubsub.subscribe(user_channel, lb_channel)
         last_beat = time.monotonic()
 
         while True:
@@ -75,7 +76,7 @@ def iter_user_event_stream(user_id: int, *, heartbeat_seconds: float = HEARTBEAT
     finally:
         if pubsub is not None:
             try:
-                pubsub.unsubscribe(channel)
+                pubsub.unsubscribe(user_channel, lb_channel)
                 pubsub.close()
             except Exception:
                 pass
