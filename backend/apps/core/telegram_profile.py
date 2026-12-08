@@ -128,6 +128,9 @@ def maybe_sync_user_from_init_data(request, user) -> None:
     digest = hashlib.sha256(init_data.encode("utf-8")).hexdigest()[:40]
     cache_key = f"{_PROFILE_SYNC_CACHE_PREFIX}{user.id}"
     if cache.get(cache_key) == digest:
+        from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
+
+        maybe_refresh_profile_photo_from_fragment(user)
         return
 
     try:
@@ -147,3 +150,6 @@ def maybe_sync_user_from_init_data(request, user) -> None:
             user.telegram_username or "",
         )
     cache.set(cache_key, digest, _PROFILE_SYNC_TTL_SECONDS)
+    from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
+
+    maybe_refresh_profile_photo_from_fragment(user)

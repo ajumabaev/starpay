@@ -21,16 +21,20 @@ function resolveDisplayName(user: {
 }
 
 export function ProfileUserCard({ className }: { className?: string }) {
-  const { user, photoUrl, photoThumbUrl, telegramPhotoUrl } = useAuth();
+  const { user, photoUrl, photoThumbUrl, initDataPhotoUrl, telegramPhotoUrl } = useAuth();
+  const primaryPhoto = initDataPhotoUrl ?? photoThumbUrl ?? photoUrl;
+  const fallbackPhoto = initDataPhotoUrl
+    ? photoThumbUrl ?? photoUrl ?? telegramPhotoUrl
+    : telegramPhotoUrl ?? photoThumbUrl ?? photoUrl;
   const { name, username } = resolveDisplayName(user);
 
   return (
     <div className={cn("flex flex-col items-center gap-3 p-5", className)} data-onboard="profile-card">
       <div className="h-[76px] w-[76px] shrink-0 overflow-hidden rounded-full">
         <UserAvatar
-          photoUrl={photoUrl}
-          photoThumbUrl={photoThumbUrl}
-          fallbackPhotoUrl={telegramPhotoUrl}
+          photoUrl={primaryPhoto}
+          photoThumbUrl={initDataPhotoUrl ? null : photoThumbUrl}
+          fallbackPhotoUrl={fallbackPhoto}
           name={name}
           className="h-full w-full"
           sizes="76px"

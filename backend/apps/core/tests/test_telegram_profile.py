@@ -88,20 +88,43 @@ class TelegramInitDataThrottleTests(SimpleTestCase):
         user = _user()
         request = SimpleNamespace(headers={"X-Telegram-Init-Data": "query_id=1&hash=abc"})
         tg = {"id": 42, "first_name": "A", "username": "alice"}
-        with patch(
-            "apps.core.telegram_profile.verify_telegram_webapp_init_data",
-            return_value=tg,
-        ) as verify:
+        with (
+            patch(
+                "apps.core.telegram_profile.verify_telegram_webapp_init_data",
+                return_value=tg,
+            ) as verify,
+            patch("apps.core.tasks.warm_fragment_recipient_for_user_task"),
+        ):
             maybe_sync_user_from_init_data(request, user)
             maybe_sync_user_from_init_data(request, user)
         self.assertEqual(verify.call_count, 1)
 
+    def test_same_init_data_still_schedules_fragment_warm(self):
+        user = _user()
+        request = SimpleNamespace(headers={"X-Telegram-Init-Data": "query_id=1&hash=abc"})
+        tg = {"id": 42, "first_name": "A", "username": "alice"}
+        with (
+            patch(
+                "apps.core.telegram_profile.verify_telegram_webapp_init_data",
+                return_value=tg,
+            ),
+            patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task,
+        ):
+            maybe_sync_user_from_init_data(request, user)
+            warm_task.delay.assert_called_once_with(1)
+            warm_task.delay.reset_mock()
+            maybe_sync_user_from_init_data(request, user)
+        warm_task.delay.assert_not_called()
+
     def test_clears_username_via_init_data_path(self):
         user = _user(telegram_username="stale")
         request = SimpleNamespace(headers={"X-Telegram-Init-Data": "query_id=2&hash=def"})
-        with patch(
-            "apps.core.telegram_profile.verify_telegram_webapp_init_data",
-            return_value={"id": 42, "first_name": "A"},
+        with (
+            patch(
+                "apps.core.telegram_profile.verify_telegram_webapp_init_data",
+                return_value={"id": 42, "first_name": "A"},
+            ),
+            patch("apps.core.tasks.warm_fragment_recipient_for_user_task"),
         ):
             maybe_sync_user_from_init_data(request, user)
         self.assertEqual(user.telegram_username, "")

@@ -757,7 +757,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "list_activity",
         "list_status",
     )
-    list_display_links = ("full_name_display",)
+    list_display_links = ()
     list_select_related = ()
     list_filter = (
         "is_blocked",
@@ -777,6 +777,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     readonly_fields = (
         "username",
         "telegram_id",
+        "profile_photo_display",
         "telegram_username_display",
         "telegram_first_name",
         "telegram_last_name",
@@ -810,6 +811,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             _("Telegram profile"),
             {
                 "fields": (
+                    "profile_photo_display",
                     "telegram_username_display",
                     "telegram_first_name",
                     "telegram_last_name",
@@ -965,6 +967,29 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             raw,
         )
 
+    @staticmethod
+    def _profile_photo_img_html(user: User, *, size: int) -> str:
+        from .user_profile_photo import user_avatar_public_url, user_avatar_thumb_public_url
+
+        if size <= 48:
+            src = user_avatar_thumb_public_url(user) or f"/api/users/{user.pk}/avatar/thumb"
+        else:
+            src = user_avatar_public_url(user) or f"/api/users/{user.pk}/avatar"
+        return format_html(
+            '<img src="{}" alt="" loading="lazy" '
+            'style="width:{}px;height:{}px;aspect-ratio:1/1;border-radius:9999px;'
+            "object-fit:cover;flex-shrink:0;background:#e5e7eb\" />",
+            src,
+            size,
+            size,
+        )
+
+    @admin.display(description=_("Profile photo"))
+    def profile_photo_display(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        return self._profile_photo_img_html(obj, size=96)
+
     @admin.display(description=_("Language"), ordering="locale")
     def locale_display(self, obj: User | None = None):
         if obj is None:
@@ -979,12 +1004,21 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             return str(labels[code])
         return code or "—"
 
-    @admin.display(description=_("First name"), ordering="telegram_first_name")
+    @admin.display(description=_("Client"), ordering="telegram_first_name")
     def full_name_display(self, obj: User | None = None):
         if obj is None:
             return "—"
         full = f"{(obj.telegram_first_name or '').strip()} {(obj.telegram_last_name or '').strip()}".strip()
-        return full or "—"
+        label = full or "—"
+        url = reverse("admin:core_user_change", args=[obj.pk])
+        return format_html(
+            '<span class="inline-flex items-center gap-2">{}'
+            '<a href="{}" class="text-primary-600 hover:underline dark:text-primary-500">{}</a>'
+            "</span>",
+            self._profile_photo_img_html(obj, size=32),
+            url,
+            label,
+        )
 
     @staticmethod
     def _user_admin_link(user: User | None) -> str:

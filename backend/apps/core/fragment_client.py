@@ -1575,6 +1575,20 @@ def payment_methods_to_try(
     return methods
 
 
+def cached_stars_recipient(username: str) -> dict[str, Any] | None:
+    """Hot Redis entry for a handle (``RECIPIENT_CACHE_TTL``) — no Fragment HTTP."""
+    from django.core.cache import cache
+
+    handle = normalize_username(username)
+    if not handle:
+        return None
+    cache_key = RECIPIENT_CACHE_KEY.format(handle=handle.lower())
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("recipient"):
+        return cached
+    return None
+
+
 def validate_stars_recipient(username: str) -> dict[str, Any]:
     """Resolve a Telegram Stars recipient via Fragment (name + photo).
 
@@ -1585,10 +1599,10 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
     from django.core.cache import cache
 
     handle = normalize_username(username)
-    cache_key = RECIPIENT_CACHE_KEY.format(handle=handle.lower())
-    cached = cache.get(cache_key)
-    if isinstance(cached, dict) and cached.get("recipient"):
+    cached = cached_stars_recipient(handle)
+    if cached is not None:
         return cached
+    cache_key = RECIPIENT_CACHE_KEY.format(handle=handle.lower())
 
     # Premium-service always queries with @; bare handle also works when healthy.
     queries = (f"@{handle}", handle)

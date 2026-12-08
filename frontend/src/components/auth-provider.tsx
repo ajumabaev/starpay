@@ -9,6 +9,7 @@ import { apiFetch, ClientApiError, refreshBrowserSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { resolveUserPhotoUrl } from "@/lib/design-avatar";
+import { readTelegramInitDataPhotoUrl } from "@/lib/telegram-init-data-photo";
 import { warmImageUrl } from "@/lib/warm-media";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
@@ -129,7 +130,9 @@ type AuthContextValue = {
   photoUrl: string | null;
   /** 128px WebP variant when available. */
   photoThumbUrl: string | null;
-  /** Telegram initData userpic (+ open-web warm-up) when stored avatar is missing or fails. */
+  /** Telegram initData userpic for the viewer (Mini App). */
+  initDataPhotoUrl: string | null;
+  /** Open-web / stored fallback when initData or CDN fails. */
   telegramPhotoUrl: string | null;
   publicConfig: PublicConfig | null;
   refreshMe: () => Promise<void>;
@@ -685,15 +688,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const storedAvatar = (user?.avatar_url || "").trim() || null;
   const storedAvatarThumb = (user?.avatar_thumb_url || "").trim() || null;
-  const tgPhoto = (photoUrl || "").trim() || null;
   const avatarUrl = resolveUserPhotoUrl(storedAvatar, profileDisplayName);
   const avatarThumbUrl = resolveUserPhotoUrl(storedAvatarThumb, profileDisplayName);
-  const tgResolved = resolveUserPhotoUrl(tgPhoto, profileDisplayName);
-  const browserResolved =
-    isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);
-  const telegramPhotoUrlRaw = tgResolved ?? browserResolved;
-  /** Secondary <img> source when stored CDN/API URL fails during Celery/R2 sync. */
-  const telegramPhotoUrl = telegramPhotoUrlRaw;
+  const initDataPhotoUrl = readTelegramInitDataPhotoUrl();
+  const browserResolved = isTelegramMiniApp()
+    ? null
+    : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);
+  /** Stored CDN when initData is primary (Mini App) or open-web fallback. */
+  const telegramPhotoUrl = isTelegramMiniApp()
+    ? avatarThumbUrl ?? avatarUrl
+    : browserResolved;
 
   useEffect(() => {
     warmImageUrl(storedAvatarThumb || storedAvatar);
@@ -707,6 +711,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLocale,
       photoUrl: avatarUrl,
       photoThumbUrl: avatarThumbUrl,
+      initDataPhotoUrl,
       telegramPhotoUrl,
       publicConfig,
       refreshMe,
@@ -719,6 +724,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLocale,
       avatarUrl,
       avatarThumbUrl,
+      initDataPhotoUrl,
       telegramPhotoUrl,
       publicConfig,
       refreshMe,

@@ -7,7 +7,7 @@ import {
   avatarUrlsShareOrigin,
 } from "@/lib/avatar-fallback-url";
 import { cn } from "@/lib/cn";
-import { resolveUserPhotoUrl } from "@/lib/design-avatar";
+import { resolveAvatarImgUrl } from "@/lib/design-avatar";
 
 interface UserAvatarProps {
   photoUrl?: string | null;
@@ -28,9 +28,9 @@ export function UserAvatar({
   name,
   sizes = "80px",
 }: UserAvatarProps) {
-  const primary = resolveUserPhotoUrl(photoUrl, name);
-  const thumb = resolveUserPhotoUrl(photoThumbUrl, name);
-  const fallbackRaw = resolveUserPhotoUrl(fallbackPhotoUrl, name);
+  const primary = resolveAvatarImgUrl(photoUrl, name);
+  const thumb = resolveAvatarImgUrl(photoThumbUrl, name);
+  const fallbackRaw = resolveAvatarImgUrl(fallbackPhotoUrl, name);
   const canSrcSet =
     thumb && primary && thumb !== primary && avatarUrlsShareOrigin(thumb, primary);
   const srcSet = canSrcSet ? `${thumb} 128w, ${primary} 256w` : undefined;

@@ -83,7 +83,9 @@ function BalanceControl({
 export function AppHeader() {
   const pathname = usePathname() || "/";
   const path = stripLocale(pathname);
-  const { user, locale, photoUrl, telegramPhotoUrl, publicConfig } = useAuth();
+  const { user, locale, photoUrl, photoThumbUrl, initDataPhotoUrl, telegramPhotoUrl, publicConfig } =
+    useAuth();
+  const headerAvatarUrl = initDataPhotoUrl ?? photoThumbUrl ?? photoUrl;
   const t = dictionaries[locale];
   const { desktopSidebar, sidebarExpanded, onSidebarToggle } = useAppShellChrome();
   const routeTitle = resolveAppHeaderTitle(pathname, t);
@@ -188,7 +190,7 @@ export function AppHeader() {
                 label={t.balanceTitle}
               />
               <HeaderProfileControl
-                photoUrl={photoUrl}
+                photoUrl={headerAvatarUrl}
                 fallbackPhotoUrl={telegramPhotoUrl}
                 name={name}
                 label={t.profileTitle}
@@ -198,7 +200,7 @@ export function AppHeader() {
         ) : (
           <>
             <HeaderProfileControl
-              photoUrl={photoUrl}
+              photoUrl={headerAvatarUrl}
               fallbackPhotoUrl={telegramPhotoUrl}
               name={name}
               label={t.profileTitle}

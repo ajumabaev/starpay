@@ -258,13 +258,16 @@ function PrizeLeaderboardRow({
   publicConfig,
   showPrize = true,
   meStoredAvatar,
+  meInitDataPhoto,
   className,
 }: {
   entry: LeaderboardEntry;
   index: number;
   isMe: boolean;
-  /** Viewer ``/me`` avatar (R2 CDN) — prefer over row snapshot for the current user. */
+  /** Viewer ``/me`` avatar (R2 CDN) when initData is unavailable. */
   meStoredAvatar?: string | null;
+  /** Viewer initData userpic — primary for ``isMe`` rows. */
+  meInitDataPhoto?: string | null;
   locale: Locale;
   currencyId: AppCurrencyId;
   publicConfig: FxDisplayRates | null | undefined;
@@ -318,10 +321,12 @@ function PrizeLeaderboardRow({
             photoUrl={resolveLeaderboardAvatarUrl(entry.photo_url, {
               isMe,
               meStoredAvatar,
+              meInitDataPhoto,
             })}
             fallbackPhotoUrl={resolveLeaderboardAvatarFallback(entry.photo_url, {
               isMe,
               meStoredAvatar,
+              meInitDataPhoto,
             })}
             name={entry.name}
             /* Desktop list panel uses elevated rows — default avatar must not match them. */
@@ -397,6 +402,7 @@ export function HomeLeaderboardCard({
     publicConfig,
     photoUrl: meAvatarUrl,
     photoThumbUrl: meAvatarThumbUrl,
+    initDataPhotoUrl: meInitDataPhotoUrl,
   } = useAuth();
   const { currencyId } = useAppCurrency();
   const browserDesktop = useBrowserDesktopShell();
@@ -751,6 +757,7 @@ export function HomeLeaderboardCard({
                   publicConfig={publicConfig}
                   showPrize={showPrizeColumn}
                   meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
+                  meInitDataPhoto={meInitDataPhotoUrl}
                 />
               );
             })}
@@ -788,6 +795,7 @@ export function HomeLeaderboardCard({
               publicConfig={publicConfig}
               showPrize={showPrizeColumn}
               meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
+              meInitDataPhoto={meInitDataPhotoUrl}
             />
           </div>
         </div>

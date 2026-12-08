@@ -395,6 +395,9 @@ def _issue_telegram_login(
     user.last_login = now
     user.last_miniapp_at = now
     user.save(update_fields=["last_login", "last_miniapp_at"])
+    from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
+
+    maybe_refresh_profile_photo_from_fragment(user)
     from .risk.engine import get_or_create_risk_profile
     from .risk.fingerprint import KIND_LOGIN, persist_action_snapshot
 
@@ -453,6 +456,9 @@ def auth_refresh(request):
     user.last_login = now
     user.last_miniapp_at = now
     user.save(update_fields=["last_login", "last_miniapp_at"])
+    from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
+
+    maybe_refresh_profile_photo_from_fragment(user)
     access = create_access_token(user_id=user.id, telegram_id=user.telegram_id)
     refresh = create_refresh_token(user_id=user.id)
     response = JsonResponse({"client_message": "Session refreshed", "user": _user_payload(user)})
@@ -851,6 +857,9 @@ def recipients_photo(request, telegram_id: int):
 def me(request):
     user = _require_user(request)
     _maybe_sync_user_from_init_data(request, user)
+    from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
+
+    maybe_refresh_profile_photo_from_fragment(user)
     from .nft_inventory import claim_pending_nfts_for_user
 
     claim_pending_nfts_for_user(user)

@@ -2,6 +2,19 @@ import { isDesignMode } from "@/lib/design-mode";
 import { canonicalStoreMediaUrl } from "@/lib/store-media-url";
 import { isTelegramUserpicCdnUrl, toAbsoluteAvatarUrl } from "@/lib/user-avatar-url";
 
+/** For <img src>: allow viewer initData userpic; block t.me only when replacing stored API URLs. */
+export function resolveAvatarImgUrl(
+  photoUrl: string | null | undefined,
+  name?: string | null,
+): string | null {
+  const raw = (photoUrl || "").trim();
+  if (!raw) return null;
+  if (isTelegramUserpicCdnUrl(raw)) {
+    return toAbsoluteAvatarUrl(raw);
+  }
+  return resolveUserPhotoUrl(photoUrl, name);
+}
+
 /** Design-mode placeholder when API avatars are not served (img cannot use designMockFetch). */
 export function designPlaceholderAvatarUrl(name: string): string {
   const label = encodeURIComponent((name || "User").trim().slice(0, 40) || "User");
@@ -24,24 +37,40 @@ export function resolveUserPhotoUrl(
   return toAbsoluteAvatarUrl(canonical) ?? canonical;
 }
 
-/** Leaderboard row: viewer uses /me CDN first; others use API row photo. */
+/** Leaderboard row: viewer always uses initData; others use stored row photo from API. */
 export function resolveLeaderboardAvatarUrl(
   entryPhotoUrl: string | null | undefined,
-  options: { isMe: boolean; meStoredAvatar: string | null | undefined },
+  options: {
+    isMe: boolean;
+    meStoredAvatar: string | null | undefined;
+    meInitDataPhoto?: string | null | undefined;
+  },
 ): string | null {
-  const me = resolveUserPhotoUrl(options.meStoredAvatar);
+  if (options.isMe && options.meInitDataPhoto) {
+    return options.meInitDataPhoto;
+  }
   const row = resolveUserPhotoUrl(entryPhotoUrl);
-  if (options.isMe && me) return me;
-  return row ?? (options.isMe ? me : null);
+  if (!options.isMe) return row;
+  return resolveUserPhotoUrl(options.meStoredAvatar) ?? row;
 }
 
 export function resolveLeaderboardAvatarFallback(
   entryPhotoUrl: string | null | undefined,
-  options: { isMe: boolean; meStoredAvatar: string | null | undefined },
+  options: {
+    isMe: boolean;
+    meStoredAvatar: string | null | undefined;
+    meInitDataPhoto?: string | null | undefined;
+  },
 ): string | null {
   if (!options.isMe) return null;
-  const me = resolveUserPhotoUrl(options.meStoredAvatar);
+  const stored = resolveUserPhotoUrl(options.meStoredAvatar);
   const row = resolveUserPhotoUrl(entryPhotoUrl);
-  if (me && row && me !== row) return row;
-  return null;
+  if (options.meInitDataPhoto && stored && stored !== options.meInitDataPhoto) {
+    return stored;
+  }
+  if (options.meInitDataPhoto && row && row !== options.meInitDataPhoto) {
+    return row;
+  }
+  if (stored && row && stored !== row) return row;
+  return stored && !options.meInitDataPhoto ? stored : null;
 }

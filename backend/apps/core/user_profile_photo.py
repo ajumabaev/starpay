@@ -16,6 +16,13 @@ logger = logging.getLogger(__name__)
 TG_API = "https://api.telegram.org"
 _PHOTO_SYNC_SCHEDULE_PREFIX = "core:photo_sync_scheduled:v1:"
 _PHOTO_SYNC_SCHEDULE_TTL = 300
+# Background entry warm — align with ``fragment_client.RECIPIENT_CACHE_TTL`` (90s).
+_FRAGMENT_WARM_SCHEDULE_PREFIX = "core:fragment_warm_scheduled:v1:"
+_FRAGMENT_WARM_INFLIGHT_PREFIX = "core:fragment_warm_inflight:v1:"
+_FRAGMENT_WARM_INFLIGHT_TTL = 120
+_FRAGMENT_WARM_GLOBAL_RATE_KEY = "fragment_warm:global"
+_FRAGMENT_WARM_GLOBAL_MAX = 40
+_FRAGMENT_WARM_GLOBAL_WINDOW = 60
 _BYTES_CACHE_PREFIX = "core:user_avatar_bytes:v1:"
 _BYTES_CACHE_TTL = 6 * 3600
 
@@ -89,25 +96,22 @@ def _stored_media_public_url_or_api(
 
 
 def user_avatar_public_url(user) -> str | None:
-    """Preview WebP (256px) — profile and detail surfaces."""
-    tid = getattr(user, "telegram_id", None)
-    rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
-    if not tid and not _has_stored_photo(user) and not rev:
-        return None
+    """Preview WebP (256px) — only when bytes exist in storage (no phantom API URLs)."""
+    from django.core.files.storage import default_storage
+
     photo_name = _stored_photo_name(user)
-    if photo_name:
-        url = _stored_media_public_url_or_api(
-            user,
-            storage_name=photo_name,
-            api_path=f"/api/users/{int(user.id)}/avatar",
-        )
-        if url:
-            return url
-    if tid or _has_stored_photo(user) or rev:
-        q = _avatar_url_query(user)
-        base = f"/api/users/{int(user.id)}/avatar"
-        return f"{base}{q}" if q else base
-    return None
+    if not photo_name:
+        return None
+    try:
+        if not default_storage.exists(photo_name):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return _stored_media_public_url_or_api(
+        user,
+        storage_name=photo_name,
+        api_path=f"/api/users/{int(user.id)}/avatar",
+    )
 
 
 def user_avatar_thumb_public_url(user) -> str | None:
@@ -117,15 +121,18 @@ def user_avatar_thumb_public_url(user) -> str | None:
     from .avatar_media import avatar_thumb_storage_name
 
     thumb_name = avatar_thumb_storage_name(int(user.id))
-    if _has_stored_photo(user) and default_storage.exists(thumb_name):
-        url = _stored_media_public_url_or_api(
-            user,
-            storage_name=thumb_name,
-            api_path=f"/api/users/{int(user.id)}/avatar/thumb",
-        )
-        if url:
-            return url
-    return user_avatar_public_url(user)
+    if not _has_stored_photo(user):
+        return None
+    try:
+        if not default_storage.exists(thumb_name):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return _stored_media_public_url_or_api(
+        user,
+        storage_name=thumb_name,
+        api_path=f"/api/users/{int(user.id)}/avatar/thumb",
+    )
 
 
 def user_avatar_api_path(user) -> str | None:
@@ -253,6 +260,98 @@ def _enqueue_avatar_webp_upgrade(user) -> None:
     from .tasks import upgrade_user_avatar_webp_task
 
     upgrade_user_avatar_webp_task.delay(int(user.id))
+
+
+def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
+    photo_url = (info.get("photo_url") or "").strip()
+    fragment_rev = normalize_photo_revision(photo_url) if photo_url else ""
+    current = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    if fragment_rev and fragment_rev != current:
+        _enqueue_profile_photo_sync(user, fragment_rev, photo_url or None)
+        return
+    if fragment_rev and not _has_stored_photo(user):
+        _enqueue_profile_photo_sync(user, fragment_rev, photo_url or None)
+
+
+def refresh_profile_photo_from_fragment_sync(user_id: int) -> None:
+    """Off-request: Fragment stars recipient lookup (Redis cache) + R2 avatar sync if needed."""
+    from .fragment_client import cached_stars_recipient
+    from .models import User
+    from .rate_limit import allow_request
+
+    user = (
+        User.objects.filter(pk=int(user_id))
+        .only("id", "telegram_username", "telegram_photo_revision", "profile_photo")
+        .first()
+    )
+    if not user:
+        return
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if not handle:
+        return
+
+    info = cached_stars_recipient(handle)
+    if info is not None:
+        _apply_photo_sync_from_recipient_info(user, info)
+        return
+
+    inflight_key = f"{_FRAGMENT_WARM_INFLIGHT_PREFIX}{handle.lower()}"
+    if not cache.add(inflight_key, 1, timeout=_FRAGMENT_WARM_INFLIGHT_TTL):
+        return
+    try:
+        if not allow_request(
+            key=_FRAGMENT_WARM_GLOBAL_RATE_KEY,
+            max_requests=_FRAGMENT_WARM_GLOBAL_MAX,
+            window_seconds=_FRAGMENT_WARM_GLOBAL_WINDOW,
+        ):
+            logger.info("fragment_warm_global_rate_limited user=%s", user.id)
+            return
+        try:
+            from .services import lookup_stars_recipient
+
+            info = lookup_stars_recipient(handle)
+        except Exception:  # noqa: BLE001
+            logger.debug("fragment_avatar_check_failed user=%s", user.id, exc_info=True)
+            return
+        if isinstance(info, dict):
+            _apply_photo_sync_from_recipient_info(user, info)
+    finally:
+        try:
+            cache.delete(inflight_key)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def maybe_refresh_profile_photo_from_fragment(user) -> None:
+    """On app entry — warm ``fragment:stars_recipient`` in Celery (non-blocking for /me)."""
+    from .fragment_client import RECIPIENT_CACHE_TTL, cached_stars_recipient
+
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if not handle:
+        return
+
+    cached = cached_stars_recipient(handle)
+    if cached is not None:
+        _apply_photo_sync_from_recipient_info(user, cached)
+        return
+
+    schedule_key = f"{_FRAGMENT_WARM_SCHEDULE_PREFIX}{int(user.id)}"
+    if not cache.add(schedule_key, 1, timeout=int(RECIPIENT_CACHE_TTL)):
+        return
+
+    from .tasks import warm_fragment_recipient_for_user_task
+
+    try:
+        warm_fragment_recipient_for_user_task.delay(int(user.id))
+    except Exception:  # noqa: BLE001
+        import threading
+
+        logger.debug("fragment_warm_celery_fallback user=%s", user.id, exc_info=True)
+        threading.Thread(
+            target=refresh_profile_photo_from_fragment_sync,
+            args=(int(user.id),),
+            daemon=True,
+        ).start()
 
 
 def nudge_profile_photo_sync(user) -> None:

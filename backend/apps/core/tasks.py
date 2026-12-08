@@ -598,6 +598,15 @@ def payout_prize_leaderboard_task() -> dict:
     return payout_closed_weeks()
 
 
+@shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="30/m")
+def warm_fragment_recipient_for_user_task(user_id: int) -> dict:
+    """Low-priority: prime Fragment stars-recipient cache + R2 avatar (see rate_limit)."""
+    from .user_profile_photo import refresh_profile_photo_from_fragment_sync
+
+    refresh_profile_photo_from_fragment_sync(int(user_id))
+    return {"ok": True, "user_id": int(user_id)}
+
+
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60)
 def sync_user_profile_photo_task(
     user_id: int,

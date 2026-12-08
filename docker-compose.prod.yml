@@ -62,7 +62,7 @@ services:
       ENVIRONMENT: production
     restart: always
     pull_policy: missing
-    command: celery -A config worker -l INFO --concurrency=1 -Ofair -Q celery,broadcasts
+    command: celery -A config worker -l INFO --concurrency=1 -Ofair -Q celery,background,broadcasts
     mem_limit: 280m
     cpus: 0.35
     logging: *default-logging

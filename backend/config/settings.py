@@ -248,6 +248,8 @@ CELERY_BEAT_SCHEDULE = {
 CELERY_TASK_ROUTES = {
     "apps.core.tasks.tick_broadcast_campaigns": {"queue": "broadcasts"},
     "apps.core.tasks.process_broadcast_run": {"queue": "broadcasts"},
+    # Entry warm — optional isolated consumer: ``-Q celery,background,broadcasts``
+    "apps.core.tasks.warm_fragment_recipient_for_user_task": {"queue": "background"},
 }
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
