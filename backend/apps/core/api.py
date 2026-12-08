@@ -265,6 +265,7 @@ def _user_payload(user) -> dict:
         "referral_code": link.code,
         "reward_stars": str(bal.available),
         "avatar_url": _user_avatar_url(user),
+        "avatar_thumb_url": _user_avatar_thumb_url(user),
     }
 
 
@@ -272,6 +273,12 @@ def _user_avatar_url(user) -> str | None:
     from .user_profile_photo import user_avatar_api_path
 
     return user_avatar_api_path(user)
+
+
+def _user_avatar_thumb_url(user) -> str | None:
+    from .user_profile_photo import user_avatar_thumb_public_url
+
+    return user_avatar_thumb_public_url(user)
 
 
 def _normalize_locale(language_code: str | None) -> str:
@@ -793,6 +800,24 @@ def user_avatar(request, user_id: int):
     if not user:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
     payload = user_profile_photo_bytes(user, allow_fetch=True)
+    if not payload:
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
+    body, content_type = payload
+    response = HttpResponse(body, content_type=content_type)
+    response["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@router.get("/users/{user_id}/avatar/thumb")
+def user_avatar_thumb(request, user_id: int):
+    """128px WebP for leaderboard / list rows."""
+    from .models import User
+    from .user_profile_photo import user_profile_photo_thumb_bytes
+
+    user = User.objects.filter(pk=int(user_id)).first()
+    if not user:
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
+    payload = user_profile_photo_thumb_bytes(user)
     if not payload:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
     body, content_type = payload

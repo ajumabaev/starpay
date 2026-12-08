@@ -7,15 +7,28 @@ import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 
 interface UserAvatarProps {
   photoUrl?: string | null;
+  /** 128px WebP when API provides thumb + preview (like gift catalog srcSet). */
+  photoThumbUrl?: string | null;
   /** Used when primary fails (e.g. stored avatar still syncing — TG userpic). */
   fallbackPhotoUrl?: string | null;
   className?: string;
   name?: string;
+  sizes?: string;
 }
 
-export function UserAvatar({ photoUrl, fallbackPhotoUrl, className, name }: UserAvatarProps) {
+export function UserAvatar({
+  photoUrl,
+  photoThumbUrl,
+  fallbackPhotoUrl,
+  className,
+  name,
+  sizes = "80px",
+}: UserAvatarProps) {
   const primary = resolveUserPhotoUrl(photoUrl, name);
+  const thumb = resolveUserPhotoUrl(photoThumbUrl, name);
   const fallbackRaw = resolveUserPhotoUrl(fallbackPhotoUrl, name);
+  const srcSet =
+    thumb && primary && thumb !== primary ? `${thumb} 128w, ${primary} 256w` : undefined;
   const fallback =
     fallbackRaw && primary && fallbackRaw === primary ? null : fallbackRaw;
   const [primaryFailed, setPrimaryFailed] = useState(false);
@@ -39,9 +52,12 @@ export function UserAvatar({ photoUrl, fallbackPhotoUrl, className, name }: User
       <img
         key={src}
         src={src}
+        srcSet={src === primary ? srcSet : undefined}
+        sizes={src === primary && srcSet ? sizes : undefined}
         alt={name || "User"}
         className={cn("object-cover bg-[var(--avatar-bg)]", className)}
         decoding="async"
+        loading="lazy"
         onError={() => {
           if (primary && src === primary) {
             setPrimaryFailed(true);

@@ -64,34 +64,67 @@ def _avatar_url_query(user) -> str:
     return ""
 
 
+def _stored_media_public_url_or_api(
+    user,
+    *,
+    storage_name: str,
+    api_path: str,
+) -> str | None:
+    query = _avatar_url_query(user)
+    if not storage_name:
+        return None
+    try:
+        from django.core.files.storage import default_storage
+
+        from config.storage_backends import stored_media_public_url
+
+        if default_storage.exists(storage_name):
+            pub = (stored_media_public_url(storage_name) or "").strip()
+            if pub.startswith("https://"):
+                return f"{pub}{query}" if query else pub
+            return f"{api_path}{query}" if query else api_path
+    except Exception:  # noqa: BLE001
+        logger.debug("user_avatar_cdn_url_failed user=%s", user.id, exc_info=True)
+    return f"{api_path}{query}" if query else api_path
+
+
 def user_avatar_public_url(user) -> str | None:
-    """HTTPS CDN when stored on R2; else same-origin /api/users/…/avatar."""
+    """Preview WebP (256px) — profile and detail surfaces."""
     tid = getattr(user, "telegram_id", None)
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
-    base = f"/api/users/{int(user.id)}/avatar"
-    query = _avatar_url_query(user)
-
     if not tid and not _has_stored_photo(user) and not rev:
         return None
-
     photo_name = _stored_photo_name(user)
     if photo_name:
-        try:
-            from django.core.files.storage import default_storage
-
-            from config.storage_backends import stored_media_public_url
-
-            if default_storage.exists(photo_name):
-                pub = (stored_media_public_url(photo_name) or "").strip()
-                if pub.startswith("https://"):
-                    return f"{pub}{query}" if query else pub
-                return f"{base}{query}" if query else base
-        except Exception:  # noqa: BLE001
-            logger.debug("user_avatar_cdn_url_failed user=%s", user.id, exc_info=True)
-
+        url = _stored_media_public_url_or_api(
+            user,
+            storage_name=photo_name,
+            api_path=f"/api/users/{int(user.id)}/avatar",
+        )
+        if url:
+            return url
     if tid or _has_stored_photo(user) or rev:
-        return f"{base}{query}" if query else base
+        q = _avatar_url_query(user)
+        base = f"/api/users/{int(user.id)}/avatar"
+        return f"{base}{q}" if q else base
     return None
+
+
+def user_avatar_thumb_public_url(user) -> str | None:
+    """Thumb WebP (128px) — leaderboard / dense lists."""
+    from .avatar_media import avatar_thumb_storage_name
+
+    if not _has_stored_photo(user):
+        return None
+    thumb_name = avatar_thumb_storage_name(int(user.id))
+    url = _stored_media_public_url_or_api(
+        user,
+        storage_name=thumb_name,
+        api_path=f"/api/users/{int(user.id)}/avatar/thumb",
+    )
+    if url:
+        return url
+    return user_avatar_public_url(user)
 
 
 def user_avatar_api_path(user) -> str | None:
@@ -99,7 +132,7 @@ def user_avatar_api_path(user) -> str | None:
 
 
 def user_avatar_leaderboard_url(user) -> str | None:
-    return user_avatar_public_url(user)
+    return user_avatar_thumb_public_url(user)
 
 
 def _bytes_cache_key(user_id: int) -> str:
@@ -127,6 +160,19 @@ def _cache_set_avatar_bytes(user_id: int, data: bytes, content_type: str) -> Non
         logger.debug("user_avatar_bytes_cache_set_failed user=%s", user_id, exc_info=True)
 
 
+def _delete_avatar_sidecar_files(user_id: int) -> None:
+    from django.core.files.storage import default_storage
+
+    from .avatar_media import avatar_thumb_storage_name
+
+    thumb = avatar_thumb_storage_name(user_id)
+    try:
+        if default_storage.exists(thumb):
+            default_storage.delete(thumb)
+    except Exception:  # noqa: BLE001
+        logger.debug("avatar_thumb_delete_failed user=%s", user_id, exc_info=True)
+
+
 def clear_user_profile_photo(user) -> list[str]:
     updated: list[str] = []
     if getattr(user, "profile_photo", None):
@@ -136,6 +182,7 @@ def clear_user_profile_photo(user) -> list[str]:
             logger.debug("profile_photo_delete_failed user=%s", user.id, exc_info=True)
         user.profile_photo = None
         updated.append("profile_photo")
+    _delete_avatar_sidecar_files(int(user.id))
     rev = (user.telegram_photo_revision or "").strip()
     if rev:
         user.telegram_photo_revision = ""
@@ -162,7 +209,14 @@ def nudge_profile_photo_sync(user) -> None:
     if not getattr(user, "telegram_id", None):
         return
     stored = (_stored_photo_name(user) or "").lower()
-    if stored and not stored.endswith(".svg"):
+    if stored.endswith(".webp"):
+        from django.core.files.storage import default_storage
+
+        from .avatar_media import avatar_thumb_storage_name
+
+        if default_storage.exists(avatar_thumb_storage_name(int(user.id))):
+            return
+    elif stored and not stored.endswith(".svg"):
         return
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
     if not rev:
@@ -347,20 +401,48 @@ def _guess_content_type(url: str, data: bytes) -> str:
 
 
 def persist_profile_photo(user, *, target_revision: str, data: bytes, content_type: str) -> None:
-    ext = ".jpg"
-    if "png" in content_type:
-        ext = ".png"
-    elif "webp" in content_type:
-        ext = ".webp"
-    elif "svg" in content_type:
-        ext = ".svg"
-    name = f"u{int(user.id)}{ext}"
+    from django.core.files.storage import default_storage
+
+    from .avatar_media import (
+        avatar_preview_storage_name,
+        avatar_thumb_storage_name,
+        raster_avatar_webp_variants,
+    )
+
+    uid = int(user.id)
     if getattr(user, "profile_photo", None):
         try:
             user.profile_photo.delete(save=False)
         except Exception:  # noqa: BLE001
             pass
-    user.profile_photo.save(name, ContentFile(data), save=False)
+    _delete_avatar_sidecar_files(uid)
+
+    ct = (content_type or "").lower()
+    if "svg" in ct or _guess_content_type("", data) == "image/svg+xml":
+        name = f"u{uid}.svg"
+        user.profile_photo.save(name, ContentFile(data), save=False)
+    else:
+        variants = raster_avatar_webp_variants(data)
+        if not variants:
+            ext = ".jpg"
+            if "png" in ct:
+                ext = ".png"
+            elif "webp" in ct:
+                ext = ".webp"
+            name = f"u{uid}{ext}"
+            user.profile_photo.save(name, ContentFile(data), save=False)
+        else:
+            thumb_bytes, preview_bytes = variants
+            preview_name = avatar_preview_storage_name(uid)
+            thumb_name = avatar_thumb_storage_name(uid)
+            user.profile_photo.save(
+                preview_name.rsplit("/", 1)[-1],
+                ContentFile(preview_bytes),
+                save=False,
+            )
+            if user.profile_photo.name != preview_name:
+                user.profile_photo.name = preview_name
+            default_storage.save(thumb_name, ContentFile(thumb_bytes))
     user.telegram_photo_revision = (target_revision or "")[:128]
     user.profile_photo_updated_at = timezone.now()
     user.save(
@@ -371,6 +453,10 @@ def persist_profile_photo(user, *, target_revision: str, data: bytes, content_ty
         ]
     )
     try:
+        cache.delete(_bytes_cache_key(uid))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         from .event_bus import publish_leaderboard_updated
         from .leaderboards import invalidate_leaderboards_cache
 
@@ -378,6 +464,46 @@ def persist_profile_photo(user, *, target_revision: str, data: bytes, content_ty
         publish_leaderboard_updated()
     except Exception:  # noqa: BLE001
         pass
+
+
+def reencode_stored_user_avatars(*, limit: int = 0) -> dict[str, int]:
+    """Re-render stored raster avatars to WebP thumb + preview (in-place migration)."""
+    from .models import User
+
+    qs = User.objects.exclude(profile_photo="").order_by("id")
+    if limit > 0:
+        qs = qs[:limit]
+    upgraded = 0
+    skipped = 0
+    failed = 0
+    for user in qs.iterator():
+        name = (_stored_photo_name(user) or "").lower()
+        if not name or name.endswith(".svg"):
+            skipped += 1
+            continue
+        from django.core.files.storage import default_storage
+
+        from .avatar_media import avatar_thumb_storage_name
+
+        if name.endswith(".webp") and default_storage.exists(
+            avatar_thumb_storage_name(int(user.id))
+        ):
+            skipped += 1
+            continue
+        try:
+            with user.profile_photo.open("rb") as fh:
+                raw = fh.read()
+            if not raw:
+                failed += 1
+                continue
+            ct = _guess_content_type(name, raw)
+            rev = (user.telegram_photo_revision or "").strip() or _bytes_fingerprint(raw)
+            persist_profile_photo(user, target_revision=rev, data=raw, content_type=ct)
+            upgraded += 1
+        except Exception:  # noqa: BLE001
+            failed += 1
+            logger.exception("reencode_user_avatar_failed user=%s", user.id)
+    return {"upgraded": upgraded, "skipped": skipped, "failed": failed}
 
 
 def sync_user_profile_photo(
@@ -398,7 +524,14 @@ def sync_user_profile_photo(
     current = (user.telegram_photo_revision or "").strip()
     if current == target and user.profile_photo:
         stored = (_stored_photo_name(user) or "").lower()
-        if stored and not stored.endswith(".svg"):
+        if stored.endswith(".webp"):
+            from django.core.files.storage import default_storage
+
+            from .avatar_media import avatar_thumb_storage_name
+
+            if default_storage.exists(avatar_thumb_storage_name(int(user.id))):
+                return {"ok": True, "skipped": True, "reason": "already_synced"}
+        elif stored.endswith(".svg"):
             return {"ok": True, "skipped": True, "reason": "already_synced"}
 
     payload = fetch_profile_photo_bytes(
@@ -411,8 +544,27 @@ def sync_user_profile_photo(
 
     data, content_type = payload
     persist_profile_photo(user, target_revision=target, data=data, content_type=content_type)
-    _cache_set_avatar_bytes(user.id, data, content_type)
+    stored = user_profile_photo_bytes(user, allow_fetch=False)
+    if stored:
+        _cache_set_avatar_bytes(user.id, stored[0], stored[1])
     return {"ok": True, "user_id": user.id, "revision": target}
+
+
+def user_profile_photo_thumb_bytes(user) -> tuple[bytes, str] | None:
+    from django.core.files.storage import default_storage
+
+    from .avatar_media import avatar_thumb_storage_name
+
+    thumb_name = avatar_thumb_storage_name(int(user.id))
+    try:
+        if default_storage.exists(thumb_name):
+            with default_storage.open(thumb_name, "rb") as fh:
+                data = fh.read()
+            if data:
+                return data, "image/webp"
+    except Exception:  # noqa: BLE001
+        logger.debug("profile_photo_thumb_read_failed user=%s", user.id, exc_info=True)
+    return user_profile_photo_bytes(user, allow_fetch=False)
 
 
 def user_profile_photo_bytes(user, *, allow_fetch: bool = True) -> tuple[bytes, str] | None:

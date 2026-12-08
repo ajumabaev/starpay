@@ -53,6 +53,7 @@ export type Me = {
   onboarding_elements_seen?: string[];
   /** Stored profile photo (`/api/users/{id}/avatar?v=…`); preferred over client TG CDN. */
   avatar_url?: string | null;
+  avatar_thumb_url?: string | null;
 };
 
 export type PublicConfig = {
@@ -126,6 +127,8 @@ type AuthContextValue = {
   setLocale: (locale: Locale) => void;
   /** Stored / API avatar from ``/me`` (not merged with Telegram CDN). */
   photoUrl: string | null;
+  /** 128px WebP variant when available. */
+  photoThumbUrl: string | null;
   /** Telegram initData userpic (+ open-web warm-up) when stored avatar is missing or fails. */
   telegramPhotoUrl: string | null;
   publicConfig: PublicConfig | null;
@@ -681,8 +684,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const storedAvatar = (user?.avatar_url || "").trim() || null;
+  const storedAvatarThumb = (user?.avatar_thumb_url || "").trim() || null;
   const tgPhoto = (photoUrl || "").trim() || null;
   const avatarUrl = resolveUserPhotoUrl(storedAvatar, profileDisplayName);
+  const avatarThumbUrl = resolveUserPhotoUrl(storedAvatarThumb, profileDisplayName);
   const tgResolved = resolveUserPhotoUrl(tgPhoto, profileDisplayName);
   const browserResolved =
     isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);
@@ -691,8 +696,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const telegramPhotoUrl = storedAvatar ? null : telegramPhotoUrlRaw;
 
   useEffect(() => {
+    warmImageUrl(storedAvatarThumb || storedAvatar);
     warmImageUrl(storedAvatar);
-  }, [storedAvatar]);
+  }, [storedAvatar, storedAvatarThumb]);
 
   const value = useMemo(
     () => ({
@@ -700,6 +706,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       locale,
       setLocale,
       photoUrl: avatarUrl,
+      photoThumbUrl: avatarThumbUrl,
       telegramPhotoUrl,
       publicConfig,
       refreshMe,
@@ -711,6 +718,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       locale,
       setLocale,
       avatarUrl,
+      avatarThumbUrl,
       telegramPhotoUrl,
       publicConfig,
       refreshMe,

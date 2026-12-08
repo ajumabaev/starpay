@@ -21,7 +21,7 @@ function resolveDisplayName(user: {
 }
 
 export function ProfileUserCard({ className }: { className?: string }) {
-  const { user, photoUrl, telegramPhotoUrl } = useAuth();
+  const { user, photoUrl, photoThumbUrl, telegramPhotoUrl } = useAuth();
   const { name, username } = resolveDisplayName(user);
 
   return (
@@ -29,9 +29,11 @@ export function ProfileUserCard({ className }: { className?: string }) {
       <div className="h-[76px] w-[76px] shrink-0 overflow-hidden rounded-full">
         <UserAvatar
           photoUrl={photoUrl}
+          photoThumbUrl={photoThumbUrl}
           fallbackPhotoUrl={telegramPhotoUrl}
           name={name}
           className="h-full w-full"
+          sizes="76px"
         />
       </div>
       <div className="min-w-0 flex-1">

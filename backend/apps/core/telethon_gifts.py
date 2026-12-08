@@ -420,12 +420,12 @@ def recipient_profile_photo_bytes(telegram_id: int, account: Account | None = No
     tid = int(telegram_id or 0)
     if tid <= 0:
         return None
-    cache_key = f"recipient_photo_v1:{tid}"
+    cache_key = f"recipient_photo_v2:{tid}"
     cached = cache.get(cache_key)
     if cached == "__missing__":
         return None
     if isinstance(cached, (bytes, bytearray)) and cached:
-        return bytes(cached), "image/jpeg"
+        return bytes(cached), "image/webp"
 
     acc = account or _gift_ops_account()
     if not acc:
@@ -439,8 +439,16 @@ def recipient_profile_photo_bytes(telegram_id: int, account: Account | None = No
     if not data:
         cache.set(cache_key, "__missing__", timeout=RECIPIENT_PHOTO_NEGATIVE_TTL)
         return None
+    from .avatar_media import raster_avatar_webp_variants
+
+    encoded = raster_avatar_webp_variants(data)
+    if encoded:
+        data = encoded[0]
+        content_type = "image/webp"
+    else:
+        content_type = "image/jpeg"
     cache.set(cache_key, data, timeout=RECIPIENT_PHOTO_CACHE_TTL)
-    return data, "image/jpeg"
+    return data, content_type
 
 
 async def _send_gift_async(

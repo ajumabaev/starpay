@@ -325,6 +325,7 @@ function PrizeLeaderboardRow({
             name={entry.name}
             /* Desktop list panel uses elevated rows — default avatar must not match them. */
             className="size-full rounded-full lg:bg-surface"
+            sizes="40px"
           />
         </span>
         <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
@@ -389,7 +390,13 @@ export function HomeLeaderboardCard({
 }: {
   onReadyChange?: (ready: boolean) => void;
 }) {
-  const { locale, user, publicConfig, photoUrl: meAvatarUrl } = useAuth();
+  const {
+    locale,
+    user,
+    publicConfig,
+    photoUrl: meAvatarUrl,
+    photoThumbUrl: meAvatarThumbUrl,
+  } = useAuth();
   const { currencyId } = useAppCurrency();
   const browserDesktop = useBrowserDesktopShell();
   const t = dictionaries[locale];
@@ -740,7 +747,7 @@ export function HomeLeaderboardCard({
                   currencyId={currencyId}
                   publicConfig={publicConfig}
                   showPrize={showPrizeColumn}
-                  meStoredAvatar={meAvatarUrl}
+                  meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
                 />
               );
             })}
@@ -777,7 +784,7 @@ export function HomeLeaderboardCard({
               currencyId={currencyId}
               publicConfig={publicConfig}
               showPrize={showPrizeColumn}
-              meStoredAvatar={meAvatarUrl}
+              meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
             />
           </div>
         </div>

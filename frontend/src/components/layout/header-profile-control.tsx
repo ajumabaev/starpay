@@ -25,7 +25,7 @@ export function HeaderProfileControl({
   label,
   className,
 }: HeaderProfileControlProps) {
-  const { user, telegramPhotoUrl } = useAuth();
+  const { user, photoThumbUrl, telegramPhotoUrl } = useAuth();
   const avatarFallback = fallbackPhotoUrl ?? telegramPhotoUrl;
   const desktopBrowser = useBrowserDesktopShell();
   const useAccountLayer = desktopBrowser && Boolean(user) && !isTelegramMiniApp();
@@ -53,9 +53,11 @@ export function HeaderProfileControl({
         >
           <UserAvatar
             photoUrl={photoUrl}
+            photoThumbUrl={photoThumbUrl}
             fallbackPhotoUrl={avatarFallback}
             name={name}
             className="h-full w-full rounded-full"
+            sizes="40px"
           />
         </button>
         <DesktopAccountMenu
@@ -80,9 +82,11 @@ export function HeaderProfileControl({
     >
       <UserAvatar
         photoUrl={photoUrl}
+        photoThumbUrl={photoThumbUrl}
         fallbackPhotoUrl={avatarFallback}
         name={name}
         className="h-full w-full rounded-full"
+        sizes="40px"
       />
     </LocalizedLink>
   );
