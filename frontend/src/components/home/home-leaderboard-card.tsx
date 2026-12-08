@@ -9,7 +9,6 @@ import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ShrinkToFitText } from "@/components/ui/shrink-to-fit-text";
 import { Spinner } from "@/components/ui/spinner";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import {
@@ -633,9 +632,9 @@ export function HomeLeaderboardCard({
               <ChartLine size={22} weight="bold" />
             </span>
             <div className="min-w-0 flex-1">
-              <ShrinkToFitText as="p" className="font-semibold text-foreground">
+              <p className="text-base font-semibold leading-snug text-foreground">
                 {t.leaderboardTitle}
-              </ShrinkToFitText>
+              </p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {t.leaderboardSubtitle}
               </p>
@@ -691,9 +690,9 @@ export function HomeLeaderboardCard({
                 className="ml-1 shrink-0 text-primary"
                 aria-hidden
               />
-              <ShrinkToFitText className="min-w-0 flex-1 font-semibold text-foreground">
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
                 {t.leaderboardColBuyers}
-              </ShrinkToFitText>
+              </span>
               <button
                 type="button"
                 className={cn(

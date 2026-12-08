@@ -76,4 +76,4 @@ Logs should show `fragment_curl_cffi_http ... mode=proxy`, not only `mode=direct
 
 ## Memory
 
-Prod overlay (`docker-compose.prod.yml`) caps the StarPay stack ≈ **1.7G** (db 256, redis 96, backend 400, celery 280+96, humo_monitor 128, bot 96, frontend 320, app-caddy 64) so OS + `caddy-proxy` (96m) + idle runner fit in **2G** — same tier as ds-store (`deploy/VPS.md` there).
+Prod overlay (`docker-compose.prod.yml`) caps the StarPay stack ≈ **3.0G** (db 512, redis 192, backend 768, celery worker 512+beat 128, humo_monitor 192, bot 128, frontend 512, app-caddy 96) on a **4G** VPS with ds-store stopped — leaves room for OS, `caddy-proxy`, and the GitHub runner.
