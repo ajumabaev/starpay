@@ -287,15 +287,18 @@ def persist_proxy_download_bytes(
     field = {"preview": "preview", "thumb": "thumb", "animated": "animated"}[slot]
 
     with transaction.atomic():
-        locked = (
-            TelegramGift.objects.select_for_update()
-            .select_related("media_revision")
-            .filter(pk=gift.pk)
-            .first()
-        )
+        # Lock only TelegramGift — select_related(media_revision) + FOR UPDATE breaks on PG
+        # when media_revision_id is null (outer join).
+        locked = TelegramGift.objects.select_for_update().filter(pk=gift.pk).first()
         if not locked:
             return False
-        rev = locked.media_revision
+        rev = None
+        if locked.media_revision_id:
+            rev = (
+                GiftMediaRevision.objects.select_for_update()
+                .filter(pk=locked.media_revision_id)
+                .first()
+            )
         if rev is None:
             create_kwargs: dict[str, Any] = {
                 "gift": locked,
