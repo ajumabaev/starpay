@@ -115,9 +115,9 @@ def _attach_avatar_urls(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for row in rows:
         uid = int(row["user_id"])
         user = users.get(uid)
-        photo_url = user_avatar_leaderboard_url(user) if user else None
-        if user and photo_url:
+        if user:
             nudge_profile_photo_sync(user)
+        photo_url = user_avatar_leaderboard_url(user) if user else None
         merged = dict(row)
         merged["photo_url"] = photo_url
         out.append(merged)

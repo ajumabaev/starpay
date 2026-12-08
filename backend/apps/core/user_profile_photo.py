@@ -55,12 +55,21 @@ def _has_stored_photo(user) -> bool:
     return bool(_stored_photo_name(user))
 
 
-def user_avatar_api_path(user) -> str | None:
-    """Public avatar URL — CDN when on R2, else same-origin API (streams disk/R2)."""
+def _avatar_url_query(user) -> str:
+    rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    if rev:
+        return f"?v={rev}"
+    if _has_stored_photo(user):
+        return "?v=stored"
+    return ""
+
+
+def user_avatar_public_url(user) -> str | None:
+    """HTTPS CDN when stored on R2; else same-origin /api/users/…/avatar."""
     tid = getattr(user, "telegram_id", None)
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
     base = f"/api/users/{int(user.id)}/avatar"
-    query = f"?v={rev}" if rev else ("?v=stored" if _has_stored_photo(user) else "")
+    query = _avatar_url_query(user)
 
     if not tid and not _has_stored_photo(user) and not rev:
         return None
@@ -68,17 +77,14 @@ def user_avatar_api_path(user) -> str | None:
     photo_name = _stored_photo_name(user)
     if photo_name:
         try:
-            from django.conf import settings
             from django.core.files.storage import default_storage
 
-            if default_storage.exists(photo_name):
-                from config.storage_backends import public_object_in_r2, stored_media_public_url
+            from config.storage_backends import stored_media_public_url
 
-                if getattr(settings, "USE_R2_MEDIA", False) and public_object_in_r2(photo_name):
-                    cdn = stored_media_public_url(photo_name)
-                    if cdn and cdn.startswith("https://"):
-                        suffix = f"?v={rev}" if rev else "?v=stored"
-                        return f"{cdn}{suffix}"
+            if default_storage.exists(photo_name):
+                pub = (stored_media_public_url(photo_name) or "").strip()
+                if pub.startswith("https://"):
+                    return f"{pub}{query}" if query else pub
                 return f"{base}{query}" if query else base
         except Exception:  # noqa: BLE001
             logger.debug("user_avatar_cdn_url_failed user=%s", user.id, exc_info=True)
@@ -88,18 +94,12 @@ def user_avatar_api_path(user) -> str | None:
     return None
 
 
+def user_avatar_api_path(user) -> str | None:
+    return user_avatar_public_url(user)
+
+
 def user_avatar_leaderboard_url(user) -> str | None:
-    """Same-origin avatar URL for public lists — reliable stream/CDN miss fallback in one hop."""
-    tid = getattr(user, "telegram_id", None)
-    rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
-    if not tid and not _has_stored_photo(user) and not rev:
-        return None
-    base = f"/api/users/{int(user.id)}/avatar"
-    if rev:
-        return f"{base}?v={rev}"
-    if _has_stored_photo(user):
-        return f"{base}?v=stored"
-    return base
+    return user_avatar_public_url(user)
 
 
 def _bytes_cache_key(user_id: int) -> str:
@@ -161,7 +161,8 @@ def nudge_profile_photo_sync(user) -> None:
     """After spend / leaderboard visibility — Celery fetch if DB avatar still missing."""
     if not getattr(user, "telegram_id", None):
         return
-    if _has_stored_photo(user):
+    stored = (_stored_photo_name(user) or "").lower()
+    if stored and not stored.endswith(".svg"):
         return
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
     if not rev:

@@ -13,6 +13,7 @@ from apps.core.user_profile_photo import (
     normalize_photo_revision,
     maybe_schedule_profile_photo_sync,
     user_avatar_api_path,
+    user_avatar_public_url,
 )
 
 
@@ -66,6 +67,28 @@ class FetchProfilePhotoBytesTests(SimpleTestCase):
 
 
 class UserAvatarPathTests(SimpleTestCase):
+    def test_cdn_when_file_on_r2(self):
+        user = SimpleNamespace(
+            id=3,
+            telegram_photo_revision="rev1",
+            profile_photo=SimpleNamespace(name="users/avatars/u3.jpg"),
+            telegram_id=11,
+        )
+
+        def exists(name):
+            return name == "users/avatars/u3.jpg"
+
+        with patch("django.core.files.storage.default_storage.exists", side_effect=exists):
+            with patch(
+                "config.storage_backends.stored_media_public_url",
+                return_value="https://media.market.jumabaev.com/users/avatars/u3.jpg",
+            ):
+                url = user_avatar_public_url(user)
+        self.assertEqual(
+            url,
+            "https://media.market.jumabaev.com/users/avatars/u3.jpg?v=rev1",
+        )
+
     def test_none_without_photo(self):
         user = SimpleNamespace(id=5, telegram_photo_revision="", profile_photo=None, telegram_id=None)
         self.assertIsNone(user_avatar_api_path(user))

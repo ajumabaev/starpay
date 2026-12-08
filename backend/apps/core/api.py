@@ -830,34 +830,15 @@ def me(request):
 
 @router.get("/me/avatar")
 def me_avatar(request):
-    """Avatar URL for open web — prefers stored file, then Fragment (legacy warm-up)."""
+    """Avatar URL for open web — stored CDN or API path only (no t.me userpic redirects)."""
+    from .user_profile_photo import nudge_profile_photo_sync
+
     user = _require_user(request)
     stored = _user_avatar_url(user)
     if stored:
         return {"photo_url": stored}
-
-    handle = (user.telegram_username or "").strip().lstrip("@").lower()
-    if not handle:
-        return {"photo_url": None}
-
-    from django.core.cache import cache
-
-    cache_key = f"me_fragment_avatar_v1:{handle}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return {"photo_url": cached or None}
-
-    photo_url: str | None = None
-    try:
-        info = lookup_stars_recipient(handle)
-        raw = (info.get("photo_url") or "").strip()
-        if raw.startswith("http://") or raw.startswith("https://"):
-            photo_url = raw
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("me_avatar_fragment_lookup_failed handle=%s err=%s", handle, exc)
-
-    cache.set(cache_key, photo_url or "", timeout=21600 if photo_url else 1800)
-    return {"photo_url": photo_url}
+    nudge_profile_photo_sync(user)
+    return {"photo_url": None}
 
 
 @router.get("/me/channel-subscription")

@@ -1,5 +1,5 @@
 import { isDesignMode } from "@/lib/design-mode";
-import { toAbsoluteAvatarUrl } from "@/lib/user-avatar-url";
+import { isTelegramUserpicCdnUrl, toAbsoluteAvatarUrl } from "@/lib/user-avatar-url";
 
 /** Design-mode placeholder when API avatars are not served (img cannot use designMockFetch). */
 export function designPlaceholderAvatarUrl(name: string): string {
@@ -13,6 +13,9 @@ export function resolveUserPhotoUrl(
 ): string | null {
   const raw = (photoUrl || "").trim();
   if (!raw) return null;
+  if (isTelegramUserpicCdnUrl(raw)) {
+    return null;
+  }
   if (isDesignMode() && raw.startsWith("/api/users/")) {
     return designPlaceholderAvatarUrl(name || "User");
   }
