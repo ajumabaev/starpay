@@ -12,8 +12,10 @@ from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from .photo_urls import (
+    decode_inline_photo_data_url,
     http_photo_source_url as _http_photo_source_url,
     is_inline_placeholder_photo_url,
+    svg_visual_fingerprint,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,32 @@ def _fragment_warm_handle_key(username: str) -> str:
 
 def _fragment_recipient_rate_limit_key(handle: str) -> str:
     return f"{_FRAGMENT_WARM_RATE_PREFIX}{_fragment_warm_handle_key(handle)}"
+
+
+def _user_name_revision_key(user) -> str:
+    first = (getattr(user, "telegram_first_name", None) or "").strip().casefold()
+    last = (getattr(user, "telegram_last_name", None) or "").strip().casefold()
+    return f"{first}|{last}"
+
+
+def placeholder_photo_revision(
+    user,
+    *,
+    photo_url: str | None = None,
+    svg_data: bytes | None = None,
+) -> str:
+    """Revision for default avatars: name + SVG visuals (color / letter shapes)."""
+    import hashlib
+
+    if svg_data is None and photo_url:
+        decoded = decode_inline_photo_data_url(photo_url)
+        if decoded:
+            svg_data = decoded[0]
+    if not svg_data:
+        return ""
+    name_key = _user_name_revision_key(user)
+    svg_key = svg_visual_fingerprint(svg_data)
+    return hashlib.sha256(f"ph:{name_key}:{svg_key}".encode()).hexdigest()[:32]
 
 
 def normalize_photo_revision(photo_url: str | None) -> str:
@@ -301,7 +329,17 @@ def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
     photo_url = (info.get("photo_url") or "").strip()
     placeholder = bool(info.get("photo_is_placeholder")) or is_inline_placeholder_photo_url(photo_url)
     if placeholder:
-        if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
+        rev = placeholder_photo_revision(user, photo_url=photo_url or None)
+        current = (getattr(user, "telegram_photo_revision", None) or "").strip()
+        needs = (
+            not _has_stored_photo(user)
+            or _stored_photo_is_legacy_placeholder_svg(user)
+            or avatar_needs_webp_upgrade(user)
+            or (rev and rev != current)
+        )
+        if needs and photo_url:
+            _enqueue_profile_photo_sync(user, rev or _RASTER_SYNC_REVISION, photo_url)
+        elif needs:
             _enqueue_raster_avatar_sync(user)
         return
     fragment_rev = normalize_photo_revision(photo_url) if photo_url else ""
@@ -323,7 +361,14 @@ def refresh_profile_photo_from_fragment_sync(user_id: int) -> None:
 
     user = (
         User.objects.filter(pk=int(user_id))
-        .only("id", "telegram_username", "telegram_photo_revision", "profile_photo")
+        .only(
+            "id",
+            "telegram_username",
+            "telegram_first_name",
+            "telegram_last_name",
+            "telegram_photo_revision",
+            "profile_photo",
+        )
         .first()
     )
     if not user:
@@ -416,8 +461,16 @@ def maybe_schedule_profile_photo_sync(user, tg_user: Mapping[str, Any]) -> None:
     """Enqueue download when initData / login payload shows a new userpic revision."""
     photo_url = (tg_user.get("photo_url") or "").strip()
     if photo_url and is_inline_placeholder_photo_url(photo_url):
-        if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
-            _enqueue_raster_avatar_sync(user)
+        rev = placeholder_photo_revision(user, photo_url=photo_url)
+        current = (getattr(user, "telegram_photo_revision", None) or "").strip()
+        needs = (
+            not _has_stored_photo(user)
+            or _stored_photo_is_legacy_placeholder_svg(user)
+            or avatar_needs_webp_upgrade(user)
+            or (rev and rev != current)
+        )
+        if needs:
+            _enqueue_profile_photo_sync(user, rev or _RASTER_SYNC_REVISION, photo_url)
         return
     target = normalize_photo_revision(photo_url)
     current = (getattr(user, "telegram_photo_revision", None) or "").strip()
@@ -501,19 +554,32 @@ def _bot_profile_photo_bytes(token: str, telegram_id: int) -> bytes | None:
     return _download_url(url)
 
 
-def _fragment_photo_bytes(username: str) -> bytes | None:
+def _fragment_recipient_photo_url_raw(username: str) -> str | None:
     handle = (username or "").strip().lstrip("@")
     if not handle:
         return None
     try:
-        from .fragment_client import lookup_stars_recipient
+        from .fragment_client import cached_stars_recipient, lookup_stars_recipient
 
-        info = lookup_stars_recipient(handle)
+        info = cached_stars_recipient(handle) or lookup_stars_recipient(handle)
+        if not isinstance(info, dict):
+            return None
         raw = (info.get("photo_url") or "").strip()
-        if raw.startswith("http://") or raw.startswith("https://"):
-            return _download_url(raw)
+        return raw or None
     except Exception:  # noqa: BLE001
         logger.debug("profile_photo_fragment_failed handle=%s", handle, exc_info=True)
+        return None
+
+
+def _fragment_photo_bytes(username: str) -> bytes | None:
+    raw = _fragment_recipient_photo_url_raw(username)
+    if not raw:
+        return None
+    if raw.startswith("http://") or raw.startswith("https://"):
+        return _download_url(raw)
+    decoded = decode_inline_photo_data_url(raw)
+    if decoded:
+        return decoded[0]
     return None
 
 
@@ -590,6 +656,19 @@ def fetch_profile_photo_bytes(
         data = _download_url(url)
         if data:
             return data, _guess_content_type(url, data)
+
+    raw_src = (source_url or "").strip()
+    inline = decode_inline_photo_data_url(raw_src)
+    if inline:
+        return inline
+
+    if not _http_photo_source_url(raw_src):
+        frag_raw = _fragment_recipient_photo_url_raw(telegram_username or "")
+        if frag_raw and is_inline_placeholder_photo_url(frag_raw):
+            frag_inline = decode_inline_photo_data_url(frag_raw)
+            if frag_inline:
+                return frag_inline
+
     return None
 
 
@@ -611,6 +690,7 @@ def persist_profile_photo(user, *, target_revision: str, data: bytes, content_ty
         avatar_preview_storage_name,
         avatar_thumb_storage_name,
         raster_avatar_webp_variants,
+        rasterize_svg_webp_variants,
     )
 
     uid = int(user.id)
@@ -622,9 +702,24 @@ def persist_profile_photo(user, *, target_revision: str, data: bytes, content_ty
     _delete_avatar_sidecar_files(uid)
 
     ct = (content_type or "").lower()
-    if "svg" in ct or _guess_content_type("", data) == "image/svg+xml":
-        name = f"u{uid}.svg"
-        user.profile_photo.save(name, ContentFile(data), save=False)
+    is_svg = "svg" in ct or _guess_content_type("", data) == "image/svg+xml"
+    if is_svg:
+        variants = rasterize_svg_webp_variants(data)
+        if variants:
+            thumb_bytes, preview_bytes = variants
+            preview_name = avatar_preview_storage_name(uid)
+            thumb_name = avatar_thumb_storage_name(uid)
+            user.profile_photo.save(
+                preview_name.rsplit("/", 1)[-1],
+                ContentFile(preview_bytes),
+                save=False,
+            )
+            if user.profile_photo.name != preview_name:
+                user.profile_photo.name = preview_name
+            default_storage.save(thumb_name, ContentFile(thumb_bytes))
+        else:
+            name = f"u{uid}.svg"
+            user.profile_photo.save(name, ContentFile(data), save=False)
     else:
         variants = raster_avatar_webp_variants(data)
         if not variants:
@@ -729,7 +824,7 @@ def sync_user_profile_photo(
     payload = fetch_profile_photo_bytes(
         telegram_id=user.telegram_id,
         telegram_username=user.telegram_username,
-        source_url=_http_photo_source_url(source_url),
+        source_url=(source_url or "").strip() or None,
     )
     if not payload:
         return {"ok": False, "error": "fetch_failed"}
@@ -840,7 +935,9 @@ def probe_profile_photo_sources(
         "bot_api": "skipped",
         "telethon": "skipped",
         "fragment_https": "skipped",
+        "fragment_data_svg": "skipped",
         "initdata_url": "skipped",
+        "initdata_data_svg": "skipped",
     }
 
     if tid > 0:
@@ -867,9 +964,19 @@ def probe_profile_photo_sources(
         else:
             out["telethon"] = "empty"
 
-    frag = _fragment_photo_bytes(handle)
-    if frag:
-        out["fragment_https"] = f"ok:{len(frag)}"
+    frag_raw = _fragment_recipient_photo_url_raw(handle)
+    if frag_raw and (frag_raw.startswith("http://") or frag_raw.startswith("https://")):
+        data = _download_url(frag_raw)
+        if data:
+            out["fragment_https"] = f"ok:{len(data)}"
+        else:
+            out["fragment_https"] = "fetch_failed"
+    elif frag_raw and is_inline_placeholder_photo_url(frag_raw):
+        decoded = decode_inline_photo_data_url(frag_raw)
+        if decoded:
+            out["fragment_data_svg"] = f"ok:{len(decoded[0])}"
+        else:
+            out["fragment_data_svg"] = "decode_failed"
     else:
         out["fragment_https"] = "empty"
 
@@ -880,6 +987,13 @@ def probe_profile_photo_sources(
             out["initdata_url"] = f"ok:{len(data)}"
         else:
             out["initdata_url"] = "fetch_failed"
+    raw_src = (source_url or "").strip()
+    if is_inline_placeholder_photo_url(raw_src):
+        decoded = decode_inline_photo_data_url(raw_src)
+        if decoded:
+            out["initdata_data_svg"] = f"ok:{len(decoded[0])}"
+        else:
+            out["initdata_data_svg"] = "decode_failed"
     return out
 
 

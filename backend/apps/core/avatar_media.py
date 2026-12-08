@@ -49,6 +49,22 @@ def _encode_webp(img) -> bytes | None:
     return data if data else None
 
 
+def rasterize_svg_webp_variants(svg_data: bytes) -> tuple[bytes, bytes] | None:
+    """Rasterize Telegram / Fragment placeholder SVG to thumb + preview WebP."""
+    if not svg_data or len(svg_data) > 512 * 1024:
+        return None
+    try:
+        import cairosvg
+
+        png = cairosvg.svg2png(bytestring=svg_data, output_width=AVATAR_PREVIEW_EDGE)
+        if not png:
+            return None
+        return raster_avatar_webp_variants(png)
+    except Exception:  # noqa: BLE001
+        logger.debug("avatar_svg_raster_failed", exc_info=True)
+        return None
+
+
 def raster_avatar_webp_variants(data: bytes) -> tuple[bytes, bytes] | None:
     """Return (thumb_128_webp, preview_256_webp) from arbitrary raster bytes."""
     if not data or len(data) > 4 * 1024 * 1024:

@@ -2957,10 +2957,14 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         if obj is None or obj.user_id is None:
             return "—"
         user = obj.user
-        label = str(user).strip() or f"#{user.pk}"
+        full = f"{(user.telegram_first_name or '').strip()} {(user.telegram_last_name or '').strip()}".strip()
+        label = full or str(user).strip() or f"#{user.pk}"
         url = reverse("admin:core_user_change", args=[user.pk])
         return format_html(
-            '<a href="{}" class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
+            '<div class="flex items-center gap-4">{}'
+            '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>'
+            "</div>",
+            admin_user_avatar_html(user, size=32),
             url,
             label,
         )
