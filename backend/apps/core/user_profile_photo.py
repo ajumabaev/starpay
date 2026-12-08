@@ -20,11 +20,20 @@ _PHOTO_SYNC_SCHEDULE_TTL = 300
 _FRAGMENT_WARM_SCHEDULE_PREFIX = "core:fragment_warm_scheduled:v1:"
 _FRAGMENT_WARM_INFLIGHT_PREFIX = "core:fragment_warm_inflight:v1:"
 _FRAGMENT_WARM_INFLIGHT_TTL = 120
-_FRAGMENT_WARM_GLOBAL_RATE_KEY = "fragment_warm:global"
-_FRAGMENT_WARM_GLOBAL_MAX = 40
-_FRAGMENT_WARM_GLOBAL_WINDOW = 60
+# Same identity as ``fragment:stars_recipient_v1:{handle}`` / blur-validate — per @username.
+_FRAGMENT_WARM_RATE_PREFIX = "fragment_warm:recipient:v1:"
+_FRAGMENT_WARM_RATE_MAX = 8
+_FRAGMENT_WARM_RATE_WINDOW = 60
 _BYTES_CACHE_PREFIX = "core:user_avatar_bytes:v1:"
 _BYTES_CACHE_TTL = 6 * 3600
+
+
+def _fragment_warm_handle_key(username: str) -> str:
+    return (username or "").strip().lstrip("@").lower()
+
+
+def _fragment_recipient_rate_limit_key(handle: str) -> str:
+    return f"{_FRAGMENT_WARM_RATE_PREFIX}{_fragment_warm_handle_key(handle)}"
 
 
 def normalize_photo_revision(photo_url: str | None) -> str:
@@ -300,11 +309,11 @@ def refresh_profile_photo_from_fragment_sync(user_id: int) -> None:
         return
     try:
         if not allow_request(
-            key=_FRAGMENT_WARM_GLOBAL_RATE_KEY,
-            max_requests=_FRAGMENT_WARM_GLOBAL_MAX,
-            window_seconds=_FRAGMENT_WARM_GLOBAL_WINDOW,
+            key=_fragment_recipient_rate_limit_key(handle),
+            max_requests=_FRAGMENT_WARM_RATE_MAX,
+            window_seconds=_FRAGMENT_WARM_RATE_WINDOW,
         ):
-            logger.info("fragment_warm_global_rate_limited user=%s", user.id)
+            logger.info("fragment_warm_rate_limited handle=@%s", handle)
             return
         try:
             from .services import lookup_stars_recipient
@@ -335,7 +344,7 @@ def maybe_refresh_profile_photo_from_fragment(user) -> None:
         _apply_photo_sync_from_recipient_info(user, cached)
         return
 
-    schedule_key = f"{_FRAGMENT_WARM_SCHEDULE_PREFIX}{int(user.id)}"
+    schedule_key = f"{_FRAGMENT_WARM_SCHEDULE_PREFIX}{_fragment_warm_handle_key(handle)}"
     if not cache.add(schedule_key, 1, timeout=int(RECIPIENT_CACHE_TTL)):
         return
 

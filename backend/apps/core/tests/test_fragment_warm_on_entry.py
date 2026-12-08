@@ -47,6 +47,14 @@ class FragmentWarmOnEntryTests(SimpleTestCase):
             maybe_refresh_profile_photo_from_fragment(user)
         warm_task.delay.assert_called_once()
 
+    def test_dedupe_by_username_not_user_id(self):
+        first = _user(id=1, telegram_username="alice")
+        second = _user(id=99, telegram_username="alice")
+        with patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task:
+            maybe_refresh_profile_photo_from_fragment(first)
+            maybe_refresh_profile_photo_from_fragment(second)
+        warm_task.delay.assert_called_once()
+
     def test_skips_enqueue_when_recipient_cache_warm(self):
         user = _user()
         cache.set(
