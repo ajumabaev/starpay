@@ -4,6 +4,7 @@ import {
   Cube,
   GearSix,
   Headset,
+  Ticket,
   UsersThree,
 } from "@phosphor-icons/react";
 
@@ -20,6 +21,9 @@ export function ProfileMenuIcon({ id, size = 16 }: { id: string; size?: number }
   if (id === "inventory") return <Cube className={className} size={size} weight="duotone" aria-hidden />;
   if (id === "subscribe" || id === "subscription") {
     return <Crown className={className} size={size} weight="regular" aria-hidden />;
+  }
+  if (id === "promocode") {
+    return <Ticket className={className} size={size} weight="regular" aria-hidden />;
   }
   return null;
 }

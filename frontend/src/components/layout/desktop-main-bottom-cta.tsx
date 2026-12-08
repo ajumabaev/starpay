@@ -26,6 +26,7 @@ export function DesktopMainBottomCta() {
     pathname === "/referral" ||
     pathname === "/subscriptions" ||
     pathname === "/balance/topup" ||
+    pathname === "/profile/promocode" ||
     pathname === "/rewards/withdraw" ||
     (pathname.startsWith("/orders/") && pathname.endsWith("/success"));
 

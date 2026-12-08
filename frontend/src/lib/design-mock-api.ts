@@ -881,6 +881,10 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     } as T;
   }
 
+  if (pathname === "/promo-codes/redeem" && method === "POST") {
+    return { ok: true } as T;
+  }
+
   if (pathname === "/referral" && method === "GET") {
     return {
       code: "STARDEMO",

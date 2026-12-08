@@ -89,6 +89,16 @@ export function useProfileMenuItems() {
     });
   }
 
+  const subIdx = accountItems.findIndex(
+    (item) => item.id === "subscription" || item.id === "subscribe",
+  );
+  const promoAt = subIdx >= 0 ? subIdx + 1 : 0;
+  accountItems.splice(promoAt, 0, {
+    id: "promocode",
+    label: t.profilePromocode,
+    href: "/profile/promocode",
+  });
+
   const inventoryItem: ProfileMenuItem = {
     id: "inventory",
     label: t.inventoryTitle,

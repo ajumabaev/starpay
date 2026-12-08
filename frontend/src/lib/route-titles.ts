@@ -40,6 +40,7 @@ export function resolveAppHeaderTitle(
   if (/^\/rewards\/spend-gifts\/[^/]+$/.test(path)) return t.spendGiftDetailTitle;
   if (/^\/orders\/[^/]+$/.test(path)) return t.orderDetailTitle;
   if (path === "/profile") return t.profileTitle;
+  if (path === "/profile/promocode") return t.profilePromocode;
   if (path === "/profile/settings") return t.profileSettings;
   if (path === "/profile/language") return t.profileLanguage;
   if (path === "/profile/currency") return t.profileCurrency;
