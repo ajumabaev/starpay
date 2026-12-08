@@ -1,11 +1,31 @@
 import { inflate } from "pako";
 
-import { canonicalStoreMediaUrl } from "@/lib/store-media-url";
+import { canonicalStoreMediaUrl, sameOriginCdnMediaUrl } from "@/lib/store-media-url";
 
 const lottieCache = new Map<string, Promise<object | null>>();
 const lottieResolved = new Map<string, object>();
 /** Permanent upstream 404s — do not refetch this session. */
 const lottieGone = new Set<string>();
+
+const MAX_LOTTIE_FETCH_IN_FLIGHT = 3;
+let lottieFetchInFlight = 0;
+const lottieFetchWaiters: Array<() => void> = [];
+
+async function withLottieFetchSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (lottieFetchInFlight >= MAX_LOTTIE_FETCH_IN_FLIGHT) {
+    await new Promise<void>((resolve) => {
+      lottieFetchWaiters.push(resolve);
+    });
+  }
+  lottieFetchInFlight += 1;
+  try {
+    return await fn();
+  } finally {
+    lottieFetchInFlight -= 1;
+    const next = lottieFetchWaiters.shift();
+    if (next) next();
+  }
+}
 
 /** Upgrade http→https and keep absolute / same-origin relative media URLs fetchable. */
 export function ensureHttpsMediaUrl(url: string | null | undefined): string | null {
@@ -19,8 +39,6 @@ export function ensureHttpsMediaUrl(url: string | null | undefined): string | nu
   if (canonical.startsWith("http://")) {
     return `https://${canonical.slice("http://".length)}`;
   }
-  // Django MEDIA_URL paths ("/media/…") — resolve against the current origin
-  // (Caddy or Next rewrite proxies them to the backend).
   if (canonical.startsWith("/")) {
     if (typeof window === "undefined") return canonical;
     return `${window.location.origin}${canonical}`;
@@ -30,46 +48,92 @@ export function ensureHttpsMediaUrl(url: string | null | undefined): string | nu
 
 const GIFT_TGS_ON_CDN = /\/gift_(\d+)\.tgs$/i;
 
-/**
- * Lottie loader uses fetch(); R2 CDN often has no CORS — decode via same-origin gift proxy.
- */
-export function lottieFetchUrl(url: string | null | undefined): string | null {
+function giftAnimatedApiUrl(giftId: string): string {
+  if (typeof window === "undefined") return `/api/gifts/${giftId}/animated`;
+  return `${window.location.origin}/api/gifts/${giftId}/animated`;
+}
+
+/** Ordered fetch targets: same-origin CDN proxy → direct CDN → API (Telethon) last. */
+export function lottieFetchCandidates(url: string | null | undefined): string[] {
   const safeUrl = ensureHttpsMediaUrl(url);
-  if (!safeUrl || typeof window === "undefined") return safeUrl;
+  if (!safeUrl) return [];
 
-  let parsed: URL;
+  const out: string[] = [];
+  const sameOrigin = sameOriginCdnMediaUrl(safeUrl);
+  if (sameOrigin) out.push(sameOrigin);
+
+  if (safeUrl.startsWith("https://") && !out.includes(safeUrl)) {
+    out.push(safeUrl);
+  }
+
   try {
-    parsed = new URL(safeUrl);
+    const parsed = new URL(safeUrl);
+    const match = parsed.pathname.match(GIFT_TGS_ON_CDN);
+    if (match && typeof window !== "undefined") {
+      const api = giftAnimatedApiUrl(match[1]);
+      if (!out.includes(api)) out.push(api);
+    }
   } catch {
-    return safeUrl;
+    /* ignore */
   }
 
-  if (parsed.origin === window.location.origin) {
-    return safeUrl;
+  if (safeUrl.startsWith("/") && typeof window !== "undefined") {
+    const abs = `${window.location.origin}${safeUrl}`;
+    if (!out.includes(abs)) out.push(abs);
   }
 
-  const match = parsed.pathname.match(GIFT_TGS_ON_CDN);
-  if (match) {
-    return `${window.location.origin}/api/gifts/${match[1]}/animated`;
-  }
+  return out;
+}
 
-  return safeUrl;
+/** @deprecated Use lottieFetchCandidates; kept for callers that need one URL. */
+export function lottieFetchUrl(url: string | null | undefined): string | null {
+  const candidates = lottieFetchCandidates(url);
+  return candidates[0] ?? ensureHttpsMediaUrl(url);
 }
 
 /** One cache entry per gift whether the caller passed CDN or /api URL. */
 function lottieCacheKey(url: string | null | undefined): string | null {
-  const fetchUrl = lottieFetchUrl(ensureHttpsMediaUrl(url));
-  if (!fetchUrl) return null;
-  const api = fetchUrl.match(/\/api\/gifts\/(\d+)\/animated/);
+  const safe = ensureHttpsMediaUrl(url);
+  if (!safe) return null;
+  const match = safe.match(/gift_(\d+)\.tgs/i);
+  if (match) return `gift-tgs:${match[1]}`;
+  const api = safe.match(/\/api\/gifts\/(\d+)\/animated/);
   if (api) return `gift-tgs:${api[1]}`;
-  return fetchUrl;
+  return safe;
 }
 
 function decodeTgsJson(bytes: Uint8Array): object {
-  // pako v3 `{ to: "string" }` can emit a broken string for TGS; decode bytes ourselves.
   const inflated = inflate(bytes);
   const jsonStr = new TextDecoder().decode(inflated);
   return JSON.parse(jsonStr) as object;
+}
+
+async function fetchLottieBytes(
+  url: string,
+): Promise<{ bytes: Uint8Array } | { miss: "gone" } | { miss: "retry" }> {
+  const crossOrigin =
+    typeof window !== "undefined" && url.startsWith("http")
+      ? !url.startsWith(window.location.origin)
+      : false;
+  const res = await fetch(url, {
+    mode: crossOrigin ? "cors" : "same-origin",
+    credentials: "omit",
+    cache: "force-cache",
+  });
+  if (res.status === 404 || res.status === 410) return { miss: "gone" };
+  if (!res.ok) return { miss: "retry" };
+  return { bytes: new Uint8Array(await res.arrayBuffer()) };
+}
+
+function decodeLottieBytes(bytes: Uint8Array): object | null {
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    return decodeTgsJson(bytes);
+  }
+  const text = new TextDecoder().decode(bytes).trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    return JSON.parse(text) as object;
+  }
+  return decodeTgsJson(bytes);
 }
 
 /** Sync peek of already-decoded Lottie JSON (avoids remount flash). */
@@ -90,44 +154,27 @@ export async function getCachedLottieData(url: string): Promise<object | null> {
   const existing = lottieCache.get(key);
   if (existing) return existing;
 
-  const fetchUrl = lottieFetchUrl(url) || ensureHttpsMediaUrl(url);
-  if (!fetchUrl) return null;
+  const candidates = lottieFetchCandidates(url);
+  if (!candidates.length) return null;
 
-  const promise = (async () => {
-    try {
-      const crossOrigin =
-        typeof window !== "undefined" && fetchUrl.startsWith("http")
-          ? !fetchUrl.startsWith(window.location.origin)
-          : false;
-      const res = await fetch(fetchUrl, {
-        mode: crossOrigin ? "cors" : "same-origin",
-        credentials: "omit",
-        cache: "force-cache",
-      });
-      if (!res.ok) {
-        if (res.status === 404 || res.status === 410) {
-          lottieGone.add(key);
+  const promise = withLottieFetchSlot(async () => {
+    for (const fetchUrl of candidates) {
+      try {
+        const hit = await fetchLottieBytes(fetchUrl);
+        if ("miss" in hit) {
+          if (hit.miss === "gone") {
+            lottieGone.add(key);
+            return null;
+          }
+          continue;
         }
-        return null;
+        return decodeLottieBytes(hit.bytes);
+      } catch {
+        continue;
       }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      // Fragment gift animations are plain Lottie JSON (*.lottie.json).
-      // Telegram gift stickers use gzipped TGS (magic 1f 8b).
-      if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-        return decodeTgsJson(bytes);
-      }
-      const text = new TextDecoder().decode(bytes).trim();
-      if (text.startsWith("{") || text.startsWith("[")) {
-        return JSON.parse(text) as object;
-      }
-      // Some proxies strip gzip headers — last resort inflate.
-      return decodeTgsJson(bytes);
-    } catch {
-      // Allow a later retry (don't poison the cache with a permanent null).
-      lottieCache.delete(key);
-      return null;
     }
-  })();
+    return null;
+  });
 
   lottieCache.set(key, promise);
   const result = await promise;

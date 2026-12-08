@@ -593,6 +593,16 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     lock_key = _media_lock_key(kind, gid)
     got_lock = cache.add(lock_key, "1", timeout=MEDIA_LOCK_TTL)
     if not got_lock:
+        stored = _bytes_from_revision(gift, kind=kind)
+        if stored is not None:
+            return _deliver_gift_bytes(
+                gift,
+                kind=kind,
+                gid=gid,
+                content=stored[0],
+                content_type=stored[1],
+                cache_key=cache_key,
+            )
         waited = _wait_for_media_cache(cache_key)
         if waited is not None:
             return _deliver_gift_bytes(
@@ -606,6 +616,16 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
         # Avoid stampedes: one more try after wait.
         got_lock = cache.add(lock_key, "1", timeout=MEDIA_LOCK_TTL)
         if not got_lock:
+            stored = _bytes_from_revision(gift, kind=kind)
+            if stored is not None:
+                return _deliver_gift_bytes(
+                    gift,
+                    kind=kind,
+                    gid=gid,
+                    content=stored[0],
+                    content_type=stored[1],
+                    cache_key=cache_key,
+                )
             cache.set(_media_negative_key(kind, gid), "1", timeout=MEDIA_NEGATIVE_CACHE_TTL)
             raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is busy, retry shortly", 503)
 

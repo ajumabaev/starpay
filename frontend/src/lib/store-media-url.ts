@@ -66,3 +66,19 @@ export function canonicalStoreMediaUrl(src: string | null | undefined): string {
   const [objectPath, query = ""] = key.includes("?") ? key.split("?", 2) : [key, ""];
   return `https://${MEDIA_CDN_HOST}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
 }
+
+/** Same-origin path proxied to R2 (Caddy / Next) — fetch()-safe without CORS. */
+export function sameOriginCdnMediaUrl(src: string | null | undefined): string | null {
+  if (!MEDIA_CDN_HOST || typeof window === "undefined") return null;
+  const canonical = canonicalStoreMediaUrl(src);
+  if (!canonical) return null;
+  try {
+    const url = new URL(canonical);
+    if (url.hostname.toLowerCase() !== MEDIA_CDN_HOST) return null;
+    const objectPath = url.pathname.replace(/^\/+/, "");
+    if (!objectPath) return null;
+    return `${window.location.origin}/cdn-media/${objectPath}${url.search}`;
+  } catch {
+    return null;
+  }
+}

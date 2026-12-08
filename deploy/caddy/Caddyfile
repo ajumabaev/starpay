@@ -25,6 +25,14 @@
 		respond "ok" 200
 	}
 
+	# Same-origin proxy to public R2 CDN (TGS fetch without CORS or Telethon).
+	handle /cdn-media/* {
+		uri strip_prefix /cdn-media
+		reverse_proxy https://media.market.jumabaev.com:443 {
+			header_up Host media.market.jumabaev.com
+		}
+	}
+
 	# The frontend has no Server Actions; any Next-Action request is a scanner probe.
 	@server_action header Next-Action *
 	handle @server_action {

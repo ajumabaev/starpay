@@ -92,6 +92,14 @@ const nextConfig: NextConfig = {
         source: "/media/:path*",
         destination: `${backendOrigin}/media/:path*`,
       },
+      ...(mediaCdnHost
+        ? [
+            {
+              source: "/cdn-media/:path*",
+              destination: `https://${mediaCdnHost}/:path*`,
+            },
+          ]
+        : []),
     ];
   },
 };
