@@ -397,14 +397,34 @@ def resolve_gift_recipient(
 
 RECIPIENT_PHOTO_CACHE_TTL = 6 * 3600
 RECIPIENT_PHOTO_NEGATIVE_TTL = 3600
+APP_USER_PROFILE_PHOTO_CACHE_PREFIX = "core:app_user_profile_photo:v1:"
+APP_USER_PROFILE_PHOTO_CACHE_TTL = 6 * 3600
+APP_USER_PROFILE_PHOTO_NEGATIVE_TTL = 180
 
 
-async def _download_profile_photo_async(account: Account, telegram_id: int) -> bytes | None:
+async def _download_profile_photo_async(
+    account: Account,
+    telegram_id: int,
+    *,
+    username: str | None = None,
+) -> bytes | None:
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=60):
         client = await _ensure_connected(client, account)
         try:
-            entity = await client.get_entity(int(telegram_id))
+            entity = None
+            handle = (username or "").strip().lstrip("@")
+            if handle:
+                try:
+                    entity = await client.get_entity(handle)
+                except Exception:  # noqa: BLE001
+                    entity = None
+            if entity is None:
+                tid = int(telegram_id or 0)
+                if tid > 0:
+                    entity = await client.get_entity(tid)
+            if entity is None:
+                return None
             data = await client.download_profile_photo(entity, file=bytes)
             if isinstance(data, (bytes, bytearray)) and data:
                 return bytes(data)
@@ -413,14 +433,44 @@ async def _download_profile_photo_async(account: Account, telegram_id: int) -> b
             await client.disconnect()
 
 
-def recipient_profile_photo_bytes(telegram_id: int, account: Account | None = None) -> tuple[bytes, str] | None:
-    """Return (bytes, content_type) for a Telegram user avatar, cached in Redis."""
+def _app_user_profile_photo_cache_key(telegram_id: int, username: str | None) -> str:
+    tid = int(telegram_id or 0)
+    handle = (username or "").strip().lstrip("@").lower()
+    if tid > 0 and handle:
+        return f"{APP_USER_PROFILE_PHOTO_CACHE_PREFIX}{tid}:{handle}"
+    if tid > 0:
+        return f"{APP_USER_PROFILE_PHOTO_CACHE_PREFIX}{tid}"
+    return f"{APP_USER_PROFILE_PHOTO_CACHE_PREFIX}{handle}"
+
+
+def clear_app_user_profile_photo_cache(
+    *,
+    telegram_id: int | None = None,
+    username: str | None = None,
+) -> None:
+    from django.core.cache import cache
+
+    key = _app_user_profile_photo_cache_key(int(telegram_id or 0), username)
+    try:
+        cache.delete(key)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def app_user_profile_photo_bytes(
+    telegram_id: int,
+    account: Account | None = None,
+    *,
+    username: str | None = None,
+) -> tuple[bytes, str] | None:
+    """App-user avatars — separate Redis keys from ``/api/recipients/photo``."""
     from django.core.cache import cache
 
     tid = int(telegram_id or 0)
-    if tid <= 0:
+    handle = (username or "").strip().lstrip("@").lower()
+    if tid <= 0 and not handle:
         return None
-    cache_key = f"recipient_photo_v2:{tid}"
+    cache_key = _app_user_profile_photo_cache_key(tid, username)
     cached = cache.get(cache_key)
     if cached == "__missing__":
         return None
@@ -431,9 +481,61 @@ def recipient_profile_photo_bytes(telegram_id: int, account: Account | None = No
     if not acc:
         return None
     try:
-        data = _run(_download_profile_photo_async(acc, tid))
+        data = _run(_download_profile_photo_async(acc, tid, username=username))
     except Exception as exc:  # noqa: BLE001
-        logger.info("recipient_photo_failed id=%s: %s", tid, exc)
+        logger.info(
+            "app_user_profile_photo_failed id=%s handle=%s: %s",
+            tid,
+            handle or "-",
+            exc,
+        )
+        cache.set(cache_key, "__missing__", timeout=APP_USER_PROFILE_PHOTO_NEGATIVE_TTL)
+        return None
+    if not data:
+        cache.set(cache_key, "__missing__", timeout=APP_USER_PROFILE_PHOTO_NEGATIVE_TTL)
+        return None
+    from .avatar_media import raster_avatar_webp_variants
+
+    encoded = raster_avatar_webp_variants(data)
+    if encoded:
+        data = encoded[0]
+        content_type = "image/webp"
+    else:
+        content_type = "image/jpeg"
+    cache.set(cache_key, data, timeout=APP_USER_PROFILE_PHOTO_CACHE_TTL)
+    return data, content_type
+
+
+def recipient_profile_photo_bytes(
+    telegram_id: int,
+    account: Account | None = None,
+    *,
+    username: str | None = None,
+) -> tuple[bytes, str] | None:
+    """Return (bytes, content_type) for a Telegram user avatar, cached in Redis."""
+    from django.core.cache import cache
+
+    tid = int(telegram_id or 0)
+    handle = (username or "").strip().lstrip("@").lower()
+    if tid <= 0 and not handle:
+        return None
+    cache_key = f"recipient_photo_v2:{tid or handle}"
+    cached = cache.get(cache_key)
+    if cached == "__missing__":
+        if handle and tid > 0:
+            cached = None
+        else:
+            return None
+    if isinstance(cached, (bytes, bytearray)) and cached:
+        return bytes(cached), "image/webp"
+
+    acc = account or _gift_ops_account()
+    if not acc:
+        return None
+    try:
+        data = _run(_download_profile_photo_async(acc, tid, username=username))
+    except Exception as exc:  # noqa: BLE001
+        logger.info("recipient_photo_failed id=%s handle=%s: %s", tid, handle or "-", exc)
         cache.set(cache_key, "__missing__", timeout=RECIPIENT_PHOTO_NEGATIVE_TTL)
         return None
     if not data:

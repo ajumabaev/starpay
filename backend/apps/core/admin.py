@@ -951,7 +951,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             return status_badge("frozen", label=str(_("Frozen")))
         if not obj.is_active:
             return status_badge("inactive", label=str(_("Inactive")))
-        return status_badge("active", label=str(_("Active")))
+        return status_badge("active", label=str(_("Active_f")))
 
     @admin.display(description=_("Username"), ordering="telegram_username")
     def telegram_username_display(self, obj: User | None = None):
@@ -1012,7 +1012,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         url = reverse("admin:core_user_change", args=[obj.pk])
         return format_html(
             '<div class="flex items-center gap-4">{}'
-            '<a href="{}" class="text-primary-600 hover:underline dark:text-primary-500">{}</a>'
+            '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>'
             "</div>",
             self._profile_photo_img_html(obj, size=32),
             url,

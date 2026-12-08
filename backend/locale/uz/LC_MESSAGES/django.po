@@ -10,8 +10,8 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Boshqaruv paneli"
 
-msgid "Visitors today"
-msgstr "Bugungi tashriflar"
+msgid "Visitors"
+msgstr "Tashriflar"
 
 msgid "Total visitors"
 msgstr "Jami tashriflar"

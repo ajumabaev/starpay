@@ -11,7 +11,15 @@ from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
+from .photo_urls import (
+    http_photo_source_url as _http_photo_source_url,
+    is_inline_placeholder_photo_url,
+)
+
 logger = logging.getLogger(__name__)
+
+# Backward-compatible alias (tests / callers).
+is_non_fetchable_photo_url = is_inline_placeholder_photo_url
 
 TG_API = "https://api.telegram.org"
 _PHOTO_SYNC_SCHEDULE_PREFIX = "core:photo_sync_scheduled:v1:"
@@ -26,6 +34,8 @@ _FRAGMENT_WARM_RATE_MAX = 8
 _FRAGMENT_WARM_RATE_WINDOW = 60
 _BYTES_CACHE_PREFIX = "core:user_avatar_bytes:v1:"
 _BYTES_CACHE_TTL = 6 * 3600
+# Celery sync when Fragment only returns an inline SVG placeholder (no HTTP userpic).
+_RASTER_SYNC_REVISION = "raster"
 
 
 def _fragment_warm_handle_key(username: str) -> str:
@@ -39,7 +49,7 @@ def _fragment_recipient_rate_limit_key(handle: str) -> str:
 def normalize_photo_revision(photo_url: str | None) -> str:
     """Stable fingerprint for a Telegram userpic URL (empty = no photo)."""
     raw = (photo_url or "").strip()
-    if not raw:
+    if not raw or is_inline_placeholder_photo_url(raw):
         return ""
     try:
         parsed = urlparse(raw)
@@ -218,7 +228,18 @@ def _enqueue_profile_photo_sync(user, target: str, source_url: str | None) -> No
     cache.set(dedupe, 1, timeout=_PHOTO_SYNC_SCHEDULE_TTL)
     from .tasks import sync_user_profile_photo_task
 
-    sync_user_profile_photo_task.delay(int(user.id), target, source_url or None)
+    sync_user_profile_photo_task.delay(
+        int(user.id),
+        target,
+        _http_photo_source_url(source_url),
+    )
+
+
+def _enqueue_raster_avatar_sync(user) -> None:
+    """Bot API / Telethon fetch when Fragment has no downloadable userpic URL."""
+    if not getattr(user, "telegram_id", None) and not (getattr(user, "telegram_username", None) or "").strip():
+        return
+    _enqueue_profile_photo_sync(user, _RASTER_SYNC_REVISION, None)
 
 
 _PHOTO_WEBP_UPGRADE_PREFIX = "core:photo_webp_upgrade:v1:"
@@ -271,8 +292,18 @@ def _enqueue_avatar_webp_upgrade(user) -> None:
     upgrade_user_avatar_webp_task.delay(int(user.id))
 
 
+def _stored_photo_is_legacy_placeholder_svg(user) -> bool:
+    stored = (_stored_photo_name(user) or "").lower()
+    return bool(stored) and stored.endswith(".svg")
+
+
 def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
     photo_url = (info.get("photo_url") or "").strip()
+    placeholder = bool(info.get("photo_is_placeholder")) or is_inline_placeholder_photo_url(photo_url)
+    if placeholder:
+        if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
+            _enqueue_raster_avatar_sync(user)
+        return
     fragment_rev = normalize_photo_revision(photo_url) if photo_url else ""
     current = (getattr(user, "telegram_photo_revision", None) or "").strip()
     if fragment_rev and fragment_rev != current:
@@ -280,6 +311,8 @@ def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
         return
     if fragment_rev and not _has_stored_photo(user):
         _enqueue_profile_photo_sync(user, fragment_rev, photo_url or None)
+    if not fragment_rev and not _has_stored_photo(user):
+        _enqueue_raster_avatar_sync(user)
 
 
 def refresh_profile_photo_from_fragment_sync(user_id: int) -> None:
@@ -382,6 +415,10 @@ def nudge_profile_photo_sync(user) -> None:
 def maybe_schedule_profile_photo_sync(user, tg_user: Mapping[str, Any]) -> None:
     """Enqueue download when initData / login payload shows a new userpic revision."""
     photo_url = (tg_user.get("photo_url") or "").strip()
+    if photo_url and is_inline_placeholder_photo_url(photo_url):
+        if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
+            _enqueue_raster_avatar_sync(user)
+        return
     target = normalize_photo_revision(photo_url)
     current = (getattr(user, "telegram_photo_revision", None) or "").strip()
 
@@ -421,6 +458,11 @@ def _bot_api_json(token: str, method: str, payload: dict[str, Any]) -> Any:
         response = client.post(f"{TG_API}/bot{token}/{method}", json=payload)
         data = response.json()
     if not data.get("ok"):
+        logger.info(
+            "profile_photo_bot_api_error method=%s description=%s",
+            method,
+            (data.get("description") or "")[:160],
+        )
         return None
     return data.get("result")
 
@@ -432,9 +474,16 @@ def _bot_profile_photo_bytes(token: str, telegram_id: int) -> bytes | None:
         {"user_id": int(telegram_id), "limit": 1},
     )
     if not isinstance(result, dict):
+        logger.info("profile_photo_bot_api_empty telegram_id=%s reason=bad_payload", telegram_id)
         return None
     photos = result.get("photos")
+    total = result.get("total_count")
     if not isinstance(photos, list) or not photos:
+        logger.info(
+            "profile_photo_bot_api_empty telegram_id=%s total_count=%s",
+            telegram_id,
+            total,
+        )
         return None
     sizes = photos[0]
     if not isinstance(sizes, list) or not sizes:
@@ -499,9 +548,9 @@ def _raster_profile_photo_sources(
                 if not _is_svg_payload(ct, data):
                     return data, ct
 
-        from .telethon_gifts import recipient_profile_photo_bytes
+        from .telethon_gifts import app_user_profile_photo_bytes
 
-        payload = recipient_profile_photo_bytes(tid)
+        payload = app_user_profile_photo_bytes(tid, username=telegram_username)
         if payload:
             data, ct = payload
             if data and not _is_svg_payload(ct, data):
@@ -529,7 +578,7 @@ def fetch_profile_photo_bytes(
     if raster:
         return raster
 
-    url = (source_url or "").strip()
+    url = _http_photo_source_url(source_url)
     if url and not _is_telegram_userpic_svg_url(url):
         data = _download_url(url)
         if data:
@@ -655,6 +704,7 @@ def sync_user_profile_photo(
     target = (target_revision or "").strip()[:128]
     if not target:
         return {"ok": True, "skipped": True, "reason": "empty_revision"}
+    raster_job = target == _RASTER_SYNC_REVISION
 
     user = User.objects.filter(pk=int(user_id)).first()
     if not user:
@@ -663,8 +713,13 @@ def sync_user_profile_photo(
     if avatar_needs_webp_upgrade(user):
         return upgrade_user_avatar_webp_from_storage(user)
 
+    if raster_job:
+        stored = (_stored_photo_name(user) or "").lower()
+        if stored.endswith(".webp") and not _stored_photo_is_legacy_placeholder_svg(user):
+            return {"ok": True, "skipped": True, "reason": "already_have_raster"}
+
     current = (user.telegram_photo_revision or "").strip()
-    if current == target and user.profile_photo:
+    if not raster_job and current == target and user.profile_photo:
         stored = (_stored_photo_name(user) or "").lower()
         if stored.endswith(".svg"):
             return {"ok": True, "skipped": True, "reason": "already_synced"}
@@ -674,17 +729,18 @@ def sync_user_profile_photo(
     payload = fetch_profile_photo_bytes(
         telegram_id=user.telegram_id,
         telegram_username=user.telegram_username,
-        source_url=source_url,
+        source_url=_http_photo_source_url(source_url),
     )
     if not payload:
         return {"ok": False, "error": "fetch_failed"}
 
     data, content_type = payload
-    persist_profile_photo(user, target_revision=target, data=data, content_type=content_type)
+    effective_rev = _bytes_fingerprint(data)[:128] if raster_job else target
+    persist_profile_photo(user, target_revision=effective_rev, data=data, content_type=content_type)
     stored = user_profile_photo_bytes(user, allow_fetch=False)
     if stored:
         _cache_set_avatar_bytes(user.id, stored[0], stored[1])
-    return {"ok": True, "user_id": user.id, "revision": target}
+    return {"ok": True, "user_id": user.id, "revision": effective_rev}
 
 
 def user_profile_photo_thumb_bytes(
@@ -762,6 +818,65 @@ def user_profile_photo_bytes(user, *, allow_fetch: bool = True) -> tuple[bytes, 
         except Exception:  # noqa: BLE001
             logger.debug("profile_photo_lazy_persist_failed user=%s", user.id, exc_info=True)
     return data, content_type
+
+
+def probe_profile_photo_sources(
+    *,
+    telegram_id: int | None,
+    telegram_username: str | None,
+    source_url: str | None = None,
+) -> dict[str, Any]:
+    """Per-source outcome for ops / management command (no persist)."""
+    tid = int(telegram_id or 0)
+    handle = (telegram_username or "").strip().lstrip("@")
+    out: dict[str, Any] = {
+        "telegram_id": tid,
+        "username": handle,
+        "source_url": _http_photo_source_url(source_url),
+        "bot_api": "skipped",
+        "telethon": "skipped",
+        "fragment_https": "skipped",
+        "initdata_url": "skipped",
+    }
+
+    if tid > 0:
+        from .services import get_or_create_app_config
+
+        token = (get_or_create_app_config().bot_token or "").strip()
+        if token:
+            data = _bot_profile_photo_bytes(token, tid)
+            if data and not _is_svg_payload(_guess_content_type("", data), data):
+                out["bot_api"] = f"ok:{len(data)}"
+            elif data:
+                out["bot_api"] = "svg_only"
+            else:
+                out["bot_api"] = "empty"
+        else:
+            out["bot_api"] = "no_bot_token"
+
+    if tid > 0 or handle:
+        from .telethon_gifts import app_user_profile_photo_bytes
+
+        payload = app_user_profile_photo_bytes(tid, username=handle or None)
+        if payload:
+            out["telethon"] = f"ok:{len(payload[0])}"
+        else:
+            out["telethon"] = "empty"
+
+    frag = _fragment_photo_bytes(handle)
+    if frag:
+        out["fragment_https"] = f"ok:{len(frag)}"
+    else:
+        out["fragment_https"] = "empty"
+
+    url = _http_photo_source_url(source_url)
+    if url:
+        data = _download_url(url)
+        if data:
+            out["initdata_url"] = f"ok:{len(data)}"
+        else:
+            out["initdata_url"] = "fetch_failed"
+    return out
 
 
 def _bytes_fingerprint(data: bytes) -> str:

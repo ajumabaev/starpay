@@ -1575,6 +1575,21 @@ def payment_methods_to_try(
     return methods
 
 
+def _recipient_photo_fields(photo_url: str | None) -> tuple[str | None, bool]:
+    from .photo_urls import is_inline_placeholder_photo_url
+
+    url = (photo_url or "").strip() or None
+    return url, is_inline_placeholder_photo_url(url)
+
+
+def _enrich_stars_recipient_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    url = payload.get("photo_url")
+    if "photo_is_placeholder" not in payload:
+        _, placeholder = _recipient_photo_fields(url if isinstance(url, str) else None)
+        payload = {**payload, "photo_is_placeholder": placeholder}
+    return payload
+
+
 def cached_stars_recipient(username: str) -> dict[str, Any] | None:
     """Hot Redis entry for a handle (``RECIPIENT_CACHE_TTL``) — no Fragment HTTP."""
     from django.core.cache import cache
@@ -1585,7 +1600,7 @@ def cached_stars_recipient(username: str) -> dict[str, Any] | None:
     cache_key = RECIPIENT_CACHE_KEY.format(handle=handle.lower())
     cached = cache.get(cache_key)
     if isinstance(cached, dict) and cached.get("recipient"):
-        return cached
+        return _enrich_stars_recipient_payload(cached)
     return None
 
 
@@ -1680,12 +1695,14 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
                             photo_url = bare
                     if photo_url and photo_url.startswith("//"):
                         photo_url = f"https:{photo_url}"
+                    photo_url, photo_is_placeholder = _recipient_photo_fields(photo_url)
 
                     return {
                         "username": handle,
                         "name": (found.get("name") or "").strip(),
                         "recipient": recipient,
                         "photo_url": photo_url,
+                        "photo_is_placeholder": photo_is_placeholder,
                         "myself": bool(found.get("myself")),
                     }
 
@@ -1709,6 +1726,7 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
 
     if not found:
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    found = _enrich_stars_recipient_payload(found)
     try:
         cache.set(cache_key, found, timeout=RECIPIENT_CACHE_TTL)
     except Exception:  # noqa: BLE001
@@ -2029,11 +2047,13 @@ def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, A
                     photo_url = photo_match.group(1) if photo_match else photo
                     if photo_url.startswith("//"):
                         photo_url = f"https:{photo_url}"
+                photo_url, photo_is_placeholder = _recipient_photo_fields(photo_url)
                 return {
                     "username": handle,
                     "name": (found.get("name") or "").strip(),
                     "recipient": recipient,
                     "photo_url": photo_url,
+                    "photo_is_placeholder": photo_is_placeholder,
                     "myself": bool(found.get("myself", False)),
                 }
         if last_error:

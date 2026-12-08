@@ -10,8 +10,8 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Панель"
 
-msgid "Visitors today"
-msgstr "Посетители сегодня"
+msgid "Visitors"
+msgstr "Посетители"
 
 msgid "Total visitors"
 msgstr "Всего посетителей"
@@ -66,6 +66,9 @@ msgstr "Все клиенты"
 
 msgid "Nobody online right now."
 msgstr "Сейчас никто не онлайн."
+
+msgid "No visitors yet today."
+msgstr "Сегодня пока не было посетителей."
 
 msgid "Metrics"
 msgstr "Метрики"
@@ -540,7 +543,7 @@ msgid "Inventory item"
 msgstr "Предмет инвентаря"
 
 msgid "Active"
-msgstr "Активно"
+msgstr "Активна"
 
 msgid "Blocked"
 msgstr "Заблокировано"

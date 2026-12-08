@@ -77,3 +77,23 @@ Logs should show `fragment_curl_cffi_http ... mode=proxy`, not only `mode=direct
 ## Memory
 
 Prod overlay (`docker-compose.prod.yml`) caps the StarPay stack ≈ **3.0G** (db 512, redis 192, backend 768, celery worker 512+beat 128, humo_monitor 192, bot 128, frontend 512, app-caddy 96) on a **4G** VPS with ds-store stopped — leaves room for OS, `caddy-proxy`, and the GitHub runner.
+
+## User avatars (R2 / Telethon)
+
+Fragment `searchStarsRecipient` often returns `data:image/svg+xml` (initials only). App avatars use **Bot API → Telethon `@username` → Fragment https**, then `persist_profile_photo` → R2 when `USE_R2_MEDIA`.
+
+After deploy, retry failed users:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend \
+  python manage.py sync_user_profile_photos --only-missing --clear-telethon-cache --verbose --limit 50
+```
+
+Full batch (excludes support/test handles in script):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T backend \
+  python manage.py shell < scripts/vps_batch_fragment_r2_avatars.py
+```
+
+Optional: clear stale **recipient** photo negatives only if gift proxy photos break: Redis keys `recipient_photo_v2:*` (separate from app-user `core:app_user_profile_photo:v1:*`).
