@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from apps.core.models import PromoCode
+from apps.core.models import PromoCode, PromoCodeRedemption, User
 
 User = get_user_model()
 
@@ -39,6 +39,22 @@ class PromoCodeAdminChangeViewTests(TestCase):
         url = reverse("admin:core_promocode_change", args=[self.promo.pk])
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
+
+    def test_change_view_shows_redemption_inline(self):
+        redeemer = User.objects.create_user(
+            username="promo_redeemer",
+            telegram_id=88001,
+            telegram_username="redeemed_promo",
+        )
+        PromoCodeRedemption.objects.create(
+            promo_code=self.promo,
+            user=redeemer,
+            stars_amount=50,
+        )
+        url = reverse("admin:core_promocode_change", args=[self.promo.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "@redeemed_promo")
 
     def test_ended_promocode_change_view_returns_200(self):
         from django.utils import timezone

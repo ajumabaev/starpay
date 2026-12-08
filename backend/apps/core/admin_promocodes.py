@@ -5,12 +5,13 @@ from __future__ import annotations
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.db.models import Prefetch
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from unfold.admin import ModelAdmin as UnfoldModelAdmin
+from unfold.admin import ModelAdmin as UnfoldModelAdmin, TabularInline
 from unfold.decorators import action
 
 from .admin_badges import status_badge
@@ -82,9 +83,52 @@ class PromoCodeAdminForm(forms.ModelForm):
         return cleaned
 
 
+def _admin_user_link(user) -> str:
+    label = f"#{user.pk}"
+    if user.telegram_username:
+        label = f"@{user.telegram_username}"
+    url = reverse("admin:core_user_change", args=[user.pk])
+    return format_html(
+        '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>',
+        url,
+        label,
+    )
+
+
+class PromoCodeRedemptionInline(TabularInline):
+    """Read-only activations on the promo code detail page."""
+
+    model = PromoCodeRedemption
+    fk_name = "promo_code"
+    extra = 0
+    can_delete = False
+    show_change_link = True
+    ordering = ("-created_at",)
+    fields = ("user_link", "stars_amount", "created_at")
+    readonly_fields = ("user_link", "stars_amount", "created_at")
+    verbose_name = _("Activation")
+    verbose_name_plural = _("Activations")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("user")
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description=_("User"), ordering="user")
+    def user_link(self, obj: PromoCodeRedemption | None = None):
+        if obj is None or obj.user_id is None:
+            return "—"
+        return _admin_user_link(obj.user)
+
+
 @admin.register(PromoCode, site=admin_site)
 class PromoCodeAdmin(UnfoldModelAdmin):
     form = PromoCodeAdminForm
+    inlines = (PromoCodeRedemptionInline,)
     list_display = (
         "code",
         "stars_amount",
@@ -136,7 +180,17 @@ class PromoCodeAdmin(UnfoldModelAdmin):
     )
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related("ended_by")
+        qs = super().get_queryset(request).select_related("ended_by")
+        if getattr(request, "resolver_match", None) and request.resolver_match.url_name == "core_promocode_change":
+            qs = qs.prefetch_related(
+                Prefetch(
+                    "redemptions",
+                    queryset=PromoCodeRedemption.objects.select_related("user").order_by(
+                        "-created_at"
+                    ),
+                )
+            )
+        return qs
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
@@ -246,16 +300,7 @@ class PromoCodeRedemptionAdmin(UnfoldModelAdmin):
     def user_display(self, obj: PromoCodeRedemption | None = None):
         if obj is None or obj.user_id is None:
             return "—"
-        user = obj.user
-        label = f"#{user.pk}"
-        if user.telegram_username:
-            label = f"@{user.telegram_username}"
-        url = reverse("admin:core_user_change", args=[user.pk])
-        return format_html(
-            '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>',
-            url,
-            label,
-        )
+        return _admin_user_link(obj.user)
 
     def has_add_permission(self, request):
         return False
