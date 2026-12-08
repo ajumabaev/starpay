@@ -39,7 +39,9 @@ class PromoCodeAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        field = self.fields["code"]
+        field = self.fields.get("code")
+        if field is None:
+            return
         field.required = False
         field.help_text = str(_("Leave empty to generate automatically."))
 
@@ -71,11 +73,12 @@ class PromoCodeAdminForm(forms.ModelForm):
                     "max_redemptions",
                     _("Cannot be less than current activations (%(n)s).") % {"n": used},
                 )
-        code = (cleaned.get("code") or "").strip()
-        if not code and not instance.pk:
-            cleaned["code"] = generate_unique_promo_code()
-        elif not code and instance.pk:
-            self.add_error("code", _("Code is required."))
+        if "code" in self.fields:
+            code = (cleaned.get("code") or "").strip()
+            if not code and not instance.pk:
+                cleaned["code"] = generate_unique_promo_code()
+            elif not code and instance.pk:
+                self.add_error("code", _("Code is required."))
         return cleaned
 
 
@@ -98,7 +101,7 @@ class PromoCodeAdmin(UnfoldModelAdmin):
         "kind",
         "redemption_count",
         "ended_at",
-        "ended_by",
+        "ended_by_display",
         "created_at",
         "updated_at",
     )
@@ -124,13 +127,16 @@ class PromoCodeAdmin(UnfoldModelAdmin):
                     "kind",
                     "redemption_count",
                     "ended_at",
-                    "ended_by",
+                    "ended_by_display",
                     "created_at",
                     "updated_at",
                 ),
             },
         ),
     )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("ended_by")
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
@@ -163,6 +169,19 @@ class PromoCodeAdmin(UnfoldModelAdmin):
             return status_badge("inactive", label=str(_("Exhausted")))
         return status_badge("active", label=str(_("Active_f")))
 
+    @admin.display(description=_("Ended by"))
+    def ended_by_display(self, obj: PromoCode | None = None):
+        if obj is None or obj.ended_by_id is None:
+            return "—"
+        user = obj.ended_by
+        label = str(user).strip() or f"#{user.pk}"
+        url = reverse("admin:core_user_change", args=[user.pk])
+        return format_html(
+            '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>',
+            url,
+            label,
+        )
+
     @admin.display(description=_("Uses"))
     def redemption_usage_display(self, obj: PromoCode) -> str:
         used = int(obj.redemption_count or 0)
@@ -172,10 +191,13 @@ class PromoCodeAdmin(UnfoldModelAdmin):
         return f"{used} / {cap}"
 
     def get_actions_detail(self, request, object_id):
-        obj = self.get_object(request, object_id)
-        if not obj or obj.ended_at is not None:
+        actions = list(super().get_actions_detail(request, object_id))
+        if not actions:
+            return actions
+        # Hide detail action when already ended (avoid extra get_object during changeform setup).
+        if not PromoCode.objects.filter(pk=object_id, ended_at__isnull=True).exists():
             return []
-        return list(super().get_actions_detail(request, object_id))
+        return actions
 
     def _redirect_change(self, object_id):
         opts = self.model._meta

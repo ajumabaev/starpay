@@ -319,8 +319,12 @@ export function PromocodeSegmentInput({
       let insertAt = focusRef.current;
 
       if (!selectionCollapsed(sel)) {
+        // Highlighted range (incl. one filled cell): type replaces selection.
         next = clearCellsInRange(next, sel);
         insertAt = sel.start;
+      } else if (next[insertAt]) {
+        // Caret on a filled cell with no selection — do not overwrite in place.
+        return;
       }
 
       next[insertAt] = ch;
@@ -475,11 +479,18 @@ export function PromocodeSegmentInput({
       }
 
       for (const ch of text) {
+        while (slot < length && next[slot]) slot += 1;
         if (slot >= length) break;
         next[slot] = ch;
         slot += 1;
       }
-      commitCells(next, Math.min(slot, length - 1));
+      let lastFilled = -1;
+      for (let i = 0; i < next.length; i++) {
+        if (next[i]) lastFilled = i;
+      }
+      const nextFocus =
+        lastFilled >= 0 ? Math.min(lastFilled + 1, length - 1) : focusRef.current;
+      commitCells(next, nextFocus);
     },
     [commitCells, locked, length],
   );
@@ -626,7 +637,11 @@ export function PromocodeSegmentInput({
         event.preventDefault();
         return;
       }
-      if (inputType === "insertText" || inputType === "insertCompositionText") {
+      if (
+        inputType === "insertText" ||
+        inputType === "insertCompositionText" ||
+        inputType === "insertReplacementText"
+      ) {
         event.preventDefault();
         if (keydownHandledInputRef.current) return;
         const data = native.data;

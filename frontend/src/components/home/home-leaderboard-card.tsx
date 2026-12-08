@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowClockwise, ChartLine, Clock, Question, Trophy, UsersThree } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { LeaderboardHelpSheet } from "@/components/home/leaderboard-help-sheet";
@@ -105,6 +105,72 @@ const ROW_GRID_PRIZE =
   "grid grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-3";
 const ROW_GRID_PLAIN =
   "grid grid-cols-[minmax(0,1fr)_64px] items-center gap-3";
+
+const LEADERBOARD_TITLE_SIZES = {
+  /** Column header — default text-sm (14px). */
+  sm: [14, 13, 12] as const,
+  /** Card title — default text-base (16px). */
+  base: [16, 13, 12] as const,
+};
+
+function LeaderboardFitTitle({
+  text,
+  size = "sm",
+  className,
+}: {
+  text: string;
+  size?: keyof typeof LEADERBOARD_TITLE_SIZES;
+  className?: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [fontPx, setFontPx] = useState<number>(LEADERBOARD_TITLE_SIZES[size][0]);
+
+  const measure = useCallback(() => {
+    const box = containerRef.current;
+    const el = textRef.current;
+    if (!box || !el) return;
+    const steps = LEADERBOARD_TITLE_SIZES[size];
+    for (const px of steps) {
+      el.style.fontSize = `${px}px`;
+      if (el.scrollWidth <= box.clientWidth + 0.5) {
+        setFontPx(px);
+        return;
+      }
+    }
+    setFontPx(steps[steps.length - 1] ?? 12);
+  }, [size]);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [text, measure]);
+
+  useEffect(() => {
+    const box = containerRef.current;
+    if (!box) return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [measure]);
+
+  const minPx = LEADERBOARD_TITLE_SIZES[size][LEADERBOARD_TITLE_SIZES[size].length - 1];
+
+  return (
+    <div ref={containerRef} className="min-w-0 flex-1">
+      <span
+        ref={textRef}
+        className={cn(
+          "block font-semibold leading-snug text-foreground",
+          fontPx <= minPx && "truncate",
+          className,
+        )}
+        style={{ fontSize: fontPx }}
+      >
+        {text}
+      </span>
+    </div>
+  );
+}
 
 /**
  * Prize / rank chips.
@@ -632,9 +698,7 @@ export function HomeLeaderboardCard({
               <ChartLine size={22} weight="bold" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-base font-semibold leading-snug text-foreground">
-                {t.leaderboardTitle}
-              </p>
+              <LeaderboardFitTitle text={t.leaderboardTitle} size="base" />
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {t.leaderboardSubtitle}
               </p>
@@ -683,16 +747,14 @@ export function HomeLeaderboardCard({
             className={cn(ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
             role="row"
           >
-            <div className="flex min-w-0 max-w-full flex-1 items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <Trophy
                 size={20}
                 weight="fill"
                 className="ml-1 shrink-0 text-primary"
                 aria-hidden
               />
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-                {t.leaderboardColBuyers}
-              </span>
+              <LeaderboardFitTitle text={t.leaderboardColBuyers} size="sm" />
               <button
                 type="button"
                 className={cn(
