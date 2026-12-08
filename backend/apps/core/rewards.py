@@ -193,6 +193,7 @@ def apply_reward_ledger_entry(
             RewardLedgerEntry.REASON_BALANCE_TOPUP,
             RewardLedgerEntry.REASON_GIFT_ORDER_REFUND,
             RewardLedgerEntry.REASON_PRIZE_LEADERBOARD,
+            RewardLedgerEntry.REASON_PROMO_CODE,
         }:
             bal.lifetime_earned = bal.lifetime_earned + amount
         # WITHDRAW_REFUND only restores available — lifetime_withdrawn is bumped on complete only.

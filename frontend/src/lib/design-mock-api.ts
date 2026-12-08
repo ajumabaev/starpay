@@ -882,7 +882,14 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   }
 
   if (pathname === "/promo-codes/redeem" && method === "POST") {
-    return { ok: true } as T;
+    const credited = "50";
+    const next = String(Number(MOCK_ME.reward_stars) + Number(credited));
+    MOCK_ME.reward_stars = next;
+    return {
+      outcome: "credited",
+      stars_credited: credited,
+      reward_stars_available: next,
+    } as T;
   }
 
   if (pathname === "/referral" && method === "GET") {

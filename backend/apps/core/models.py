@@ -2724,6 +2724,7 @@ class RewardLedgerEntry(models.Model):
     REASON_GIFT_ORDER_REFUND = "gift_order_refund"
     REASON_REFERRAL_CLAWBACK = "referral_clawback"
     REASON_PRIZE_LEADERBOARD = "prize_leaderboard"
+    REASON_PROMO_CODE = "promo_code"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reward_ledger_entries")
     entry_type = models.CharField(max_length=8, choices=ENTRY_TYPE_CHOICES)
@@ -3675,3 +3676,93 @@ class GiveawayTicketLedgerEntry(models.Model):
 
     def __str__(self) -> str:
         return f"+{self.tickets} tickets · {self.idempotency_key}"
+
+
+class PromoCode(models.Model):
+    """Marketing promo code — v1 grants Stars to reward balance only."""
+
+    KIND_STARS = "stars"
+    KIND_CHOICES = ((KIND_STARS, _("Stars")),)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code = models.CharField(max_length=16, unique=True, db_index=True)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_STARS)
+    stars_amount = models.PositiveIntegerField(
+        help_text="Stars credited to reward balance when redeemed.",
+    )
+    max_redemptions = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Empty = unlimited global activations.",
+    )
+    redemption_count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Empty = no expiry.",
+    )
+    ended_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Set when an admin ends the code early.",
+    )
+    ended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="promo_codes_ended",
+    )
+    internal_note = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Promo code"
+        verbose_name_plural = "Promo codes"
+
+    def __str__(self) -> str:
+        return self.code
+
+
+class PromoCodeRedemption(models.Model):
+    """One successful activation per user per promo code."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    promo_code = models.ForeignKey(
+        PromoCode,
+        on_delete=models.CASCADE,
+        related_name="redemptions",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="promo_code_redemptions",
+    )
+    stars_amount = models.PositiveIntegerField()
+    reward_ledger_entry = models.ForeignKey(
+        RewardLedgerEntry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="promo_redemptions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Promo code redemption"
+        verbose_name_plural = "Promo code redemptions"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["promo_code", "user"],
+                name="promo_redemption_code_user_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="promo_red_user_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.promo_code_id} · user {self.user_id}"

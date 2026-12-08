@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
@@ -9,17 +9,23 @@ import {
   PROMOCODE_SEGMENT_LENGTH,
   PromocodeSegmentInput,
 } from "@/components/profile/promocode-segment-input";
+import { showApiErrorToast } from "@/lib/api-errors";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
-import { redeemPromocodeClient } from "@/lib/promocode-redeem-client";
-import { showToast } from "@/lib/toast-store";
+import {
+  redeemPromocode,
+  showPromocodeErrorToast,
+  showPromocodeOutcomeToast,
+} from "@/lib/promocode-redeem-client";
+import { invalidateQueryCache } from "@/lib/query-cache";
 
 export default function ProfilePromocodePage() {
-  const { locale } = useAuth();
+  const { locale, user, refreshMe, updateMe } = useAuth();
   const t = dictionaries[locale];
   const [slots, setSlots] = useState(() => emptyPromoCells(PROMOCODE_SEGMENT_LENGTH));
-  const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const pendingRef = useRef(0);
 
   usePageOnboardingReady("/profile/promocode", true);
 
@@ -30,22 +36,35 @@ export default function ProfilePromocodePage() {
   const onActivate = useCallback(async () => {
     const code = slots.join("");
     const normalized = code.trim().toUpperCase();
-    if (normalized.length < PROMOCODE_SEGMENT_LENGTH || submitting) return;
-    setSubmitting(true);
+    if (normalized.length < PROMOCODE_SEGMENT_LENGTH) return;
+    pendingRef.current += 1;
+    setLoading(true);
     try {
-      const outcome = await redeemPromocodeClient(normalized);
-      if (outcome === "not_found") {
-        showToast(t.promocodeNotFound, "error", 4500, "promocode:not-found", false);
+      const result = await redeemPromocode(normalized);
+      if (result.outcome === "credited") {
+        if (user) {
+          updateMe({ ...user, reward_stars: result.reward_stars_available });
+        } else {
+          await refreshMe();
+        }
+        invalidateQueryCache("/rewards");
+        setSlots(emptyPromoCells(PROMOCODE_SEGMENT_LENGTH));
+      }
+      showPromocodeOutcomeToast(locale, result, normalized);
+    } catch (error) {
+      if (!showPromocodeErrorToast(error, locale)) {
+        showApiErrorToast(error, locale);
       }
     } finally {
-      setSubmitting(false);
+      pendingRef.current = Math.max(0, pendingRef.current - 1);
+      setLoading(pendingRef.current > 0);
     }
-  }, [slots, submitting, t.promocodeNotFound]);
+  }, [slots, locale, user, updateMe, refreshMe]);
 
   useBottomCta({
     label: t.promocodeActivate,
-    disabled: !codeComplete || submitting,
-    loading: submitting,
+    disabled: !codeComplete,
+    loading,
     onClick: () => void onActivate(),
   });
 
@@ -57,7 +76,7 @@ export default function ProfilePromocodePage() {
         </p>
         <PromocodeSegmentInput
           className="w-full max-w-[19rem]"
-          disabled={submitting}
+          disabled={loading}
           onSlotsChange={setSlots}
           aria-label={t.promocodePlaceholder}
         />

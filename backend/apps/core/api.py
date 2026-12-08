@@ -158,6 +158,10 @@ class RewardClaimIn(Schema):
     ids: list[int] = Field(default_factory=list)
 
 
+class PromoCodeRedeemIn(Schema):
+    code: str
+
+
 class SpendGiftClaimIn(Schema):
     tier_id: str
     recipient: str
@@ -2112,6 +2116,14 @@ def referral_me(request):
     from .rewards import referral_summary
 
     return referral_summary(user)
+
+
+@router.post("/promo-codes/redeem")
+def promo_codes_redeem(request, payload: PromoCodeRedeemIn):
+    user = _require_user(request, mutation=True)
+    from .promo_codes import redeem_promo_code
+
+    return redeem_promo_code(user=user, code=(payload.code or "").strip())
 
 
 @router.get("/leaderboards")

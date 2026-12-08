@@ -50,6 +50,8 @@ MODEL_LABELS = {
     "PrizeContestWeek": ("Prize contest week", "Prize contest weeks"),
     "PrizeAward": ("Prize award", "Prize awards"),
     "PrizeSlotConfig": ("Prize leaderboard slot", "Prize leaderboard slots"),
+    "PromoCode": ("Promo code", "Promo codes"),
+    "PromoCodeRedemption": ("Promo code redemption", "Promo code redemptions"),
 }
 
 # Per-model field labels (win over FIELD_LABELS). Avoid global renames like kind→Reward.
