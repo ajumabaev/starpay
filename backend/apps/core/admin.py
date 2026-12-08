@@ -24,6 +24,7 @@ from unfold.widgets import (
 )
 
 from .admin_badges import BrowseOnlyMixin, ORDER_PRODUCT_TYPE_COLORS, status_badge
+from .admin_user_avatar import admin_user_avatar_html
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .admin_broadcasts import HiddenBroadcastAdminMixin
@@ -967,27 +968,11 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             raw,
         )
 
-    @staticmethod
-    def _profile_photo_img_html(user: User, *, size: int) -> str:
-        from .user_profile_photo import user_avatar_public_url, user_avatar_thumb_public_url
-
-        if size <= 48:
-            src = user_avatar_thumb_public_url(user) or f"/api/users/{user.pk}/avatar/thumb"
-        else:
-            src = user_avatar_public_url(user) or f"/api/users/{user.pk}/avatar"
-        return format_html(
-            '<img src="{}" alt="" loading="lazy" class="block shrink-0 rounded-full object-cover" '
-            'style="width:{}px;height:{}px;background:#e5e7eb" />',
-            src,
-            size,
-            size,
-        )
-
     @admin.display(description=_("Profile photo"))
     def profile_photo_display(self, obj: User | None = None):
         if obj is None:
             return "—"
-        return self._profile_photo_img_html(obj, size=56)
+        return admin_user_avatar_html(obj, size=56)
 
     @admin.display(description=_("Language"), ordering="locale")
     def locale_display(self, obj: User | None = None):
@@ -1014,7 +999,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             '<div class="flex items-center gap-4">{}'
             '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>'
             "</div>",
-            self._profile_photo_img_html(obj, size=32),
+            admin_user_avatar_html(obj, size=32),
             url,
             label,
         )
