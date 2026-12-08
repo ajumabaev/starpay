@@ -104,6 +104,24 @@ def _display_name(user: User) -> str:
     return "User"
 
 
+def _attach_avatar_urls(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fresh avatar URLs on every response — board rows stay cached without photos."""
+    if not rows:
+        return rows
+    from .user_profile_photo import user_avatar_api_path
+
+    users = User.objects.in_bulk([int(row["user_id"]) for row in rows])
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        uid = int(row["user_id"])
+        user = users.get(uid)
+        photo_url = user_avatar_api_path(user) if user else None
+        merged = dict(row)
+        merged["photo_url"] = photo_url
+        out.append(merged)
+    return out
+
+
 def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
     """SQL aggregate completed spend (all buyers; no privacy opt-out)."""
     # ``alias`` keeps COALESCE out of SELECT/GROUP BY (unlike annotate-before-values).
@@ -126,15 +144,11 @@ def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
         if not user:
             continue
         total = Decimal(row["total"] or 0).quantize(FIAT_DECIMALS)
-        from .user_profile_photo import user_avatar_api_path
-
-        photo_url = user_avatar_api_path(user)
         out.append(
             {
                 "user_id": int(user.id),
                 "name": _display_name(user),
                 "total_spent": str(total),
-                "photo_url": photo_url,
             }
         )
     return out
@@ -151,13 +165,13 @@ def cached_top_buyers(
     key = f"lb:v1:{ver}:board:{scope}:{starts_at.isoformat()}"
     cached = cache.get(key)
     if isinstance(cached, list):
-        return cached
+        return _attach_avatar_urls(cached)
     rows = _top_buyers(starts_at, ends_at)
     try:
         cache.set(key, rows, BOARD_CACHE_TTL_SECONDS)
     except Exception:  # noqa: BLE001
         logger.exception("leaderboard_cache_set_failed scope=%s", scope)
-    return rows
+    return _attach_avatar_urls(rows)
 
 
 def _tz_key(tz: ZoneInfo) -> str:

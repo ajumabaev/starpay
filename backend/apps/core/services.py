@@ -2792,9 +2792,14 @@ def _complete_order_from_transfers(
         try:
             from .event_bus import publish_leaderboard_updated
             from .leaderboards import invalidate_leaderboards_cache
+            from .user_profile_photo import nudge_profile_photo_sync
 
             invalidate_leaderboards_cache()
             publish_leaderboard_updated(order_id=str(order.id))
+            if order.user_id:
+                user = User.objects.filter(pk=int(order.user_id)).first()
+                if user:
+                    nudge_profile_photo_sync(user)
         except Exception:  # noqa: BLE001
             logger.exception("leaderboard_cache_invalidate_failed order=%s", order.id)
         try:

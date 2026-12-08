@@ -143,6 +143,18 @@ def _enqueue_profile_photo_sync(user, target: str, source_url: str | None) -> No
     sync_user_profile_photo_task.delay(int(user.id), target, source_url or None)
 
 
+def nudge_profile_photo_sync(user) -> None:
+    """After spend / leaderboard visibility — Celery fetch if DB avatar still missing."""
+    if not getattr(user, "telegram_id", None):
+        return
+    if _has_stored_photo(user):
+        return
+    rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    if not rev:
+        return
+    _enqueue_profile_photo_sync(user, rev, None)
+
+
 def maybe_schedule_profile_photo_sync(user, tg_user: Mapping[str, Any]) -> None:
     """Enqueue download when initData / login payload shows a new userpic revision."""
     photo_url = (tg_user.get("photo_url") or "").strip()

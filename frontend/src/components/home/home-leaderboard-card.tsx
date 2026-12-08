@@ -388,7 +388,7 @@ export function HomeLeaderboardCard({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>("/leaderboards"), []);
-  const leaderboardStaleMs = 45_000;
+  const leaderboardStaleMs = 20_000;
   const { data, loading, refreshing, reload } = useCachedQuery<LeaderboardsPayload>(
     "home:leaderboards",
     fetcher,
@@ -396,7 +396,7 @@ export function HomeLeaderboardCard({
   );
   useDomainEventReload([...LEADERBOARD_DOMAIN_EVENTS], reload, {
     invalidatePrefix: "home:leaderboards",
-    debounceMs: 350,
+    debounceMs: 150,
   });
 
   useEffect(() => {

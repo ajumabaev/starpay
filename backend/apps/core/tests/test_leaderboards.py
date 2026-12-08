@@ -9,7 +9,12 @@ from zoneinfo import ZoneInfo
 
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from apps.core.leaderboards import LEADERBOARD_LIMIT, build_leaderboards, period_bounds_utc
+from apps.core.leaderboards import (
+    LEADERBOARD_LIMIT,
+    _attach_avatar_urls,
+    build_leaderboards,
+    period_bounds_utc,
+)
 from apps.core.models import Asset, BuyOrder, User
 
 
@@ -157,6 +162,19 @@ class LeaderboardTests(TestCase):
         self.assertEqual(daily[0]["total_spent"], "3500.00")
         self.assertEqual(daily[1]["name"], "Single")
         self.assertEqual(daily[1]["total_spent"], "2000.00")
+
+
+    def test_attach_avatar_urls_not_from_stale_cache_rows(self):
+        buyer = self._user(9301, "Buyer")
+        rows = [{"user_id": buyer.id, "name": "Buyer", "total_spent": "100.00"}]
+        with patch(
+            "apps.core.user_profile_photo.user_avatar_api_path",
+            return_value="/api/users/99/avatar?v=new",
+        ) as mock_path:
+            out = _attach_avatar_urls(rows)
+        mock_path.assert_called_once()
+        self.assertEqual(out[0]["photo_url"], "/api/users/99/avatar?v=new")
+        self.assertNotIn("photo_url", rows[0])
 
 
 class LeaderboardEventBusTests(SimpleTestCase):
