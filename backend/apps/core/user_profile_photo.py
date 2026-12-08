@@ -259,7 +259,7 @@ def _enqueue_profile_photo_sync(user, target: str, source_url: str | None) -> No
     sync_user_profile_photo_task.delay(
         int(user.id),
         target,
-        _http_photo_source_url(source_url),
+        (source_url or "").strip() or None,
     )
 
 
