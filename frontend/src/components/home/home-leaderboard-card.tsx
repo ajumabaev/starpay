@@ -106,69 +106,95 @@ const ROW_GRID_PRIZE =
 const ROW_GRID_PLAIN =
   "grid grid-cols-[minmax(0,1fr)_64px] items-center gap-3";
 
-const LEADERBOARD_TITLE_SIZES = {
+const LEADERBOARD_TITLE_MAX_PX = {
   /** Column header — default text-sm (14px). */
-  sm: [14, 13, 12] as const,
+  sm: 14,
   /** Card title — default text-base (16px). */
-  base: [16, 13, 12] as const,
-};
+  base: 16,
+} as const;
 
+const LEADERBOARD_TITLE_MIN_PX = 12;
+
+function leaderboardTitleFontSteps(maxPx: number): number[] {
+  const steps: number[] = [];
+  for (let px = maxPx; px >= LEADERBOARD_TITLE_MIN_PX; px -= 1) {
+    steps.push(px);
+  }
+  return steps;
+}
+
+/** Single-line title: intrinsic width; font steps down to 12px when space is tight. */
 function LeaderboardFitTitle({
   text,
   size = "sm",
+  layout = "row",
   className,
 }: {
   text: string;
-  size?: keyof typeof LEADERBOARD_TITLE_SIZES;
+  size?: keyof typeof LEADERBOARD_TITLE_MAX_PX;
+  /** `row` = horizontal chip (trophy + refresh); `column` = full width of a stacked header. */
+  layout?: "row" | "column";
   className?: string;
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const textRef = useRef<HTMLSpanElement>(null);
-  const [fontPx, setFontPx] = useState<number>(LEADERBOARD_TITLE_SIZES[size][0]);
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const maxPx = LEADERBOARD_TITLE_MAX_PX[size];
+  const [fontPx, setFontPx] = useState<number>(maxPx);
 
   const measure = useCallback(() => {
-    const box = containerRef.current;
-    const el = textRef.current;
-    if (!box || !el) return;
-    const steps = LEADERBOARD_TITLE_SIZES[size];
+    const wrap = containerRef.current;
+    if (!wrap) return;
+    const parent = wrap.parentElement;
+    if (!parent) return;
+
+    let available: number;
+    if (layout === "column") {
+      available = parent.clientWidth;
+    } else {
+      const style = getComputedStyle(parent);
+      const gap = Number.parseFloat(style.columnGap || style.gap) || 0;
+      let reserved = 0;
+      for (const child of parent.children) {
+        if (child === wrap) continue;
+        reserved += (child as HTMLElement).getBoundingClientRect().width;
+      }
+      const gaps = gap * Math.max(0, parent.childElementCount - 1);
+      available = Math.max(0, parent.clientWidth - reserved - gaps);
+    }
+
+    const steps = leaderboardTitleFontSteps(maxPx);
     for (const px of steps) {
-      el.style.fontSize = `${px}px`;
-      if (el.scrollWidth <= box.clientWidth + 0.5) {
+      wrap.style.fontSize = `${px}px`;
+      if (wrap.scrollWidth <= available + 0.5) {
         setFontPx(px);
         return;
       }
     }
-    setFontPx(steps[steps.length - 1] ?? 12);
-  }, [size]);
+    setFontPx(LEADERBOARD_TITLE_MIN_PX);
+  }, [layout, maxPx]);
 
   useLayoutEffect(() => {
     measure();
   }, [text, measure]);
 
   useEffect(() => {
-    const box = containerRef.current;
-    if (!box) return;
+    const parent = containerRef.current?.parentElement;
+    if (!parent) return;
     const ro = new ResizeObserver(() => measure());
-    ro.observe(box);
+    ro.observe(parent);
     return () => ro.disconnect();
   }, [measure]);
 
-  const minPx = LEADERBOARD_TITLE_SIZES[size][LEADERBOARD_TITLE_SIZES[size].length - 1];
-
   return (
-    <div ref={containerRef} className="min-w-0 flex-1">
-      <span
-        ref={textRef}
-        className={cn(
-          "block font-semibold leading-snug text-foreground",
-          fontPx <= minPx && "truncate",
-          className,
-        )}
-        style={{ fontSize: fontPx }}
-      >
-        {text}
-      </span>
-    </div>
+    <span
+      ref={containerRef}
+      className={cn(
+        "min-w-0 shrink whitespace-nowrap font-semibold leading-tight text-foreground",
+        className,
+      )}
+      style={{ fontSize: fontPx }}
+    >
+      {text}
+    </span>
   );
 }
 
@@ -697,7 +723,7 @@ export function HomeLeaderboardCard({
               <ChartLine size={22} weight="bold" />
             </span>
             <div className="min-w-0 flex-1">
-              <LeaderboardFitTitle text={t.leaderboardTitle} size="base" />
+              <LeaderboardFitTitle text={t.leaderboardTitle} size="base" layout="column" />
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {t.leaderboardSubtitle}
               </p>
@@ -746,7 +772,7 @@ export function HomeLeaderboardCard({
             className={cn(ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
             role="row"
           >
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex w-fit max-w-full min-w-0 items-center gap-2">
               <Trophy
                 size={20}
                 weight="fill"
