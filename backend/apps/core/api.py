@@ -807,13 +807,20 @@ def public_channel_photo(request):
 @router.get("/users/{user_id}/avatar")
 def user_avatar(request, user_id: int):
     """Stored Telegram profile photo for app users (leaderboard / profile)."""
+    import logging
+
     from .models import User
     from .user_profile_photo import user_profile_photo_bytes
 
+    logger = logging.getLogger(__name__)
     user = User.objects.filter(pk=int(user_id)).first()
     if not user:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
-    payload = user_profile_photo_bytes(user, allow_fetch=True)
+    try:
+        payload = user_profile_photo_bytes(user, allow_fetch=True)
+    except Exception:  # noqa: BLE001
+        logger.exception("user_avatar_serve_failed user_id=%s", user_id)
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
     if not payload:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
     body, content_type = payload
@@ -825,13 +832,20 @@ def user_avatar(request, user_id: int):
 @router.get("/users/{user_id}/avatar/thumb")
 def user_avatar_thumb(request, user_id: int):
     """128px WebP for leaderboard / list rows."""
+    import logging
+
     from .models import User
     from .user_profile_photo import user_profile_photo_thumb_bytes
 
+    logger = logging.getLogger(__name__)
     user = User.objects.filter(pk=int(user_id)).first()
     if not user:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
-    payload = user_profile_photo_thumb_bytes(user, allow_fetch=True)
+    try:
+        payload = user_profile_photo_thumb_bytes(user, allow_fetch=True)
+    except Exception:  # noqa: BLE001
+        logger.exception("user_avatar_thumb_serve_failed user_id=%s", user_id)
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
     if not payload:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
     body, content_type = payload

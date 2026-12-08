@@ -7,11 +7,13 @@ from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect
 from django.urls import reverse
+from django.utils.html import format_html
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.decorators import action
 
+from .admin_badges import status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .exceptions import ClientError
@@ -61,12 +63,13 @@ class PromoCodeAdmin(UnfoldModelAdmin):
     list_display = (
         "code",
         "stars_amount",
+        "status_display",
         "redemption_usage_display",
         "expires_at",
-        "ended_at",
         "created_at",
     )
-    list_filter = ("ended_at",)
+    list_display_links = ("code",)
+    list_filter = ("kind",)
     search_fields = ("code", "internal_note")
     ordering = ("-created_at",)
     readonly_fields = (
@@ -78,6 +81,7 @@ class PromoCodeAdmin(UnfoldModelAdmin):
         "updated_at",
     )
     actions_detail = ["end_promo_code"]
+    date_hierarchy = "created_at"
 
     fieldsets = (
         (
@@ -112,6 +116,31 @@ class PromoCodeAdmin(UnfoldModelAdmin):
         if obj and int(obj.redemption_count or 0) > 0 and "code" not in readonly:
             readonly.append("code")
         return readonly
+
+    @staticmethod
+    def _is_live(obj: PromoCode) -> bool:
+        if obj.ended_at is not None:
+            return False
+        exp = obj.expires_at
+        if exp is not None and timezone.now() >= exp:
+            return False
+        cap = obj.max_redemptions
+        if cap is not None and int(obj.redemption_count or 0) >= int(cap):
+            return False
+        return True
+
+    @admin.display(description=_("Status"))
+    def status_display(self, obj: PromoCode | None = None) -> str:
+        if obj is None:
+            return "—"
+        if obj.ended_at is not None:
+            return status_badge("inactive", label=str(_("Ended")))
+        if obj.expires_at is not None and timezone.now() >= obj.expires_at:
+            return status_badge("inactive", label=str(_("Expired")))
+        cap = obj.max_redemptions
+        if cap is not None and int(obj.redemption_count or 0) >= int(cap):
+            return status_badge("inactive", label=str(_("Exhausted")))
+        return status_badge("active", label=str(_("Active_f")))
 
     @admin.display(description=_("Uses"))
     def redemption_usage_display(self, obj: PromoCode) -> str:
@@ -156,10 +185,12 @@ class PromoCodeAdmin(UnfoldModelAdmin):
 
 @admin.register(PromoCodeRedemption, site=admin_site)
 class PromoCodeRedemptionAdmin(UnfoldModelAdmin):
-    list_display = ("promo_code", "user", "stars_amount", "created_at")
+    list_display = ("promo_code", "user_display", "stars_amount", "created_at")
     list_filter = ("created_at",)
-    search_fields = ("promo_code__code", "user__telegram_id", "user__username")
+    search_fields = ("promo_code__code", "user__telegram_id", "user__telegram_username")
+    list_select_related = ("promo_code", "user")
     ordering = ("-created_at",)
+    date_hierarchy = "created_at"
     readonly_fields = (
         "promo_code",
         "user",
@@ -167,6 +198,21 @@ class PromoCodeRedemptionAdmin(UnfoldModelAdmin):
         "reward_ledger_entry",
         "created_at",
     )
+
+    @admin.display(description=_("User"), ordering="user")
+    def user_display(self, obj: PromoCodeRedemption | None = None):
+        if obj is None or obj.user_id is None:
+            return "—"
+        user = obj.user
+        label = f"#{user.pk}"
+        if user.telegram_username:
+            label = f"@{user.telegram_username}"
+        url = reverse("admin:core_user_change", args=[user.pk])
+        return format_html(
+            '<a href="{}" class="text-font-default-light hover:underline dark:text-font-default-dark">{}</a>',
+            url,
+            label,
+        )
 
     def has_add_permission(self, request):
         return False

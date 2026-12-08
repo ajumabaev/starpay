@@ -812,6 +812,18 @@ msgstr "Process gift"
 msgid "Process gifts"
 msgstr "Process gifts"
 
+msgid "Promo codes"
+msgstr "Promo codes"
+
+msgid "Promo code"
+msgstr "Promo code"
+
+msgid "Expired"
+msgstr "Expired"
+
+msgid "Exhausted"
+msgstr "Exhausted"
+
 msgid "Subscription plan"
 msgstr "Subscription plan"
 
@@ -1675,9 +1687,6 @@ msgstr "Enter 2FA password"
 
 msgid "Enter login code"
 msgstr "Enter login code"
-
-msgid "Expired"
-msgstr "Expired"
 
 msgid "Failed"
 msgstr "Failed"

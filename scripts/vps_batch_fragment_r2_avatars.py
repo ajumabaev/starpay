@@ -24,7 +24,27 @@ EXCLUDE_USERNAMES = frozenset(
 )
 
 
+def _needs_raster_avatar(user) -> bool:
+    from django.core.files.storage import default_storage
+
+    raw = getattr(user, "profile_photo", None)
+    if not raw:
+        return True
+    name = (getattr(raw, "name", None) or str(raw) or "").strip().lower()
+    if not name:
+        return True
+    if name.endswith(".svg"):
+        return True
+    if name.endswith(".webp"):
+        try:
+            return not default_storage.exists(name)
+        except Exception:  # noqa: BLE001
+            return False
+    return True
+
+
 def main() -> int:
+    only_missing = "--all" not in sys.argv
     qs = (
         User.objects.filter(is_superuser=False)
         .exclude(telegram_username="")
@@ -36,6 +56,15 @@ def main() -> int:
         if uname in EXCLUDE_USERNAMES:
             skipped += 1
             continue
+        if only_missing and not _needs_raster_avatar(user):
+            skipped += 1
+            continue
+        from apps.core.user_profile_photo import refresh_profile_photo_from_fragment_sync
+
+        try:
+            refresh_profile_photo_from_fragment_sync(int(user.id))
+        except Exception:  # noqa: BLE001
+            pass
         clear_app_user_profile_photo_cache(
             telegram_id=int(user.telegram_id or 0),
             username=user.telegram_username,
@@ -54,5 +83,5 @@ def main() -> int:
     return 1 if fail else 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+# manage.py shell does not set __main__ — always run when stdin-loaded.
+main()

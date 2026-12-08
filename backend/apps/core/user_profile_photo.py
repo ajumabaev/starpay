@@ -743,6 +743,18 @@ def sync_user_profile_photo(
     return {"ok": True, "user_id": user.id, "revision": effective_rev}
 
 
+def _schedule_avatar_sync_nudge(user) -> None:
+    """Never block HTTP workers on Bot/Telethon — background Celery only."""
+    if not getattr(user, "telegram_id", None) and not (getattr(user, "telegram_username", None) or "").strip():
+        return
+    try:
+        from .tasks import sync_user_profile_photo_task
+
+        sync_user_profile_photo_task.delay(int(user.id), _RASTER_SYNC_REVISION, None)
+    except Exception:  # noqa: BLE001
+        logger.debug("avatar_sync_nudge_schedule_failed user=%s", user.id, exc_info=True)
+
+
 def user_profile_photo_thumb_bytes(
     user,
     *,
@@ -761,7 +773,25 @@ def user_profile_photo_thumb_bytes(
                 return data, "image/webp"
     except Exception:  # noqa: BLE001
         logger.debug("profile_photo_thumb_read_failed user=%s", user.id, exc_info=True)
-    return user_profile_photo_bytes(user, allow_fetch=allow_fetch)
+
+    if _has_stored_photo(user):
+        name = (_stored_photo_name(user) or "").lower()
+        if name.endswith(".webp"):
+            try:
+                with user.profile_photo.open("rb") as fh:
+                    data = fh.read()
+                if data:
+                    return data, "image/webp"
+            except Exception:  # noqa: BLE001
+                logger.debug("profile_photo_preview_as_thumb_failed user=%s", user.id, exc_info=True)
+        elif not name.endswith(".svg"):
+            payload = user_profile_photo_bytes(user, allow_fetch=False)
+            if payload:
+                return payload
+
+    if allow_fetch:
+        _schedule_avatar_sync_nudge(user)
+    return None
 
 
 def user_profile_photo_bytes(user, *, allow_fetch: bool = True) -> tuple[bytes, str] | None:
@@ -789,35 +819,9 @@ def user_profile_photo_bytes(user, *, allow_fetch: bool = True) -> tuple[bytes, 
         except Exception:  # noqa: BLE001
             logger.debug("profile_photo_read_failed user=%s", user.id, exc_info=True)
 
-    if not allow_fetch:
-        return None
-
-    payload = fetch_profile_photo_bytes(
-        telegram_id=user.telegram_id,
-        telegram_username=user.telegram_username,
-        source_url=None,
-    )
-    if not payload:
-        return None
-    data, content_type = payload
-    _cache_set_avatar_bytes(user.id, data, content_type)
-    # Persist off the hot path — Celery already handles initData revision sync.
-    rev = (user.telegram_photo_revision or "").strip() or _bytes_fingerprint(data)
-    try:
-        from .tasks import sync_user_profile_photo_task
-
-        sync_user_profile_photo_task.delay(int(user.id), rev[:128], None)
-    except Exception:  # noqa: BLE001
-        try:
-            persist_profile_photo(
-                user,
-                target_revision=rev[:128],
-                data=data,
-                content_type=content_type,
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("profile_photo_lazy_persist_failed user=%s", user.id, exc_info=True)
-    return data, content_type
+    if allow_fetch:
+        _schedule_avatar_sync_nudge(user)
+    return None
 
 
 def probe_profile_photo_sources(

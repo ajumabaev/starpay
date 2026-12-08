@@ -615,7 +615,7 @@ msgid "Started"
 msgstr "Boshlandi"
 
 msgid "Ended"
-msgstr "Tugadi"
+msgstr "Tugatilgan"
 
 msgid "Finished"
 msgstr "Yakunlangan"
@@ -742,6 +742,18 @@ msgstr "Jarayon sovg'asi"
 
 msgid "Process gifts"
 msgstr "Jarayon sovg'alari"
+
+msgid "Promo codes"
+msgstr "Promokodlar"
+
+msgid "Promo code"
+msgstr "Promokod"
+
+msgid "Expired"
+msgstr "Muddati tugagan"
+
+msgid "Exhausted"
+msgstr "Tugagan"
 
 msgid "Subscription plan"
 msgstr "Obuna"
@@ -1671,9 +1683,6 @@ msgstr "2FA parolini kiriting"
 
 msgid "Enter login code"
 msgstr "Kirish kodini kiriting"
-
-msgid "Expired"
-msgstr "Muddati tugagan"
 
 msgid "Failed"
 msgstr "Xato"

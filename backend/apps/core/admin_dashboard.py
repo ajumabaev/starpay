@@ -283,6 +283,11 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "icon": "emoji_events",
                 "link": _admin_link("core", "prizeslotconfig"),
             },
+            {
+                "title": _("Promo codes"),
+                "icon": "sell",
+                "link": _admin_link("core", "promocode"),
+            },
         ]
     )
 

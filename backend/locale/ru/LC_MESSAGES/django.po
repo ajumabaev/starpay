@@ -684,7 +684,7 @@ msgid "Started"
 msgstr "Началось"
 
 msgid "Ended"
-msgstr "Окончено"
+msgstr "Завершён"
 
 msgid "Finished"
 msgstr "Завершено"
@@ -811,6 +811,18 @@ msgstr "Подарок процесса"
 
 msgid "Process gifts"
 msgstr "Подарки процесса"
+
+msgid "Promo codes"
+msgstr "Промокоды"
+
+msgid "Promo code"
+msgstr "Промокод"
+
+msgid "Expired"
+msgstr "Истёк"
+
+msgid "Exhausted"
+msgstr "Исчерпан"
 
 msgid "Subscription plan"
 msgstr "Подписка"
@@ -1681,9 +1693,6 @@ msgstr "Введите пароль 2FA"
 
 msgid "Enter login code"
 msgstr "Введите код входа"
-
-msgid "Expired"
-msgstr "Истёк"
 
 msgid "Failed"
 msgstr "Ошибка"
