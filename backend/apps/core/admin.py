@@ -23,7 +23,7 @@ from unfold.widgets import (
     UnfoldBooleanSwitchWidget,
 )
 
-from .admin_badges import BrowseOnlyMixin, status_badge
+from .admin_badges import BrowseOnlyMixin, ORDER_PRODUCT_TYPE_COLORS, status_badge
 from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .admin_broadcasts import HiddenBroadcastAdminMixin
@@ -2959,9 +2959,15 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         }
         product = catalog_product_type(obj)
         if product in labels:
-            return labels[product]
+            return status_badge(
+                product,
+                label=str(labels[product]),
+                colors=ORDER_PRODUCT_TYPE_COLORS,
+            )
         symbol = str(getattr(obj.asset, "symbol", "") or "").strip()
-        return symbol or "—"
+        if not symbol:
+            return "—"
+        return status_badge("inactive", label=symbol)
 
     @admin.display(description=_("Amount"), ordering="amount_crypto")
     def amount_crypto_display(self, obj: BuyOrder | None = None):

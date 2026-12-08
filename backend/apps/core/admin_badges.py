@@ -45,6 +45,14 @@ _STATUS_COLORS: dict[str, str] = {
     "skipped": "#9CA3AF",
 }
 
+# BuyOrder catalog product types (admin orders list).
+ORDER_PRODUCT_TYPE_COLORS: dict[str, str] = {
+    "stars": "#F59E0B",
+    "premium": "#7C3AED",
+    "gifts": "#DB2777",
+    "nft": "#2563EB",
+}
+
 
 def status_badge(value: str | None, *, label: str | None = None, colors: dict[str, str] | None = None) -> SafeString:
     raw = (value or "").strip()
