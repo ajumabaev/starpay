@@ -61,6 +61,12 @@ MODEL_FIELD_LABELS: dict[str, dict[str, str]] = {
         "stars_amount": "Quantity",
         "premium_months": "Period",
     },
+    "PromoCode": {
+        "stars_amount": "Stars",
+        "max_redemptions": "Activation limit",
+        "redemption_count": "Activations",
+        "ended_by": "Ended by",
+    },
 }
 
 

@@ -12,7 +12,12 @@ from django.utils import timezone
 
 from apps.core.exceptions import ClientError
 from apps.core.models import PromoCode, PromoCodeRedemption, RewardBalance, RewardLedgerEntry, User
-from apps.core.promo_codes import admin_end_promo_code, redeem_promo_code
+from apps.core.promo_codes import (
+    PROMO_CODE_LENGTH,
+    admin_end_promo_code,
+    generate_unique_promo_code,
+    redeem_promo_code,
+)
 from apps.core.rewards import REWARD_ASSET
 
 
@@ -91,3 +96,12 @@ class PromoCodeRedeemTests(TestCase):
         with self.assertRaises(ClientError) as ctx:
             redeem_promo_code(user=self.user, code="AB")
         self.assertEqual(ctx.exception.code, "PROMO_CODE_INVALID")
+
+
+class PromoCodeGenerateTests(TestCase):
+    def test_generate_unique_promo_code(self):
+        PromoCode.objects.create(code="TAKEN", stars_amount=1)
+        code = generate_unique_promo_code()
+        self.assertEqual(len(code), PROMO_CODE_LENGTH)
+        self.assertNotEqual(code, "TAKEN")
+        self.assertFalse(PromoCode.objects.filter(code=code).exists())

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
+import string
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -31,8 +33,20 @@ OUTCOME_CREDITED = "credited"
 OUTCOME_THROTTLED = "throttled"
 
 
+_PROMO_CODE_ALPHABET = string.ascii_uppercase + string.digits
+
+
 def normalize_promo_code(raw: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", (raw or "").upper())[:PROMO_CODE_LENGTH]
+
+
+def generate_unique_promo_code(*, max_attempts: int = 48) -> str:
+    """Allocate a random 5-char code not present in ``PromoCode``."""
+    for _ in range(max_attempts):
+        code = "".join(secrets.choice(_PROMO_CODE_ALPHABET) for _ in range(PROMO_CODE_LENGTH))
+        if not PromoCode.objects.filter(code=code).exists():
+            return code
+    raise RuntimeError("promo_code_allocation_failed")
 
 
 def _redeem_rate_limit_key(user_id: int) -> str:

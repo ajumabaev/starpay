@@ -818,6 +818,24 @@ msgstr "Promo codes"
 msgid "Promo code"
 msgstr "Promo code"
 
+msgid "Staff note"
+msgstr "Staff note"
+
+msgid "Activation limit"
+msgstr "Activation limit"
+
+msgid "Activations"
+msgstr "Activations"
+
+msgid "Ended by"
+msgstr "Ended by"
+
+msgid "This promo code is already in use."
+msgstr "This promo code is already in use."
+
+msgid "Leave empty to generate automatically."
+msgstr "Leave empty to generate automatically."
+
 msgid "Expired"
 msgstr "Expired"
 

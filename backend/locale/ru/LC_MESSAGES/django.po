@@ -818,6 +818,24 @@ msgstr "Промокоды"
 msgid "Promo code"
 msgstr "Промокод"
 
+msgid "Staff note"
+msgstr "Служебная заметка"
+
+msgid "Activation limit"
+msgstr "Лимит активаций"
+
+msgid "Activations"
+msgstr "Активации"
+
+msgid "Ended by"
+msgstr "Завершил"
+
+msgid "This promo code is already in use."
+msgstr "Такой промокод уже существует."
+
+msgid "Leave empty to generate automatically."
+msgstr "Оставьте пустым — сгенерируется автоматически."
+
 msgid "Expired"
 msgstr "Истёк"
 

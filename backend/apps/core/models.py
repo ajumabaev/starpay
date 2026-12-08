@@ -3687,24 +3687,19 @@ class PromoCode(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     code = models.CharField(max_length=16, unique=True, db_index=True)
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_STARS)
-    stars_amount = models.PositiveIntegerField(
-        help_text="Stars credited to reward balance when redeemed.",
-    )
+    stars_amount = models.PositiveIntegerField()
     max_redemptions = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Empty = unlimited global activations.",
     )
     redemption_count = models.PositiveIntegerField(default=0)
     expires_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="Empty = no expiry.",
     )
     ended_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="Set when an admin ends the code early.",
     )
     ended_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

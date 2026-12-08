@@ -749,6 +749,24 @@ msgstr "Promokodlar"
 msgid "Promo code"
 msgstr "Promokod"
 
+msgid "Staff note"
+msgstr "Xizmat eslatmasi"
+
+msgid "Activation limit"
+msgstr "Faollashtirish limiti"
+
+msgid "Activations"
+msgstr "Faollashtirishlar"
+
+msgid "Ended by"
+msgstr "Tugatgan"
+
+msgid "This promo code is already in use."
+msgstr "Bunday promokod allaqachon mavjud."
+
+msgid "Leave empty to generate automatically."
+msgstr "Bo'sh qoldiring — avtomatik yaratiladi."
+
 msgid "Expired"
 msgstr "Muddati tugagan"
 

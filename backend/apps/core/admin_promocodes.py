@@ -18,7 +18,11 @@ from .admin_labels import apply_admin_model_labels
 from .admin_site import admin_site
 from .exceptions import ClientError
 from .models import PromoCode, PromoCodeRedemption
-from .promo_codes import normalize_promo_code
+from .promo_codes import (
+    PROMO_CODE_LENGTH,
+    generate_unique_promo_code,
+    normalize_promo_code,
+)
 
 apply_admin_model_labels((PromoCode, PromoCodeRedemption))
 
@@ -31,13 +35,26 @@ class PromoCodeAdminForm(forms.ModelForm):
             "stars_amount",
             "max_redemptions",
             "expires_at",
-            "internal_note",
         )
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields["code"]
+        field.required = False
+        field.help_text = str(_("Leave empty to generate automatically."))
+
     def clean_code(self):
-        code = normalize_promo_code(self.cleaned_data.get("code") or "")
-        if len(code) != 5:
+        raw = (self.cleaned_data.get("code") or "").strip()
+        if not raw:
+            return ""
+        code = normalize_promo_code(raw)
+        if len(code) != PROMO_CODE_LENGTH:
             raise ValidationError(_("Code must be exactly 5 letters or digits."))
+        qs = PromoCode.objects.filter(code=code)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise ValidationError(_("This promo code is already in use."))
         return code
 
     def clean(self):
@@ -54,6 +71,11 @@ class PromoCodeAdminForm(forms.ModelForm):
                     "max_redemptions",
                     _("Cannot be less than current activations (%(n)s).") % {"n": used},
                 )
+        code = (cleaned.get("code") or "").strip()
+        if not code and not instance.pk:
+            cleaned["code"] = generate_unique_promo_code()
+        elif not code and instance.pk:
+            self.add_error("code", _("Code is required."))
         return cleaned
 
 
@@ -70,7 +92,7 @@ class PromoCodeAdmin(UnfoldModelAdmin):
     )
     list_display_links = ("code",)
     list_filter = ("kind",)
-    search_fields = ("code", "internal_note")
+    search_fields = ("code",)
     ordering = ("-created_at",)
     readonly_fields = (
         "kind",
@@ -92,7 +114,6 @@ class PromoCodeAdmin(UnfoldModelAdmin):
                     "stars_amount",
                     "max_redemptions",
                     "expires_at",
-                    "internal_note",
                 ),
             },
         ),
