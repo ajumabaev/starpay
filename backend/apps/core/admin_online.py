@@ -16,6 +16,32 @@ from apps.core.models import AnalyticsEvent, User
 from apps.core.presence import PRESENCE_TTL_SECONDS, list_online
 
 
+def _activity_timestamp(value: datetime | None) -> float:
+    if value is None:
+        return 0.0
+    aware = value
+    if timezone.is_naive(aware):
+        aware = timezone.make_aware(aware, dt_timezone.utc)
+    return aware.timestamp()
+
+
+def _latest_activity(*candidates: datetime | None) -> datetime | None:
+    best: datetime | None = None
+    best_ts = 0.0
+    for raw in candidates:
+        if raw is None:
+            continue
+        ts = _activity_timestamp(raw)
+        if ts >= best_ts:
+            best_ts = ts
+            best = raw
+    return best
+
+
+def _sort_items_by_last_seen(items: list[dict]) -> list[dict]:
+    return sorted(items, key=lambda it: _activity_timestamp(it.get("last_seen")), reverse=True)
+
+
 def user_admin_label(user: User | None, *, user_id: int) -> str:
     if not user:
         return f"#{user_id}"
@@ -47,6 +73,8 @@ def build_visitors_today_items(*, day_start, limit: int = 150) -> list[dict]:
             "telegram_username",
             "telegram_first_name",
             "telegram_last_name",
+            "last_miniapp_at",
+            "last_login",
         )
     }
     items: list[dict] = []
@@ -54,15 +82,20 @@ def build_visitors_today_items(*, day_start, limit: int = 150) -> list[dict]:
         uid = int(row["user_id"])
         user = users_by_id.get(uid)
         change_url = reverse("admin:core_user_change", args=[uid]) if user else ""
+        last_seen = _latest_activity(
+            row.get("last_seen"),
+            getattr(user, "last_miniapp_at", None) if user else None,
+            getattr(user, "last_login", None) if user else None,
+        )
         items.append(
             {
                 "user_id": uid,
                 "label": user_admin_label(user, user_id=uid),
-                "last_seen": row.get("last_seen"),
+                "last_seen": last_seen,
                 "change_url": change_url,
             }
         )
-    return items
+    return _sort_items_by_last_seen(items)
 
 
 def build_online_users_items(*, limit: int = 300) -> list[dict]:
@@ -78,15 +111,21 @@ def build_online_users_items(*, limit: int = 300) -> list[dict]:
             "telegram_first_name",
             "telegram_last_name",
             "last_login",
+            "last_miniapp_at",
             "date_joined",
         )
     }
     items: list[dict] = []
     for row in rows:
         user = users_by_id.get(row["user_id"])
-        last_seen = None
+        presence_seen = None
         if row.get("last_seen_ts"):
-            last_seen = datetime.fromtimestamp(float(row["last_seen_ts"]), tz=dt_timezone.utc)
+            presence_seen = datetime.fromtimestamp(float(row["last_seen_ts"]), tz=dt_timezone.utc)
+        last_seen = _latest_activity(
+            presence_seen,
+            getattr(user, "last_miniapp_at", None) if user else None,
+            getattr(user, "last_login", None) if user else None,
+        )
         change_url = reverse("admin:core_user_change", args=[row["user_id"]]) if user else ""
         label = user_admin_label(user, user_id=int(row["user_id"]))
         items.append(
@@ -99,7 +138,7 @@ def build_online_users_items(*, limit: int = 300) -> list[dict]:
                 "change_url": change_url,
             }
         )
-    return items
+    return _sort_items_by_last_seen(items)
 
 
 @staff_member_required
