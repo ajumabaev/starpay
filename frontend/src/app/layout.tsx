@@ -11,6 +11,7 @@ import { GoogleAnalytics } from "@/components/analytics/google-analytics";
 import { EventStreamProvider } from "@/components/event-stream-provider";
 import { AppToaster } from "@/components/toaster";
 import { NetworkGuard } from "@/components/network-guard";
+import { AppThemeProvider } from "@/components/app-theme-provider";
 import { TelegramThemeProvider } from "@/components/telegram-theme-provider";
 import {
   STARPay_LOCALE_BOOT,
@@ -19,6 +20,7 @@ import {
   STARPay_TG_LOADER,
   STARPay_TG_LOADER_CLEANUP,
   STARPay_MINI_APP_REDIRECT_BOOT,
+  STARPay_THEME_BOOT,
   STARPay_TG_SHELL,
   STARPay_VIEWPORT_BOOT,
 } from "@/lib/boot-scripts";
@@ -77,8 +79,11 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  colorScheme: "dark",
-  themeColor: "#080808",
+  colorScheme: "light dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f3ef" },
+    { media: "(prefers-color-scheme: dark)", color: "#080808" },
+  ],
   viewportFit: "cover",
 };
 
@@ -88,7 +93,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const lang = isKnownLanguage(requestLocale) ? requestLocale : DEFAULT_LOCALE;
 
   return (
-    <html lang={lang} className={`dark ${poppins.variable} ${landingInter.variable}`} suppressHydrationWarning>
+    <html lang={lang} className={`${poppins.variable} ${landingInter.variable}`} suppressHydrationWarning>
       <head>
         {/*prime:298aeafd*/}
         <meta name="lava-verify" content="18f3e45394c0299d" />
@@ -99,6 +104,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: STARPay_VIEWPORT_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_LOCALE_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: STARPay_THEME_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_SHELL }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_SIDEBAR_BOOT }} />
       </head>
@@ -107,6 +113,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <LocaleProvider>
           <NetworkGuard>
             <AuthProvider>
+              <AppThemeProvider />
               <EventStreamProvider>
                 <AnalyticsRouteTracker />
                 <GoogleAnalytics />

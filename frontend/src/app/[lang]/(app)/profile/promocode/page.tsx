@@ -69,13 +69,16 @@ export default function ProfilePromocodePage() {
   });
 
   return (
-    <PageContainer maxWidth="buy-form" className="flex min-h-0 flex-1 flex-col !pb-16 !pt-4">
-      <div className="flex w-full flex-col items-center gap-4 px-4 pt-10 sm:pt-14">
-        <p className="w-full text-center text-sm leading-relaxed text-muted-foreground">
+    <PageContainer
+      maxWidth="buy-form"
+      className="flex min-h-0 flex-1 flex-col items-center justify-center !pb-28 !pt-4 max-lg:!pb-32"
+    >
+      <div className="flex w-[min(100%,19rem)] flex-col items-center gap-4">
+        <p className="text-center text-sm leading-relaxed text-muted-foreground">
           {t.promocodeHelp}
         </p>
         <PromocodeSegmentInput
-          className="w-full max-w-[19rem]"
+          className="w-full"
           busy={loading}
           onSlotsChange={setSlots}
           aria-label={t.promocodePlaceholder}

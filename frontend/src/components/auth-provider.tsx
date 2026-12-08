@@ -23,6 +23,8 @@ import { warmAppData } from "@/lib/warm-app-data";
 import { syncPreferredCurrencyOnLogin } from "@/lib/currency-sync";
 import { adoptMeOnboardingProgress } from "@/lib/onboarding/adopt-progress";
 import { isKnownCurrency } from "@/lib/i18n/locale";
+import { applyDocumentTheme, isKnownThemeMode } from "@/lib/app-theme";
+import { adoptThemePreference } from "@/lib/theme-preference-store";
 import { writeStoredLocale } from "@/lib/locale-preference";
 import { usePathname } from "next/navigation";
 import { isBrowserSessionRestorePending } from "@/lib/auth/session-restore";
@@ -41,6 +43,7 @@ export type Me = {
   locale: string;
   timezone: string;
   preferred_currency: string;
+  theme_mode?: string;
   referral_code?: string;
   reward_stars?: string;
   privacy_transparent?: boolean;
@@ -223,6 +226,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!isDesignMode() && isKnownLanguage(adopted.locale)) {
         writeStoredLocale(adopted.locale);
         setLocale(adopted.locale);
+      }
+      if (!isDesignMode() && isKnownThemeMode(adopted.theme_mode)) {
+        applyDocumentTheme(adoptThemePreference(adopted.theme_mode));
       }
       // Open the gate right away — don't hold splash across a locale router.replace.
       setBoot("ready");

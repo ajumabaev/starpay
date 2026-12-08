@@ -1,4 +1,5 @@
-:root {
+:root,
+html.dark {
   /* Premium-service palette: near-black + warm surface + gold accent */
   --background: #080808;
   --foreground: #ffffff;
@@ -65,6 +66,19 @@
   --games-sidebar-gap: 14px;
   --games-sidebar-font: 0.8125rem;
   --games-sidebar-label-font: 0.6875rem;
+  --payment-card-shell: linear-gradient(145deg, #1a1814 0%, #262520 45%, #080808 100%);
+  --payment-card-face: radial-gradient(
+      80% 70% at 90% 10%,
+      color-mix(in srgb, var(--primary) 40%, transparent) 0%,
+      transparent 60%
+    ),
+    linear-gradient(135deg, #2a2720 0%, #3d3420 50%, #1a1814 100%);
+  --payment-card-footer: linear-gradient(180deg, #2a2218 0%, #1a1610 100%);
+  --payment-card-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --payment-card-divider: rgba(255, 255, 255, 0.1);
+  --payment-card-ink: #ffffff;
+  --payment-card-ink-muted: rgba(255, 255, 255, 0.9);
+  --payment-card-pan-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
 }
 
 /* Progress 0–1 set by AppHeader from scrollY (+ ResizeObserver when layout shrinks). */
@@ -100,4 +114,66 @@
 
 html.tg-webapp {
   --app-shell-max-width: 28rem;
+}
+
+html.light {
+  color-scheme: light;
+  --background: #f4f3ef;
+  --foreground: #141412;
+  --sidebar: #f4f3ef;
+  --surface: #ffffff;
+  --surface-elevated: #f0eeea;
+  --surface-hover: #e8e6e0;
+  --toolbar: #ffffff;
+  --nav-active: #ebe9e4;
+  --header: #ffffff;
+  --balance: #f0eeea;
+  --avatar-bg: #e8e6e0;
+  --avatar-figure: #6b6b6b;
+  --muted: #6b6860;
+  --muted-foreground: #6b6860;
+  --primary: #e89520;
+  --primary-hover: #f9a42f;
+  --primary-foreground: #ffffff;
+  --price: #d4880f;
+  --border: #ddd9d0;
+  --border-subtle: #ebe8e2;
+  --ring: rgba(232, 149, 32, 0.35);
+  --destructive: #e03e1a;
+  --ping-good: #16a34a;
+  --ping-warn: #d97706;
+  --float-panel-shadow: 0 8px 28px rgba(20, 20, 18, 0.12);
+  --nav-float-shadow: 0 6px 20px rgba(20, 20, 18, 0.1);
+  --card-hover-shadow:
+    0 0 0 1px color-mix(in srgb, var(--border) 70%, var(--primary)),
+    0 8px 24px rgba(20, 20, 18, 0.1);
+  --card-hover-outline: 0 0 0 1px color-mix(in srgb, var(--border) 70%, var(--primary));
+  --skin-card-bg-start: #ffffff;
+  --skin-card-bg-mid: #f6f4f0;
+  --skin-card-bg-end: #ebe8e2;
+  --skin-card-gradient:
+    radial-gradient(130% 62% at 50% 100%, rgba(232, 149, 32, 0.22) 0%, rgba(232, 149, 32, 0.1) 28%, rgba(232, 149, 32, 0.04) 48%, rgba(232, 149, 32, 0) 74%),
+    radial-gradient(70% 48% at 50% 92%, rgba(232, 149, 32, 0.05) 0%, rgba(232, 149, 32, 0) 68%),
+    linear-gradient(180deg, var(--skin-card-bg-start) 0%, var(--skin-card-bg-mid) 55%, var(--skin-card-bg-end) 100%);
+  --skin-card-gradient-hover:
+    radial-gradient(130% 62% at 50% 100%, rgba(249, 164, 47, 0.28) 0%, rgba(249, 164, 47, 0.14) 28%, rgba(249, 164, 47, 0.06) 48%, rgba(249, 164, 47, 0) 76%),
+    radial-gradient(72% 50% at 50% 92%, rgba(249, 164, 47, 0.08) 0%, rgba(249, 164, 47, 0) 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--skin-card-bg-start) 96%, var(--surface-hover)) 0%, color-mix(in srgb, var(--skin-card-bg-mid) 94%, var(--surface-hover)) 55%, color-mix(in srgb, var(--skin-card-bg-end) 92%, var(--surface-hover)) 100%);
+  --payment-card-shell: linear-gradient(145deg, #ffffff 0%, #f4f2ed 48%, #ebe8e2 100%);
+  --payment-card-face: radial-gradient(
+      80% 70% at 90% 10%,
+      color-mix(in srgb, var(--primary) 26%, transparent) 0%,
+      transparent 58%
+    ),
+    linear-gradient(135deg, #ffffff 0%, #f7f5f1 46%, #edeae3 100%);
+  --payment-card-footer: linear-gradient(180deg, #ebe9e4 0%, #e3e0d9 100%);
+  --payment-card-shadow: 0 12px 36px rgba(20, 20, 18, 0.11);
+  --payment-card-divider: rgba(20, 20, 18, 0.08);
+  --payment-card-ink: #141412;
+  --payment-card-ink-muted: rgba(20, 20, 18, 0.78);
+  --payment-card-pan-shadow: none;
+}
+
+html.dark {
+  color-scheme: dark;
 }

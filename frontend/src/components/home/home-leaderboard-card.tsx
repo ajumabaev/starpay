@@ -194,13 +194,12 @@ const ME_ROW_CLASS = cn(
 );
 
 /**
- * Top-3 — same layout; colors tuned like competitive leaderboards:
- * dark metallic wash + left light + saturated rim + bright medal chip.
+ * Top-3 — gold / silver / bronze wash + rim; metallic gradients in dark, warm tints in light.
  */
 const MEDAL_ROW_CLASS = [
-  "bg-[linear-gradient(105deg,#6B5420_0%,#3F3418_42%,#2A2414_100%)] shadow-[0_0_0_1px_rgba(212,175,55,0.4)]",
-  "bg-[linear-gradient(105deg,#555B68_0%,#3A3E48_42%,#2A2C32_100%)] shadow-[0_0_0_1px_rgba(168,174,184,0.35)]",
-  "bg-[linear-gradient(105deg,#6A4020_0%,#3F2A18_42%,#2A1E14_100%)] shadow-[0_0_0_1px_rgba(224,154,74,0.38)]",
+  "shadow-[0_0_0_1px_rgba(212,175,55,0.42)] light:bg-[linear-gradient(105deg,#FFF6E0_0%,#F8EDD0_42%,#EFE3C4_100%)] dark:bg-[linear-gradient(105deg,#6B5420_0%,#3F3418_42%,#2A2414_100%)]",
+  "shadow-[0_0_0_1px_rgba(168,174,184,0.38)] light:bg-[linear-gradient(105deg,#F2F4F8_0%,#E6EAEF_42%,#DADFE8_100%)] dark:bg-[linear-gradient(105deg,#555B68_0%,#3A3E48_42%,#2A2C32_100%)]",
+  "shadow-[0_0_0_1px_rgba(224,154,74,0.4)] light:bg-[linear-gradient(105deg,#FBF0E4_0%,#F0E0D0_42%,#E6D2BC_100%)] dark:bg-[linear-gradient(105deg,#6A4020_0%,#3F2A18_42%,#2A1E14_100%)]",
 ] as const;
 
 const MEDAL_BADGE_CLASS = [

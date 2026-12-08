@@ -12,7 +12,14 @@ export function isLegalPublicPath(pathname: string): boolean {
   return path === "/legal/terms" || path === "/legal/privacy" || path === "/legal/cookies";
 }
 
+/**
+ * Public marketing surface (locale landing + legal docs) — not the authenticated shop.
+ */
+export function isLandingPublicPath(pathname: string): boolean {
+  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname);
+}
+
 /** Fast guest boot — no Mini App auth required. */
 export function isPublicGuestBootPath(pathname: string): boolean {
-  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname);
+  return isLandingPublicPath(pathname);
 }

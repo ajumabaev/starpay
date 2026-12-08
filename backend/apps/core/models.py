@@ -217,6 +217,19 @@ class User(AbstractUser):
     locale = models.CharField(max_length=5, default="en")
     timezone = models.CharField(max_length=64, default="UTC")
     preferred_currency = models.CharField(max_length=3, default="USD")
+    THEME_SYSTEM = "system"
+    THEME_LIGHT = "light"
+    THEME_DARK = "dark"
+    THEME_MODE_CHOICES = (
+        (THEME_SYSTEM, _("System")),
+        (THEME_LIGHT, _("Light")),
+        (THEME_DARK, _("Dark")),
+    )
+    theme_mode = models.CharField(
+        max_length=8,
+        choices=THEME_MODE_CHOICES,
+        default=THEME_SYSTEM,
+    )
     is_blocked = models.BooleanField(default=False)
     bot_blocked = models.BooleanField(default=False)
     bot_blocked_at = models.DateTimeField(null=True, blank=True)

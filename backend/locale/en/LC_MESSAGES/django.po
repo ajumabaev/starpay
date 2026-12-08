@@ -812,36 +812,6 @@ msgstr "Process gift"
 msgid "Process gifts"
 msgstr "Process gifts"
 
-msgid "Promo codes"
-msgstr "Promo codes"
-
-msgid "Promo code"
-msgstr "Promo code"
-
-msgid "Staff note"
-msgstr "Staff note"
-
-msgid "Activation limit"
-msgstr "Activation limit"
-
-msgid "Activations"
-msgstr "Activations"
-
-msgid "Ended by"
-msgstr "Ended by"
-
-msgid "This promo code is already in use."
-msgstr "This promo code is already in use."
-
-msgid "Leave empty to generate automatically."
-msgstr "Leave empty to generate automatically."
-
-msgid "Expired"
-msgstr "Expired"
-
-msgid "Exhausted"
-msgstr "Exhausted"
-
 msgid "Subscription plan"
 msgstr "Subscription plan"
 
@@ -1705,6 +1675,9 @@ msgstr "Enter 2FA password"
 
 msgid "Enter login code"
 msgstr "Enter login code"
+
+msgid "Expired"
+msgstr "Expired"
 
 msgid "Failed"
 msgstr "Failed"

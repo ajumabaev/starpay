@@ -40,12 +40,19 @@ export function UzFlagIcon({ className }: { className?: string }) {
  * Wider slot so the logo isn't crushed into a circle.
  */
 export function ClickIcon({ className }: { className?: string }) {
+  const imgClass = "h-7 w-auto max-h-9 object-contain object-right";
   return (
     <IconSlot className={cn("w-[4.75rem]", className)}>
       <img
+        src="/images/payments/click-light.svg"
+        alt=""
+        className={cn(imgClass, "dark:hidden")}
+        draggable={false}
+      />
+      <img
         src="/images/payments/click.svg"
         alt=""
-        className="h-7 w-auto max-h-9 object-contain object-right"
+        className={cn(imgClass, "hidden dark:block")}
         draggable={false}
       />
     </IconSlot>
@@ -56,12 +63,19 @@ export function ClickIcon({ className }: { className?: string }) {
  * Payme wordmark — same height / right-align as Click for visual balance.
  */
 export function PaymeIcon({ className }: { className?: string }) {
+  const imgClass = "h-7 w-auto max-h-9 object-contain object-right";
   return (
     <IconSlot className={cn("w-[4.75rem]", className)}>
       <img
+        src="/images/payments/payme-light.svg"
+        alt=""
+        className={cn(imgClass, "dark:hidden")}
+        draggable={false}
+      />
+      <img
         src="/images/payments/payme.svg"
         alt=""
-        className="h-7 w-auto max-h-9 object-contain object-right"
+        className={cn(imgClass, "hidden dark:block")}
         draggable={false}
       />
     </IconSlot>

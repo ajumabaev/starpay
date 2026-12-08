@@ -81,6 +81,7 @@ class ProfileUpdateIn(Schema):
     locale: str | None = None
     preferred_currency: str | None = None
     timezone: str | None = None
+    theme_mode: str | None = None
     privacy_transparent: bool | None = None
     privacy_show_channel: bool | None = None
     privacy_show_leaderboard: bool | None = None
@@ -267,6 +268,7 @@ def _user_payload(user) -> dict:
         "locale": user.locale,
         "timezone": user.timezone,
         "preferred_currency": user.preferred_currency,
+        "theme_mode": user.theme_mode,
         **user_privacy_payload(),
         "onboarding_pages_visited": list(user.onboarding_pages_visited or []),
         "onboarding_elements_seen": list(user.onboarding_elements_seen or []),
@@ -947,6 +949,13 @@ def update_me(request, payload: ProfileUpdateIn):
                     updated.append("preferred_currency")
             user.timezone = tz
             updated.append("timezone")
+    if payload.theme_mode is not None:
+        from .theme_mode import normalize_theme_mode
+
+        mode = normalize_theme_mode(payload.theme_mode)
+        if mode != user.theme_mode:
+            user.theme_mode = mode
+            updated.append("theme_mode")
     if updated:
         user.save(update_fields=updated)
     return _user_payload(user)

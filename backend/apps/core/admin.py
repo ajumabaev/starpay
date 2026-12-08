@@ -782,6 +782,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "telegram_username_display",
         "telegram_first_name",
         "telegram_last_name",
+        "theme_mode_display",
         "locale_display",
         "timezone",
         "preferred_currency",
@@ -819,7 +820,10 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
                 ),
             },
         ),
-        (_("Preferences"), {"fields": ("locale_display", "timezone", "preferred_currency")}),
+        (
+            _("Preferences"),
+            {"fields": ("theme_mode_display", "locale_display", "timezone", "preferred_currency")},
+        ),
         (
             _("Access"),
             {
@@ -987,6 +991,17 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         if code in labels:
             return str(labels[code])
         return code or "—"
+
+    @admin.display(description=_("Theme"), ordering="theme_mode")
+    def theme_mode_display(self, obj: User | None = None):
+        if obj is None:
+            return "—"
+        labels = {
+            User.THEME_SYSTEM: _("System"),
+            User.THEME_LIGHT: _("Light"),
+            User.THEME_DARK: _("Dark"),
+        }
+        return str(labels.get((obj.theme_mode or "").strip(), _("System")))
 
     @admin.display(description=_("Client"), ordering="telegram_first_name")
     def full_name_display(self, obj: User | None = None):

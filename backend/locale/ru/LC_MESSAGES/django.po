@@ -10,8 +10,8 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Панель"
 
-msgid "Visitors"
-msgstr "Посетители"
+msgid "Visitors today"
+msgstr "Посетители сегодня"
 
 msgid "Total visitors"
 msgstr "Всего посетителей"
@@ -66,9 +66,6 @@ msgstr "Все клиенты"
 
 msgid "Nobody online right now."
 msgstr "Сейчас никто не онлайн."
-
-msgid "No visitors yet today."
-msgstr "Сегодня пока не было посетителей."
 
 msgid "Metrics"
 msgstr "Метрики"
@@ -684,7 +681,7 @@ msgid "Started"
 msgstr "Началось"
 
 msgid "Ended"
-msgstr "Завершён"
+msgstr "Окончено"
 
 msgid "Finished"
 msgstr "Завершено"
@@ -811,36 +808,6 @@ msgstr "Подарок процесса"
 
 msgid "Process gifts"
 msgstr "Подарки процесса"
-
-msgid "Promo codes"
-msgstr "Промокоды"
-
-msgid "Promo code"
-msgstr "Промокод"
-
-msgid "Staff note"
-msgstr "Служебная заметка"
-
-msgid "Activation limit"
-msgstr "Лимит активаций"
-
-msgid "Activations"
-msgstr "Активации"
-
-msgid "Ended by"
-msgstr "Завершил"
-
-msgid "This promo code is already in use."
-msgstr "Такой промокод уже существует."
-
-msgid "Leave empty to generate automatically."
-msgstr "Оставьте пустым — сгенерируется автоматически."
-
-msgid "Expired"
-msgstr "Истёк"
-
-msgid "Exhausted"
-msgstr "Исчерпан"
 
 msgid "Subscription plan"
 msgstr "Подписка"
@@ -1711,6 +1678,9 @@ msgstr "Введите пароль 2FA"
 
 msgid "Enter login code"
 msgstr "Введите код входа"
+
+msgid "Expired"
+msgstr "Истёк"
 
 msgid "Failed"
 msgstr "Ошибка"

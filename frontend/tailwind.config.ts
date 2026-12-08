@@ -44,9 +44,12 @@ const config: Config = {
       },
     },
   },
+  darkMode: ["class", '[class~="dark"]'],
   plugins: [
     plugin(({ addVariant }) => {
       addVariant("active", `${CAN_HOVER} { &:active }`);
+      addVariant("light", 'html.light &');
+      addVariant("dark", 'html.dark &');
     }),
   ],
 };

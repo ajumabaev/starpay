@@ -37,6 +37,7 @@ const MOCK_ME = {
   // Mini App / market dates follow the viewer's local TZ; only prize week is Tashkent.
   timezone: MOCK_VIEWER_TZ,
   preferred_currency: "USD",
+  theme_mode: "system",
   privacy_transparent: true,
   privacy_show_channel: true,
   privacy_show_leaderboard: true,
@@ -603,6 +604,9 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     }
     if (typeof body.locale === "string") {
       MOCK_ME.locale = body.locale;
+    }
+    if (typeof body.theme_mode === "string") {
+      MOCK_ME.theme_mode = body.theme_mode;
     }
     if (typeof body.privacy_transparent === "boolean") {
       MOCK_ME.privacy_transparent = body.privacy_transparent;

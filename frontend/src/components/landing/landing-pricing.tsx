@@ -195,7 +195,7 @@ export function LandingPricing({
     <section
       id="landing-pricing"
       className={cn(
-        "landing-pricing flex min-h-dvh flex-col justify-start bg-header py-14 sm:py-16 lg:py-20",
+        "landing-pricing flex min-h-dvh flex-col justify-start bg-background py-14 sm:py-16 lg:py-20",
         className,
       )}
     >

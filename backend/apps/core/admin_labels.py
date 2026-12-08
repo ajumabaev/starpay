@@ -67,6 +67,9 @@ MODEL_FIELD_LABELS: dict[str, dict[str, str]] = {
         "redemption_count": "Activations",
         "ended_by": "Ended by",
     },
+    "User": {
+        "theme_mode": "Theme",
+    },
 }
 
 

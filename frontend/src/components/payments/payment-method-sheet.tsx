@@ -142,6 +142,7 @@ export function PaymentMethodSheet() {
             const selected = selectedId === method.id;
             const labelKey = METHOD_LABEL_KEYS[method.id];
             const label = t[labelKey] ?? method.id;
+            const isClick = method.id === "click";
             const fee = method.feePercent;
             const feeHint = available
               ? fee > 0
@@ -183,7 +184,12 @@ export function PaymentMethodSheet() {
                   {selected ? <span className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-semibold text-foreground">
+                  <span
+                    className={cn(
+                      "block truncate text-[13px] font-semibold",
+                      isClick ? "light:text-[#141412] dark:text-foreground" : "text-foreground",
+                    )}
+                  >
                     {label}
                   </span>
                   {feeHint ? (

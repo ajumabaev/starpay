@@ -8,12 +8,6 @@ import {
   syncTelegramSafeArea,
 } from "@/lib/telegram-webapp";
 
-const TELEGRAM_COLORS = {
-  header: "#080808",
-  background: "#080808",
-  bottomBar: "#080808",
-} as const;
-
 /** Block pinch / gesture zoom without killing vertical scroll (Telegram only). */
 function preventZoomGesture(event: Event) {
   if (!isTelegramMiniApp()) return;
@@ -54,12 +48,8 @@ export function TelegramThemeProvider() {
       if (!webApp || !isTelegramMiniApp(webApp)) return false;
 
       document.documentElement.classList.add("tg-webapp");
-      document.documentElement.style.colorScheme = "dark";
 
       try {
-        webApp.setHeaderColor?.(TELEGRAM_COLORS.header);
-        webApp.setBackgroundColor?.(TELEGRAM_COLORS.background);
-        webApp.setBottomBarColor?.(TELEGRAM_COLORS.bottomBar);
         configureTelegramCompactViewport(webApp);
       } catch {
         // Older Telegram clients may expose only part of the WebApp API.

@@ -6,19 +6,16 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useTelegramSignIn } from "@/components/auth/telegram-sign-in-provider";
 import { stripLocale } from "@/lib/i18n/locale";
-import { isLegalPublicPath, isMarketingHomePath } from "@/lib/public-web-paths";
+import { isLandingPublicPath } from "@/lib/public-web-paths";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 export function ShopAuthGate({ children }: { children: ReactNode }) {
   const pathname = stripLocale(usePathname() || "/");
   const { user, sessionRestorePending } = useAuth();
   const { setGateRequired } = useTelegramSignIn();
-  // Every page needs a session in the browser; only the landing and legal docs stay public.
+  // Shop routes only — landing + legal live outside (app).
   const guestOnProtectedPage =
-    !user &&
-    !isTelegramMiniApp() &&
-    !isMarketingHomePath(pathname) &&
-    !isLegalPublicPath(pathname);
+    !user && !isTelegramMiniApp() && !isLandingPublicPath(pathname);
   // Cookie restore in progress: hold the content back but do not flash the sheet yet.
   const needsSignIn = guestOnProtectedPage && !sessionRestorePending;
 
