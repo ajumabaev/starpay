@@ -608,3 +608,15 @@ def sync_user_profile_photo_task(
     from .user_profile_photo import sync_user_profile_photo
 
     return sync_user_profile_photo(user_id, target_revision, source_url=source_url)
+
+
+@shared_task(acks_late=True, soft_time_limit=45, time_limit=60)
+def upgrade_user_avatar_webp_task(user_id: int) -> dict:
+    """JPEG/PNG (or WebP missing thumb) → WebP thumb + preview in R2."""
+    from .models import User
+    from .user_profile_photo import upgrade_user_avatar_webp_from_storage
+
+    user = User.objects.filter(pk=int(user_id)).first()
+    if not user:
+        return {"ok": False, "error": "user_not_found"}
+    return upgrade_user_avatar_webp_from_storage(user)

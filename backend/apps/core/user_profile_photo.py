@@ -204,19 +204,65 @@ def _enqueue_profile_photo_sync(user, target: str, source_url: str | None) -> No
     sync_user_profile_photo_task.delay(int(user.id), target, source_url or None)
 
 
-def nudge_profile_photo_sync(user) -> None:
-    """After spend / leaderboard visibility — Celery fetch if DB avatar still missing."""
-    if not getattr(user, "telegram_id", None):
-        return
+_PHOTO_WEBP_UPGRADE_PREFIX = "core:photo_webp_upgrade:v1:"
+
+
+def avatar_needs_webp_upgrade(user) -> bool:
+    """Legacy JPEG/PNG on R2 or preview WebP without a thumb sidecar."""
     stored = (_stored_photo_name(user) or "").lower()
+    if not stored or stored.endswith(".svg"):
+        return False
+    if stored.endswith((".jpg", ".jpeg", ".png")):
+        return True
     if stored.endswith(".webp"):
         from django.core.files.storage import default_storage
 
         from .avatar_media import avatar_thumb_storage_name
 
-        if default_storage.exists(avatar_thumb_storage_name(int(user.id))):
-            return
-    elif stored and not stored.endswith(".svg"):
+        return not default_storage.exists(avatar_thumb_storage_name(int(user.id)))
+    return False
+
+
+def upgrade_user_avatar_webp_from_storage(user) -> dict[str, Any]:
+    """Re-encode bytes already in storage (no Telegram round-trip)."""
+    if not _has_stored_photo(user):
+        return {"ok": True, "skipped": True, "reason": "no_photo"}
+    if not avatar_needs_webp_upgrade(user):
+        return {"ok": True, "skipped": True, "reason": "not_needed"}
+    try:
+        with user.profile_photo.open("rb") as fh:
+            raw = fh.read()
+        if not raw:
+            return {"ok": False, "error": "empty_file"}
+        name = (_stored_photo_name(user) or "").lower()
+        ct = _guess_content_type(name, raw)
+        rev = (user.telegram_photo_revision or "").strip() or _bytes_fingerprint(raw)
+        persist_profile_photo(user, target_revision=rev[:128], data=raw, content_type=ct)
+        return {"ok": True, "user_id": user.id, "upgraded": True}
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("upgrade_user_avatar_webp_failed user=%s", user.id)
+        return {"ok": False, "error": str(exc)[:200]}
+
+
+def _enqueue_avatar_webp_upgrade(user) -> None:
+    dedupe = f"{_PHOTO_WEBP_UPGRADE_PREFIX}{user.id}"
+    if cache.get(dedupe):
+        return
+    cache.set(dedupe, 1, timeout=_PHOTO_SYNC_SCHEDULE_TTL)
+    from .tasks import upgrade_user_avatar_webp_task
+
+    upgrade_user_avatar_webp_task.delay(int(user.id))
+
+
+def nudge_profile_photo_sync(user) -> None:
+    """After spend / leaderboard visibility — Celery fetch if DB avatar still missing."""
+    if avatar_needs_webp_upgrade(user):
+        _enqueue_avatar_webp_upgrade(user)
+        return
+    if not getattr(user, "telegram_id", None):
+        return
+    stored = (_stored_photo_name(user) or "").lower()
+    if stored and not stored.endswith(".svg"):
         return
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
     if not rev:
@@ -477,32 +523,16 @@ def reencode_stored_user_avatars(*, limit: int = 0) -> dict[str, int]:
     skipped = 0
     failed = 0
     for user in qs.iterator():
-        name = (_stored_photo_name(user) or "").lower()
-        if not name or name.endswith(".svg"):
+        if not avatar_needs_webp_upgrade(user):
             skipped += 1
             continue
-        from django.core.files.storage import default_storage
-
-        from .avatar_media import avatar_thumb_storage_name
-
-        if name.endswith(".webp") and default_storage.exists(
-            avatar_thumb_storage_name(int(user.id))
-        ):
-            skipped += 1
-            continue
-        try:
-            with user.profile_photo.open("rb") as fh:
-                raw = fh.read()
-            if not raw:
-                failed += 1
-                continue
-            ct = _guess_content_type(name, raw)
-            rev = (user.telegram_photo_revision or "").strip() or _bytes_fingerprint(raw)
-            persist_profile_photo(user, target_revision=rev, data=raw, content_type=ct)
+        result = upgrade_user_avatar_webp_from_storage(user)
+        if result.get("ok") and result.get("upgraded"):
             upgraded += 1
-        except Exception:  # noqa: BLE001
+        elif result.get("ok"):
+            skipped += 1
+        else:
             failed += 1
-            logger.exception("reencode_user_avatar_failed user=%s", user.id)
     return {"upgraded": upgraded, "skipped": skipped, "failed": failed}
 
 
@@ -521,17 +551,15 @@ def sync_user_profile_photo(
     if not user:
         return {"ok": False, "error": "user_not_found"}
 
+    if avatar_needs_webp_upgrade(user):
+        return upgrade_user_avatar_webp_from_storage(user)
+
     current = (user.telegram_photo_revision or "").strip()
     if current == target and user.profile_photo:
         stored = (_stored_photo_name(user) or "").lower()
+        if stored.endswith(".svg"):
+            return {"ok": True, "skipped": True, "reason": "already_synced"}
         if stored.endswith(".webp"):
-            from django.core.files.storage import default_storage
-
-            from .avatar_media import avatar_thumb_storage_name
-
-            if default_storage.exists(avatar_thumb_storage_name(int(user.id))):
-                return {"ok": True, "skipped": True, "reason": "already_synced"}
-        elif stored.endswith(".svg"):
             return {"ok": True, "skipped": True, "reason": "already_synced"}
 
     payload = fetch_profile_photo_bytes(
