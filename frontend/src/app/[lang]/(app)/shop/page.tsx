@@ -6,6 +6,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarIcon } from "@/components/icons/star-icon";
+import { HomeAnnouncementBanner } from "@/components/home/home-announcement-banner";
 import { HomeDiscountCard } from "@/components/home/home-discount-card";
 import { HomeSpendGiftsCarousel } from "@/components/home/home-spend-gifts-carousel";
 import { PageContainer } from "@/components/layout/page-section";
@@ -183,6 +184,8 @@ export default function ShopHomePage() {
           <HomeSpendGiftsCarousel className="lg:min-w-0" />
         </div>
       ) : null}
+
+      <HomeAnnouncementBanner />
     </PageContainer>
   );
 }

@@ -55,6 +55,8 @@ const nextConfig: NextConfig = {
   },
   images: {
     formats: ["image/avif", "image/webp"],
+    // 75 stays the default for catalog art. 90 keeps text on wide banners from going soft.
+    qualities: [75, 90],
     remotePatterns: [
       ...devImageHosts.flatMap((hostname) => [
         { protocol: "http" as const, hostname, pathname: "/media/**" },
