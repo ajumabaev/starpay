@@ -28,6 +28,9 @@ msgstr "Завершенные заказы"
 msgid "Revenue"
 msgstr "Выручка"
 
+msgid "Profit"
+msgstr "Прибыль"
+
 msgid "In progress"
 msgstr "В обработке"
 

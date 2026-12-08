@@ -28,6 +28,9 @@ msgstr "Yakunlangan buyurtmalar"
 msgid "Revenue"
 msgstr "Daromad"
 
+msgid "Profit"
+msgstr "Foyda"
+
 msgid "In progress"
 msgstr "Jarayonda"
 

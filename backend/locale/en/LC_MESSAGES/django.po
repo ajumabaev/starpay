@@ -28,6 +28,9 @@ msgstr "Completed orders"
 msgid "Revenue"
 msgstr "Revenue"
 
+msgid "Profit"
+msgstr "Profit"
+
 msgid "In progress"
 msgstr "In progress"
 

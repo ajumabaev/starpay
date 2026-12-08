@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from django.db.models import Count, Sum
+from django.db.models import Count
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.formats import number_format
 from django.utils.translation import gettext_lazy as _
 
 from apps.core.bot_docker import status as bot_container_status
+from apps.core.decimal_fmt import format_uzs_spaced
 from apps.core.models import Account, AppConfigSingleton, BuyOrder, PaymentCard, User, Wallet
+from apps.core.services import FIAT_DECIMALS
 
 
 def _admin_link(app_label: str, model_name: str, *, query: str = "") -> str | None:
@@ -47,11 +49,83 @@ def _fmt(value) -> str:
         return str(value)
 
 
-def _fmt_money(value, *, currency: str = "USDT", places: int = 2) -> str:
-    """Compact money for metric cards: ``1.81 USDT`` (no 18dp noise)."""
-    quant = Decimal("1").scaleb(-places)
-    amount = Decimal(value or 0).quantize(quant, rounding=ROUND_HALF_UP)
-    return f"{_fmt(amount)} {currency}"
+def _fmt_uzs_sum(value) -> str:
+    """Dashboard UZS: ``11 000 сум`` / ``11 000.1 сум`` (matches admin order lists)."""
+    return f"{format_uzs_spaced(value)} {_('sum')}"
+
+
+def _pricing_dict(stonfi_raw: Any) -> dict[str, Any]:
+    if not isinstance(stonfi_raw, dict):
+        return {}
+    pricing = stonfi_raw.get("pricing")
+    return pricing if isinstance(pricing, dict) else {}
+
+
+def _decimal_field(raw: Any) -> Decimal | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def order_fiat_margin_uzs(
+    *,
+    amount_fiat: Any,
+    amount_usdt_cost: Any,
+    stonfi_raw: Any,
+    fiat_currency: str = "UZS",
+) -> Decimal:
+    """Per-order gross profit in UZS (quote snapshot, same rules as ``build_quote``)."""
+    if (fiat_currency or "UZS").strip().upper() != "UZS":
+        return Decimal("0")
+    fiat = _decimal_field(amount_fiat) or Decimal("0")
+    pricing = _pricing_dict(stonfi_raw)
+
+    margin = _decimal_field(pricing.get("amount_fiat_margin"))
+    if margin is not None:
+        margin = margin.quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+        return margin if margin > 0 else Decimal("0")
+
+    cost = _decimal_field(pricing.get("amount_fiat_cost"))
+    if cost is None and amount_usdt_cost is not None:
+        rate = _decimal_field(pricing.get("usd_uzs_rate"))
+        usdt = _decimal_field(amount_usdt_cost)
+        if rate is not None and rate > 0 and usdt is not None:
+            cost = (usdt * rate).quantize(FIAT_DECIMALS, rounding=ROUND_CEILING)
+    if cost is not None:
+        delta = (fiat - cost).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
+        return delta if delta > 0 else Decimal("0")
+    return Decimal("0")
+
+
+def completed_uzs_revenue_and_profit(*, day_start) -> tuple[Decimal, Decimal]:
+    """Sum revenue (``amount_fiat``) and profit (pricing margin) for UZS orders completed since ``day_start``."""
+    rows = BuyOrder.objects.filter(
+        status=BuyOrder.STATUS_COMPLETED,
+        completed_at__gte=day_start,
+        fiat_currency__iexact="UZS",
+    ).values("amount_fiat", "amount_usdt_cost", "stonfi_raw", "fiat_currency")
+
+    revenue = Decimal("0")
+    profit = Decimal("0")
+    for row in rows:
+        fiat = _decimal_field(row.get("amount_fiat")) or Decimal("0")
+        revenue += fiat
+        profit += order_fiat_margin_uzs(
+            amount_fiat=row.get("amount_fiat"),
+            amount_usdt_cost=row.get("amount_usdt_cost"),
+            stonfi_raw=row.get("stonfi_raw"),
+            fiat_currency=str(row.get("fiat_currency") or "UZS"),
+        )
+    return (
+        revenue.quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP),
+        profit.quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP),
+    )
 
 
 # BuyOrder statuses that finish the order lifecycle (excluded from "In progress").
@@ -252,7 +326,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
 
     active_tz = tz or timezone.get_current_timezone()
     tz_name = _tz_key(active_tz)
-    cache_key = f"admin:dashboard:metric_cards:v8:{tz_name}"
+    cache_key = f"admin:dashboard:metric_cards:v9:{tz_name}"
     cached = cache.get(cache_key)
     if isinstance(cached, list) and cached:
         return cached
@@ -271,13 +345,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
         status=BuyOrder.STATUS_COMPLETED,
         completed_at__gte=day_start,
     ).count()
-    revenue_today = (
-        BuyOrder.objects.filter(
-            status=BuyOrder.STATUS_COMPLETED,
-            completed_at__gte=day_start,
-        ).aggregate(v=Sum("amount_usdt_charged"))["v"]
-        or 0
-    )
+    revenue_uzs, profit_uzs = completed_uzs_revenue_and_profit(day_start=day_start)
     in_progress = BuyOrder.objects.exclude(status__in=_ORDER_TERMINAL_STATUSES).count()
 
     cards = [
@@ -285,7 +353,8 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
         {"label": str(_("Total visitors")), "value": _fmt(visitors_today)},
         {"label": str(_("Total orders")), "value": _fmt(orders_today)},
         {"label": str(_("Completed orders")), "value": _fmt(completed_today)},
-        {"label": str(_("Revenue")), "value": _fmt_money(revenue_today, currency="USDT")},
+        {"label": str(_("Profit")), "value": _fmt_uzs_sum(profit_uzs)},
+        {"label": str(_("Revenue")), "value": _fmt_uzs_sum(revenue_uzs)},
         {"label": str(_("In progress")), "value": _fmt(in_progress)},
         {
             "label": str(_("Telegram bot")),
