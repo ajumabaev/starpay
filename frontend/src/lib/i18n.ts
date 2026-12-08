@@ -1,4 +1,6 @@
-export type Locale = "en" | "ru" | "uz";
+import type { Locale } from "./i18n/locale";
+
+export type { Locale } from "./i18n/locale";
 
 export const dictionaries: Record<Locale, Record<string, string>> = {
   en: {
@@ -2581,6 +2583,10 @@ export function premiumPeriodLabel(
   if (months === 6) return t.premiumPeriod6Months;
   if (months === 3) return t.premiumPeriod3Months;
   return t.premiumMonthsOption.replace("{n}", String(months));
+}
+
+export function dictionaryFor(locale: Locale): Record<string, string> {
+  return dictionaries[locale];
 }
 
 export const localeFromTelegramOrBrowser = (): Locale => {

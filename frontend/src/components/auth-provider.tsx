@@ -11,6 +11,7 @@ import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
+import type { Locale } from "@/lib/i18n";
 import { isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
 import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
