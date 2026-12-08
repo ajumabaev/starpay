@@ -63,11 +63,12 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
   }, [currencyId, current, locale, publicConfig]);
 
   if (!enabled) return null;
-  // No tiers configured → hide the whole card (also while loading).
-  if (items.length === 0) return null;
+  const awaitingFirstPayload = loading && items.length === 0;
+  // Hide only when we know there are no tiers (not during the first fetch).
+  if (!loading && items.length === 0) return null;
 
   const thumb = (current?.gift?.thumb_url || current?.gift?.preview_url || "").trim();
-  const title = current ? giftDisplayTitle(current.gift, locale) : "";
+  const title = current ? giftDisplayTitle(current.gift, locale) : t.homeSpendGiftsTitle;
 
   return (
     <section
@@ -76,11 +77,10 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
         className,
       )}
       data-onboard="home-spend-gifts"
+      aria-busy={awaitingFirstPayload || undefined}
     >
       <div className="flex items-center gap-3">
-        {loading && !current ? (
-          <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
-        ) : thumb ? (
+        {thumb ? (
           <CatalogMediaImage
             src={thumb}
             variant="gift"
@@ -95,18 +95,10 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
           <SpendGiftIconBox />
         )}
         <div className="min-w-0 flex-1">
-          {loading && !current ? (
-            <Skeleton className="h-4 w-28" />
-          ) : (
-            <>
-              <p className="truncate text-sm font-semibold text-foreground">
-                {title || t.homeSpendGiftsTitle}
-              </p>
-              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                {t.homeSpendGiftsHint}
-              </p>
-            </>
-          )}
+          <p className="truncate text-sm font-semibold text-foreground">{title}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            {t.homeSpendGiftsHint}
+          </p>
         </div>
         {showNav ? (
           <div className="flex shrink-0 gap-1">
@@ -144,20 +136,22 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
 
       <div className="mt-4 flex flex-1 flex-col lg:mt-3">
         <div className="h-1.5 overflow-hidden rounded-full bg-surface-elevated lg:h-3">
-          <div
-            className="h-full rounded-full bg-primary transition-[width]"
-            style={{ width: `${Math.round((current?.progress ?? 0) * 100)}%` }}
-          />
-        </div>
-        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground lg:mt-2.5 lg:text-xs lg:font-medium">
-          {loading && !current ? (
-            <Skeleton className="h-3 w-28" />
+          {awaitingFirstPayload ? (
+            <Skeleton className="h-full w-full rounded-full" />
           ) : (
+            <div
+              className="h-full rounded-full bg-primary transition-[width]"
+              style={{ width: `${Math.round((current?.progress ?? 0) * 100)}%` }}
+            />
+          )}
+        </div>
+        <div className="mt-2 flex min-h-[1rem] items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground lg:mt-2.5 lg:min-h-[1.125rem] lg:text-xs lg:font-medium">
+          {!awaitingFirstPayload ? (
             <>
               <span className="min-w-0 truncate">{spentLabel}</span>
               <span className="shrink-0">{thresholdLabel}</span>
             </>
-          )}
+          ) : null}
         </div>
       </div>
     </section>

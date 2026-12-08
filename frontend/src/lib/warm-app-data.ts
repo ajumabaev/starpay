@@ -14,6 +14,7 @@ import {
   starsQuoteCacheKey,
 } from "@/lib/quote-cache";
 import type { ReferralSummary, RewardsBalance } from "@/lib/rewards";
+import type { SpendGiftsResponse } from "@/lib/spend-gifts";
 import type { SubscriptionPlansResponse, SubscriptionsMe } from "@/lib/subscriptions";
 import type { TasksPage } from "@/lib/tasks";
 
@@ -178,6 +179,11 @@ export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
       ? fetchQueryCache("referral:summary", () => apiFetch<ReferralSummary>("/referral")).catch(
           () => undefined,
         )
+      : Promise.resolve(),
+    authed
+      ? fetchQueryCache("spend-gifts:list", () =>
+          apiFetch<SpendGiftsResponse>("/spend-gifts"),
+        ).catch(() => undefined)
       : Promise.resolve(),
     fetchQueryCache("home:leaderboards", () =>
       apiFetch<LeaderboardsPayload>("/leaderboards"),
