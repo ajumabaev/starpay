@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * Toast UI — motion copied from premium-service / bitz (framer-motion spring stack).
- * Newest on top; previous slides down/scales; exit flies up; swipe to dismiss.
+ * Toast UI — framer-motion stack.
+ * Mobile / Mini App: drop from top, older below, exit up.
+ * Desktop browser: rise from bottom, older above, exit down.
  */
 
 import { CheckCircle, Info, Warning, XCircle } from "@phosphor-icons/react";
@@ -16,6 +17,8 @@ import {
   subscribeToast,
   type ToastItem,
 } from "@/lib/toast-store";
+import { cn } from "@/lib/cn";
+import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 const TOAST_ICON = {
   success: { Icon: CheckCircle, tint: "var(--ping-good)" },
   error: { Icon: XCircle, tint: "var(--destructive)" },
@@ -29,10 +32,14 @@ const SWIPE_VELOCITY = 620;
 function ToastItemUI({
   toast,
   index,
+  anchorBottom,
 }: {
   toast: ToastItem;
   index: number;
+  anchorBottom: boolean;
 }) {
+  const enterY = anchorBottom ? 48 : -48;
+  const stackY = anchorBottom ? -index * 12 : index * 12;
   useEffect(() => {
     const timer = window.setTimeout(() => dismissToast(toast.id), toast.duration);
     return () => window.clearTimeout(timer);
@@ -47,7 +54,11 @@ function ToastItemUI({
       dragListener={index === 0}
       dragDirectionLock
       dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
-      dragElastic={{ left: 0.28, right: 0.28, top: 0.24, bottom: 0.04 }}
+      dragElastic={
+        anchorBottom
+          ? { left: 0.28, right: 0.28, top: 0.04, bottom: 0.28 }
+          : { left: 0.28, right: 0.28, top: 0.24, bottom: 0.04 }
+      }
       dragMomentum={false}
       dragSnapToOrigin
       dragTransition={{
@@ -63,16 +74,19 @@ function ToastItemUI({
         const swipeLeft = offset.x < -SWIPE_OFFSET || velocity.x < -SWIPE_VELOCITY;
         const swipeRight = offset.x > SWIPE_OFFSET || velocity.x > SWIPE_VELOCITY;
         const swipeUp = offset.y < -SWIPE_OFFSET || velocity.y < -SWIPE_VELOCITY;
-        if (swipeLeft || swipeRight || swipeUp) dismissToast(toast.id);
+        const swipeDown = offset.y > SWIPE_OFFSET || velocity.y > SWIPE_VELOCITY;
+        if (swipeLeft || swipeRight || (anchorBottom ? swipeDown : swipeUp)) {
+          dismissToast(toast.id);
+        }
       }}
-      initial={{ opacity: 0, y: -48, scale: 0.9 }}
+      initial={{ opacity: 0, y: enterY, scale: 0.9 }}
       animate={{
         opacity: index === 2 ? 0 : 1,
-        y: index * 12,
+        y: stackY,
         scale: 1 - index * 0.05,
         zIndex: 100 - index,
       }}
-      exit={{ opacity: 0, scale: 0.8, y: -48 }}
+      exit={{ opacity: 0, scale: 0.8, y: enterY }}
       transition={{
         layout: {
           type: "spring",
@@ -84,7 +98,10 @@ function ToastItemUI({
         damping: 25,
         mass: 1,
       }}
-      className="absolute left-0 right-0 touch-pan-x pointer-events-auto"
+      className={cn(
+        "absolute left-0 right-0 touch-pan-x pointer-events-auto",
+        anchorBottom ? "bottom-0 top-auto" : "top-0",
+      )}
       style={{ cursor: index === 0 ? "grab" : undefined }}
     >
       <div className="starpay-toast">
@@ -107,6 +124,7 @@ function ToastItemUI({
 export function AppToaster() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [mounted, setMounted] = useState(false);
+  const desktopBrowser = useBrowserDesktopShell();
 
   useEffect(() => {
     setMounted(true);
@@ -116,16 +134,34 @@ export function AppToaster() {
 
   if (!mounted) return null;
 
+  const portalRoot =
+    typeof document !== "undefined"
+      ? document.getElementById("starpay-toast-root") ?? document.body
+      : null;
+  if (!portalRoot) return null;
+
   return createPortal(
-    <div className="starpay-toast-viewport" aria-live="polite" aria-atomic="true">
+    <div
+      className={cn(
+        "starpay-toast-viewport",
+        desktopBrowser && "starpay-toast-viewport--desktop-browser",
+      )}
+      aria-live="polite"
+      aria-atomic="true"
+    >
       <div className="starpay-toast-stack">
         <AnimatePresence mode="popLayout">
           {toasts.slice(0, 3).map((toast, index) => (
-            <ToastItemUI key={toast.id} toast={toast} index={index} />
+            <ToastItemUI
+              key={toast.id}
+              toast={toast}
+              index={index}
+              anchorBottom={desktopBrowser}
+            />
           ))}
         </AnimatePresence>
       </div>
     </div>,
-    document.body,
+    portalRoot,
   );
 }

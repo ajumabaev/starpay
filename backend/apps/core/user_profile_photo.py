@@ -454,9 +454,84 @@ def nudge_profile_photo_sync(user) -> None:
     if stored and not stored.endswith(".svg"):
         return
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    if rev:
+        _enqueue_profile_photo_sync(user, rev, None)
+    else:
+        _enqueue_raster_avatar_sync(user)
+
+
+def sync_user_profile_photo_now(user) -> bool:
+    """Best-effort synchronous avatar fetch (Fragment placeholder, Bot API, Telethon)."""
+    if avatar_needs_webp_upgrade(user) and _has_stored_photo(user):
+        upgrade_user_avatar_webp_from_storage(user)
+        user.refresh_from_db(fields=["profile_photo", "telegram_photo_revision"])
+        if user_avatar_api_path(user):
+            return True
+
+    if user_avatar_api_path(user):
+        return True
+
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    source_url: str | None = None
+    info: dict | None = None
+    if handle:
+        from .fragment_client import cached_stars_recipient
+
+        info = cached_stars_recipient(handle)
+        if info is None:
+            try:
+                from .rate_limit import allow_request
+
+                if allow_request(
+                    key=_fragment_recipient_rate_limit_key(handle),
+                    max_requests=_FRAGMENT_WARM_RATE_MAX,
+                    window_seconds=_FRAGMENT_WARM_RATE_WINDOW,
+                ):
+                    from .services import lookup_stars_recipient
+
+                    info = lookup_stars_recipient(handle)
+            except Exception:  # noqa: BLE001
+                logger.debug("sync_profile_photo_fragment_failed user=%s", user.id, exc_info=True)
+        if isinstance(info, dict):
+            source_url = (info.get("photo_url") or "").strip() or None
+
+    payload = fetch_profile_photo_bytes(
+        telegram_id=user.telegram_id,
+        telegram_username=user.telegram_username,
+        source_url=source_url,
+    )
+    if not payload:
+        if handle:
+            refresh_profile_photo_from_fragment_sync(int(user.id))
+        return bool(user_avatar_api_path(user))
+
+    data, content_type = payload
+    ct = (content_type or "").lower()
+    is_svg = "svg" in ct or _guess_content_type("", data) == "image/svg+xml"
+    placeholder = bool(source_url and is_inline_placeholder_photo_url(source_url)) or is_svg
+    if placeholder:
+        rev = placeholder_photo_revision(
+            user,
+            photo_url=source_url,
+            svg_data=data if is_svg else None,
+        )
+    else:
+        rev = (normalize_photo_revision(source_url or "") or _bytes_fingerprint(data))[:128]
     if not rev:
-        return
-    _enqueue_profile_photo_sync(user, rev, None)
+        rev = _RASTER_SYNC_REVISION
+    persist_profile_photo(user, target_revision=rev, data=data, content_type=content_type)
+    user.refresh_from_db(fields=["profile_photo", "telegram_photo_revision"])
+    return bool(user_avatar_api_path(user))
+
+
+def ensure_user_avatar_photo_url(user) -> str | None:
+    """Open-web ``/me/avatar``: stored URL or sync-on-demand."""
+    url = user_avatar_api_path(user)
+    if url:
+        return url
+    if sync_user_profile_photo_now(user):
+        return user_avatar_api_path(user)
+    return None
 
 
 def maybe_schedule_profile_photo_sync(user, tg_user: Mapping[str, Any]) -> None:
@@ -477,12 +552,13 @@ def maybe_schedule_profile_photo_sync(user, tg_user: Mapping[str, Any]) -> None:
     target = normalize_photo_revision(photo_url)
     current = (getattr(user, "telegram_photo_revision", None) or "").strip()
 
-    if target == current:
-        if target and not _has_stored_photo(user):
-            _enqueue_profile_photo_sync(user, target, photo_url or None)
-        return
-
     if not target:
+        # Login Widget often omits photo_url (no default userpic). Do not wipe storage.
+        if _has_stored_photo(user):
+            return
+        if (getattr(user, "telegram_username", None) or "").strip():
+            _enqueue_raster_avatar_sync(user)
+            return
         fields = clear_user_profile_photo(user)
         if fields:
             user.save(update_fields=fields)
@@ -490,6 +566,11 @@ def maybe_schedule_profile_photo_sync(user, tg_user: Mapping[str, Any]) -> None:
                 cache.delete(_bytes_cache_key(user.id))
             except Exception:  # noqa: BLE001
                 pass
+        return
+
+    if target == current:
+        if target and not _has_stored_photo(user):
+            _enqueue_profile_photo_sync(user, target, photo_url or None)
         return
 
     _enqueue_profile_photo_sync(user, target, photo_url or None)

@@ -888,13 +888,13 @@ def me(request):
 
 @router.get("/me/avatar")
 def me_avatar(request):
-    """Avatar URL for open web — stored CDN or API path only (no t.me userpic redirects)."""
-    from .user_profile_photo import nudge_profile_photo_sync
+    """Avatar URL for open web — stored CDN/API or Fragment/Telegram sync on demand."""
+    from .user_profile_photo import ensure_user_avatar_photo_url, nudge_profile_photo_sync
 
     user = _require_user(request)
-    stored = _user_avatar_url(user)
-    if stored:
-        return {"photo_url": stored}
+    url = ensure_user_avatar_photo_url(user)
+    if url:
+        return {"photo_url": url}
     nudge_profile_photo_sync(user)
     return {"photo_url": None}
 

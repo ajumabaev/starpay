@@ -1575,6 +1575,23 @@ def payment_methods_to_try(
     return methods
 
 
+def _photo_url_from_fragment_html(photo_html: str | None) -> str | None:
+    """Extract URL or inline ``data:image/svg+xml`` from Fragment ``found.photo`` HTML."""
+    raw = str(photo_html or "").strip()
+    if not raw:
+        return None
+    photo_match = re.search(r"""src=['"]([^'"]+)['"]""", raw, re.I)
+    url = (photo_match.group(1) if photo_match else raw).strip()
+    if not url:
+        return None
+    lower = url.lower()
+    if url.startswith("//"):
+        return f"https:{url}"
+    if lower.startswith("data:") or lower.startswith("http://") or lower.startswith("https://"):
+        return url
+    return None
+
+
 def _recipient_photo_fields(photo_url: str | None) -> tuple[str | None, bool]:
     from .photo_urls import is_inline_placeholder_photo_url
 
@@ -1687,14 +1704,7 @@ def validate_stars_recipient(username: str) -> dict[str, Any]:
                         continue
 
                     photo_html = found.get("photo") or found.get("photo_url") or ""
-                    photo_match = re.search(r"""src=['"]([^'"]+)['"]""", str(photo_html), re.I)
-                    photo_url = photo_match.group(1) if photo_match else None
-                    if not photo_url:
-                        bare = str(photo_html).strip()
-                        if bare.startswith("//") or bare.startswith("http"):
-                            photo_url = bare
-                    if photo_url and photo_url.startswith("//"):
-                        photo_url = f"https:{photo_url}"
+                    photo_url = _photo_url_from_fragment_html(str(photo_html))
                     photo_url, photo_is_placeholder = _recipient_photo_fields(photo_url)
 
                     return {
@@ -2041,12 +2051,7 @@ def validate_premium_recipient(username: str, *, months: int = 3) -> dict[str, A
                         return {"__already_subscribed__": True}
                     continue
                 photo = found.get("photo") or found.get("photo_url") or ""
-                photo_url = None
-                if isinstance(photo, str) and photo:
-                    photo_match = re.search(r'src="([^"]+)"', photo)
-                    photo_url = photo_match.group(1) if photo_match else photo
-                    if photo_url.startswith("//"):
-                        photo_url = f"https:{photo_url}"
+                photo_url = _photo_url_from_fragment_html(str(photo)) if photo else None
                 photo_url, photo_is_placeholder = _recipient_photo_fields(photo_url)
                 return {
                     "username": handle,

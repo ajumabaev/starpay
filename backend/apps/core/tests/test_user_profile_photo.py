@@ -12,6 +12,7 @@ from apps.core.user_profile_photo import (
     _apply_photo_sync_from_recipient_info,
     avatar_needs_webp_upgrade,
     is_non_fetchable_photo_url,
+    maybe_schedule_profile_photo_sync,
     normalize_photo_revision,
     sync_user_profile_photo,
 )
@@ -119,3 +120,32 @@ class SyncSvgProfilePhotoTests(SimpleTestCase):
         upgrade.assert_called_once_with(user)
         self.assertTrue(result.get("upgraded"))
         self.assertNotEqual(result.get("reason"), "already_synced")
+
+
+class WidgetLoginAvatarScheduleTests(SimpleTestCase):
+    @patch("apps.core.user_profile_photo.clear_user_profile_photo")
+    @patch("apps.core.user_profile_photo._enqueue_raster_avatar_sync")
+    @patch("apps.core.user_profile_photo._has_stored_photo", return_value=False)
+    def test_empty_photo_url_with_username_enqueues_raster(self, _has, raster, clear):
+        user = SimpleNamespace(
+            id=3,
+            telegram_id=99,
+            telegram_username="alice",
+            telegram_photo_revision="",
+            profile_photo=None,
+        )
+        maybe_schedule_profile_photo_sync(user, {"photo_url": "", "id": 99})
+        raster.assert_called_once()
+        clear.assert_not_called()
+
+
+class FragmentPhotoHtmlParseTests(SimpleTestCase):
+    def test_data_svg_placeholder_extracted(self):
+        from apps.core.fragment_client import _photo_url_from_fragment_html
+
+        html = (
+            '<img src="data:image/svg+xml;base64,PHN2Zy8+" '
+            'class="tm-stars-recipient-photo"/>'
+        )
+        url = _photo_url_from_fragment_html(html)
+        self.assertTrue(url and url.startswith("data:image/svg+xml"))

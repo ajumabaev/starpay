@@ -117,8 +117,13 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               <EventStreamProvider>
                 <AnalyticsRouteTracker />
                 <GoogleAnalytics />
-                <AppToaster />
                 {children}
+                <div
+                  id="starpay-toast-root"
+                  className="pointer-events-none fixed inset-0 z-[200]"
+                  aria-hidden
+                />
+                <AppToaster />
               </EventStreamProvider>
             </AuthProvider>
           </NetworkGuard>

@@ -422,19 +422,38 @@
   row-gap: var(--space-grid-gap-row);
 }
 
+/* #starpay-toast-root is position:fixed inset-0; toasts anchor inside it. */
 .starpay-toast-viewport {
   pointer-events: none;
-  position: fixed;
-  inset-inline: 0;
-  /* Just under the compact Telegram chrome — keep clear of the header center title. */
+  position: absolute;
   top: 1rem;
-  z-index: 200;
+  left: 0;
+  right: 0;
+  z-index: 1;
   display: flex;
   justify-content: center;
   padding-inline: calc(2 * var(--space-page-x));
   max-width: var(--app-shell-max-width);
   margin-inline: auto;
   width: auto;
+}
+
+/* Desktop browser — viewport bottom-left (ignores sidebar; sits on fixed #starpay-toast-root). */
+.starpay-toast-viewport--desktop-browser {
+  top: auto;
+  bottom: 1.5rem;
+  left: 1.25rem;
+  right: auto;
+  justify-content: flex-start;
+  align-items: flex-end;
+  max-width: 22rem;
+  margin-inline: 0;
+  padding-inline: 0;
+  width: min(22rem, calc(100vw - 2.5rem));
+}
+
+.starpay-toast-viewport--desktop-browser .starpay-toast-stack {
+  min-height: 3.25rem;
 }
 
 /* Stack container — motion items are absolutely positioned (premium-service). */
