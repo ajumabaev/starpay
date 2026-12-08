@@ -168,7 +168,7 @@ class LeaderboardTests(TestCase):
         buyer = self._user(9301, "Buyer")
         rows = [{"user_id": buyer.id, "name": "Buyer", "total_spent": "100.00"}]
         with patch(
-            "apps.core.user_profile_photo.user_avatar_api_path",
+            "apps.core.user_profile_photo.user_avatar_leaderboard_url",
             return_value="/api/users/99/avatar?v=new",
         ) as mock_path:
             out = _attach_avatar_urls(rows)

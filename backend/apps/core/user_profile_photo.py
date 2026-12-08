@@ -88,6 +88,20 @@ def user_avatar_api_path(user) -> str | None:
     return None
 
 
+def user_avatar_leaderboard_url(user) -> str | None:
+    """Same-origin avatar URL for public lists — reliable stream/CDN miss fallback in one hop."""
+    tid = getattr(user, "telegram_id", None)
+    rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    if not tid and not _has_stored_photo(user) and not rev:
+        return None
+    base = f"/api/users/{int(user.id)}/avatar"
+    if rev:
+        return f"{base}?v={rev}"
+    if _has_stored_photo(user):
+        return f"{base}?v=stored"
+    return base
+
+
 def _bytes_cache_key(user_id: int) -> str:
     return f"{_BYTES_CACHE_PREFIX}{int(user_id)}"
 

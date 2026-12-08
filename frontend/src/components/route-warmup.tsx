@@ -25,7 +25,8 @@ const DATA_ROUTES = [
  */
 export function RouteWarmup() {
   const router = useLocalizedRouter();
-  const { locale, user } = useAuth();
+  const { locale, user, publicConfig } = useAuth();
+  const nftInventoryEnabled = Boolean(publicConfig?.nft_inventory_enabled);
 
   useEffect(() => {
     for (const href of DATA_ROUTES) {
@@ -42,7 +43,12 @@ export function RouteWarmup() {
 
     const warm = () => {
       for (const href of DATA_ROUTES) {
-        warmRouteData(href, { locale, userId: user?.id });
+        if (href === "/inventory/owned" && !nftInventoryEnabled) continue;
+        warmRouteData(href, {
+          locale,
+          userId: user?.id,
+          nftInventoryEnabled,
+        });
       }
     };
 

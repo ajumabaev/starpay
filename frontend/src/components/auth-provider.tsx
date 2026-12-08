@@ -114,6 +114,7 @@ function kickWarmAppData(opts: {
   locale: string;
   userId?: number | null;
   configVersion?: number | null;
+  nftInventoryEnabled?: boolean;
 }) {
   void warmAppData(opts);
 }
@@ -315,6 +316,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             locale: me.locale || locale,
             userId: me.id,
             configVersion: config.config_version,
+            nftInventoryEnabled: config.nft_inventory_enabled,
           });
           return;
         }
@@ -401,6 +403,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               locale: me.locale || locale,
               userId: me.id,
               configVersion: config?.config_version,
+              nftInventoryEnabled: config?.nft_inventory_enabled,
             });
             return;
           } catch {
@@ -409,6 +412,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               kickWarmAppData({
                 locale,
                 userId: null,
+                nftInventoryEnabled: config?.nft_inventory_enabled,
               });
             }
             return;
@@ -481,6 +485,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             locale: authOutcome.me.locale || locale,
             userId: authOutcome.me.id,
             configVersion: config?.config_version,
+            nftInventoryEnabled: config?.nft_inventory_enabled,
           });
           return;
         }

@@ -35,7 +35,12 @@ export type WarmAppDataOpts = {
   locale?: string;
   userId?: number | null;
   configVersion?: number | null;
+  nftInventoryEnabled?: boolean;
 };
+
+function inventoryWarmEnabled(opts: WarmAppDataOpts): boolean {
+  return opts.userId != null && Boolean(opts.nftInventoryEnabled);
+}
 
 function nftsListCacheKey(userId: number | null | undefined): string {
   const priceUserKey = userId != null ? String(userId) : "anon";
@@ -183,13 +188,13 @@ export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
           return { items: res.items as RewardLedgerEntry[], total: res.total, page: 1 };
         }).catch(() => undefined)
       : Promise.resolve(),
-    authed
+    inventoryWarmEnabled(opts)
       ? fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
           const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
           return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
         }).catch(() => undefined)
       : Promise.resolve(),
-    authed
+    inventoryWarmEnabled(opts)
       ? fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
           const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
           return mapNftFacetsPayload(payload);
@@ -282,8 +287,11 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
     );
     return;
   }
-  if (path.includes("/inventory") && !/\/inventory\/[^/]+/.test(path)) {
-    if (userKey == null) return;
+  if (
+    path.includes("/inventory") &&
+    !/\/inventory\/[^/]+/.test(path) &&
+    inventoryWarmEnabled({ ...opts, userId: userKey })
+  ) {
     run(() =>
       fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
         const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");

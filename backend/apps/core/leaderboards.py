@@ -108,14 +108,16 @@ def _attach_avatar_urls(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Fresh avatar URLs on every response — board rows stay cached without photos."""
     if not rows:
         return rows
-    from .user_profile_photo import user_avatar_api_path
+    from .user_profile_photo import nudge_profile_photo_sync, user_avatar_leaderboard_url
 
     users = User.objects.in_bulk([int(row["user_id"]) for row in rows])
     out: list[dict[str, Any]] = []
     for row in rows:
         uid = int(row["user_id"])
         user = users.get(uid)
-        photo_url = user_avatar_api_path(user) if user else None
+        photo_url = user_avatar_leaderboard_url(user) if user else None
+        if user and photo_url:
+            nudge_profile_photo_sync(user)
         merged = dict(row)
         merged["photo_url"] = photo_url
         out.append(merged)
