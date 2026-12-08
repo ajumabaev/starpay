@@ -36,6 +36,7 @@ export function RouteWarmup() {
     router.prefetch("/orders/cancelled");
     router.prefetch("/tasks/giveaways");
     router.prefetch("/profile");
+    router.prefetch("/profile/promocode");
     router.prefetch("/rewards/withdraw");
     router.prefetch("/inventory/history");
     router.prefetch("/balance/incoming");

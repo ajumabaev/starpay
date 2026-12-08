@@ -9,6 +9,7 @@ import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ShrinkToFitText } from "@/components/ui/shrink-to-fit-text";
 import { Spinner } from "@/components/ui/spinner";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import {
@@ -618,15 +619,17 @@ export function HomeLeaderboardCard({
         </div>
       ) : (
         <>
-          <div className="flex shrink-0 items-center gap-3 rounded-[16px] bg-surface p-4">
+          <div className="flex min-w-0 shrink-0 items-center gap-3 rounded-[16px] bg-surface p-4">
             <span
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
               aria-hidden
             >
               <ChartLine size={22} weight="bold" />
             </span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-foreground">{t.leaderboardTitle}</p>
+            <div className="min-w-0 flex-1">
+              <ShrinkToFitText as="p" className="font-semibold text-foreground">
+                {t.leaderboardTitle}
+              </ShrinkToFitText>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {t.leaderboardSubtitle}
               </p>
@@ -675,16 +678,16 @@ export function HomeLeaderboardCard({
             className={cn(ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
             role="row"
           >
-            <div className="flex w-fit max-w-full min-w-0 items-center gap-3">
+            <div className="flex min-w-0 max-w-full flex-1 items-center gap-3">
               <Trophy
                 size={20}
                 weight="fill"
                 className="ml-1 shrink-0 text-primary"
                 aria-hidden
               />
-              <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+              <ShrinkToFitText className="min-w-0 flex-1 font-semibold text-foreground">
                 {t.leaderboardColBuyers}
-              </span>
+              </ShrinkToFitText>
               <button
                 type="button"
                 className={cn(

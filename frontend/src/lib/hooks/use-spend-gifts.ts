@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
@@ -9,6 +9,7 @@ import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { peekQueryCache } from "@/lib/query-cache";
 import type { SpendGiftsResponse } from "@/lib/spend-gifts";
+import { warmImageUrls } from "@/lib/warm-media";
 
 const SPEND_GIFTS_CACHE_KEY = "spend-gifts:list";
 
@@ -40,6 +41,15 @@ export function useSpendGifts() {
 
   const loading =
     query.loading && data === undefined && peekQueryCache<SpendGiftsResponse>(SPEND_GIFTS_CACHE_KEY) === undefined;
+
+  useEffect(() => {
+    const rows = data?.items;
+    if (!rows?.length) return;
+    warmImageUrls(
+      rows.map((item) => item.gift?.thumb_url || item.gift?.preview_url),
+      rows.length,
+    );
+  }, [data?.items]);
 
   return { ...query, data, loading, visible };
 }

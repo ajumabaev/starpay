@@ -1,12 +1,14 @@
 "use client";
 
 import { CaretLeft, CaretRight, Gift } from "@phosphor-icons/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
+import { warmImageUrl } from "@/lib/warm-media";
 import { formatSpendThresholdAsDisplay, formatUsdAsDisplay } from "@/lib/fx-display";
 import { giftDisplayTitle } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
@@ -61,13 +63,27 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
     );
   }, [currencyId, current, locale, publicConfig]);
 
-  if (!visible) return null;
+  const thumb = ensureHttpsMediaUrl(current?.gift?.thumb_url);
+  const preview = ensureHttpsMediaUrl(current?.gift?.preview_url) || thumb;
+  const imageSrc = preview || thumb;
+
+  useEffect(() => {
+    if (!imageSrc) return;
+    warmImageUrl(imageSrc);
+    if (thumb && thumb !== imageSrc) warmImageUrl(thumb);
+  }, [imageSrc, thumb]);
+
   const awaitingFirstPayload = loading && items.length === 0;
+
+  if (!visible) return null;
   // Hide only when we know there are no tiers (not during the first fetch).
   if (!loading && items.length === 0) return null;
 
-  const thumb = (current?.gift?.thumb_url || current?.gift?.preview_url || "").trim();
-  const title = current ? giftDisplayTitle(current.gift, locale) : t.homeSpendGiftsTitle;
+  const title = awaitingFirstPayload
+    ? t.homeSpendGiftsLoadingTitle
+    : current
+      ? giftDisplayTitle(current.gift, locale)
+      : t.homeSpendGiftsLoadingTitle;
 
   return (
     <section
@@ -79,14 +95,16 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
       aria-busy={awaitingFirstPayload || undefined}
     >
       <div className="flex items-center gap-3">
-        {thumb ? (
+        {imageSrc ? (
           <CatalogMediaImage
-            src={thumb}
+            src={imageSrc}
+            fallbackSrc={thumb && thumb !== imageSrc ? thumb : undefined}
             variant="gift"
             fit="contain"
             className="h-11 w-11 shrink-0 rounded-full bg-surface-elevated text-primary"
             imgClassName="p-1.5"
-            loading="lazy"
+            priority
+            loading="eager"
             fallback={<Gift size={22} weight="fill" className="text-primary" aria-hidden />}
             surface={false}
           />
