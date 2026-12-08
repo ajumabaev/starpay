@@ -61,6 +61,9 @@ msgstr "Все клиенты"
 msgid "Nobody online right now."
 msgstr "Сейчас никто не онлайн."
 
+msgid "No visitors yet today."
+msgstr "Сегодня пока не было посетителей."
+
 msgid "Metrics"
 msgstr "Метрики"
 

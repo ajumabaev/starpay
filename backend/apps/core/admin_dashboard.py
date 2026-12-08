@@ -252,7 +252,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
 
     active_tz = tz or timezone.get_current_timezone()
     tz_name = _tz_key(active_tz)
-    cache_key = f"admin:dashboard:metric_cards:v7:{tz_name}"
+    cache_key = f"admin:dashboard:metric_cards:v8:{tz_name}"
     cached = cache.get(cache_key)
     if isinstance(cached, list) and cached:
         return cached
@@ -265,6 +265,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
     bot_st = bot_container_status()
 
     users_total = User.objects.filter(telegram_id__isnull=False).count()
+    visitors_today = _visitors_today(now=now, tz=active_tz)
     orders_today = BuyOrder.objects.filter(created_at__gte=day_start).count()
     completed_today = BuyOrder.objects.filter(
         status=BuyOrder.STATUS_COMPLETED,
@@ -281,6 +282,7 @@ def _metric_cards(*, tz=None) -> list[dict[str, Any]]:
 
     cards = [
         {"label": str(_("Total users")), "value": _fmt(users_total)},
+        {"label": str(_("Total visitors")), "value": _fmt(visitors_today)},
         {"label": str(_("Total orders")), "value": _fmt(orders_today)},
         {"label": str(_("Completed orders")), "value": _fmt(completed_today)},
         {"label": str(_("Revenue")), "value": _fmt_money(revenue_today, currency="USDT")},
@@ -335,13 +337,13 @@ def acquisition_source_stats(*, limit: int = 20) -> list[dict[str, Any]]:
 
 def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
     # StaffTimezoneMiddleware already activated the admin's local TZ for this request.
-    from apps.core.admin_online import build_online_users_items
+    from apps.core.admin_online import build_online_users_items, build_visitors_today_items
 
     active_tz = timezone.get_current_timezone()
     now = timezone.now()
+    day_start = _today_start_local(now=now, tz=active_tz)
     online_items = build_online_users_items()
     visitors_today = _visitors_today(now=now, tz=active_tz)
-    users_total = User.objects.filter(telegram_id__isnull=False).count()
     context.update(
         {
             "dashboard_metric_cards": _metric_cards(tz=active_tz),
@@ -349,8 +351,7 @@ def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
             "dashboard_online_count": len(online_items),
             "dashboard_visitors_today": visitors_today,
             "dashboard_visitors_today_display": _fmt(visitors_today),
-            "dashboard_users_total": users_total,
-            "dashboard_users_total_display": _fmt(users_total),
+            "dashboard_visitors_today_users": build_visitors_today_items(day_start=day_start),
             "dashboard_users_link": _admin_link("core", "user"),
             "dashboard_acquisition_sources": acquisition_source_stats(),
             "dashboard_monitoring_apps": build_monitoring_apps(),

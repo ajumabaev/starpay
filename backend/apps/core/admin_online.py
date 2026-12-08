@@ -10,8 +10,58 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from apps.core.models import User
+from django.db.models import Max
+
+from apps.core.models import AnalyticsEvent, User
 from apps.core.presence import PRESENCE_TTL_SECONDS, list_online
+
+
+def user_admin_label(user: User | None, *, user_id: int) -> str:
+    if not user:
+        return f"#{user_id}"
+    if user.telegram_username:
+        return f"@{user.telegram_username}"
+    if user.telegram_first_name:
+        full = f"{user.telegram_first_name} {user.telegram_last_name or ''}".strip()
+        return full or user.telegram_first_name
+    return (user.username or "").strip() or f"#{user.pk}"
+
+
+def build_visitors_today_items(*, day_start, limit: int = 150) -> list[dict]:
+    """Unique Mini App users with analytics since ``day_start`` (dashboard visitors table)."""
+    rows = list(
+        AnalyticsEvent.objects.filter(created_at__gte=day_start, user_id__isnull=False)
+        .values("user_id")
+        .annotate(last_seen=Max("created_at"))
+        .order_by("-last_seen")[: max(1, int(limit))]
+    )
+    if not rows:
+        return []
+    user_ids = [int(r["user_id"]) for r in rows]
+    users_by_id = {
+        u.pk: u
+        for u in User.objects.filter(pk__in=user_ids).only(
+            "id",
+            "username",
+            "telegram_username",
+            "telegram_first_name",
+            "telegram_last_name",
+        )
+    }
+    items: list[dict] = []
+    for row in rows:
+        uid = int(row["user_id"])
+        user = users_by_id.get(uid)
+        change_url = reverse("admin:core_user_change", args=[uid]) if user else ""
+        items.append(
+            {
+                "user_id": uid,
+                "label": user_admin_label(user, user_id=uid),
+                "last_seen": row.get("last_seen"),
+                "change_url": change_url,
+            }
+        )
+    return items
 
 
 def build_online_users_items(*, limit: int = 300) -> list[dict]:
@@ -37,15 +87,7 @@ def build_online_users_items(*, limit: int = 300) -> list[dict]:
         if row.get("last_seen_ts"):
             last_seen = datetime.fromtimestamp(float(row["last_seen_ts"]), tz=dt_timezone.utc)
         change_url = reverse("admin:core_user_change", args=[row["user_id"]]) if user else ""
-        label = f"#{row['user_id']}"
-        if user:
-            if user.telegram_username:
-                label = f"@{user.telegram_username}"
-            elif user.telegram_first_name:
-                full = f"{user.telegram_first_name} {user.telegram_last_name or ''}".strip()
-                label = full or user.telegram_first_name
-            else:
-                label = (user.username or "").strip() or f"#{user.pk}"
+        label = user_admin_label(user, user_id=int(row["user_id"]))
         items.append(
             {
                 "user_id": row["user_id"],

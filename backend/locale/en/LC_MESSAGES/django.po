@@ -61,6 +61,9 @@ msgstr "All users"
 msgid "Nobody online right now."
 msgstr "Nobody online right now."
 
+msgid "No visitors yet today."
+msgstr "No visitors yet today."
+
 msgid "Metrics"
 msgstr "Metrics"
 

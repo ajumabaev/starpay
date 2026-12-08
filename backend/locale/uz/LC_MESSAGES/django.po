@@ -61,6 +61,9 @@ msgstr "Barcha mijozlar"
 msgid "Nobody online right now."
 msgstr "Hozir hech kim onlayn emas."
 
+msgid "No visitors yet today."
+msgstr "Bugun hali tashriflar yo'q."
+
 msgid "Metrics"
 msgstr "Metrikalar"
 
