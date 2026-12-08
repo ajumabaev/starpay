@@ -50,13 +50,20 @@ export default function ProfilePromocodePage() {
   });
 
   return (
-    <PageContainer className="flex max-w-[600px] flex-col gap-4 lg:mx-auto">
-      <p className="text-center text-sm leading-relaxed text-muted-foreground">{t.promocodeHelp}</p>
-      <PromocodeSegmentInput
-        disabled={submitting}
-        onSlotsChange={setSlots}
-        aria-label={t.promocodePlaceholder}
-      />
+    <PageContainer maxWidth="buy-form" className="flex min-h-0 flex-1 flex-col !pb-16 !pt-4">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 pt-16 pb-40 lg:pb-44">
+        <div className="flex w-full max-w-[19rem] flex-col items-center gap-4">
+          <p className="text-center text-sm leading-relaxed text-muted-foreground">
+            {t.promocodeHelp}
+          </p>
+          <PromocodeSegmentInput
+            className="w-full"
+            disabled={submitting}
+            onSlotsChange={setSlots}
+            aria-label={t.promocodePlaceholder}
+          />
+        </div>
+      </div>
     </PageContainer>
   );
 }
