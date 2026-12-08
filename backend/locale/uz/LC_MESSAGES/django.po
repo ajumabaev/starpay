@@ -55,6 +55,9 @@ msgstr "Onlayn foydalanuvchilar"
 msgid "Last seen"
 msgstr "Oxirgi faollik"
 
+msgid "Visit"
+msgstr "Kirish"
+
 msgid "All users"
 msgstr "Barcha mijozlar"
 

@@ -55,6 +55,9 @@ msgstr "Online users"
 msgid "Last seen"
 msgstr "Last seen"
 
+msgid "Visit"
+msgstr "Visit"
+
 msgid "All users"
 msgstr "All users"
 

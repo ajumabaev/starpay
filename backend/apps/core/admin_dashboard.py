@@ -352,7 +352,6 @@ def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
             "dashboard_visitors_today": visitors_today,
             "dashboard_visitors_today_display": _fmt(visitors_today),
             "dashboard_visitors_today_users": build_visitors_today_items(day_start=day_start),
-            "dashboard_users_link": _admin_link("core", "user"),
             "dashboard_acquisition_sources": acquisition_source_stats(),
             "dashboard_monitoring_apps": build_monitoring_apps(),
             "dashboard_config_apps": build_config_apps(),

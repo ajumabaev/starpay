@@ -19,11 +19,12 @@ from apps.core.presence import PRESENCE_TTL_SECONDS, list_online
 def user_admin_label(user: User | None, *, user_id: int) -> str:
     if not user:
         return f"#{user_id}"
-    if user.telegram_username:
-        return f"@{user.telegram_username}"
     if user.telegram_first_name:
         full = f"{user.telegram_first_name} {user.telegram_last_name or ''}".strip()
-        return full or user.telegram_first_name
+        if full:
+            return full
+    if user.telegram_username:
+        return (user.telegram_username or "").strip().lstrip("@")
     return (user.username or "").strip() or f"#{user.pk}"
 
 

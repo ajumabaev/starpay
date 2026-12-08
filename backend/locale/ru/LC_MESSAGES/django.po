@@ -55,6 +55,9 @@ msgstr "Онлайн пользователи"
 msgid "Last seen"
 msgstr "Последняя активность"
 
+msgid "Visit"
+msgstr "Вход"
+
 msgid "All users"
 msgstr "Все клиенты"
 
