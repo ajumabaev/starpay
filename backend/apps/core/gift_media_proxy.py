@@ -55,8 +55,13 @@ def _revision_asset_public_url(asset) -> str:
     if not asset or not isinstance(asset, MediaAsset):
         return ""
     name = (getattr(getattr(asset, "file", None), "name", None) or "").strip()
+    url = (asset.url or "").strip()
+    if url.startswith("https://") and "/api/gifts/" not in url:
+        return url
     if not name:
         return ""
+    if url and not url.startswith("/api/"):
+        return url
     try:
         from django.core.files.storage import default_storage
 
@@ -68,6 +73,77 @@ def _revision_asset_public_url(asset) -> str:
     if not url or url.startswith("/api/"):
         return ""
     return url
+
+
+def _pick_public_media_url(*candidates: str | None) -> str:
+    cdn: list[str] = []
+    proxy: list[str] = []
+    for raw in candidates:
+        u = (raw or "").strip()
+        if not u:
+            continue
+        if u.startswith("https://") and "/api/gifts/" not in u:
+            cdn.append(u)
+        else:
+            proxy.append(u)
+    if cdn:
+        return cdn[0]
+    return proxy[0] if proxy else ""
+
+
+def resolve_gift_snapshot_media_urls(
+    *,
+    telegram_gift_id: str = "",
+    media_revision_id: str | None = None,
+    preview_url: str = "",
+    thumb_url: str = "",
+    animated_url: str = "",
+) -> dict[str, str]:
+    """Resolve order/quote gift media — prefer CDN over frozen /api proxy paths."""
+    from .models import GiftMediaRevision, TelegramGift
+
+    live_preview = live_thumb = live_animated = ""
+    gid = (telegram_gift_id or "").strip()
+    if gid:
+        row = (
+            TelegramGift.objects.select_related(
+                "media_revision",
+                "media_revision__preview",
+                "media_revision__thumb",
+                "media_revision__animated",
+            )
+            .filter(gift_id=gid)
+            .first()
+        )
+        if row:
+            media = gift_public_media_urls(row)
+            live_preview = media.get("preview_url") or ""
+            live_thumb = media.get("thumb_url") or ""
+            live_animated = media.get("animated_url") or ""
+
+    rev_id = (media_revision_id or "").strip()
+    if rev_id and not _pick_public_media_url(live_preview, live_thumb):
+        rev = (
+            GiftMediaRevision.objects.select_related("preview", "thumb", "animated")
+            .filter(pk=rev_id)
+            .first()
+        )
+        if rev:
+            if rev.preview:
+                live_preview = live_preview or (rev.preview.url or "")
+            if rev.thumb:
+                live_thumb = live_thumb or (rev.thumb.url or "")
+            if rev.animated:
+                live_animated = live_animated or (rev.animated.url or "")
+
+    preview = _pick_public_media_url(live_preview, preview_url)
+    thumb = _pick_public_media_url(live_thumb, thumb_url, live_preview, preview_url)
+    animated = _pick_public_media_url(live_animated, animated_url)
+    return {
+        "preview_url": preview,
+        "thumb_url": thumb,
+        "animated_url": animated,
+    }
 
 
 def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:

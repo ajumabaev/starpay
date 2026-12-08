@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from apps.core.gift_media import persist_gift_catalog
 from apps.core.models import Asset, GiftMediaRevision, MediaAsset, TelegramGift
@@ -337,3 +337,28 @@ class GiftMediaProxyCacheTests(TestCase):
             [call.kwargs.get("kind") for call in download_mock.call_args_list],
             ["preview", "thumb"],
         )
+
+
+class GiftSnapshotMediaUrlTests(SimpleTestCase):
+    def test_prefers_cdn_over_frozen_api_paths(self):
+        from apps.core.gift_media_proxy import resolve_gift_snapshot_media_urls
+
+        row = SimpleNamespace(gift_id="5170233102089322756")
+        qs = MagicMock()
+        qs.first.return_value = row
+        cdn_thumb = "https://media.market.jumabaev.com/library/2026/12/gift_5170233102089322756_thumb.webp"
+        with patch("apps.core.models.TelegramGift.objects") as tg_objects:
+            tg_objects.select_related.return_value.filter.return_value = qs
+            with patch(
+                "apps.core.gift_media_proxy.gift_public_media_urls",
+                return_value={
+                    "preview_url": cdn_thumb,
+                    "thumb_url": cdn_thumb,
+                    "animated_url": "https://media.market.jumabaev.com/library/2026/12/gift_5170233102089322756.tgs",
+                },
+            ):
+                out = resolve_gift_snapshot_media_urls(
+                    telegram_gift_id="5170233102089322756",
+                    thumb_url="https://market.jumabaev.com/api/gifts/5170233102089322756/thumb",
+                )
+        self.assertEqual(out["thumb_url"], cdn_thumb)

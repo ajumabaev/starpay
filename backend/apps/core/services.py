@@ -1176,18 +1176,13 @@ def build_quote(
             raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
         qty = int(gift_row.star_count)
         usdt_cost = stars_usdt_cost_for_quote(config, PRODUCT_GIFTS, qty)
-        from .gift_media_proxy import gift_public_media_urls
+        from .gift_media_proxy import resolve_gift_snapshot_media_urls
 
-        media = gift_public_media_urls(gift_row)
         rev = gift_row.media_revision
-        preview = media["preview_url"]
-        thumb = media["thumb_url"]
-        animated = media["animated_url"]
-        if not preview and rev:
-            preview_asset = rev.thumb or rev.preview
-            preview = preview_asset.url if preview_asset else None
-            thumb = rev.thumb.url if rev.thumb else preview
-            animated = rev.animated.url if rev.animated else animated
+        media = resolve_gift_snapshot_media_urls(
+            telegram_gift_id=gift_row.gift_id,
+            media_revision_id=str(rev.id) if rev else None,
+        )
         gift_snapshot = {
             "telegram_gift_id": gift_row.gift_id,
             "star_count": int(gift_row.star_count),
@@ -1196,9 +1191,9 @@ def build_quote(
             "title_uz": gift_row.title_uz,
             "is_animated": bool(gift_row.is_animated),
             "media_revision_id": str(rev.id) if rev else None,
-            "preview_url": preview,
-            "thumb_url": thumb,
-            "animated_url": animated,
+            "preview_url": media["preview_url"],
+            "thumb_url": media["thumb_url"],
+            "animated_url": media["animated_url"],
         }
     elif product == PRODUCT_PREMIUM:
         if quantity is not None:
@@ -1585,6 +1580,7 @@ def create_buy_order(
                     "uz": gift_snap.get("title_uz") or "",
                 },
                 "preview_url": gift_snap.get("preview_url"),
+                "thumb_url": gift_snap.get("thumb_url"),
                 "animated_url": gift_snap.get("animated_url"),
             }
         )
@@ -1906,6 +1902,19 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
         snap = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
         gift = dict(snap.get("gift") or {})
         titles = meta.get("gift_titles") if isinstance(meta.get("gift_titles"), dict) else {}
+        revision_id = str(gift.get("media_revision_id") or meta.get("media_revision_id") or "")
+        frozen_preview = str(gift.get("preview_url") or meta.get("preview_url") or "")
+        frozen_thumb = str(gift.get("thumb_url") or meta.get("thumb_url") or "")
+        frozen_animated = str(gift.get("animated_url") or meta.get("animated_url") or "")
+        from .gift_media_proxy import resolve_gift_snapshot_media_urls
+
+        media = resolve_gift_snapshot_media_urls(
+            telegram_gift_id=str(gift.get("telegram_gift_id") or meta.get("telegram_gift_id") or ""),
+            media_revision_id=revision_id or None,
+            preview_url=frozen_preview,
+            thumb_url=frozen_thumb,
+            animated_url=frozen_animated,
+        )
         out["gift"] = {
             "telegram_gift_id": gift.get("telegram_gift_id") or meta.get("telegram_gift_id") or "",
             "star_count": int(gift.get("star_count") or meta.get("star_count") or order.quantity or 0),
@@ -1914,12 +1923,10 @@ def serialize_order(order: BuyOrder) -> dict[str, Any]:
             "title_uz": gift.get("title_uz") or titles.get("uz") or "",
             "anonymous": bool(gift.get("anonymous") if "anonymous" in gift else meta.get("gift_anonymous")),
             "message": str(gift.get("message") or meta.get("gift_message") or "")[:200],
-            "media_revision_id": str(
-                gift.get("media_revision_id") or meta.get("media_revision_id") or ""
-            ),
-            "preview_url": gift.get("preview_url") or meta.get("preview_url") or "",
-            "animated_url": gift.get("animated_url") or meta.get("animated_url") or "",
-            "thumb_url": gift.get("thumb_url") or meta.get("thumb_url") or "",
+            "media_revision_id": revision_id,
+            "preview_url": media["preview_url"],
+            "animated_url": media["animated_url"],
+            "thumb_url": media["thumb_url"],
         }
     if product == PRODUCT_NFT:
         snap = order.stonfi_raw if isinstance(order.stonfi_raw, dict) else {}
