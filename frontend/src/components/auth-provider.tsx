@@ -367,6 +367,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // refresh (which already returns `user`, avoiding a second /me and never polling TG).
           if (!cancelled) setBrowserSessionProbing(true);
           initialProbeDoneRef.current = true;
+          let probeConfig: PublicConfig | null = null;
           try {
             const [config, early] = await Promise.all([
               configPromise,
@@ -375,6 +376,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 (error: unknown) => ({ error }),
               ),
             ]);
+            probeConfig = config;
             if (cancelled) return;
             if (config) setPublicConfig(config);
             if (config && isMaintenanceConfig(config)) {
@@ -412,7 +414,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               kickWarmAppData({
                 locale,
                 userId: null,
-                nftInventoryEnabled: config?.nft_inventory_enabled,
+                nftInventoryEnabled: probeConfig?.nft_inventory_enabled,
               });
             }
             return;
