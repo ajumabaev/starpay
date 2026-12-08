@@ -25,11 +25,10 @@ function SpendGiftIconBox() {
 }
 
 export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
-  const { locale, publicConfig, user } = useAuth();
+  const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const { currencyId } = useAppCurrency();
-  const enabled = Boolean(user) && Boolean(publicConfig?.spend_gifts_enabled);
-  const { data, loading } = useSpendGifts(enabled);
+  const { data, loading, visible } = useSpendGifts();
   const [index, setIndex] = useState(0);
 
   const items = useMemo(() => {
@@ -62,7 +61,7 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
     );
   }, [currencyId, current, locale, publicConfig]);
 
-  if (!enabled) return null;
+  if (!visible) return null;
   const awaitingFirstPayload = loading && items.length === 0;
   // Hide only when we know there are no tiers (not during the first fetch).
   if (!loading && items.length === 0) return null;

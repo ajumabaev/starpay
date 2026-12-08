@@ -222,6 +222,11 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
     if (userKey != null) {
       run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
+      run(() =>
+        fetchQueryCache("spend-gifts:list", () =>
+          apiFetch<SpendGiftsResponse>("/spend-gifts"),
+        ),
+      );
     }
     return;
   }

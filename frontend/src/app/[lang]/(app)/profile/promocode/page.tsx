@@ -4,71 +4,59 @@ import { useCallback, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
-import { apiFetch } from "@/lib/api";
-import { showApiErrorToast } from "@/lib/api-errors";
-import { cn } from "@/lib/cn";
+import {
+  emptyPromoCells,
+  PROMOCODE_SEGMENT_LENGTH,
+  PromocodeSegmentInput,
+} from "@/components/profile/promocode-segment-input";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
+import { redeemPromocodeClient } from "@/lib/promocode-redeem-client";
 import { showToast } from "@/lib/toast-store";
 
 export default function ProfilePromocodePage() {
   const { locale } = useAuth();
   const t = dictionaries[locale];
-  const [code, setCode] = useState("");
+  const [slots, setSlots] = useState(() => emptyPromoCells(PROMOCODE_SEGMENT_LENGTH));
   const [submitting, setSubmitting] = useState(false);
 
   usePageOnboardingReady("/profile/promocode", true);
 
-  const canActivate = code.trim().length >= 2 && !submitting;
+  const codeComplete =
+    slots.length === PROMOCODE_SEGMENT_LENGTH &&
+    slots.every((c) => c.length === 1);
 
   const onActivate = useCallback(async () => {
+    const code = slots.join("");
     const normalized = code.trim().toUpperCase();
-    if (normalized.length < 2 || submitting) return;
+    if (normalized.length < PROMOCODE_SEGMENT_LENGTH || submitting) return;
     setSubmitting(true);
     try {
-      await apiFetch<{ ok?: boolean }>("/promo-codes/redeem", {
-        method: "POST",
-        body: JSON.stringify({ code: normalized }),
-      });
-      setCode("");
-      showToast(t.promocodeSuccess, "success");
-    } catch (error) {
-      showApiErrorToast(error, locale);
+      const outcome = await redeemPromocodeClient(normalized);
+      if (outcome === "not_found") {
+        showToast(t.promocodeNotFound, "error", 4500, "promocode:not-found", false);
+      }
     } finally {
       setSubmitting(false);
     }
-  }, [code, locale, submitting, t.promocodeSuccess]);
+  }, [slots, submitting, t.promocodeNotFound]);
 
   useBottomCta({
     label: t.promocodeActivate,
-    disabled: !canActivate,
+    disabled: !codeComplete || submitting,
     loading: submitting,
     onClick: () => void onActivate(),
   });
 
   return (
     <PageContainer className="flex max-w-[600px] flex-col gap-4 lg:mx-auto">
-      <p className="text-sm leading-relaxed text-muted-foreground">{t.promocodeHelp}</p>
-      <label className="block">
-        <span className="sr-only">{t.promocodePlaceholder}</span>
-        <input
-          type="text"
-          inputMode="text"
-          autoCapitalize="characters"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-          placeholder={t.promocodePlaceholder}
-          className={cn(
-            "starpay-field h-12 w-full rounded-full border border-border bg-surface",
-            "px-4 text-center text-[12.5px] font-medium tracking-wide text-foreground",
-            "outline-none focus:border-primary",
-          )}
-        />
-      </label>
+      <p className="text-center text-sm leading-relaxed text-muted-foreground">{t.promocodeHelp}</p>
+      <PromocodeSegmentInput
+        disabled={submitting}
+        onSlotsChange={setSlots}
+        aria-label={t.promocodePlaceholder}
+      />
     </PageContainer>
   );
 }

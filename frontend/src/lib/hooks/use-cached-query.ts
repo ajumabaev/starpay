@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   fetchQueryCache,
@@ -37,6 +37,15 @@ export function useCachedQuery<T>(
   const [error, setError] = useState<unknown>(null);
 
   dataRef.current = data;
+
+  // When `enabled` flips on (e.g. feature flag / config arrives), hydrate from cache before paint.
+  useLayoutEffect(() => {
+    if (!key || !enabled) return;
+    const hit = peekQueryCache<T>(key);
+    if (hit === undefined) return;
+    setData((prev) => (Object.is(prev, hit) ? prev : hit));
+    setLoading(false);
+  }, [enabled, key]);
 
   const reload = useCallback(
     async (opts?: { silent?: boolean }) => {

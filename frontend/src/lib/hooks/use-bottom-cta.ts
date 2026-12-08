@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import {
   clearBottomCta,
@@ -40,14 +40,25 @@ export function useBottomCta(opts: {
     secondaryFirst = false,
   } = opts;
 
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+
   useEffect(() => {
     if (!enabled) {
       clearBottomCta();
       return;
     }
-    setBottomCta({ label, disabled, loading, onClick, variant, secondary, secondaryFirst });
+    setBottomCta({
+      label,
+      disabled,
+      loading,
+      onClick: () => onClickRef.current(),
+      variant,
+      secondary,
+      secondaryFirst,
+    });
     return () => {
       clearBottomCta();
     };
-  }, [enabled, label, disabled, loading, onClick, variant, secondary, secondaryFirst]);
+  }, [enabled, label, disabled, loading, variant, secondary, secondaryFirst]);
 }

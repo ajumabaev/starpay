@@ -5,7 +5,7 @@ import polib
 translations = {
     "ru": {
         "Dashboard": "Панель",
-        "Visitors today": "Посетители сегодня",
+        "Visitors": "Посетители",
         "Total visitors": "Всего посетителей",
         "Total users": "Всего пользователей",
         "Total orders": "Всего заказов",
@@ -84,7 +84,7 @@ translations = {
     },
     "uz": {
         "Dashboard": "Boshqaruv paneli",
-        "Visitors today": "Bugungi tashriflar",
+        "Visitors": "Tashriflar",
         "Total visitors": "Jami tashriflar",
         "Total users": "Jami foydalanuvchilar",
         "Total orders": "Jami buyurtmalar",

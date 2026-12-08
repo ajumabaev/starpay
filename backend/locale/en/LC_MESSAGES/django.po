@@ -10,8 +10,8 @@ msgstr ""
 msgid "Dashboard"
 msgstr "Dashboard"
 
-msgid "Visitors today"
-msgstr "Visitors today"
+msgid "Visitors"
+msgstr "Visitors"
 
 msgid "Total visitors"
 msgstr "Total visitors"
