@@ -28,6 +28,43 @@ export function ensureHttpsMediaUrl(url: string | null | undefined): string | nu
   return canonical;
 }
 
+const GIFT_TGS_ON_CDN = /\/gift_(\d+)\.tgs$/i;
+
+/**
+ * Lottie loader uses fetch(); R2 CDN often has no CORS — decode via same-origin gift proxy.
+ */
+export function lottieFetchUrl(url: string | null | undefined): string | null {
+  const safeUrl = ensureHttpsMediaUrl(url);
+  if (!safeUrl || typeof window === "undefined") return safeUrl;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(safeUrl);
+  } catch {
+    return safeUrl;
+  }
+
+  if (parsed.origin === window.location.origin) {
+    return safeUrl;
+  }
+
+  const match = parsed.pathname.match(GIFT_TGS_ON_CDN);
+  if (match) {
+    return `${window.location.origin}/api/gifts/${match[1]}/animated`;
+  }
+
+  return safeUrl;
+}
+
+/** One cache entry per gift whether the caller passed CDN or /api URL. */
+function lottieCacheKey(url: string | null | undefined): string | null {
+  const fetchUrl = lottieFetchUrl(ensureHttpsMediaUrl(url));
+  if (!fetchUrl) return null;
+  const api = fetchUrl.match(/\/api\/gifts\/(\d+)\/animated/);
+  if (api) return `gift-tgs:${api[1]}`;
+  return fetchUrl;
+}
+
 function decodeTgsJson(bytes: Uint8Array): object {
   // pako v3 `{ to: "string" }` can emit a broken string for TGS; decode bytes ourselves.
   const inflated = inflate(bytes);
@@ -37,32 +74,39 @@ function decodeTgsJson(bytes: Uint8Array): object {
 
 /** Sync peek of already-decoded Lottie JSON (avoids remount flash). */
 export function peekCachedLottieData(url: string | null | undefined): object | null {
-  const safeUrl = ensureHttpsMediaUrl(url);
-  if (!safeUrl) return null;
-  return lottieResolved.get(safeUrl) ?? null;
+  const key = lottieCacheKey(url);
+  if (!key) return null;
+  return lottieResolved.get(key) ?? null;
 }
 
 export async function getCachedLottieData(url: string): Promise<object | null> {
-  const safeUrl = ensureHttpsMediaUrl(url);
-  if (!safeUrl) return null;
-  if (lottieGone.has(safeUrl)) return null;
+  const key = lottieCacheKey(url);
+  if (!key) return null;
+  if (lottieGone.has(key)) return null;
 
-  const resolved = lottieResolved.get(safeUrl);
+  const resolved = lottieResolved.get(key);
   if (resolved) return resolved;
 
-  const existing = lottieCache.get(safeUrl);
+  const existing = lottieCache.get(key);
   if (existing) return existing;
+
+  const fetchUrl = lottieFetchUrl(url) || ensureHttpsMediaUrl(url);
+  if (!fetchUrl) return null;
 
   const promise = (async () => {
     try {
-      const res = await fetch(safeUrl, {
-        mode: "cors",
+      const crossOrigin =
+        typeof window !== "undefined" && fetchUrl.startsWith("http")
+          ? !fetchUrl.startsWith(window.location.origin)
+          : false;
+      const res = await fetch(fetchUrl, {
+        mode: crossOrigin ? "cors" : "same-origin",
         credentials: "omit",
         cache: "force-cache",
       });
       if (!res.ok) {
         if (res.status === 404 || res.status === 410) {
-          lottieGone.add(safeUrl);
+          lottieGone.add(key);
         }
         return null;
       }
@@ -80,17 +124,17 @@ export async function getCachedLottieData(url: string): Promise<object | null> {
       return decodeTgsJson(bytes);
     } catch {
       // Allow a later retry (don't poison the cache with a permanent null).
-      lottieCache.delete(safeUrl);
+      lottieCache.delete(key);
       return null;
     }
   })();
 
-  lottieCache.set(safeUrl, promise);
+  lottieCache.set(key, promise);
   const result = await promise;
   if (result == null) {
-    lottieCache.delete(safeUrl);
+    lottieCache.delete(key);
   } else {
-    lottieResolved.set(safeUrl, result);
+    lottieResolved.set(key, result);
   }
   return result;
 }
