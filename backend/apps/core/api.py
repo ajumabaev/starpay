@@ -250,6 +250,10 @@ def _user_payload(user) -> dict:
 
     link = ensure_referral_code(user)
     bal = get_or_create_reward_balance(user)
+    if getattr(user, "telegram_id", None):
+        from .user_profile_photo import nudge_profile_photo_sync
+
+        nudge_profile_photo_sync(user)
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
@@ -817,7 +821,7 @@ def user_avatar_thumb(request, user_id: int):
     user = User.objects.filter(pk=int(user_id)).first()
     if not user:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
-    payload = user_profile_photo_thumb_bytes(user)
+    payload = user_profile_photo_thumb_bytes(user, allow_fetch=True)
     if not payload:
         raise ClientError("NOT_FOUND", "Photo not available", 404)
     body, content_type = payload

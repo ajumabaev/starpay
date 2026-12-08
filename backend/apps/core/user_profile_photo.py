@@ -112,18 +112,19 @@ def user_avatar_public_url(user) -> str | None:
 
 def user_avatar_thumb_public_url(user) -> str | None:
     """Thumb WebP (128px) — leaderboard / dense lists."""
+    from django.core.files.storage import default_storage
+
     from .avatar_media import avatar_thumb_storage_name
 
-    if not _has_stored_photo(user):
-        return None
     thumb_name = avatar_thumb_storage_name(int(user.id))
-    url = _stored_media_public_url_or_api(
-        user,
-        storage_name=thumb_name,
-        api_path=f"/api/users/{int(user.id)}/avatar/thumb",
-    )
-    if url:
-        return url
+    if _has_stored_photo(user) and default_storage.exists(thumb_name):
+        url = _stored_media_public_url_or_api(
+            user,
+            storage_name=thumb_name,
+            api_path=f"/api/users/{int(user.id)}/avatar/thumb",
+        )
+        if url:
+            return url
     return user_avatar_public_url(user)
 
 
@@ -578,7 +579,11 @@ def sync_user_profile_photo(
     return {"ok": True, "user_id": user.id, "revision": target}
 
 
-def user_profile_photo_thumb_bytes(user) -> tuple[bytes, str] | None:
+def user_profile_photo_thumb_bytes(
+    user,
+    *,
+    allow_fetch: bool = True,
+) -> tuple[bytes, str] | None:
     from django.core.files.storage import default_storage
 
     from .avatar_media import avatar_thumb_storage_name
@@ -592,7 +597,7 @@ def user_profile_photo_thumb_bytes(user) -> tuple[bytes, str] | None:
                 return data, "image/webp"
     except Exception:  # noqa: BLE001
         logger.debug("profile_photo_thumb_read_failed user=%s", user.id, exc_info=True)
-    return user_profile_photo_bytes(user, allow_fetch=False)
+    return user_profile_photo_bytes(user, allow_fetch=allow_fetch)
 
 
 def user_profile_photo_bytes(user, *, allow_fetch: bool = True) -> tuple[bytes, str] | None:

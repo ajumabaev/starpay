@@ -692,8 +692,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const browserResolved =
     isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);
   const telegramPhotoUrlRaw = tgResolved ?? browserResolved;
-  /** Prefer stored R2/API avatar; avoid flashing t.me userpic when /me already has a URL. */
-  const telegramPhotoUrl = storedAvatar ? null : telegramPhotoUrlRaw;
+  /** Secondary <img> source when stored CDN/API URL fails during Celery/R2 sync. */
+  const telegramPhotoUrl = telegramPhotoUrlRaw;
 
   useEffect(() => {
     warmImageUrl(storedAvatarThumb || storedAvatar);

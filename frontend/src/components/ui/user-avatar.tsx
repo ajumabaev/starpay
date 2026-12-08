@@ -2,6 +2,10 @@
 
 import { useEffect, useState } from "react";
 
+import {
+  apiAvatarFallbackFromCdnUrl,
+  avatarUrlsShareOrigin,
+} from "@/lib/avatar-fallback-url";
 import { cn } from "@/lib/cn";
 import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 
@@ -27,20 +31,29 @@ export function UserAvatar({
   const primary = resolveUserPhotoUrl(photoUrl, name);
   const thumb = resolveUserPhotoUrl(photoThumbUrl, name);
   const fallbackRaw = resolveUserPhotoUrl(fallbackPhotoUrl, name);
-  const srcSet =
-    thumb && primary && thumb !== primary ? `${thumb} 128w, ${primary} 256w` : undefined;
+  const canSrcSet =
+    thumb && primary && thumb !== primary && avatarUrlsShareOrigin(thumb, primary);
+  const srcSet = canSrcSet ? `${thumb} 128w, ${primary} 256w` : undefined;
   const fallback =
     fallbackRaw && primary && fallbackRaw === primary ? null : fallbackRaw;
+  const cdnApiFallback = primary ? apiAvatarFallbackFromCdnUrl(primary) : null;
+  const [noSrcSet, setNoSrcSet] = useState(false);
   const [primaryFailed, setPrimaryFailed] = useState(false);
+  const [cdnRetryFailed, setCdnRetryFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
 
   useEffect(() => {
+    setNoSrcSet(false);
     setPrimaryFailed(false);
+    setCdnRetryFailed(false);
     setFallbackFailed(false);
-  }, [primary, fallbackRaw]);
+  }, [primary, thumb, fallbackRaw]);
 
-  const src =
-    primary && !primaryFailed
+  const tryCdnApi =
+    cdnApiFallback && primaryFailed && !cdnRetryFailed && cdnApiFallback !== primary;
+  const src = tryCdnApi
+    ? cdnApiFallback
+    : primary && !primaryFailed
       ? primary
       : fallback && !fallbackFailed
         ? fallback
@@ -52,15 +65,23 @@ export function UserAvatar({
       <img
         key={src}
         src={src}
-        srcSet={src === primary ? srcSet : undefined}
-        sizes={src === primary && srcSet ? sizes : undefined}
+        srcSet={src === primary && srcSet && !noSrcSet ? srcSet : undefined}
+        sizes={src === primary && srcSet && !noSrcSet ? sizes : undefined}
         alt={name || "User"}
         className={cn("object-cover bg-[var(--avatar-bg)]", className)}
         decoding="async"
         loading="lazy"
         onError={() => {
           if (primary && src === primary) {
+            if (srcSet && !noSrcSet) {
+              setNoSrcSet(true);
+              return;
+            }
             setPrimaryFailed(true);
+            return;
+          }
+          if (cdnApiFallback && src === cdnApiFallback) {
+            setCdnRetryFailed(true);
             return;
           }
           if (fallback && src === fallback) {
