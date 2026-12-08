@@ -2521,7 +2521,12 @@ class AssetAdmin(UnfoldModelAdmin):
         return super().changelist_view(request, extra_context)
 
     def _warm_list_pricing_cache(self) -> None:
-        from .fragment_client import STARS_MIN, peek_premium_usd_price, peek_stars_usd_price
+        from .fragment_client import (
+            STARS_MIN,
+            get_premium_price_quote,
+            peek_premium_usd_price,
+            peek_stars_usd_price,
+        )
         from .services import get_or_create_app_config, get_usd_uzs_rate
 
         cfg = get_or_create_app_config()
@@ -2529,15 +2534,23 @@ class AssetAdmin(UnfoldModelAdmin):
         try:
             self._list_usd_uzs = get_usd_uzs_rate(cfg.usd_uzs_rate)
         except Exception:  # noqa: BLE001
-            self._list_usd_uzs = Decimal("0")
+            fb = Decimal(str(getattr(cfg, "usd_uzs_rate", 0) or 0))
+            self._list_usd_uzs = fb if fb > 0 else Decimal("12500")
         sample = peek_stars_usd_price(STARS_MIN)
         if sample is not None and sample > 0 and STARS_MIN > 0:
             self._list_star_cost_usd = (sample / Decimal(STARS_MIN)).quantize(Decimal("0.000001"))
         else:
             self._list_star_cost_usd = None
-        self._list_premium_cost_usd = {
-            months: peek_premium_usd_price(months) for months in (3, 6, 12)
-        }
+        premium_costs: dict[int, Decimal | None] = {}
+        for months in (3, 6, 12):
+            cost = peek_premium_usd_price(months)
+            if cost is None or cost <= 0:
+                try:
+                    cost = get_premium_price_quote(months)["usd"]
+                except Exception:  # noqa: BLE001
+                    cost = None
+            premium_costs[months] = cost
+        self._list_premium_cost_usd = premium_costs
 
     def _list_config(self):
         cfg = getattr(self, "_list_cfg", None)
@@ -3721,8 +3734,8 @@ class SpendGiftTierForm(forms.ModelForm):
 
         # Prefer UZS entry on this form; keep USD in sync for unlock math.
         if last == "usd" and usd > 0:
-                cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
-                cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+            cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
+            cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
         elif uzs > 0:
             cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.000001"))
             cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
