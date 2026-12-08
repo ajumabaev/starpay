@@ -274,10 +274,12 @@ _PHOTO_WEBP_UPGRADE_PREFIX = "core:photo_webp_upgrade:v1:"
 
 
 def avatar_needs_webp_upgrade(user) -> bool:
-    """Legacy JPEG/PNG on R2 or preview WebP without a thumb sidecar."""
+    """Legacy JPEG/PNG/SVG on R2 or preview WebP without a thumb sidecar."""
     stored = (_stored_photo_name(user) or "").lower()
-    if not stored or stored.endswith(".svg"):
+    if not stored:
         return False
+    if stored.endswith(".svg"):
+        return True
     if stored.endswith((".jpg", ".jpeg", ".png")):
         return True
     if stored.endswith(".webp"):
@@ -816,8 +818,6 @@ def sync_user_profile_photo(
     current = (user.telegram_photo_revision or "").strip()
     if not raster_job and current == target and user.profile_photo:
         stored = (_stored_photo_name(user) or "").lower()
-        if stored.endswith(".svg"):
-            return {"ok": True, "skipped": True, "reason": "already_synced"}
         if stored.endswith(".webp"):
             return {"ok": True, "skipped": True, "reason": "already_synced"}
 

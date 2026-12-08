@@ -127,7 +127,8 @@ html.light {
   --toolbar: #ffffff;
   --nav-active: #ebe9e4;
   --header: #ffffff;
-  --balance: #f0eeea;
+  /* Contrast with --header / page --background so the header pill stays legible at scroll 0. */
+  --balance: #e3e0d8;
   --avatar-bg: #e8e6e0;
   --avatar-figure: #6b6b6b;
   --muted: #6b6860;

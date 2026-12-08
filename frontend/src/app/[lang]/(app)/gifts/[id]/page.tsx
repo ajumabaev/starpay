@@ -246,14 +246,15 @@ export default function GiftDetailPage() {
           {price ? (
             <span
               className={cn(
-                "rounded-full bg-black/45 px-3.5 py-1.5 text-white backdrop-blur-sm",
+                "rounded-full border border-border-subtle bg-surface/90 px-3.5 py-1.5 text-foreground backdrop-blur-sm",
+                "shadow-[var(--float-panel-shadow)]",
                 "text-[18px] font-semibold tabular-nums leading-none",
               )}
             >
               {price}
             </span>
           ) : (
-            <Skeleton className="h-8 w-28 rounded-full bg-black/45" />
+            <Skeleton className="h-8 w-28 rounded-full bg-surface-elevated" />
           )}
         </div>
 

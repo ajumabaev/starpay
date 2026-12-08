@@ -35,6 +35,7 @@ export const TELEGRAM_BACK_ROUTES: BackRouteEntry[] = [
   { pattern: "/profile/language", mode: "target", target: "/profile/settings" },
   { pattern: "/profile/currency", mode: "target", target: "/profile/settings" },
   { pattern: "/profile/privacy", mode: "target", target: "/profile/settings" },
+  { pattern: "/profile/promocode", mode: "target", target: "/profile" },
   { pattern: "/profile/settings", mode: "target", target: "/profile" },
   { pattern: "/profile", mode: "target", target: "/shop" },
   { pattern: "/referral", mode: "target", target: "/profile" },

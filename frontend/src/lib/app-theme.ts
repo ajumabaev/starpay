@@ -1,3 +1,5 @@
+import { isTelegramMiniApp } from "@/lib/telegram-webapp";
+
 export const THEME_STORAGE_KEY = "starpay-theme-mode";
 
 export type AppThemeMode = "system" | "light" | "dark";
@@ -41,6 +43,13 @@ export function systemPrefersDark(): boolean {
 export function resolveEffectiveTheme(mode: AppThemeMode): EffectiveTheme {
   if (mode === "light") return "light";
   if (mode === "dark") return "dark";
+  if (typeof window !== "undefined") {
+    const webApp = window.Telegram?.WebApp;
+    if (webApp && isTelegramMiniApp(webApp)) {
+      const scheme = webApp.colorScheme;
+      if (scheme === "light" || scheme === "dark") return scheme;
+    }
+  }
   return systemPrefersDark() ? "dark" : "light";
 }
 

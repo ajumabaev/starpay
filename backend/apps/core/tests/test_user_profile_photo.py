@@ -10,8 +10,10 @@ from django.test import SimpleTestCase, override_settings
 
 from apps.core.user_profile_photo import (
     _apply_photo_sync_from_recipient_info,
+    avatar_needs_webp_upgrade,
     is_non_fetchable_photo_url,
     normalize_photo_revision,
+    sync_user_profile_photo,
 )
 
 
@@ -78,3 +80,42 @@ class FragmentPlaceholderSyncTests(SimpleTestCase):
             {"photo_is_placeholder": True, "photo_url": "data:image/svg+xml;base64,x"},
         )
         sync_task.delay.assert_called_once()
+
+
+class AvatarWebpUpgradeTests(SimpleTestCase):
+    def test_svg_on_storage_needs_webp_upgrade(self):
+        user = SimpleNamespace(profile_photo=SimpleNamespace(name="users/avatars/u3.svg"))
+        self.assertTrue(avatar_needs_webp_upgrade(user))
+
+    def test_webp_with_thumb_does_not_need_upgrade(self):
+        user = SimpleNamespace(
+            id=3,
+            profile_photo=SimpleNamespace(name="users/avatars/u3.webp"),
+        )
+        with patch("django.core.files.storage.default_storage.exists", return_value=True):
+            with patch(
+                "apps.core.user_profile_photo._stored_photo_name",
+                return_value="users/avatars/u3.webp",
+            ):
+                self.assertFalse(avatar_needs_webp_upgrade(user))
+
+
+class SyncSvgProfilePhotoTests(SimpleTestCase):
+    @patch("apps.core.models.User")
+    @patch("apps.core.user_profile_photo.upgrade_user_avatar_webp_from_storage")
+    def test_sync_does_not_skip_legacy_svg_when_revision_unchanged(self, upgrade, user_model):
+        user = SimpleNamespace(
+            id=9,
+            telegram_id=1,
+            telegram_username="bob",
+            telegram_photo_revision="abc",
+            profile_photo=SimpleNamespace(name="users/avatars/u9.svg"),
+        )
+        user_model.objects.filter.return_value.first.return_value = user
+        upgrade.return_value = {"ok": True, "user_id": 9, "upgraded": True}
+
+        result = sync_user_profile_photo(9, "abc", source_url="data:image/svg+xml;base64,x")
+
+        upgrade.assert_called_once_with(user)
+        self.assertTrue(result.get("upgraded"))
+        self.assertNotEqual(result.get("reason"), "already_synced")

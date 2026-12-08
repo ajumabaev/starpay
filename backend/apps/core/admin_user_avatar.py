@@ -25,44 +25,37 @@ def user_avatar_initial(user) -> str:
 
 
 def admin_user_avatar_html(user, *, size: int = 32) -> str:
-    """Rounded avatar: stored photo when available, else letter on dark chip."""
+    """Rounded avatar: stored photo when available, else letter on themed chip."""
     initial = user_avatar_initial(user)
-    font_class = "text-xs" if size <= 40 else "text-sm"
-    letter = format_html(
-        '<span class="absolute inset-0 inline-flex items-center justify-center rounded-full '
-        'bg-[#2a2a2c] font-semibold text-[#a0a0a0] {}">{}</span>',
-        font_class,
-        initial,
-    )
+    size_class = "starpay-user-avatar--sm" if size <= 40 else "starpay-user-avatar--lg"
 
     if size <= 48:
         src = user_avatar_thumb_public_url(user)
     else:
         src = user_avatar_public_url(user)
 
-    shell_class = (
-        "relative inline-flex shrink-0 overflow-hidden rounded-full bg-[#2a2a2c]"
-    )
-
     if not src:
         return format_html(
-            '<span class="{}" style="width:{}px;height:{}px">{}</span>',
-            shell_class,
+            '<span class="starpay-user-avatar {}" style="width:{}px;height:{}px">'
+            '<span class="starpay-user-avatar__letter {}">{}</span>'
+            "</span>",
+            size_class,
             size,
             size,
-            letter,
+            size_class,
+            initial,
         )
 
     return format_html(
-        '<span class="{}" style="width:{}px;height:{}px">'
-        "{}"
-        '<img src="{}" alt="" loading="lazy" '
-        'class="absolute inset-0 h-full w-full rounded-full bg-[#2a2a2c] object-cover" '
+        '<span class="starpay-user-avatar {}" style="width:{}px;height:{}px">'
+        '<span class="starpay-user-avatar__letter {}">{}</span>'
+        '<img src="{}" alt="" loading="lazy" class="starpay-user-avatar__img" '
         "onerror=\"this.style.display='none'\" />"
         "</span>",
-        shell_class,
+        size_class,
         size,
         size,
-        letter,
+        size_class,
+        initial,
         src,
     )

@@ -46,8 +46,10 @@ export function AppThemeProvider() {
 
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     mq.addEventListener("change", onSystemTheme);
+    // Telegram resets WebView chrome on its own themeChanged — re-apply profile preference.
     const onTgTheme = () => {
-      if (preference === "system") onSystemTheme();
+      applyDocumentTheme(preference);
+      syncTelegramThemeChromeForPreference(preference);
     };
     window.Telegram?.WebApp.onEvent?.("themeChanged", onTgTheme);
 

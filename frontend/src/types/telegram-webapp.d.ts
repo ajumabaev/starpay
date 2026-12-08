@@ -13,6 +13,8 @@ declare global {
         };
         version?: string;
         isVersionAtLeast?(version: string): boolean;
+        /** Telegram client theme — used when app preference is `system`. */
+        colorScheme?: "light" | "dark" | string;
         ready?(): void;
         expand?(): void;
         isExpanded?: boolean;

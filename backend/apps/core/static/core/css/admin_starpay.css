@@ -597,3 +597,53 @@ html.dark .starpay-skin-picker {
   color: var(--starpay-sp-muted);
   font-size: 0.6875rem;
 }
+
+/* User list avatars — avoid Tailwind utilities (Unfold bundle does not include them). */
+.starpay-user-avatar {
+  --starpay-avatar-bg: #e8e6e0;
+  --starpay-avatar-figure: #6b6b6b;
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--starpay-avatar-bg);
+  vertical-align: middle;
+}
+
+html.dark .starpay-user-avatar {
+  --starpay-avatar-bg: #2a2a2c;
+  --starpay-avatar-figure: #a0a0a0;
+}
+
+.starpay-user-avatar__letter {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background-color: var(--starpay-avatar-bg);
+  color: var(--starpay-avatar-figure);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.starpay-user-avatar--sm .starpay-user-avatar__letter {
+  font-size: 0.75rem;
+}
+
+.starpay-user-avatar--lg .starpay-user-avatar__letter {
+  font-size: 0.875rem;
+}
+
+.starpay-user-avatar__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  object-fit: cover;
+  background-color: var(--starpay-avatar-bg);
+}
