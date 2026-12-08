@@ -976,9 +976,8 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         else:
             src = user_avatar_public_url(user) or f"/api/users/{user.pk}/avatar"
         return format_html(
-            '<img src="{}" alt="" loading="lazy" '
-            'style="width:{}px;height:{}px;aspect-ratio:1/1;border-radius:9999px;'
-            "object-fit:cover;flex-shrink:0;background:#e5e7eb\" />",
+            '<img src="{}" alt="" loading="lazy" class="block shrink-0 rounded-full object-cover" '
+            'style="width:{}px;height:{}px;background:#e5e7eb" />',
             src,
             size,
             size,
@@ -988,7 +987,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     def profile_photo_display(self, obj: User | None = None):
         if obj is None:
             return "—"
-        return self._profile_photo_img_html(obj, size=96)
+        return self._profile_photo_img_html(obj, size=56)
 
     @admin.display(description=_("Language"), ordering="locale")
     def locale_display(self, obj: User | None = None):
@@ -1012,9 +1011,9 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         label = full or "—"
         url = reverse("admin:core_user_change", args=[obj.pk])
         return format_html(
-            '<span class="inline-flex items-center gap-2">{}'
+            '<div class="flex items-center gap-4">{}'
             '<a href="{}" class="text-primary-600 hover:underline dark:text-primary-500">{}</a>'
-            "</span>",
+            "</div>",
             self._profile_photo_img_html(obj, size=32),
             url,
             label,
