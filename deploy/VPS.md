@@ -46,6 +46,13 @@ Push `main` → CI (tests + docker-smoke) → **Deploy** workflow: GHCR build on
 
 Manual: **Actions → Deploy** (workflow_dispatch).
 
+## Cloudflare R2 (`.env` на VPS)
+
+1. R2 token с доступом к **обоим** `starpay-store-*-prod` (не `storebox-*`).
+2. На сервере: `bash deploy/configure-r2-env.sh` → дописать ключи в `.env` → `bash scripts/vps-deploy.sh`.
+3. GitHub **Variables**: `NEXT_PUBLIC_MEDIA_CDN_HOST=media.market.jumabaev.com` и пересборка frontend (Deploy).
+4. Подробно: [deploy/R2.md](R2.md).
+
 ## Fragment on production VPS
 
 Cloudflare often returns **403** to datacenter IPs. StarPay stays on **`fragment-api-py==8.1.0`** (code uses `FragmentAPI` 8.x). Do **not** bump to 14.x without a migration — API renamed (`FragmentClient` async, cookies required, etc.). **Never** install `fragment-api-py==14.4.2` (compromised PyPI release).
