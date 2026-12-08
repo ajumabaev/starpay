@@ -14,6 +14,20 @@ const SITE_HOST = (process.env.NEXT_PUBLIC_SITE_URL || "")
   .split("/")[0]
   .toLowerCase();
 
+/** Build-time env can be empty; infer public CDN host from the site hostname in the browser. */
+export function effectiveMediaCdnHost(): string {
+  if (MEDIA_CDN_HOST) return MEDIA_CDN_HOST;
+  if (typeof window !== "undefined") {
+    const site = window.location.hostname.toLowerCase();
+    if (site === "market.jumabaev.com") return "media.market.jumabaev.com";
+    if (site.startsWith("market.") && site.includes(".")) {
+      return `media.${site.slice(site.indexOf(".") + 1)}`;
+    }
+  }
+  if (SITE_HOST === "market.jumabaev.com") return "media.market.jumabaev.com";
+  return "";
+}
+
 /** `library/…` or `users/avatars/…` key from `/media/…`, CDN URL, or bare path. */
 export function mediaObjectKey(src: string): string | null {
   const raw = (src || "").trim();
@@ -46,16 +60,20 @@ export function mediaObjectKey(src: string): string | null {
 
 export function canonicalStoreMediaUrl(src: string | null | undefined): string {
   const trimmed = (src || "").trim();
-  if (!trimmed || !MEDIA_CDN_HOST) return trimmed;
+  const cdnHost = effectiveMediaCdnHost();
+  if (!trimmed || !cdnHost) return trimmed;
   try {
     const url = new URL(trimmed);
     const host = url.hostname.toLowerCase();
-    if (host === MEDIA_CDN_HOST) return trimmed;
-    if (SITE_HOST && host === SITE_HOST) {
+    if (host === cdnHost) return trimmed;
+    const siteHost =
+      SITE_HOST ||
+      (typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "");
+    if (siteHost && host === siteHost) {
       const key = mediaObjectKey(trimmed);
       if (key) {
         const [objectPath, query = ""] = key.includes("?") ? key.split("?", 2) : [key, ""];
-        return `https://${MEDIA_CDN_HOST}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
+        return `https://${cdnHost}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
       }
     }
   } catch {
@@ -64,21 +82,36 @@ export function canonicalStoreMediaUrl(src: string | null | undefined): string {
   const key = mediaObjectKey(trimmed);
   if (!key) return trimmed;
   const [objectPath, query = ""] = key.includes("?") ? key.split("?", 2) : [key, ""];
-  return `https://${MEDIA_CDN_HOST}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
+  return `https://${cdnHost}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
 }
 
 /** Same-origin path proxied to R2 (Caddy / Next) — fetch()-safe without CORS. */
 export function sameOriginCdnMediaUrl(src: string | null | undefined): string | null {
-  if (!MEDIA_CDN_HOST || typeof window === "undefined") return null;
-  const canonical = canonicalStoreMediaUrl(src);
-  if (!canonical) return null;
-  try {
-    const url = new URL(canonical);
-    if (url.hostname.toLowerCase() !== MEDIA_CDN_HOST) return null;
-    const objectPath = url.pathname.replace(/^\/+/, "");
-    if (!objectPath) return null;
-    return `${window.location.origin}/cdn-media/${objectPath}${url.search}`;
-  } catch {
-    return null;
+  if (typeof window === "undefined") return null;
+  const raw = (src || "").trim();
+  if (!raw) return null;
+  const origin = window.location.origin;
+  if (raw.startsWith(`${origin}/cdn-media/`)) return raw;
+  if (raw.startsWith("/cdn-media/")) return `${origin}${raw}`;
+
+  const cdnHost = effectiveMediaCdnHost();
+  for (const candidate of [raw, canonicalStoreMediaUrl(raw)]) {
+    const key = mediaObjectKey(candidate);
+    if (!key) continue;
+    if (cdnHost) {
+      try {
+        const parsed = new URL(
+          candidate.startsWith("http") ? candidate : `https://${cdnHost}/${key}`,
+        );
+        if (parsed.hostname.toLowerCase() !== cdnHost) continue;
+      } catch {
+        continue;
+      }
+    }
+    const [objectPath, query = ""] = key.includes("?") ? key.split("?", 2) : [key, ""];
+    const path = objectPath.replace(/^\/+/, "");
+    if (!path) continue;
+    return `${origin}/cdn-media/${path}${query ? `?${query}` : ""}`;
   }
+  return null;
 }

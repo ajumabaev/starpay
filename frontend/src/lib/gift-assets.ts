@@ -53,16 +53,29 @@ function giftAnimatedApiUrl(giftId: string): string {
   return `${window.location.origin}/api/gifts/${giftId}/animated`;
 }
 
-/** Ordered fetch targets: same-origin CDN proxy → direct CDN → API (Telethon) last. */
+function isBrowserCrossOriginUrl(url: string): boolean {
+  if (typeof window === "undefined" || !url.startsWith("http")) return false;
+  try {
+    return new URL(url).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Ordered fetch targets: same-origin /cdn-media → same-origin API last (no cross-origin CDN fetch). */
 export function lottieFetchCandidates(url: string | null | undefined): string[] {
   const safeUrl = ensureHttpsMediaUrl(url);
   if (!safeUrl) return [];
 
   const out: string[] = [];
-  const sameOrigin = sameOriginCdnMediaUrl(safeUrl);
+  const sameOrigin = sameOriginCdnMediaUrl(safeUrl) ?? sameOriginCdnMediaUrl(url);
   if (sameOrigin) out.push(sameOrigin);
 
-  if (safeUrl.startsWith("https://") && !out.includes(safeUrl)) {
+  if (
+    safeUrl.startsWith("https://") &&
+    !out.includes(safeUrl) &&
+    !isBrowserCrossOriginUrl(safeUrl)
+  ) {
     out.push(safeUrl);
   }
 
