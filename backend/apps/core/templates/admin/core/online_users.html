@@ -35,8 +35,6 @@
       <thead class="bg-base-50 dark:bg-base-900">
         <tr>
           <th class="px-3 py-2 text-left font-medium">{% trans "User" %}</th>
-          <th class="px-3 py-2 text-left font-medium">{% trans "Telegram ID" %}</th>
-          <th class="px-3 py-2 text-left font-medium">{% trans "Source" %}</th>
           <th class="px-3 py-2 text-left font-medium">{% trans "Last seen" %}</th>
         </tr>
       </thead>
@@ -50,15 +48,13 @@
               {{ item.label }}
             {% endif %}
           </td>
-          <td class="px-3 py-2">{{ item.telegram_id|default:"—" }}</td>
-          <td class="px-3 py-2"><code>{{ item.source }}</code></td>
-          <td class="px-3 py-2">
+          <td class="px-3 py-2 tabular-nums">
             {% if item.last_seen %}{{ item.last_seen|date:"Y-m-d H:i:s" }}{% else %}—{% endif %}
           </td>
         </tr>
         {% empty %}
         <tr>
-          <td class="px-3 py-4 text-muted-foreground" colspan="4">{% trans "Nobody online right now." %}</td>
+          <td class="px-3 py-4 text-muted-foreground" colspan="2">{% trans "Nobody online right now." %}</td>
         </tr>
         {% endfor %}
       </tbody>

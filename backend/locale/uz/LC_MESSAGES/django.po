@@ -52,6 +52,12 @@ msgstr "Organik"
 msgid "Online users"
 msgstr "Onlayn foydalanuvchilar"
 
+msgid "Last seen"
+msgstr "Oxirgi faollik"
+
+msgid "All users"
+msgstr "Barcha mijozlar"
+
 msgid "Nobody online right now."
 msgstr "Hozir hech kim onlayn emas."
 

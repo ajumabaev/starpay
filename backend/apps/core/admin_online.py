@@ -40,11 +40,12 @@ def build_online_users_items(*, limit: int = 300) -> list[dict]:
         label = f"#{row['user_id']}"
         if user:
             if user.telegram_username:
-                label = f"@{user.telegram_username} (#{user.pk})"
+                label = f"@{user.telegram_username}"
             elif user.telegram_first_name:
-                label = f"{user.telegram_first_name} (#{user.pk})"
+                full = f"{user.telegram_first_name} {user.telegram_last_name or ''}".strip()
+                label = full or user.telegram_first_name
             else:
-                label = f"{user.username} (#{user.pk})"
+                label = (user.username or "").strip() or f"#{user.pk}"
         items.append(
             {
                 "user_id": row["user_id"],

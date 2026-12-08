@@ -52,6 +52,12 @@ msgstr "Organic"
 msgid "Online users"
 msgstr "Online users"
 
+msgid "Last seen"
+msgstr "Last seen"
+
+msgid "All users"
+msgstr "All users"
+
 msgid "Nobody online right now."
 msgstr "Nobody online right now."
 

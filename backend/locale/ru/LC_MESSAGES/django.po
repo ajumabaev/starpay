@@ -52,6 +52,12 @@ msgstr "Органическое"
 msgid "Online users"
 msgstr "Онлайн пользователи"
 
+msgid "Last seen"
+msgstr "Последняя активность"
+
+msgid "All users"
+msgstr "Все клиенты"
+
 msgid "Nobody online right now."
 msgstr "Сейчас никто не онлайн."
 
