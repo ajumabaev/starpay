@@ -57,19 +57,17 @@ def _revision_asset_public_url(asset) -> str:
     name = (getattr(getattr(asset, "file", None), "name", None) or "").strip()
     if not name:
         return ""
-    from config.storage_backends import stored_media_public_url
-
-    url = stored_media_public_url(name)
-    if url:
-        return url
     try:
         from django.core.files.storage import default_storage
 
-        if default_storage.exists(name):
-            return (getattr(asset.file, "url", None) or "").strip()
+        if not default_storage.exists(name):
+            return ""
     except Exception:  # noqa: BLE001
         return ""
-    return ""
+    url = (asset.url or "").strip()
+    if not url or url.startswith("/api/"):
+        return ""
+    return url
 
 
 def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:
@@ -433,15 +431,45 @@ def _wait_for_media_cache(cache_key: str, *, timeout: float = 8.0) -> tuple[byte
     return None
 
 
+def _deliver_gift_bytes(
+    gift: TelegramGift,
+    *,
+    kind: str,
+    gid: str,
+    content: bytes,
+    content_type: str,
+    cache_key: str,
+) -> tuple[bytes, str]:
+    try:
+        from .gift_media import persist_proxy_download_bytes
+
+        persist_proxy_download_bytes(
+            gift,
+            kind=kind,
+            content=content,
+            content_type=content_type,
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "gift_media_persist_failed gift_id=%s kind=%s",
+            gid,
+            kind,
+            exc_info=True,
+        )
+    cache.set(
+        cache_key,
+        {"content": content, "content_type": content_type},
+        timeout=MEDIA_CACHE_TTL,
+    )
+    return content, content_type
+
+
 def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     gid = str(gift_id or "").strip()
     kind = (kind or "preview").strip().lower()
     if kind not in {"preview", "thumb", "animated"}:
         kind = "preview"
     cache_key = _media_cache_key(kind, gid)
-    cached = cache.get(cache_key)
-    if isinstance(cached, dict) and cached.get("content"):
-        return cached["content"], str(cached.get("content_type") or "application/octet-stream")
     if cache.get(_media_negative_key(kind, gid)):
         raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is busy, retry shortly", 503)
 
@@ -458,14 +486,29 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     if not gift:
         raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
 
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("content"):
+        body = cached["content"]
+        ctype = str(cached.get("content_type") or "application/octet-stream")
+        return _deliver_gift_bytes(
+            gift,
+            kind=kind,
+            gid=gid,
+            content=body,
+            content_type=ctype,
+            cache_key=cache_key,
+        )
+
     stored = _bytes_from_revision(gift, kind=kind)
     if stored is not None:
-        cache.set(
-            cache_key,
-            {"content": stored[0], "content_type": stored[1]},
-            timeout=MEDIA_CACHE_TTL,
+        return _deliver_gift_bytes(
+            gift,
+            kind=kind,
+            gid=gid,
+            content=stored[0],
+            content_type=stored[1],
+            cache_key=cache_key,
         )
-        return stored
 
     account = _gift_ops_account()
     if not account:
@@ -476,7 +519,14 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     if not got_lock:
         waited = _wait_for_media_cache(cache_key)
         if waited is not None:
-            return waited
+            return _deliver_gift_bytes(
+                gift,
+                kind=kind,
+                gid=gid,
+                content=waited[0],
+                content_type=waited[1],
+                cache_key=cache_key,
+            )
         # Avoid stampedes: one more try after wait.
         got_lock = cache.add(lock_key, "1", timeout=MEDIA_LOCK_TTL)
         if not got_lock:
@@ -487,7 +537,14 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
         # Re-check after acquiring lock (winner may have finished).
         cached = cache.get(cache_key)
         if isinstance(cached, dict) and cached.get("content"):
-            return cached["content"], str(cached.get("content_type") or "application/octet-stream")
+            return _deliver_gift_bytes(
+                gift,
+                kind=kind,
+                gid=gid,
+                content=cached["content"],
+                content_type=str(cached.get("content_type") or "application/octet-stream"),
+                cache_key=cache_key,
+            )
 
         stored = _bytes_from_revision(gift, kind=kind)
         if stored is not None:
@@ -522,23 +579,11 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
         if got_lock:
             cache.delete(lock_key)
 
-    try:
-        from .gift_media import persist_proxy_download_bytes
-
-        if gift:
-            persist_proxy_download_bytes(
-                gift,
-                kind=kind,
-                content=content,
-                content_type=content_type,
-            )
-    except Exception:  # noqa: BLE001
-        logger.debug(
-            "gift_media_persist_failed gift_id=%s kind=%s",
-            gid,
-            kind,
-            exc_info=True,
-        )
-
-    cache.set(cache_key, {"content": content, "content_type": content_type}, timeout=MEDIA_CACHE_TTL)
-    return content, content_type
+    return _deliver_gift_bytes(
+        gift,
+        kind=kind,
+        gid=gid,
+        content=content,
+        content_type=content_type,
+        cache_key=cache_key,
+    )

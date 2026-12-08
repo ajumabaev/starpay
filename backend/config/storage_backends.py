@@ -213,12 +213,27 @@ def library_media_public_url(key: str, *, absolute: bool = False) -> str:
 
 
 def stored_media_public_url(key: str, *, absolute: bool = False) -> str:
-    """CDN/origin URL only when the object is in R2; else legacy /media path."""
+    """CDN when object is in R2 (or readable from gradual storage); else legacy /media path."""
     clean = (key or "").strip().lstrip("/")
     if not clean:
         return ""
-    if getattr(settings, "USE_R2_MEDIA", False) and public_object_in_r2(clean):
-        return media_public_url(clean, absolute=absolute)
+    if getattr(settings, "USE_R2_MEDIA", False):
+        if public_object_in_r2(clean):
+            return media_public_url(clean, absolute=absolute)
+        try:
+            from django.core.files.storage import default_storage
+
+            if default_storage.exists(clean):
+                raw = (default_storage.url(clean) or "").strip()
+                if raw.startswith("https://"):
+                    remember_public_object(clean, True)
+                    return raw
+                cdn = public_cdn_url(clean)
+                if cdn:
+                    remember_public_object(clean, True)
+                    return cdn
+        except Exception:  # noqa: BLE001
+            pass
     rel = f"{(settings.MEDIA_URL or '/media/').rstrip('/')}/{clean}"
     if absolute:
         origin = (getattr(settings, "PUBLIC_ORIGIN", "") or "").rstrip("/")

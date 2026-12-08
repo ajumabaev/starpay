@@ -976,13 +976,14 @@ def _serialize_gift(gift: TelegramGift, *, locale: str = "en") -> dict[str, Any]
     from .gift_media_proxy import gift_public_media_urls
 
     media = gift_public_media_urls(gift)
-    # Prefer live Telegram proxy; fall back to legacy MediaAsset revision if present.
     rev = gift.media_revision
-    preview = media["preview_url"] or _media_url(rev.preview if rev else None) or _media_url(
-        rev.thumb if rev else None
-    )
-    thumb = media["thumb_url"] or _media_url(rev.thumb if rev else None) or preview
-    animated = media["animated_url"] or _media_url(rev.animated if rev else None)
+    preview = media["preview_url"]
+    thumb = media["thumb_url"]
+    animated = media["animated_url"]
+    if rev:
+        preview = preview or _media_url(rev.preview) or _media_url(rev.thumb)
+        thumb = thumb or _media_url(rev.thumb) or preview
+        animated = animated or _media_url(rev.animated)
     return {
         "id": gift.gift_id,
         "gift_id": gift.gift_id,

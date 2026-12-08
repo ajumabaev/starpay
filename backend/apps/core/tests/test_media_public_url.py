@@ -22,8 +22,12 @@ class MediaPublicUrlCdnTests(SimpleTestCase):
                 from config import storage_backends
 
                 with patch.object(storage_backends, "public_object_in_r2", return_value=False):
-                    url = stored_media_public_url("library/2026/12/x.webp")
-                    self.assertEqual(url, "/media/library/2026/12/x.webp")
+                    with patch(
+                        "django.core.files.storage.default_storage.exists",
+                        return_value=False,
+                    ):
+                        url = stored_media_public_url("library/2026/12/x.webp")
+                        self.assertEqual(url, "/media/library/2026/12/x.webp")
 
 
 @override_settings(
