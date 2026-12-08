@@ -248,7 +248,7 @@ class AppConfigForm(forms.ModelForm):
             "referral_invitee_percent_2",
             "referral_invitee_percent_3",
             "reward_withdraw_enabled",
-        )
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -2808,24 +2808,24 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     )
     exclude = (
         "status",
-        "destination_address",
+                    "destination_address",
         "recipient",
-        "fiat_currency",
-        "amount_fiat",
+                    "fiat_currency",
+                    "amount_fiat",
         "amount_crypto",
-        "amount_usdt_cost",
-        "amount_usdt_charged",
-        "margin_percent",
-        "subscription_discount_percent",
-        "subscription_plan",
-        "amount_fiat_before_discount",
+                    "amount_usdt_cost",
+                    "amount_usdt_charged",
+                    "margin_percent",
+                    "subscription_discount_percent",
+                    "subscription_plan",
+                    "amount_fiat_before_discount",
         "quote_expires_at",
         "swap_tx_hash",
         "payout_tx_hash",
         "idempotency_key",
         "freeze_source",
-        "dry_run",
-        "manual_fulfill_only",
+                    "dry_run",
+                    "manual_fulfill_only",
         "number",
         "id",
         "updated_at",
@@ -3104,7 +3104,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             'class="text-primary-600 hover:underline dark:text-primary-500">{}</a>',
             url,
             raw,
-        )
+    )
 
     @admin.display(description=_("Status"))
     def colored_status(self, obj):
@@ -3721,8 +3721,8 @@ class SpendGiftTierForm(forms.ModelForm):
 
         # Prefer UZS entry on this form; keep USD in sync for unlock math.
         if last == "usd" and usd > 0:
-            cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
-            cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
+                cleaned["threshold_usd"] = usd.quantize(Decimal("0.000001"))
+                cleaned["threshold_uzs"] = (usd * rate).quantize(Decimal("0.01"))
         elif uzs > 0:
             cleaned["threshold_usd"] = (uzs / rate).quantize(Decimal("0.000001"))
             cleaned["threshold_uzs"] = uzs.quantize(Decimal("0.01"))
@@ -4836,7 +4836,7 @@ class WalletAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 ),
                 items,
             ),
-        )
+    )
 
     @admin.display(description=_("Address"))
     def address_masked(self, obj=None):
@@ -6101,14 +6101,14 @@ class TaskDefinitionForm(forms.ModelForm):
     class Meta:
         model = TaskDefinition
         fields = (
-            "code",
-            "title",
-            "cadence",
-            "metric",
-            "target_count",
-            "reward_asset",
+        "code",
+        "title",
+        "cadence",
+        "metric",
+        "target_count",
+        "reward_asset",
             "reward_amount",
-            "is_enabled",
+        "is_enabled",
         )
 
     def __init__(self, *args, **kwargs):

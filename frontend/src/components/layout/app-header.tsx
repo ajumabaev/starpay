@@ -83,7 +83,7 @@ function BalanceControl({
 export function AppHeader() {
   const pathname = usePathname() || "/";
   const path = stripLocale(pathname);
-  const { user, locale, photoUrl, publicConfig } = useAuth();
+  const { user, locale, photoUrl, telegramPhotoUrl, publicConfig } = useAuth();
   const t = dictionaries[locale];
   const { desktopSidebar, sidebarExpanded, onSidebarToggle } = useAppShellChrome();
   const routeTitle = resolveAppHeaderTitle(pathname, t);
@@ -187,12 +187,22 @@ export function AppHeader() {
                 available={available}
                 label={t.balanceTitle}
               />
-              <HeaderProfileControl photoUrl={photoUrl} name={name} label={t.profileTitle} />
+              <HeaderProfileControl
+                photoUrl={photoUrl}
+                fallbackPhotoUrl={telegramPhotoUrl}
+                name={name}
+                label={t.profileTitle}
+              />
             </div>
           </>
         ) : (
           <>
-            <HeaderProfileControl photoUrl={photoUrl} name={name} label={t.profileTitle} />
+            <HeaderProfileControl
+              photoUrl={photoUrl}
+              fallbackPhotoUrl={telegramPhotoUrl}
+              name={name}
+              label={t.profileTitle}
+            />
 
             {showCatalogPill ? (
               <div className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">

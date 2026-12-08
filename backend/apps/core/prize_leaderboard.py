@@ -82,6 +82,9 @@ def _gift_image_url(gift) -> str | None:
 def _nft_image_url(asset: NftAsset | None) -> str | None:
     if asset is None:
         return None
+    slug = (getattr(asset, "slug", None) or "").strip()
+    if slug:
+        return f"/api/nfts/{slug}/preview-image"
     meta = asset.metadata if isinstance(getattr(asset, "metadata", None), dict) else {}
     for key in ("preview_url", "thumb_url", "image_url"):
         val = (meta.get(key) or "").strip()

@@ -52,16 +52,25 @@ def _media_file_missing(asset: MediaAsset) -> bool:
 
 def _media_public_url(asset: MediaAsset) -> str:
     """Working public URL: CDN when in R2, /media when on disk, else external_url."""
-    if getattr(asset, "file", None) and asset.file.name and not _local_file_missing(asset):
-        from config.storage_backends import stored_media_public_url
+    stored = getattr(asset, "file", None)
+    name = (getattr(stored, "name", None) or "").strip() if stored else ""
+    if name:
+        from django.conf import settings
 
-        pub = stored_media_public_url(asset.file.name)
-        if pub:
-            return pub
-        try:
-            return (asset.file.url or "").strip()
-        except ValueError:
-            pass
+        from config.storage_backends import public_object_in_r2, stored_media_public_url
+
+        if getattr(settings, "USE_R2_MEDIA", False) and public_object_in_r2(name):
+            pub = stored_media_public_url(name)
+            if pub:
+                return pub
+        if not _local_file_missing(asset):
+            pub = stored_media_public_url(name)
+            if pub:
+                return pub
+            try:
+                return (stored.url or "").strip()
+            except ValueError:
+                pass
     return (asset.external_url or "").strip()
 
 

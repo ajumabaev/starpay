@@ -23,6 +23,7 @@ import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries, type Locale } from "@/lib/i18n";
 import type { AppCurrencyId } from "@/lib/i18n/locale";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { formatInteger } from "@/lib/numbers";
 
 export type LeaderboardPeriod = "daily" | "weekly" | "monthly";
@@ -250,11 +251,14 @@ function PrizeLeaderboardRow({
   currencyId,
   publicConfig,
   showPrize = true,
+  mePhotoFallback,
   className,
 }: {
   entry: LeaderboardEntry;
   index: number;
   isMe: boolean;
+  /** Viewer TG userpic when API/DB avatar is still syncing. */
+  mePhotoFallback?: string | null;
   locale: Locale;
   currencyId: AppCurrencyId;
   publicConfig: FxDisplayRates | null | undefined;
@@ -269,6 +273,7 @@ function PrizeLeaderboardRow({
   const showPremiumMark = prizeKind === "premium";
   const prizeLabelDisplay =
     showStarsMark && prizeLabel.startsWith("+") ? prizeLabel.slice(1) : prizeLabel;
+  const prizeImageSrc = ensureHttpsMediaUrl(entry.prize_image_url);
   const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
   const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
   const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
@@ -305,6 +310,7 @@ function PrizeLeaderboardRow({
         <span className="inline-flex size-8 shrink-0 aspect-square min-[420px]:size-10">
           <UserAvatar
             photoUrl={entry.photo_url}
+            fallbackPhotoUrl={isMe ? mePhotoFallback : undefined}
             name={entry.name}
             /* Desktop list panel uses elevated rows — default avatar must not match them. */
             className="size-full rounded-full lg:bg-surface"
@@ -314,14 +320,14 @@ function PrizeLeaderboardRow({
       </div>
       {showPrize ? (
         <div className="flex w-full items-center justify-center">
-          {entry.prize_image_url ? (
+          {prizeImageSrc ? (
             <span
               className={cn(
                 "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center overflow-hidden",
                 CHIP_BG,
               )}
             >
-              <img src={entry.prize_image_url} alt="" className="h-full w-full object-cover" />
+              <img src={prizeImageSrc} alt="" className="h-full w-full object-cover" decoding="async" />
             </span>
           ) : hasPrize ? (
             <span
@@ -372,7 +378,7 @@ export function HomeLeaderboardCard({
 }: {
   onReadyChange?: (ready: boolean) => void;
 }) {
-  const { locale, user, publicConfig } = useAuth();
+  const { locale, user, publicConfig, telegramPhotoUrl } = useAuth();
   const { currencyId } = useAppCurrency();
   const browserDesktop = useBrowserDesktopShell();
   const t = dictionaries[locale];
@@ -707,6 +713,7 @@ export function HomeLeaderboardCard({
                   currencyId={currencyId}
                   publicConfig={publicConfig}
                   showPrize={showPrizeColumn}
+                  mePhotoFallback={telegramPhotoUrl}
                 />
               );
             })}
@@ -743,6 +750,7 @@ export function HomeLeaderboardCard({
               currencyId={currencyId}
               publicConfig={publicConfig}
               showPrize={showPrizeColumn}
+              mePhotoFallback={telegramPhotoUrl}
             />
           </div>
         </div>

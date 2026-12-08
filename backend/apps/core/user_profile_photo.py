@@ -44,38 +44,48 @@ def normalize_photo_revision(photo_url: str | None) -> str:
     return parts[-1][:128]
 
 
+def _stored_photo_name(user) -> str:
+    photo = getattr(user, "profile_photo", None)
+    if not photo:
+        return ""
+    return (getattr(photo, "name", None) or str(photo) or "").strip()
+
+
 def _has_stored_photo(user) -> bool:
-    name = getattr(user, "profile_photo", None)
-    return bool(name and str(name).strip())
+    return bool(_stored_photo_name(user))
 
 
 def user_avatar_api_path(user) -> str | None:
-    """CDN or API path for img src (cache-busted by committed revision)."""
+    """Public avatar URL — CDN when on R2, else same-origin API (streams disk/R2)."""
     tid = getattr(user, "telegram_id", None)
-    if not tid and not _has_stored_photo(user):
-        return None
     rev = (getattr(user, "telegram_photo_revision", None) or "").strip()
-    photo = getattr(user, "profile_photo", None)
-    photo_name = (getattr(photo, "name", None) or "").strip() if photo else ""
+    base = f"/api/users/{int(user.id)}/avatar"
+    query = f"?v={rev}" if rev else ("?v=stored" if _has_stored_photo(user) else "")
+
+    if not tid and not _has_stored_photo(user) and not rev:
+        return None
+
+    photo_name = _stored_photo_name(user)
     if photo_name:
         try:
+            from django.conf import settings
             from django.core.files.storage import default_storage
 
             if default_storage.exists(photo_name):
-                from config.storage_backends import stored_media_public_url
+                from config.storage_backends import public_object_in_r2, stored_media_public_url
 
-                cdn = stored_media_public_url(photo_name)
-                if cdn:
-                    suffix = f"?v={rev}" if rev else "?v=stored"
-                    return f"{cdn}{suffix}"
+                if getattr(settings, "USE_R2_MEDIA", False) and public_object_in_r2(photo_name):
+                    cdn = stored_media_public_url(photo_name)
+                    if cdn and cdn.startswith("https://"):
+                        suffix = f"?v={rev}" if rev else "?v=stored"
+                        return f"{cdn}{suffix}"
+                return f"{base}{query}" if query else base
         except Exception:  # noqa: BLE001
             logger.debug("user_avatar_cdn_url_failed user=%s", user.id, exc_info=True)
-    base = f"/api/users/{int(user.id)}/avatar"
-    if rev:
-        return f"{base}?v={rev}"
-    if _has_stored_photo(user):
-        return f"{base}?v=stored"
-    return base
+
+    if tid or _has_stored_photo(user) or rev:
+        return f"{base}{query}" if query else base
+    return None
 
 
 def _bytes_cache_key(user_id: int) -> str:
@@ -291,6 +301,14 @@ def persist_profile_photo(user, *, target_revision: str, data: bytes, content_ty
             "profile_photo_updated_at",
         ]
     )
+    try:
+        from .event_bus import publish_leaderboard_updated
+        from .leaderboards import invalidate_leaderboards_cache
+
+        invalidate_leaderboards_cache()
+        publish_leaderboard_updated()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def sync_user_profile_photo(

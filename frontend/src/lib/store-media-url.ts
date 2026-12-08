@@ -33,7 +33,14 @@ export function mediaObjectKey(src: string): string | null {
   }
   if (path.startsWith("/media/")) path = path.slice("/media/".length);
   else if (path.startsWith("/")) path = path.slice(1);
-  if (!path.startsWith("library/") && !path.startsWith("users/")) return null;
+  // Public bucket keys (library frames, avatars, gift revisions, …).
+  if (
+    !path.startsWith("library/") &&
+    !path.startsWith("users/") &&
+    !path.startsWith("gifts/")
+  ) {
+    return null;
+  }
   return search ? `${path}${search}` : path;
 }
 

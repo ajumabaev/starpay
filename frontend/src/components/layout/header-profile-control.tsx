@@ -12,6 +12,7 @@ import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 type HeaderProfileControlProps = {
   photoUrl: string | null;
+  fallbackPhotoUrl?: string | null;
   name: string;
   label: string;
   className?: string;
@@ -19,11 +20,13 @@ type HeaderProfileControlProps = {
 
 export function HeaderProfileControl({
   photoUrl,
+  fallbackPhotoUrl,
   name,
   label,
   className,
 }: HeaderProfileControlProps) {
-  const { user } = useAuth();
+  const { user, telegramPhotoUrl } = useAuth();
+  const avatarFallback = fallbackPhotoUrl ?? telegramPhotoUrl;
   const desktopBrowser = useBrowserDesktopShell();
   const useAccountLayer = desktopBrowser && Boolean(user) && !isTelegramMiniApp();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -48,7 +51,12 @@ export function HeaderProfileControl({
           aria-controls="starpay-account-panel"
           onClick={() => setMenuOpen((prev) => !prev)}
         >
-          <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
+          <UserAvatar
+            photoUrl={photoUrl}
+            fallbackPhotoUrl={avatarFallback}
+            name={name}
+            className="h-full w-full rounded-full"
+          />
         </button>
         <DesktopAccountMenu
           open={menuOpen}
@@ -70,7 +78,12 @@ export function HeaderProfileControl({
       className={controlClass}
       aria-label={label}
     >
-      <UserAvatar photoUrl={photoUrl} name={name} className="h-full w-full rounded-full" />
+      <UserAvatar
+        photoUrl={photoUrl}
+        fallbackPhotoUrl={avatarFallback}
+        name={name}
+        className="h-full w-full rounded-full"
+      />
     </LocalizedLink>
   );
 }

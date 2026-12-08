@@ -80,6 +80,57 @@ dc() {
   docker compose "${COMPOSE_ENV[@]}" "${COMPOSE_FILES[@]}" "$@"
 }
 
+compose_prune_stale() {
+  echo "[vps-deploy] prune stale / ghost compose containers"
+  local created_exited
+  created_exited="$(dc ps -aq --status=created --status=exited 2>/dev/null || true)"
+  if [[ -n "${created_exited}" ]]; then
+    # shellcheck disable=SC2086
+    docker rm -f ${created_exited} || true
+  fi
+  local cid name
+  while IFS= read -r cid; do
+    [[ -z "${cid}" ]] && continue
+    name="$(docker inspect -f '{{.Name}}' "${cid}" 2>/dev/null | sed 's#^/##' || true)"
+    [[ -z "${name}" ]] && continue
+    # Interrupted recreate leaves hash-prefixed duplicates, not starpay-backend-1.
+    if [[ "${name}" == *_starpay-backend-* ]] || [[ "${name}" == *_starpay-bot-* ]]; then
+      echo "[vps-deploy] removing ghost container ${name}"
+      docker rm -f "${cid}" || true
+    fi
+  done < <(docker ps -aq --filter "status=created" --filter "status=exited" 2>/dev/null || true)
+}
+
+wait_for_stack() {
+  echo "[vps-deploy] waiting for backend + edge health (no compose --wait — avoids stale container id)"
+  local deadline=$((SECONDS + 360))
+  while (( SECONDS < deadline )); do
+    if dc exec -T backend python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=2)" >/dev/null 2>&1 \
+      && dc exec -T caddy wget -qO- http://127.0.0.1/.caddy-health >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 3
+  done
+  echo "[vps-deploy] stack health wait timed out" >&2
+  dc ps || true
+  return 1
+}
+
+ensure_caddy_on_app_network() {
+  local backend_name app_net
+  backend_name="$(dc ps --status running --format '{{.Names}}' 2>/dev/null | grep -E 'backend' | head -1 || true)"
+  if [[ -z "${backend_name}" ]]; then
+    echo "[vps-deploy] skip caddy network connect — backend not running yet" >&2
+    return 0
+  fi
+  app_net="$(docker inspect "${backend_name}" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' 2>/dev/null \
+    | grep -v '^web-proxy$' | head -1 || true)"
+  if [[ -n "${app_net}" ]]; then
+    echo "[vps-deploy] ensure starpay-caddy on ${app_net}"
+    docker network connect "${app_net}" starpay-caddy 2>/dev/null || true
+  fi
+}
+
 echo "[vps-deploy] ensure db is up"
 dc pull db
 dc up -d --no-build --pull missing db
@@ -94,23 +145,20 @@ dc exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 if [[ "${VPS_DEPLOY_SKIP_PULL:-}" == "1" ]]; then
   echo "[vps-deploy] Using local app images only (--pull never)"
   dc up -d --no-build --pull never --force-recreate caddy
-  dc up -d --no-build --pull never --wait
+  dc up -d --no-build --pull never --remove-orphans
+  wait_for_stack
 else
   docker_pull_retry "${STARPAY_BACKEND_IMAGE}"
   docker_pull_retry "${STARPAY_FRONTEND_IMAGE}"
   docker_pull_retry "${STARPAY_BOT_IMAGE}"
-  dc up -d --no-build --pull never --force-recreate caddy
-  dc up -d --no-build --pull never --wait
+  compose_prune_stale
+  dc up -d --no-build --pull never --remove-orphans --force-recreate caddy
+  compose_prune_stale
+  dc up -d --no-build --pull never --remove-orphans
+  wait_for_stack
 fi
 
-BACKEND_CID="$(dc ps -q backend | head -1)"
-if [[ -n "${BACKEND_CID}" ]]; then
-  APP_NET="$(docker inspect "${BACKEND_CID}" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | grep -v '^web-proxy$' | head -1 || true)"
-  if [[ -n "${APP_NET}" ]]; then
-    echo "[vps-deploy] ensure starpay-caddy on ${APP_NET}"
-    docker network connect "${APP_NET}" starpay-caddy 2>/dev/null || true
-  fi
-fi
+ensure_caddy_on_app_network
 
 PROXY_DIR="${CADDY_PROXY_DIR:-/opt/caddy-proxy}"
 SITE_SRC="${ROOT}/deploy/caddy-proxy/sites/starpay.caddy"
@@ -123,6 +171,5 @@ if [[ -f "$SITE_SRC" && -d "${PROXY_DIR}/sites" ]]; then
   fi
 fi
 
-dc exec -T caddy wget -qO- http://127.0.0.1/.caddy-health >/dev/null
 dc exec -T backend python manage.py smoke_e2e
 echo "[vps-deploy] Done."

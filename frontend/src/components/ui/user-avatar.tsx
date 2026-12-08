@@ -7,31 +7,54 @@ import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 
 interface UserAvatarProps {
   photoUrl?: string | null;
+  /** Used when primary fails (e.g. stored avatar still syncing — TG userpic). */
+  fallbackPhotoUrl?: string | null;
   className?: string;
   name?: string;
 }
 
-export function UserAvatar({ photoUrl, className, name }: UserAvatarProps) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const src = resolveUserPhotoUrl(photoUrl, name);
+export function UserAvatar({ photoUrl, fallbackPhotoUrl, className, name }: UserAvatarProps) {
+  const primary = resolveUserPhotoUrl(photoUrl, name);
+  const fallbackRaw = resolveUserPhotoUrl(fallbackPhotoUrl, name);
+  const fallback =
+    fallbackRaw && primary && fallbackRaw === primary ? null : fallbackRaw;
+  const [primaryFailed, setPrimaryFailed] = useState(false);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
 
   useEffect(() => {
-    setFailedUrl(null);
-  }, [src]);
+    setPrimaryFailed(false);
+    setFallbackFailed(false);
+  }, [primary, fallbackRaw]);
 
-  if (src && failedUrl !== src) {
+  const src =
+    primary && !primaryFailed
+      ? primary
+      : fallback && !fallbackFailed
+        ? fallback
+        : null;
+
+  if (src) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
+        key={src}
         src={src}
         alt={name || "User"}
         className={cn("object-cover bg-[var(--avatar-bg)]", className)}
-        onError={() => setFailedUrl(src)}
+        decoding="async"
+        onError={() => {
+          if (primary && src === primary) {
+            setPrimaryFailed(true);
+            return;
+          }
+          if (fallback && src === fallback) {
+            setFallbackFailed(true);
+          }
+        }}
       />
     );
   }
 
-  // No photo (or it failed to load): Telegram-style initial on a colored circle.
   const initial = (name || "U").trim().charAt(0).toUpperCase();
 
   return (

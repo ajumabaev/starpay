@@ -122,7 +122,10 @@ type AuthContextValue = {
   user: Me | null;
   locale: Locale;
   setLocale: (locale: Locale) => void;
+  /** Stored / API avatar from ``/me`` (not merged with Telegram CDN). */
   photoUrl: string | null;
+  /** Telegram initData userpic (+ open-web warm-up) when stored avatar is missing or fails. */
+  telegramPhotoUrl: string | null;
   publicConfig: PublicConfig | null;
   refreshMe: () => Promise<void>;
   updateMe: (me: Me) => void;
@@ -234,7 +237,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => {
     const me = await apiFetch<Me>("/me", { skipAuthRefresh: false });
     setUser(adoptMeOnboardingProgress(me));
+    const freshTg = readTelegramPhotoUrl();
+    if (freshTg) setPhotoUrl(freshTg);
   }, []);
+
+  // Profile photo Celery sync finishes seconds after login — pick up avatar_url without reload.
+  useEffect(() => {
+    if (!user?.id || isDesignMode()) return;
+    const timers = [
+      window.setTimeout(() => void refreshMe(), 4_000),
+      window.setTimeout(() => void refreshMe(), 14_000),
+    ];
+    let lastVis = 0;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastVis < 45_000) return;
+      lastVis = now;
+      void refreshMe();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [user?.id, refreshMe]);
 
   const updateMe = useCallback((me: Me) => {
     writeSessionHint(true);
@@ -645,11 +672,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return full || (user.telegram_username ? `@${user.telegram_username}` : "User");
   }, [user]);
 
-  // DB avatar first; Mini App TG CDN; open web Fragment warm-up.
-  const avatarUrl =
-    resolveUserPhotoUrl((user?.avatar_url || "").trim() || null, profileDisplayName) ??
-    resolveUserPhotoUrl(photoUrl, profileDisplayName) ??
-    (isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName));
+  const storedAvatar = (user?.avatar_url || "").trim() || null;
+  const tgPhoto = (photoUrl || "").trim() || null;
+  const avatarUrl = resolveUserPhotoUrl(storedAvatar, profileDisplayName);
+  const tgResolved = resolveUserPhotoUrl(tgPhoto, profileDisplayName);
+  const browserResolved =
+    isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);
+  const telegramPhotoUrl = tgResolved ?? browserResolved;
 
   const value = useMemo(
     () => ({
@@ -657,12 +686,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       locale,
       setLocale,
       photoUrl: avatarUrl,
+      telegramPhotoUrl,
       publicConfig,
       refreshMe,
       updateMe,
       sessionRestorePending,
     }),
-    [user, locale, setLocale, avatarUrl, publicConfig, refreshMe, updateMe, sessionRestorePending],
+    [
+      user,
+      locale,
+      setLocale,
+      avatarUrl,
+      telegramPhotoUrl,
+      publicConfig,
+      refreshMe,
+      updateMe,
+      sessionRestorePending,
+    ],
   );
 
   const runtimeSessionExpired = useSyncExternalStore(

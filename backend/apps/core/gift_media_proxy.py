@@ -57,16 +57,19 @@ def _revision_asset_public_url(asset) -> str:
     name = (getattr(getattr(asset, "file", None), "name", None) or "").strip()
     if not name:
         return ""
+    from config.storage_backends import stored_media_public_url
+
+    url = stored_media_public_url(name)
+    if url:
+        return url
     try:
         from django.core.files.storage import default_storage
 
-        if not default_storage.exists(name):
-            return ""
+        if default_storage.exists(name):
+            return (getattr(asset.file, "url", None) or "").strip()
     except Exception:  # noqa: BLE001
         return ""
-    from config.storage_backends import stored_media_public_url
-
-    return stored_media_public_url(name)
+    return ""
 
 
 def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:
