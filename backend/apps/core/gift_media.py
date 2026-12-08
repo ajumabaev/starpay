@@ -222,6 +222,47 @@ def ensure_media_revision(gift: TelegramGift, row: dict[str, Any]) -> GiftMediaR
     return rev
 
 
+def warm_gift_media_storage(
+    *,
+    limit: int = 50,
+    kinds: tuple[str, ...] = ("preview", "thumb", "animated"),
+    only_missing: bool = True,
+    animated_only: bool = False,
+) -> dict[str, int]:
+    """Download gift bytes via Telethon proxy path and persist to MediaAsset (R2 when enabled)."""
+    from .gift_media_proxy import download_gift_media
+
+    kind_list = [k.strip().lower() for k in kinds if k.strip().lower() in {"preview", "thumb", "animated"}]
+    if not kind_list:
+        kind_list = ["preview", "thumb", "animated"]
+
+    qs = TelegramGift.objects.filter(telegram_present=True).order_by("gift_id")
+    if animated_only:
+        qs = qs.filter(is_animated=True)
+    if only_missing:
+        qs = qs.filter(media_revision__isnull=True)
+    gifts = list(qs[: max(1, int(limit or 50))])
+
+    ok = 0
+    failed = 0
+    for gift in gifts:
+        for kind in kind_list:
+            if kind == "animated" and not gift.is_animated:
+                continue
+            try:
+                download_gift_media(str(gift.gift_id), kind=kind)
+                ok += 1
+            except Exception:  # noqa: BLE001
+                failed += 1
+                logger.debug(
+                    "warm_gift_media_failed gift_id=%s kind=%s",
+                    gift.gift_id,
+                    kind,
+                    exc_info=True,
+                )
+    return {"ok": ok, "failed": failed, "gifts_scanned": len(gifts)}
+
+
 def backfill_hq_previews(*, limit: int = 0) -> dict[str, int]:
     """Re-render low-res animated previews from stored TGS files."""
     qs = (

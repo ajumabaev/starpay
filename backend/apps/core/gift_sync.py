@@ -40,4 +40,21 @@ def sync_telegram_gifts(*, force: bool = False) -> dict:
         return {"ok": True, "skipped": True, "reason": "not_modified_or_empty"}
     stats = persist_gift_catalog(rows)
     logger.info("gift_catalog_synced %s", stats)
+    _maybe_schedule_gift_media_warm()
     return {"ok": True, **stats}
+
+
+def _maybe_schedule_gift_media_warm() -> None:
+    """After catalog upsert, warm missing sticker files into R2 (deduped, small batches)."""
+    from django.core.cache import cache
+
+    lock_key = "core:gift_media_warm_enqueued:v1"
+    if not cache.add(lock_key, 1, timeout=900):
+        return
+    try:
+        from .tasks import warm_gift_media_storage_task
+
+        warm_gift_media_storage_task.delay(limit=25, only_missing=True)
+    except Exception:  # noqa: BLE001
+        cache.delete(lock_key)
+        logger.debug("gift_media_warm_enqueue_failed", exc_info=True)

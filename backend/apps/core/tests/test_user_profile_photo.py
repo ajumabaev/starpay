@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.user_profile_photo import (
+    fetch_profile_photo_bytes,
     normalize_photo_revision,
     maybe_schedule_profile_photo_sync,
     user_avatar_api_path,
@@ -27,6 +28,41 @@ class NormalizePhotoRevisionTests(SimpleTestCase):
 
     def test_fallback_path_tail(self):
         self.assertEqual(normalize_photo_revision("https://cdn.example/x/y/photo123.jpg"), "photo123.jpg")
+
+
+class FetchProfilePhotoBytesTests(SimpleTestCase):
+    def test_prefers_bot_jpeg_over_telegram_userpic_svg(self):
+        svg_url = "https://t.me/i/userpic/320/AbCdEfGhIjKl.svg"
+        jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+
+        with patch("apps.core.user_profile_photo._download_url") as dl:
+            with patch("apps.core.user_profile_photo._raster_profile_photo_sources", return_value=(jpeg, "image/jpeg")):
+                out = fetch_profile_photo_bytes(
+                    telegram_id=123,
+                    telegram_username="alice",
+                    source_url=svg_url,
+                )
+        self.assertEqual(out, (jpeg, "image/jpeg"))
+        dl.assert_not_called()
+
+    def test_falls_back_to_userpic_svg_when_no_raster(self):
+        svg_url = "https://t.me/i/userpic/320/AbCdEfGhIjKl.svg"
+        svg_body = b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"
+
+        with patch(
+            "apps.core.user_profile_photo._raster_profile_photo_sources",
+            return_value=None,
+        ):
+            with patch("apps.core.user_profile_photo._download_url", return_value=svg_body):
+                out = fetch_profile_photo_bytes(
+                    telegram_id=123,
+                    telegram_username="alice",
+                    source_url=svg_url,
+                )
+        self.assertIsNotNone(out)
+        data, ct = out
+        self.assertEqual(data, svg_body)
+        self.assertEqual(ct, "image/svg+xml")
 
 
 class UserAvatarPathTests(SimpleTestCase):

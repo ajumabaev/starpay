@@ -258,18 +258,25 @@ def _fragment_photo_bytes(username: str) -> bytes | None:
     return None
 
 
-def fetch_profile_photo_bytes(
+def _is_svg_payload(content_type: str, data: bytes) -> bool:
+    ct = (content_type or "").lower()
+    if "svg" in ct:
+        return True
+    return _guess_content_type("", data) == "image/svg+xml"
+
+
+def _is_telegram_userpic_svg_url(url: str) -> bool:
+    """Mini App photo_url often points at t.me/i/userpic/…/token.svg (colored initials)."""
+    lower = (url or "").strip().lower()
+    return bool(lower) and "userpic" in lower and lower.endswith(".svg")
+
+
+def _raster_profile_photo_sources(
     *,
     telegram_id: int | None,
     telegram_username: str | None,
-    source_url: str | None = None,
 ) -> tuple[bytes, str] | None:
-    """Try CDN URL → Bot API → Telethon → Fragment."""
-    if source_url:
-        data = _download_url(source_url.strip())
-        if data:
-            return data, _guess_content_type(source_url, data)
-
+    """JPEG/PNG/WebP from Bot API, Telethon, or Fragment — skip Telegram SVG userpics."""
     tid = int(telegram_id or 0)
     if tid > 0:
         from .services import get_or_create_app_config
@@ -278,17 +285,52 @@ def fetch_profile_photo_bytes(
         if token:
             data = _bot_profile_photo_bytes(token, tid)
             if data:
-                return data, _guess_content_type("", data)
+                ct = _guess_content_type("", data)
+                if not _is_svg_payload(ct, data):
+                    return data, ct
 
         from .telethon_gifts import recipient_profile_photo_bytes
 
         payload = recipient_profile_photo_bytes(tid)
         if payload:
-            return payload
+            data, ct = payload
+            if data and not _is_svg_payload(ct, data):
+                return data, ct
 
     data = _fragment_photo_bytes(telegram_username or "")
     if data:
-        return data, _guess_content_type("", data)
+        ct = _guess_content_type("", data)
+        if not _is_svg_payload(ct, data):
+            return data, ct
+    return None
+
+
+def fetch_profile_photo_bytes(
+    *,
+    telegram_id: int | None,
+    telegram_username: str | None,
+    source_url: str | None = None,
+) -> tuple[bytes, str] | None:
+    """Prefer real raster avatars; use Telegram SVG userpic only as last resort."""
+    raster = _raster_profile_photo_sources(
+        telegram_id=telegram_id,
+        telegram_username=telegram_username,
+    )
+    if raster:
+        return raster
+
+    url = (source_url or "").strip()
+    if url and not _is_telegram_userpic_svg_url(url):
+        data = _download_url(url)
+        if data:
+            ct = _guess_content_type(url, data)
+            if not _is_svg_payload(ct, data):
+                return data, ct
+
+    if url:
+        data = _download_url(url)
+        if data:
+            return data, _guess_content_type(url, data)
     return None
 
 
@@ -354,7 +396,9 @@ def sync_user_profile_photo(
 
     current = (user.telegram_photo_revision or "").strip()
     if current == target and user.profile_photo:
-        return {"ok": True, "skipped": True, "reason": "already_synced"}
+        stored = (_stored_photo_name(user) or "").lower()
+        if stored and not stored.endswith(".svg"):
+            return {"ok": True, "skipped": True, "reason": "already_synced"}
 
     payload = fetch_profile_photo_bytes(
         telegram_id=user.telegram_id,

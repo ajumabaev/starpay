@@ -416,6 +416,17 @@ def sync_telegram_gifts_task() -> dict:
     return _run_sync_task("sync_telegram_gifts", sync_telegram_gifts)
 
 
+@shared_task(acks_late=True, soft_time_limit=600, time_limit=660)
+def warm_gift_media_storage_task(*, limit: int = 25, only_missing: bool = True) -> dict:
+    """Persist missing gift stickers to MediaAsset / R2 (Telethon; batched)."""
+    from .gift_media import warm_gift_media_storage
+
+    return _run_sync_task(
+        "warm_gift_media_storage",
+        lambda: {"ok": True, **warm_gift_media_storage(limit=limit, only_missing=only_missing)},
+    )
+
+
 @shared_task(acks_late=True, soft_time_limit=100, time_limit=120)
 def reconcile_nft_custody_task() -> dict:
     """Every ~90s: scan custody account gifts; ingest new; mark missing."""
