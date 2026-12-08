@@ -522,5 +522,23 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
         if got_lock:
             cache.delete(lock_key)
 
+    try:
+        from .gift_media import persist_proxy_download_bytes
+
+        if gift:
+            persist_proxy_download_bytes(
+                gift,
+                kind=kind,
+                content=content,
+                content_type=content_type,
+            )
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "gift_media_persist_failed gift_id=%s kind=%s",
+            gid,
+            kind,
+            exc_info=True,
+        )
+
     cache.set(cache_key, {"content": content, "content_type": content_type}, timeout=MEDIA_CACHE_TTL)
     return content, content_type

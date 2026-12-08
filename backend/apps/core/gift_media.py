@@ -246,6 +246,74 @@ def backfill_hq_previews(*, limit: int = 0) -> dict[str, int]:
     return {"upgraded": upgraded, "failed": failed}
 
 
+def persist_proxy_download_bytes(
+    gift: TelegramGift,
+    *,
+    kind: str,
+    content: bytes,
+    content_type: str,
+) -> bool:
+    """Save proxy/Telethon bytes into MediaAsset (+ R2) and attach to gift.media_revision."""
+    raw = bytes(content or b"")
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        return False
+    slot = (kind or "preview").strip().lower()
+    if slot not in {"preview", "thumb", "animated"}:
+        return False
+
+    gift_id = str(gift.gift_id or "").strip()
+    if not gift_id:
+        return False
+
+    mime = (content_type or "").strip().lower()
+    if slot == "animated":
+        filename = f"gift_{gift_id}.tgs"
+        if "webm" in mime:
+            filename = f"gift_{gift_id}.webm"
+            mime = mime or "video/webm"
+        else:
+            mime = mime or "application/x-tgsticker"
+        title = f"Gift {gift_id} animated"
+    elif slot == "thumb":
+        filename = f"gift_{gift_id}_thumb.webp"
+        mime = mime or "image/webp"
+        title = f"Gift {gift_id} thumb"
+    else:
+        filename = f"gift_{gift_id}_preview.webp"
+        mime = mime or "image/webp"
+        title = f"Gift {gift_id} preview"
+
+    asset = _store_bytes(content=raw, filename=filename, mime=mime, title=title)
+    field = {"preview": "preview", "thumb": "thumb", "animated": "animated"}[slot]
+
+    with transaction.atomic():
+        locked = (
+            TelegramGift.objects.select_for_update()
+            .select_related("media_revision")
+            .filter(pk=gift.pk)
+            .first()
+        )
+        if not locked:
+            return False
+        rev = locked.media_revision
+        if rev is None:
+            create_kwargs: dict[str, Any] = {
+                "gift": locked,
+                field: asset,
+                "telegram_file_unique_id": digest_fallback(raw),
+            }
+            rev = GiftMediaRevision.objects.create(**create_kwargs)
+            locked.media_revision = rev
+            locked.save(update_fields=["media_revision", "updated_at"])
+            return True
+        current = getattr(rev, field, None)
+        if current and (current.sha256 or "") == asset.sha256:
+            return False
+        setattr(rev, field, asset)
+        rev.save(update_fields=[field])
+    return True
+
+
 def persist_gift_catalog(rows: list[dict[str, Any]]) -> dict[str, int]:
     """Upsert unlimited gifts. Never overwrite admin titles. Never hard-delete.
 
