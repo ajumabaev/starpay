@@ -6,7 +6,6 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type ClipboardEvent,
   type FocusEvent,
   type FormEvent,
@@ -20,12 +19,6 @@ import { cn } from "@/lib/cn";
 const DEFAULT_LENGTH = 5;
 const POINTER_DRAG_SLOP_PX = 10;
 const DOUBLE_TAP_MS = 320;
-
-function subscribeFinePointer(listener: () => void): () => void {
-  const mq = window.matchMedia("(pointer: fine)");
-  mq.addEventListener("change", listener);
-  return () => mq.removeEventListener("change", listener);
-}
 
 function getFinePointer(): boolean {
   return window.matchMedia("(pointer: fine)").matches;
@@ -104,6 +97,8 @@ function resolveCaretVisual(focusIndex: number, cells: string[], maxLen: number)
 type PromocodeSegmentInputProps = {
   length?: number;
   disabled?: boolean;
+  /** Blocks edits but keeps focus (avoids mobile keyboard flicker while submitting). */
+  busy?: boolean;
   "aria-label": string;
   className?: string;
   onSlotsChange: (cells: string[]) => void;
@@ -115,10 +110,12 @@ type PromocodeSegmentInputProps = {
 export function PromocodeSegmentInput({
   length = DEFAULT_LENGTH,
   disabled = false,
+  busy = false,
   "aria-label": ariaLabel,
   className,
   onSlotsChange,
 }: PromocodeSegmentInputProps) {
+  const locked = disabled || busy;
   const inputId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -133,7 +130,8 @@ export function PromocodeSegmentInput({
   const lastTapAtRef = useRef(0);
   const lastTapCellRef = useRef(-1);
   const keydownHandledInputRef = useRef(false);
-  const finePointer = useSyncExternalStore(subscribeFinePointer, getFinePointer, () => true);
+  const [inputReadOnly, setInputReadOnly] = useState(false);
+  const inputReadOnlyRef = useRef(false);
   /** Caret index before the current range selection (for collapse after copy). */
   const lastCollapsedCaretRef = useRef(0);
   const onSlotsChangeRef = useRef(onSlotsChange);
@@ -163,12 +161,18 @@ export function PromocodeSegmentInput({
   }, [cells]);
 
   useEffect(() => {
-    if (disabled) return;
+    const readOnly = getFinePointer();
+    inputReadOnlyRef.current = readOnly;
+    setInputReadOnly(readOnly);
+  }, []);
+
+  useEffect(() => {
+    if (locked || !getFinePointer()) return;
     const el = inputRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     setFocused(true);
-  }, [disabled]);
+  }, []);
 
   const setCaretAt = useCallback((caret: number) => {
     const clamped = Math.min(Math.max(0, caret), length - 1);
@@ -306,7 +310,7 @@ export function PromocodeSegmentInput({
 
   const insertCharacter = useCallback(
     (raw: string) => {
-      if (disabled) return;
+      if (locked) return;
       const ch = normalizeCell(raw);
       if (!ch) return;
 
@@ -322,7 +326,7 @@ export function PromocodeSegmentInput({
       next[insertAt] = ch;
       commitCells(next, focusAfterTyping(next, insertAt, length));
     },
-    [commitCells, disabled, length],
+    [commitCells, locked, length],
   );
 
   const applyDelete = useCallback(() => {
@@ -342,7 +346,7 @@ export function PromocodeSegmentInput({
 
   const onInputKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
-      if (disabled) return;
+      if (locked) return;
 
       if (isSelectAllKey(event)) {
         event.preventDefault();
@@ -446,10 +450,10 @@ export function PromocodeSegmentInput({
       applyDelete,
       applySelection,
       commitCells,
-      disabled,
       insertCharacter,
       isSelectAllKey,
       length,
+      locked,
       selectAllCells,
     ],
   );
@@ -457,7 +461,7 @@ export function PromocodeSegmentInput({
   const onPaste = useCallback(
     (event: ClipboardEvent<HTMLInputElement>) => {
       event.preventDefault();
-      if (disabled) return;
+      if (locked) return;
       const text = normalizePromoChars(event.clipboardData.getData("text") ?? "", length);
       if (!text) return;
 
@@ -477,7 +481,7 @@ export function PromocodeSegmentInput({
       }
       commitCells(next, Math.min(slot, length - 1));
     },
-    [commitCells, disabled, length],
+    [commitCells, locked, length],
   );
 
   const onCopy = useCallback(
@@ -493,7 +497,7 @@ export function PromocodeSegmentInput({
 
   const onCut = useCallback(
     (event: ClipboardEvent<HTMLInputElement>) => {
-      if (disabled) return;
+      if (locked) return;
       const sel = selectionRef.current;
       if (selectionCollapsed(sel)) return;
       event.preventDefault();
@@ -501,12 +505,12 @@ export function PromocodeSegmentInput({
       const next = clearCellsInRange(cellsRef.current, sel);
       commitCells(next, sel.start);
     },
-    [commitCells, disabled],
+    [commitCells, locked],
   );
 
   const onInputPointerDown = useCallback(
     (event: PointerEvent<HTMLInputElement>) => {
-      if (disabled) return;
+      if (locked) return;
       const cell = cellFromClientX(event.clientX);
       pointerAnchorRef.current = cell;
       pointerDragRef.current = false;
@@ -529,12 +533,12 @@ export function PromocodeSegmentInput({
       }
       inputRef.current?.focus({ preventScroll: true });
     },
-    [applySelection, cellFromClientX, disabled, length, setCaretAt],
+    [applySelection, cellFromClientX, length, locked, setCaretAt],
   );
 
   const onInputPointerMove = useCallback(
     (event: PointerEvent<HTMLInputElement>) => {
-      if (disabled || pointerAnchorRef.current === null || !pointerActiveRef.current) return;
+      if (locked || pointerAnchorRef.current === null || !pointerActiveRef.current) return;
       const buttonDown = (event.buttons & 1) !== 0;
       const touchDrag = event.pointerType === "touch" && pointerActiveRef.current;
       if (!buttonDown && !touchDrag) return;
@@ -546,12 +550,12 @@ export function PromocodeSegmentInput({
       selectionAnchorRef.current = anchor;
       applySelection(selectionFromAnchorToCell(anchor, cell, length), cell);
     },
-    [applySelection, cellFromClientX, disabled, length],
+    [applySelection, cellFromClientX, length, locked],
   );
 
   const onInputPointerUp = useCallback(
     (event: PointerEvent<HTMLInputElement>) => {
-      if (disabled) return;
+      if (locked) return;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
@@ -580,19 +584,24 @@ export function PromocodeSegmentInput({
       }
       pointerDragRef.current = false;
     },
-    [cellFromClientX, disabled, selectCellAt, setCaretAt],
+    [cellFromClientX, locked, selectCellAt, setCaretAt],
   );
 
   const onInputDoubleClick = useCallback(
     (event: MouseEvent<HTMLInputElement>) => {
-      if (disabled) return;
+      if (locked) return;
       event.preventDefault();
       pointerDragRef.current = false;
       selectCellAt(cellFromClientX(event.clientX));
       inputRef.current?.focus({ preventScroll: true });
     },
-    [cellFromClientX, disabled, selectCellAt],
+    [cellFromClientX, locked, selectCellAt],
   );
+
+  const focusInput = useCallback(() => {
+    inputRef.current?.focus({ preventScroll: true });
+    setFocused(true);
+  }, []);
 
   const onFocus = useCallback((_event: FocusEvent<HTMLInputElement>) => {
     setFocused(true);
@@ -627,15 +636,34 @@ export function PromocodeSegmentInput({
     [insertCharacter],
   );
 
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const onNativeInput = (event: Event) => {
+      if (inputReadOnlyRef.current || locked) return;
+      const native = event as InputEvent;
+      const type = native.inputType ?? "";
+      if (!type.startsWith("insert")) return;
+      if (keydownHandledInputRef.current) return;
+      const data = native.data;
+      if (!data) return;
+      event.preventDefault();
+      insertCharacter(data);
+      el.value = "";
+    };
+    el.addEventListener("input", onNativeInput);
+    return () => el.removeEventListener("input", onNativeInput);
+  }, [insertCharacter, locked]);
+
   const onContainerKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (disabled || !isSelectAllKey(event)) return;
+      if (locked || !isSelectAllKey(event)) return;
       if (!cellsRef.current.some(Boolean)) return;
       event.preventDefault();
       event.stopPropagation();
       selectAllCells();
     },
-    [disabled, isSelectAllKey, selectAllCells],
+    [isSelectAllKey, locked, selectAllCells],
   );
 
   return (
@@ -643,6 +671,10 @@ export function PromocodeSegmentInput({
       ref={containerRef}
       className={cn("relative", className)}
       onKeyDownCapture={onContainerKeyDownCapture}
+      onPointerDown={(event) => {
+        if (locked) return;
+        if (event.target !== inputRef.current) focusInput();
+      }}
     >
       <label htmlFor={inputId} className="sr-only">
         {ariaLabel}
@@ -672,7 +704,7 @@ export function PromocodeSegmentInput({
                       "border border-border bg-surface text-foreground",
                       caretActive && "border-primary ring-1 ring-primary/30",
                     ),
-                disabled && "opacity-60",
+                locked && "opacity-60",
               )}
             >
               <span className={cn("tabular-nums", segmentSelected && "text-primary")}>{char}</span>
@@ -700,7 +732,8 @@ export function PromocodeSegmentInput({
         autoCorrect="off"
         spellCheck={false}
         disabled={disabled}
-        readOnly={finePointer}
+        readOnly={inputReadOnly}
+        aria-busy={busy || undefined}
         enterKeyHint="done"
         value=""
         onChange={() => {}}
