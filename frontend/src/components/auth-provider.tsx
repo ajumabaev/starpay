@@ -9,6 +9,7 @@ import { apiFetch, ClientApiError, refreshBrowserSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { resolveUserPhotoUrl } from "@/lib/design-avatar";
+import { warmImageUrl } from "@/lib/warm-media";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
 import type { Locale } from "@/lib/i18n";
@@ -685,7 +686,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const tgResolved = resolveUserPhotoUrl(tgPhoto, profileDisplayName);
   const browserResolved =
     isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);
-  const telegramPhotoUrl = tgResolved ?? browserResolved;
+  const telegramPhotoUrlRaw = tgResolved ?? browserResolved;
+  /** Prefer stored R2/API avatar; avoid flashing t.me userpic when /me already has a URL. */
+  const telegramPhotoUrl = storedAvatar ? null : telegramPhotoUrlRaw;
+
+  useEffect(() => {
+    warmImageUrl(storedAvatar);
+  }, [storedAvatar]);
 
   const value = useMemo(
     () => ({

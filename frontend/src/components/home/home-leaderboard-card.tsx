@@ -11,6 +11,11 @@ import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { UserAvatar } from "@/components/ui/user-avatar";
+import {
+  resolveLeaderboardAvatarFallback,
+  resolveLeaderboardAvatarUrl,
+} from "@/lib/design-avatar";
+import { warmImageUrls } from "@/lib/warm-media";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { LEADERBOARD_DOMAIN_EVENTS } from "@/lib/domain-sync";
@@ -251,14 +256,14 @@ function PrizeLeaderboardRow({
   currencyId,
   publicConfig,
   showPrize = true,
-  mePhotoFallback,
+  meStoredAvatar,
   className,
 }: {
   entry: LeaderboardEntry;
   index: number;
   isMe: boolean;
-  /** Viewer TG userpic when API/DB avatar is still syncing. */
-  mePhotoFallback?: string | null;
+  /** Viewer ``/me`` avatar (R2 CDN) — prefer over row snapshot for the current user. */
+  meStoredAvatar?: string | null;
   locale: Locale;
   currencyId: AppCurrencyId;
   publicConfig: FxDisplayRates | null | undefined;
@@ -309,8 +314,14 @@ function PrizeLeaderboardRow({
         </span>
         <span className="inline-flex size-8 shrink-0 aspect-square min-[420px]:size-10">
           <UserAvatar
-            photoUrl={entry.photo_url}
-            fallbackPhotoUrl={isMe ? mePhotoFallback : undefined}
+            photoUrl={resolveLeaderboardAvatarUrl(entry.photo_url, {
+              isMe,
+              meStoredAvatar,
+            })}
+            fallbackPhotoUrl={resolveLeaderboardAvatarFallback(entry.photo_url, {
+              isMe,
+              meStoredAvatar,
+            })}
             name={entry.name}
             /* Desktop list panel uses elevated rows — default avatar must not match them. */
             className="size-full rounded-full lg:bg-surface"
@@ -378,7 +389,7 @@ export function HomeLeaderboardCard({
 }: {
   onReadyChange?: (ready: boolean) => void;
 }) {
-  const { locale, user, publicConfig, telegramPhotoUrl } = useAuth();
+  const { locale, user, publicConfig, photoUrl: meAvatarUrl } = useAuth();
   const { currencyId } = useAppCurrency();
   const browserDesktop = useBrowserDesktopShell();
   const t = dictionaries[locale];
@@ -415,6 +426,17 @@ export function HomeLeaderboardCard({
       /* keep current list */
     });
   }, [refreshing, reload]);
+
+  const warmBoardAvatars = useCallback(
+    (rows: LeaderboardEntry[]) => {
+      warmImageUrls(
+        rows.map((row) => row.photo_url),
+        24,
+      );
+      if (meAvatarUrl) warmImageUrls([meAvatarUrl], 1);
+    },
+    [meAvatarUrl],
+  );
 
   const onCycleExpired = useCallback(() => {
     void reload({ silent: true }).catch(() => {
@@ -482,6 +504,11 @@ export function HomeLeaderboardCard({
 
   const visible = entries.slice(0, visibleCount);
   const hasMore = visibleCount < entries.length;
+
+  useEffect(() => {
+    if (!entries.length) return;
+    warmBoardAvatars(entries);
+  }, [entries, warmBoardAvatars]);
 
   const myStanding = useMemo(() => {
     if (!user) return null;
@@ -713,7 +740,7 @@ export function HomeLeaderboardCard({
                   currencyId={currencyId}
                   publicConfig={publicConfig}
                   showPrize={showPrizeColumn}
-                  mePhotoFallback={telegramPhotoUrl}
+                  meStoredAvatar={meAvatarUrl}
                 />
               );
             })}
@@ -750,7 +777,7 @@ export function HomeLeaderboardCard({
               currencyId={currencyId}
               publicConfig={publicConfig}
               showPrize={showPrizeColumn}
-              mePhotoFallback={telegramPhotoUrl}
+              meStoredAvatar={meAvatarUrl}
             />
           </div>
         </div>
