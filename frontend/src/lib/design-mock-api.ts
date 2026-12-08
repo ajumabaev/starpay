@@ -46,6 +46,7 @@ const MOCK_ME = {
   privacy_show_purchases_nft: true,
   referral_code: "STARDEMO",
   reward_stars: "125",
+  avatar_url: "/api/users/1/avatar?v=demo",
   onboarding_pages_visited: [] as string[],
   onboarding_elements_seen: [] as string[],
 };
@@ -770,16 +771,28 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       "Bella Cruz",
       "Chris Ng",
     ];
-    const board = (base: number, withPrizes = false) =>
-      mockNames.map((name, i) => ({
-        user_id: i + 1,
-        name,
-        total_spent: (base - i * Math.max(1_500, Math.floor(base / 40))).toFixed(2),
-        photo_url: null as string | null,
-        prize_label: withPrizes ? (["+500", "3m", "+1"][i] ?? null) : null,
-        prize_kind: withPrizes ? (["stars", "premium", "stars"][i] ?? null) : null,
+    const meName = `${MOCK_ME.telegram_first_name} ${MOCK_ME.telegram_last_name}`.trim();
+    const board = (base: number, withPrizes = false) => {
+      const step = Math.max(1_500, Math.floor(base / 40));
+      const mockUserId = (i: number) => {
+        if (i === 3) return MOCK_ME.id;
+        if (i < 3) return i + 2;
+        return i + 2;
+      };
+      const displayName = (i: number, fallback: string) => (i === 3 ? meName : fallback);
+      return mockNames.map((name, i) => ({
+        user_id: mockUserId(i),
+        name: displayName(i, name),
+        total_spent: (base - i * step).toFixed(2),
+        photo_url:
+          mockUserId(i) === MOCK_ME.id
+            ? "/api/users/1/avatar?v=demo"
+            : (null as string | null),
+        prize_label: withPrizes ? (["+500", "3m", "+1", "+1"][i] ?? null) : null,
+        prize_kind: withPrizes ? (["stars", "premium", "stars", "stars"][i] ?? null) : null,
         prize_image_url: null as string | null,
       }));
+    };
     const serverNow = iso(0);
     const withCycle = (startsDelta: number, endsDelta: number, timezone: string) => ({
       starts_at: iso(startsDelta),

@@ -114,6 +114,13 @@ const RANK_BADGE_BG = "bg-surface-elevated text-foreground lg:bg-surface";
 /** Non-medal / non-me row fill — elevated inside the desktop list panel. */
 const ROW_BG = "bg-surface text-foreground lg:bg-surface-elevated";
 
+/** Viewer row outside top-3 — light primary wash + rim (not full `bg-primary`). */
+const ME_ROW_CLASS = cn(
+  "bg-[color-mix(in_srgb,var(--primary)_10%,var(--surface))] text-foreground",
+  "lg:bg-[color-mix(in_srgb,var(--primary)_10%,var(--surface-elevated))]",
+  "shadow-[0_0_0_1px_color-mix(in_srgb,var(--primary)_24%,transparent)]",
+);
+
 /**
  * Top-3 — same layout; colors tuned like competitive leaderboards:
  * dark metallic wash + left light + saturated rim + bright medal chip.
@@ -260,6 +267,8 @@ function PrizeLeaderboardRow({
   const prizeKind = (entry.prize_kind ?? "").trim().toLowerCase();
   const showStarsMark = prizeKind === "" || prizeKind === "stars";
   const showPremiumMark = prizeKind === "premium";
+  const prizeLabelDisplay =
+    showStarsMark && prizeLabel.startsWith("+") ? prizeLabel.slice(1) : prizeLabel;
   const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
   const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
   const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
@@ -274,8 +283,12 @@ function PrizeLeaderboardRow({
         "rounded-full px-3 py-2 text-foreground",
         medalRow ??
           cn(
-            "shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
-            isMe ? "bg-primary text-primary-foreground" : ROW_BG,
+            isMe
+              ? ME_ROW_CLASS
+              : cn(
+                  "shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
+                  ROW_BG,
+                ),
           ),
         className,
       )}
@@ -289,7 +302,7 @@ function PrizeLeaderboardRow({
         >
           {formatRankLabel(index)}
         </span>
-        <span className="hidden size-10 shrink-0 aspect-square min-[420px]:inline-flex">
+        <span className="inline-flex size-8 shrink-0 aspect-square min-[420px]:size-10">
           <UserAvatar
             photoUrl={entry.photo_url}
             name={entry.name}
@@ -316,7 +329,7 @@ function PrizeLeaderboardRow({
                 "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
                 CHIP_BG,
               )}
-              title={prizeLabel}
+              title={prizeLabelDisplay}
             >
               <span
                 className={cn(
@@ -326,7 +339,7 @@ function PrizeLeaderboardRow({
                     : "text-[9px] tracking-tight",
                 )}
               >
-                {prizeLabel}
+                {prizeLabelDisplay}
               </span>
               {showStarsMark ? <StarsMark className="h-3 w-3 shrink-0" /> : null}
               {showPremiumMark ? (

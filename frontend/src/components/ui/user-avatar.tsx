@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/cn";
+import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 
 interface UserAvatarProps {
   photoUrl?: string | null;
@@ -12,19 +13,20 @@ interface UserAvatarProps {
 
 export function UserAvatar({ photoUrl, className, name }: UserAvatarProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const src = resolveUserPhotoUrl(photoUrl, name);
 
   useEffect(() => {
     setFailedUrl(null);
-  }, [photoUrl]);
+  }, [src]);
 
-  if (photoUrl && failedUrl !== photoUrl) {
+  if (src && failedUrl !== src) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={photoUrl}
+        src={src}
         alt={name || "User"}
         className={cn("object-cover bg-[var(--avatar-bg)]", className)}
-        onError={() => setFailedUrl(photoUrl)}
+        onError={() => setFailedUrl(src)}
       />
     );
   }

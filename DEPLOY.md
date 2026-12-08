@@ -125,5 +125,5 @@ bash scripts/vps-deploy.sh
 
 - Backend starts with `migrate --noinput` only — commit migrations in git; never rely on runtime `makemigrations` in prod
 - Dev overlay (`npm run up:dev`) still runs `makemigrations`
-- Media uploads are served by Django at `/media/` (Caddy proxies them)
+- Media uploads are served by Django at `/media/` (Caddy proxies them). With Cloudflare R2 enabled (`USE_R2_MEDIA`), library/gift/avatar bytes live in the public bucket and browsers use `https://media.market.jumabaev.com/…` — see [deploy/R2.md](deploy/R2.md). Prefer bucket lifecycle/versioning over relying only on tarball `backend/media` when R2 is on.
 - Rotate MEXC keys if they ever leaked into chat/logs; whitelist VPS egress IP on MEXC

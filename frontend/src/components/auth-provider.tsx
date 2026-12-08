@@ -8,9 +8,9 @@ import { StatusPage } from "@/components/status-page";
 import { apiFetch, ClientApiError, refreshBrowserSession } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-errors";
 import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
+import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
-import { dictionaries, type Locale } from "@/lib/i18n";
 import { isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
 import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
@@ -49,6 +49,8 @@ export type Me = {
   privacy_show_purchases_nft?: boolean;
   onboarding_pages_visited?: string[];
   onboarding_elements_seen?: string[];
+  /** Stored profile photo (`/api/users/{id}/avatar?v=…`); preferred over client TG CDN. */
+  avatar_url?: string | null;
 };
 
 export type PublicConfig = {
@@ -636,8 +638,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user?.id, user?.telegram_username]);
 
-  // Mini App uses initDataUnsafe.user.photo_url; open web uses the silent Fragment lookup above.
-  const avatarUrl = photoUrl ?? (isTelegramMiniApp() ? null : browserAvatarUrl);
+  const profileDisplayName = useMemo(() => {
+    if (!user) return "User";
+    const full = `${user.telegram_first_name || ""} ${user.telegram_last_name || ""}`.trim();
+    return full || (user.telegram_username ? `@${user.telegram_username}` : "User");
+  }, [user]);
+
+  // DB avatar first; Mini App TG CDN; open web Fragment warm-up.
+  const avatarUrl =
+    resolveUserPhotoUrl((user?.avatar_url || "").trim() || null, profileDisplayName) ??
+    resolveUserPhotoUrl(photoUrl, profileDisplayName) ??
+    (isTelegramMiniApp() ? null : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName));
 
   const value = useMemo(
     () => ({

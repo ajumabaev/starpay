@@ -134,9 +134,36 @@ PRIME_API_URL = envcfg.env("PRIME_API_URL", "https://pay.primepayments.io/API/v2
 PAY_PRIME_ENABLED = envcfg.env("PAY_PRIME_ENABLED", "0")
 
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {"location": str(MEDIA_ROOT), "base_url": MEDIA_URL},
+    },
     "staticfiles": {"BACKEND": "apps.core.staticfiles.VersionedStaticFilesStorage"},
 }
+
+# Cloudflare R2 (S3 API) — public CDN bucket + private bucket; gradual migration off VPS disk.
+AWS_STORAGE_BUCKET_NAME = envcfg.env("AWS_STORAGE_BUCKET_NAME")
+AWS_PUBLIC_BUCKET_NAME = envcfg.env("AWS_PUBLIC_BUCKET_NAME") or AWS_STORAGE_BUCKET_NAME
+AWS_PRIVATE_BUCKET_NAME = envcfg.env("AWS_PRIVATE_BUCKET_NAME")
+AWS_S3_ENDPOINT_URL = envcfg.env("AWS_S3_ENDPOINT_URL")
+AWS_ACCESS_KEY_ID = envcfg.env("AWS_ACCESS_KEY_ID")
+AWS_SECRET_ACCESS_KEY = envcfg.env("AWS_SECRET_ACCESS_KEY")
+AWS_S3_REGION_NAME = envcfg.env("AWS_S3_REGION_NAME", "auto")
+AWS_S3_PUBLIC_CUSTOM_DOMAIN = envcfg.env("AWS_S3_PUBLIC_CUSTOM_DOMAIN")
+_r2_credentials = bool(
+    AWS_S3_ENDPOINT_URL and AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+)
+USE_R2_MEDIA = _r2_credentials and bool(AWS_PUBLIC_BUCKET_NAME and AWS_PRIVATE_BUCKET_NAME)
+_raw_lib_origin = envcfg.env("LIBRARY_MEDIA_VIA_ORIGIN", "0").strip().lower()
+LIBRARY_MEDIA_VIA_ORIGIN = _raw_lib_origin not in ("0", "false", "no", "off")
+
+if USE_R2_MEDIA:
+    STORAGES["default"] = {
+        "BACKEND": "config.storage_backends.GradualPublicStorage",
+    }
+    STORAGES["private"] = {
+        "BACKEND": "config.storage_backends.GradualPrivateStorage",
+    }
 # Django-served routes only (admin/static/API). Next.js frontend is proxied separately —
 # see deploy/caddy/Caddyfile (no X-Frame-Options there; Telegram WebView embeds cross-origin).
 X_FRAME_OPTIONS = "SAMEORIGIN"

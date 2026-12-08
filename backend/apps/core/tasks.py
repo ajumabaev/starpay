@@ -585,3 +585,15 @@ def payout_prize_leaderboard_task() -> dict:
     from .prize_leaderboard import payout_closed_weeks
 
     return payout_closed_weeks()
+
+
+@shared_task(acks_late=True, soft_time_limit=45, time_limit=60)
+def sync_user_profile_photo_task(
+    user_id: int,
+    target_revision: str,
+    source_url: str | None = None,
+) -> dict:
+    """Download and store a Telegram userpic when revision changes."""
+    from .user_profile_photo import sync_user_profile_photo
+
+    return sync_user_profile_photo(user_id, target_revision, source_url=source_url)

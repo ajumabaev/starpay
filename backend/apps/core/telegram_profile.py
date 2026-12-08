@@ -105,7 +105,7 @@ def apply_tg_user_snapshot(
 ) -> list[str]:
     """Apply a full Telegram user dict (missing username → clear in DB)."""
     snap = snapshot_from_tg_user(tg_user)
-    return apply_telegram_profile(
+    updated = apply_telegram_profile(
         user,
         first_name=snap["first_name"],
         last_name=snap["last_name"],
@@ -113,6 +113,10 @@ def apply_tg_user_snapshot(
         locale=locale,
         timezone_name=timezone_name,
     )
+    from .user_profile_photo import maybe_schedule_profile_photo_sync
+
+    maybe_schedule_profile_photo_sync(user, tg_user)
+    return updated
 
 
 def maybe_sync_user_from_init_data(request, user) -> None:

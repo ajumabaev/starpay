@@ -11,6 +11,8 @@ gunicorn==23.0.0
 sentry-sdk==2.19.2
 cryptography==43.0.3
 python-dotenv==1.0.1
+django-storages[s3]==1.14.4
+boto3>=1.35.0,<2
 PyJWT==2.10.1
 rlottie-python>=0.2.0
 Pillow>=10.4.0,<12

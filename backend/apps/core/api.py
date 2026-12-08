@@ -264,7 +264,14 @@ def _user_payload(user) -> dict:
         "onboarding_elements_seen": list(user.onboarding_elements_seen or []),
         "referral_code": link.code,
         "reward_stars": str(bal.available),
+        "avatar_url": _user_avatar_url(user),
     }
+
+
+def _user_avatar_url(user) -> str | None:
+    from .user_profile_photo import user_avatar_api_path
+
+    return user_avatar_api_path(user)
 
 
 def _normalize_locale(language_code: str | None) -> str:
@@ -361,10 +368,9 @@ def _issue_telegram_login(
         request.starpay_user = user
         raise ClientError("USER_BLOCKED", "User is blocked", 403)
 
-    if not created:
-        updated = apply_tg_user_snapshot(user, tg_user, timezone_name=timezone_name)
-        if updated:
-            user.save(update_fields=updated)
+    updated = apply_tg_user_snapshot(user, tg_user, timezone_name=timezone_name)
+    if updated:
+        user.save(update_fields=updated)
 
     apply_telegram_start_payload(
         user,
@@ -777,6 +783,24 @@ def public_channel_photo(request):
     return response
 
 
+@router.get("/users/{user_id}/avatar")
+def user_avatar(request, user_id: int):
+    """Stored Telegram profile photo for app users (leaderboard / profile)."""
+    from .models import User
+    from .user_profile_photo import user_profile_photo_bytes
+
+    user = User.objects.filter(pk=int(user_id)).first()
+    if not user:
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
+    payload = user_profile_photo_bytes(user, allow_fetch=True)
+    if not payload:
+        raise ClientError("NOT_FOUND", "Photo not available", 404)
+    body, content_type = payload
+    response = HttpResponse(body, content_type=content_type)
+    response["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
 @router.get("/recipients/photo/{telegram_id}")
 def recipients_photo(request, telegram_id: int):
     """Cached Telethon profile photo for gift/NFT recipient avatars (img-tag safe)."""
@@ -806,8 +830,12 @@ def me(request):
 
 @router.get("/me/avatar")
 def me_avatar(request):
-    """Browser-only avatar via cached Fragment username lookup (silent null on miss/no username)."""
+    """Avatar URL for open web — prefers stored file, then Fragment (legacy warm-up)."""
     user = _require_user(request)
+    stored = _user_avatar_url(user)
+    if stored:
+        return {"photo_url": stored}
+
     handle = (user.telegram_username or "").strip().lstrip("@").lower()
     if not handle:
         return {"photo_url": None}
@@ -828,7 +856,6 @@ def me_avatar(request):
     except Exception as exc:  # noqa: BLE001
         logger.debug("me_avatar_fragment_lookup_failed handle=%s err=%s", handle, exc)
 
-    # Cache hits for 6h and negative results for 30m so we never hammer Fragment.
     cache.set(cache_key, photo_url or "", timeout=21600 if photo_url else 1800)
     return {"photo_url": photo_url}
 

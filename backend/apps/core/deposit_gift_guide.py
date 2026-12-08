@@ -51,8 +51,13 @@ def _media_file_missing(asset: MediaAsset) -> bool:
 
 
 def _media_public_url(asset: MediaAsset) -> str:
-    """Working public URL: local file when present, else external_url."""
+    """Working public URL: CDN when in R2, /media when on disk, else external_url."""
     if getattr(asset, "file", None) and asset.file.name and not _local_file_missing(asset):
+        from config.storage_backends import stored_media_public_url
+
+        pub = stored_media_public_url(asset.file.name)
+        if pub:
+            return pub
         try:
             return (asset.file.url or "").strip()
         except ValueError:

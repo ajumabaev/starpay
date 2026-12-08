@@ -1,9 +1,7 @@
-from django.conf import settings
 from django.urls import path, re_path
 from django.views.i18n import JavaScriptCatalog
-from django.views.static import serve
-
 from apps.core.admin_site import admin_site
+from apps.core.media_views import media_serve
 from apps.core.api import api
 from config import env as envcfg
 from config import handlers
@@ -16,11 +14,7 @@ urlpatterns = [
     path("jsi18n/", JavaScriptCatalog.as_view(), name="javascript-catalog"),
     # Media must work in production too — Caddy proxies /media* here.
     # (django.conf.urls.static.static() is DEBUG-only and would 404 uploads.)
-    re_path(
-        r"^media/(?P<path>.*)$",
-        serve,
-        {"document_root": settings.MEDIA_ROOT},
-    ),
+    re_path(r"^media/(?P<path>.*)$", media_serve),
 ]
 
 handler400 = handlers.handler400

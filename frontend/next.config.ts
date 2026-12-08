@@ -15,6 +15,13 @@ function devAllowedOrigins(): string[] {
   return [...hosts];
 }
 
+const mediaCdnHost = (process.env.NEXT_PUBLIC_MEDIA_CDN_HOST || "")
+  .trim()
+  .replace(/^https?:\/\//, "")
+  .split("/")[0];
+
+const devImageHosts = ["127.0.0.1", "localhost"] as const;
+
 const designMode = process.env.NEXT_PUBLIC_DESIGN_MODE === "1";
 
 // Canonical / hreflang / sitemap / JSON-LD all derive from this value at build time.
@@ -48,6 +55,19 @@ const nextConfig: NextConfig = {
   },
   images: {
     formats: ["image/avif", "image/webp"],
+    remotePatterns: [
+      ...devImageHosts.flatMap((hostname) => [
+        { protocol: "http" as const, hostname, pathname: "/media/**" },
+        { protocol: "http" as const, hostname, port: "8000", pathname: "/media/**" },
+        { protocol: "http" as const, hostname, port: "3000", pathname: "/media/**" },
+      ]),
+      ...(mediaCdnHost
+        ? [
+            { protocol: "https" as const, hostname: mediaCdnHost, pathname: "/**" },
+            { protocol: "http" as const, hostname: mediaCdnHost, pathname: "/**" },
+          ]
+        : []),
+    ],
   },
   async headers() {
     // Static marketing art never changes under the same filename's lifetime in practice;

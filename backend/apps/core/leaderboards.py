@@ -126,8 +126,9 @@ def _top_buyers(starts_at: datetime, ends_at: datetime) -> list[dict[str, Any]]:
         if not user:
             continue
         total = Decimal(row["total"] or 0).quantize(FIAT_DECIMALS)
-        tg_id = getattr(user, "telegram_id", None)
-        photo_url = f"/api/recipients/photo/{int(tg_id)}" if tg_id else None
+        from .user_profile_photo import user_avatar_api_path
+
+        photo_url = user_avatar_api_path(user)
         out.append(
             {
                 "user_id": int(user.id),

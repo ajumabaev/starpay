@@ -1,5 +1,7 @@
 import { inflate } from "pako";
 
+import { canonicalStoreMediaUrl } from "@/lib/store-media-url";
+
 const lottieCache = new Map<string, Promise<object | null>>();
 const lottieResolved = new Map<string, object>();
 /** Permanent upstream 404s — do not refetch this session. */
@@ -10,19 +12,20 @@ export function ensureHttpsMediaUrl(url: string | null | undefined): string | nu
   if (!url) return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("http://")) {
-    return `https://${trimmed.slice("http://".length)}`;
+  const canonical = canonicalStoreMediaUrl(trimmed);
+  if (canonical.startsWith("https://") || canonical.startsWith("data:")) {
+    return canonical;
   }
-  if (trimmed.startsWith("https://") || trimmed.startsWith("data:")) {
-    return trimmed;
+  if (canonical.startsWith("http://")) {
+    return `https://${canonical.slice("http://".length)}`;
   }
   // Django MEDIA_URL paths ("/media/…") — resolve against the current origin
   // (Caddy or Next rewrite proxies them to the backend).
-  if (trimmed.startsWith("/")) {
-    if (typeof window === "undefined") return trimmed;
-    return `${window.location.origin}${trimmed}`;
+  if (canonical.startsWith("/")) {
+    if (typeof window === "undefined") return canonical;
+    return `${window.location.origin}${canonical}`;
   }
-  return trimmed;
+  return canonical;
 }
 
 function decodeTgsJson(bytes: Uint8Array): object {

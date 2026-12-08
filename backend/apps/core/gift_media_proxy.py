@@ -49,16 +49,102 @@ def gift_proxy_animated_path(gift_id: str) -> str:
     return f"/api/gifts/{gift_id}/animated"
 
 
+def _revision_asset_public_url(asset) -> str:
+    from .models import MediaAsset
+
+    if not asset or not isinstance(asset, MediaAsset):
+        return ""
+    name = (getattr(getattr(asset, "file", None), "name", None) or "").strip()
+    if not name:
+        return ""
+    try:
+        from django.core.files.storage import default_storage
+
+        if not default_storage.exists(name):
+            return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    from config.storage_backends import stored_media_public_url
+
+    return stored_media_public_url(name)
+
+
 def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:
     gid = gift.gift_id
     preview = gift_proxy_preview_path(gid)
     thumb = gift_proxy_thumb_path(gid)
     animated = gift_proxy_animated_path(gid) if gift.is_animated else ""
+
+    try:
+        rev = gift.media_revision
+    except Exception:  # noqa: BLE001
+        rev = None
+    if rev is not None:
+        p = _revision_asset_public_url(rev.preview)
+        t = _revision_asset_public_url(rev.thumb)
+        a = _revision_asset_public_url(rev.animated) if gift.is_animated else ""
+        if p:
+            preview = p
+        if t:
+            thumb = t
+        if a:
+            animated = a
+
     return {
         "preview_url": preview,
         "thumb_url": thumb,
         "animated_url": animated,
     }
+
+
+def _bytes_from_revision(gift: TelegramGift, *, kind: str) -> tuple[bytes, str] | None:
+    """Read persisted gift bytes from MediaAsset (R2 or local disk)."""
+    rev = getattr(gift, "media_revision", None)
+    if rev is None:
+        return None
+    try:
+        rev = gift.media_revision
+    except Exception:  # noqa: BLE001
+        return None
+    asset = None
+    if kind == "thumb":
+        asset = rev.thumb
+    elif kind == "animated":
+        asset = rev.animated
+    else:
+        asset = rev.preview
+    if not asset or not asset.file or not asset.file.name:
+        return None
+    name = asset.file.name.strip()
+    if not name:
+        return None
+    try:
+        from django.core.files.storage import default_storage
+
+        if not default_storage.exists(name):
+            return None
+        with default_storage.open(name, "rb") as handle:
+            content = handle.read()
+    except Exception:  # noqa: BLE001
+        logger.debug(
+            "gift_storage_read_failed gift_id=%s kind=%s",
+            gift.gift_id,
+            kind,
+            exc_info=True,
+        )
+        return None
+    if not content:
+        return None
+    mime = (asset.mime_type or "").strip()
+    if not mime:
+        mime = "application/octet-stream"
+        if name.endswith(".webp"):
+            mime = "image/webp"
+        elif name.endswith(".tgs"):
+            mime = "application/x-tgsticker"
+        elif name.endswith(".webm"):
+            mime = "video/webm"
+    return content, mime
 
 
 def _media_cache_key(kind: str, gift_id: str) -> str:
@@ -356,9 +442,27 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
     if cache.get(_media_negative_key(kind, gid)):
         raise ClientError("GIFT_MEDIA_UNAVAILABLE", "Gift media is busy, retry shortly", 503)
 
-    gift = TelegramGift.objects.filter(gift_id=gid).first()
+    gift = (
+        TelegramGift.objects.filter(gift_id=gid)
+        .select_related(
+            "media_revision",
+            "media_revision__preview",
+            "media_revision__thumb",
+            "media_revision__animated",
+        )
+        .first()
+    )
     if not gift:
         raise ClientError("GIFT_UNAVAILABLE", "This gift is not available", 404)
+
+    stored = _bytes_from_revision(gift, kind=kind)
+    if stored is not None:
+        cache.set(
+            cache_key,
+            {"content": stored[0], "content_type": stored[1]},
+            timeout=MEDIA_CACHE_TTL,
+        )
+        return stored
 
     account = _gift_ops_account()
     if not account:
@@ -382,7 +486,11 @@ def download_gift_media(gift_id: str, *, kind: str) -> tuple[bytes, str]:
         if isinstance(cached, dict) and cached.get("content"):
             return cached["content"], str(cached.get("content_type") or "application/octet-stream")
 
-        content, content_type = _download_bytes(account, gift, kind=kind)
+        stored = _bytes_from_revision(gift, kind=kind)
+        if stored is not None:
+            content, content_type = stored
+        else:
+            content, content_type = _download_bytes(account, gift, kind=kind)
         if kind == "preview" and content_type == "application/x-tgsticker":
             from .gift_media import render_tgs_preview_webp
 

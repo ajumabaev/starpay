@@ -1,0 +1,61 @@
+/**
+ * Library / R2 CDN URLs — rewrite same-origin `/media/library/…` to the public CDN host.
+ */
+
+export const MEDIA_CDN_HOST = (process.env.NEXT_PUBLIC_MEDIA_CDN_HOST || "")
+  .trim()
+  .replace(/^https?:\/\//, "")
+  .split("/")[0]
+  .toLowerCase();
+
+const SITE_HOST = (process.env.NEXT_PUBLIC_SITE_URL || "")
+  .trim()
+  .replace(/^https?:\/\//, "")
+  .split("/")[0]
+  .toLowerCase();
+
+/** `library/…` or `users/avatars/…` key from `/media/…`, CDN URL, or bare path. */
+export function mediaObjectKey(src: string): string | null {
+  const raw = (src || "").trim();
+  if (!raw) return null;
+  let path = raw.split("?")[0] || raw;
+  let search = "";
+  const q = raw.indexOf("?");
+  if (q >= 0) search = raw.slice(q);
+  try {
+    if (path.startsWith("http://") || path.startsWith("https://")) {
+      const url = new URL(raw);
+      path = url.pathname;
+      search = url.search;
+    }
+  } catch {
+    /* keep path */
+  }
+  if (path.startsWith("/media/")) path = path.slice("/media/".length);
+  else if (path.startsWith("/")) path = path.slice(1);
+  if (!path.startsWith("library/") && !path.startsWith("users/")) return null;
+  return search ? `${path}${search}` : path;
+}
+
+export function canonicalStoreMediaUrl(src: string | null | undefined): string {
+  const trimmed = (src || "").trim();
+  if (!trimmed || !MEDIA_CDN_HOST) return trimmed;
+  try {
+    const url = new URL(trimmed);
+    const host = url.hostname.toLowerCase();
+    if (host === MEDIA_CDN_HOST) return trimmed;
+    if (SITE_HOST && host === SITE_HOST) {
+      const key = mediaObjectKey(trimmed);
+      if (key) {
+        const [objectPath, query = ""] = key.includes("?") ? key.split("?", 2) : [key, ""];
+        return `https://${MEDIA_CDN_HOST}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
+      }
+    }
+  } catch {
+    /* not absolute */
+  }
+  const key = mediaObjectKey(trimmed);
+  if (!key) return trimmed;
+  const [objectPath, query = ""] = key.includes("?") ? key.split("?", 2) : [key, ""];
+  return `https://${MEDIA_CDN_HOST}/${objectPath.replace(/^\/+/, "")}${query ? `?${query}` : ""}`;
+}

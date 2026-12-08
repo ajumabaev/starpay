@@ -93,7 +93,12 @@ class MediaAsset(models.Model):
 
     @property
     def url(self) -> str:
-        if self.file:
+        if self.file and self.file.name:
+            from config.storage_backends import stored_media_public_url
+
+            pub = stored_media_public_url(self.file.name)
+            if pub:
+                return pub
             try:
                 return self.file.url
             except ValueError:
@@ -196,6 +201,19 @@ class User(AbstractUser):
     telegram_username = models.CharField(max_length=64, blank=True, default="")
     telegram_first_name = models.CharField(max_length=150, blank=True, default="")
     telegram_last_name = models.CharField(max_length=150, blank=True, default="")
+    telegram_photo_revision = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        help_text="Fingerprint of the current Telegram userpic (empty = none).",
+    )
+    profile_photo = models.FileField(
+        upload_to="users/avatars/",
+        blank=True,
+        null=True,
+        max_length=512,
+    )
+    profile_photo_updated_at = models.DateTimeField(null=True, blank=True)
     locale = models.CharField(max_length=5, default="en")
     timezone = models.CharField(max_length=64, default="UTC")
     preferred_currency = models.CharField(max_length=3, default="USD")
