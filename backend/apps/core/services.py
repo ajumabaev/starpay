@@ -2411,6 +2411,23 @@ def payout_meta_invoked(meta: Any) -> bool:
     return bool(meta.get("fragment_invoke_started") or meta.get("fragment_invoke_started_at"))
 
 
+def _claim_safe_to_release_for_fragment_retry(claim: OnChainTransfer | None) -> bool:
+    """True only when a Fragment Stars/Premium payment cannot have left the wallet yet."""
+    if claim is None:
+        return True
+    meta = claim.metadata if isinstance(claim.metadata, dict) else {}
+    from .fragment_broadcast import STATE_NOT_SENT, journal_state, may_have_sent
+
+    if may_have_sent(meta):
+        return False
+    if meta.get("fragment_tx_tracking"):
+        state = journal_state(meta)
+        if state and state != STATE_NOT_SENT:
+            return False
+        return True
+    return not payout_meta_invoked(meta)
+
+
 def _enqueue_payout_verify(order_id: str, *, countdown: int = 180) -> None:
     try:
         from .tasks import verify_ambiguous_payout_task
@@ -2458,6 +2475,16 @@ def _release_empty_payout_claim_for_retry(order: BuyOrder, *, reason: str = "") 
     claim = _empty_submitted_payout_claim(order)
     if claim is None:
         return False
+    if not _claim_safe_to_release_for_fragment_retry(claim):
+        from .fragment_broadcast import journal_state
+
+        logger.warning(
+            "release_empty_payout_claim_refused order=%s reason=%s journal_state=%s",
+            order.id,
+            (reason or "")[:80],
+            journal_state(claim.metadata),
+        )
+        return False
     meta = dict(claim.metadata or {})
     meta["released_for_retry"] = True
     meta["released_for_retry_at"] = timezone.now().isoformat()
@@ -2502,6 +2529,148 @@ def _block_on_ambiguous_claim(order: BuyOrder) -> dict[str, Any]:
 
 BALANCE_UNKNOWN_DEFER_SEC = 60
 BALANCE_UNKNOWN_MAX_DEFERS = 15
+
+# Transient Fragment errors before a payout broadcast — auto-retry (no ops freeze).
+# Never defer FRAGMENT_TX_UNCONFIRMED / post-broadcast codes (double-send risk).
+_FRAGMENT_SAFE_DEFER_CODES = frozenset({"FRAGMENT_ERROR", "FRAGMENT_BLOCKED"})
+FRAGMENT_FULFILL_DEFER_SEC = 45
+# One automatic retry after the first failed attempt, then freeze for admin.
+FRAGMENT_FULFILL_MAX_DEFERS = 1
+
+_FRAGMENT_AUTO_RETRY_BLOCK_STATUSES = frozenset(
+    {
+        BuyOrder.STATUS_COMPLETED,
+        BuyOrder.STATUS_CANCELLED,
+        BuyOrder.STATUS_EXPIRED,
+        BuyOrder.STATUS_FROZEN,
+    }
+)
+
+
+def _fragment_fulfill_defer_cache_key(order_id: str) -> str:
+    return f"fulfill:fragment_defer:{order_id}"
+
+
+def abort_fragment_fulfill_retries(order_or_id: BuyOrder | str, *, reason: str = "") -> None:
+    """Invalidate pending auto-retries (admin freeze / manual / complete / cancel)."""
+    from django.core.cache import cache
+
+    if isinstance(order_or_id, BuyOrder):
+        order = order_or_id
+        order_id = str(order.id)
+    else:
+        order_id = str(order_or_id)
+        order = BuyOrder.objects.filter(id=order_id).only("metadata").first()
+        if order is None:
+            cache.delete(_fragment_fulfill_defer_cache_key(order_id))
+            return
+
+    cache.delete(_fragment_fulfill_defer_cache_key(order_id))
+    meta = dict(order.metadata or {})
+    if not meta.get("fragment_fulfill_abort"):
+        meta["fragment_fulfill_abort"] = True
+        if reason:
+            meta["fragment_fulfill_abort_reason"] = (reason or "")[:200]
+        meta["fragment_fulfill_abort_at"] = timezone.now().isoformat()
+        order.metadata = meta
+        order.save(update_fields=["metadata", "updated_at"])
+
+
+def _clear_fragment_fulfill_abort(meta: dict) -> dict:
+    meta = dict(meta or {})
+    for key in (
+        "fragment_fulfill_abort",
+        "fragment_fulfill_abort_reason",
+        "fragment_fulfill_abort_at",
+    ):
+        meta.pop(key, None)
+    return meta
+
+
+def _fragment_auto_retry_allowed(order: BuyOrder) -> bool:
+    if getattr(order, "manual_fulfill_only", False):
+        return False
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    if meta.get("admin_manual_complete") or meta.get("fragment_fulfill_abort"):
+        return False
+    if order.status in _FRAGMENT_AUTO_RETRY_BLOCK_STATUSES:
+        return False
+    return True
+
+
+def _defer_safe_fragment_fulfill(order: BuyOrder, *, exc: ClientError) -> dict[str, Any] | None:
+    """Retry fulfill later when Fragment failed before any broadcast (claim empty).
+
+    Returns None when the defer budget is spent; caller then freezes for manual review.
+    """
+    from .tasks import fulfill_buy_order
+
+    if not _fragment_auto_retry_allowed(order):
+        logger.info(
+            "fulfill_defer_fragment_skipped order=%s code=%s status=%s",
+            order.id,
+            exc.code,
+            order.status,
+        )
+        return None
+
+    claim = _empty_submitted_payout_claim(order)
+    if not _claim_safe_to_release_for_fragment_retry(claim):
+        from .fragment_broadcast import journal_state
+
+        logger.warning(
+            "fulfill_defer_fragment_refused_unsafe_claim order=%s code=%s journal_state=%s",
+            order.id,
+            exc.code,
+            journal_state(claim.metadata if claim else None),
+        )
+        return None
+
+    meta = dict(order.metadata or {})
+    defers = int(meta.get("fragment_fulfill_defers") or 0)
+    if defers >= FRAGMENT_FULFILL_MAX_DEFERS:
+        return None
+    meta["fragment_fulfill_defers"] = defers + 1
+    meta["fragment_fulfill_last_code"] = (exc.code or "")[:64]
+    meta["fragment_fulfill_last_reason"] = (exc.client_message or "")[:240]
+    meta["fragment_fulfill_last_at"] = timezone.now().isoformat()
+    order.metadata = meta
+    update_fields = ["metadata", "updated_at"]
+    if order.status not in {
+        BuyOrder.STATUS_PAID,
+        BuyOrder.STATUS_FULFILLING,
+        BuyOrder.STATUS_SWAPPING,
+        BuyOrder.STATUS_SENDING,
+    }:
+        order.status = BuyOrder.STATUS_FULFILLING
+        update_fields.append("status")
+    order.save(update_fields=update_fields)
+
+    if claim is not None:
+        _release_empty_payout_claim_for_retry(order, reason=f"client_error:{exc.code}")
+
+    order_id = str(order.id)
+    dedupe_key = _fragment_fulfill_defer_cache_key(order_id)
+    dedupe_ttl = max(30, FRAGMENT_FULFILL_DEFER_SEC - 10)
+
+    def _schedule_retry(oid: str = order_id) -> None:
+        from django.core.cache import cache as defer_cache
+
+        if not defer_cache.add(dedupe_key, 1, timeout=dedupe_ttl):
+            logger.info("fulfill_defer_fragment_deduped order=%s", oid)
+            return
+        fulfill_buy_order.apply_async(args=[oid], countdown=FRAGMENT_FULFILL_DEFER_SEC)
+
+    transaction.on_commit(_schedule_retry)
+    logger.warning(
+        "fulfill_deferred_fragment order=%s code=%s defer=%s/%s reason=%s",
+        order_id,
+        exc.code,
+        defers + 1,
+        FRAGMENT_FULFILL_MAX_DEFERS,
+        (exc.client_message or "")[:300],
+    )
+    return {"ok": False, "error": exc.code, "deferred": True}
 
 
 def _defer_on_unknown_balance(order: BuyOrder, *, exc: ClientError) -> dict[str, Any] | None:
@@ -2743,22 +2912,39 @@ def _complete_order_from_transfers(
     order.freeze_reason = ""
     order.freeze_source = ""
     order.dry_run = dry_run
-    order.save(
-        update_fields=[
-            "status",
-            "swap_tx_hash",
-            "payout_tx_hash",
-            "completed_at",
-            "failure_reason",
-            "failure_code",
-            "frozen_at",
-            "freeze_code",
-            "freeze_reason",
-            "freeze_source",
-            "dry_run",
-            "updated_at",
-        ]
-    )
+    meta = dict(order.metadata or {})
+    meta_changed = False
+    for key in (
+        "fragment_fulfill_defers",
+        "fragment_fulfill_last_code",
+        "fragment_fulfill_last_reason",
+        "fragment_fulfill_last_at",
+        "fragment_fulfill_abort",
+        "fragment_fulfill_abort_reason",
+        "fragment_fulfill_abort_at",
+    ):
+        if key in meta:
+            meta.pop(key, None)
+            meta_changed = True
+    if meta_changed:
+        order.metadata = meta
+    update_fields = [
+        "status",
+        "swap_tx_hash",
+        "payout_tx_hash",
+        "completed_at",
+        "failure_reason",
+        "failure_code",
+        "frozen_at",
+        "freeze_code",
+        "freeze_reason",
+        "freeze_source",
+        "dry_run",
+        "updated_at",
+    ]
+    if meta_changed:
+        update_fields.append("metadata")
+    order.save(update_fields=update_fields)
     publish_user_event(
         order.user_id,
         ORDER_STATUS_CHANGED,
@@ -2987,6 +3173,7 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
             )
         order.refresh_from_db()
 
+    meta = _clear_fragment_fulfill_abort(meta)
     meta["admin_fulfill_requested"] = True
     meta["admin_fulfill_requested_at"] = timezone.now().isoformat()
     order.metadata = meta
@@ -3058,6 +3245,7 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
     if order.status in {BuyOrder.STATUS_FAILED, BuyOrder.STATUS_FROZEN}:
         order.status = BuyOrder.STATUS_CANCELLED
         order.save(update_fields=["status", "updated_at"])
+        abort_fragment_fulfill_retries(order, reason="admin_cancel")
         publish_user_event(
             order.user_id,
             ORDER_STATUS_CHANGED,
@@ -3138,6 +3326,7 @@ def _admin_mark_order_complete_locked(order_id: str) -> dict[str, Any]:
     meta["admin_manual_complete_at"] = timezone.now().isoformat()
     order.metadata = meta
     order.save(update_fields=["metadata", "updated_at"])
+    abort_fragment_fulfill_retries(order, reason="admin_manual_complete")
 
     if order.status in {
         BuyOrder.STATUS_CANCELLED,
@@ -3430,14 +3619,26 @@ def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
                     )
                 )
                 if safe_retry:
+                    if exc.code in _FRAGMENT_SAFE_DEFER_CODES:
+                        deferred = _defer_safe_fragment_fulfill(order, exc=exc)
+                        if deferred is not None:
+                            return deferred
                     _release_empty_payout_claim_for_retry(
                         order, reason=f"client_error:{exc.code}"
                     )
-                    _mark_order_failed(order, code=exc.code, reason=exc.client_message)
+                    freeze_reason = exc.client_message or ""
+                    defers = int((order.metadata or {}).get("fragment_fulfill_defers") or 0)
+                    if defers:
+                        freeze_reason = (
+                            f"{freeze_reason} (auto-retries exhausted: "
+                            f"{defers}/{FRAGMENT_FULFILL_MAX_DEFERS})"
+                        )[:255]
+                    _mark_order_failed(order, code=exc.code, reason=freeze_reason)
                     logger.warning(
-                        "fulfill_safe_retry_freeze order=%s code=%s",
+                        "fulfill_safe_retry_freeze order=%s code=%s reason=%s",
                         order.id,
                         exc.code,
+                        freeze_reason[:300],
                     )
                     return {"ok": False, "error": exc.code}
                 if empty_claim is not None:

@@ -525,6 +525,7 @@ def mark_order_frozen(
             activate_account_risk_hold(
                 order.user, code=order.freeze_code, reason=order.freeze_reason, order=order
             )
+        _abort_fragment_fulfill_retries_safe(order)
         return order
 
     meta = dict(order.metadata or {})
@@ -595,7 +596,17 @@ def mark_order_frozen(
             enqueue_order_frozen_alert(order)
         except Exception:  # noqa: BLE001
             logger.exception("order_frozen_alert_failed order=%s", order.id)
+    _abort_fragment_fulfill_retries_safe(order)
     return order
+
+
+def _abort_fragment_fulfill_retries_safe(order: BuyOrder) -> None:
+    try:
+        from ..services import abort_fragment_fulfill_retries
+
+        abort_fragment_fulfill_retries(order, reason=order.freeze_code or "frozen")
+    except Exception:  # noqa: BLE001
+        logger.exception("abort_fragment_retries_failed order=%s", order.id)
 
 
 def mark_op_frozen(

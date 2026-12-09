@@ -83,7 +83,11 @@ def flush_analytics() -> dict:
 @shared_task(acks_late=True)
 def fulfill_buy_order(order_id: str) -> dict:
     """Fulfill is idempotent: swap/payout claims + committed tx hashes prevent double-sends."""
-    order = BuyOrder.objects.filter(id=order_id).only("manual_fulfill_only", "metadata").first()
+    from .models import BuyOrder
+
+    order = BuyOrder.objects.filter(id=order_id).only(
+        "manual_fulfill_only", "metadata", "status"
+    ).first()
     if order is not None and getattr(order, "manual_fulfill_only", False):
         logger.info("fulfill_task_skip_manual_only order=%s", order_id)
         return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
@@ -92,6 +96,21 @@ def fulfill_buy_order(order_id: str) -> dict:
         if meta.get("admin_manual_complete"):
             logger.info("fulfill_task_skip_admin_manual_complete order=%s", order_id)
             return {"ok": False, "error": "admin_manual_complete", "skipped": True}
+        if meta.get("fragment_fulfill_abort"):
+            logger.info("fulfill_task_skip_fragment_abort order=%s", order_id)
+            return {"ok": False, "error": "fragment_fulfill_abort", "skipped": True}
+        if order.status in {
+            BuyOrder.STATUS_COMPLETED,
+            BuyOrder.STATUS_CANCELLED,
+            BuyOrder.STATUS_EXPIRED,
+            BuyOrder.STATUS_FROZEN,
+        }:
+            logger.info(
+                "fulfill_task_skip_terminal order=%s status=%s",
+                order_id,
+                order.status,
+            )
+            return {"ok": False, "error": f"terminal:{order.status}", "skipped": True}
     return fulfill_order(order_id)
 
 

@@ -10,7 +10,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from apps.core import fragment_broadcast, fragment_client, payout_verify, ton_chain
@@ -18,9 +18,15 @@ from apps.core.binance_topup import maybe_topup_fragment_usdt
 from apps.core.exceptions import ClientError
 from apps.core.models import Asset, BuyOrder, OnChainTransfer, User, Wallet
 from apps.core.services import (
+    FRAGMENT_FULFILL_MAX_DEFERS,
+    _claim_safe_to_release_for_fragment_retry,
+    _defer_safe_fragment_fulfill,
+    _fragment_auto_retry_allowed,
     _fulfill_prepare,
     _mark_order_failed,
     _payout_claim_fragment_invoked,
+    _release_empty_payout_claim_for_retry,
+    abort_fragment_fulfill_retries,
     get_or_create_app_config,
 )
 
@@ -287,6 +293,19 @@ class FragmentErrorMappingTests(TestCase):
         except RuntimeError as outer:
             self.assertIs(fragment_client._map_fragment_error(outer), inner)
 
+    def test_unexpected_error_unwraps_transient_cause(self):
+        class UnexpectedError(Exception):
+            pass
+
+        try:
+            try:
+                raise TimeoutError("connection timed out")
+            except TimeoutError as inner:
+                raise UnexpectedError("Unexpected error during operation: connection timed out") from inner
+        except UnexpectedError as outer:
+            err = fragment_client._map_fragment_error(outer)
+        self.assertEqual(err.code, "FRAGMENT_BLOCKED")
+
     def test_unconfirmed_broadcast_never_falls_back_to_other_method(self):
         calls: list[str] = []
 
@@ -316,6 +335,87 @@ class FragmentErrorMappingTests(TestCase):
 
 async def _inline_to_thread(func, /, *args, **kwargs):
     return func(*args, **kwargs)
+
+
+@override_settings(CACHES=LOCMEM)
+class FragmentFulfillDeferTests(_OrderMixin, TransactionTestCase):
+    def test_defer_fragment_error_keeps_order_live_and_schedules_retry(self):
+        order = self._make_order(number=901)
+        self._make_claim(order, metadata={})
+        with patch("apps.core.tasks.fulfill_buy_order.apply_async") as apply_async:
+            out = _defer_safe_fragment_fulfill(
+                order,
+                exc=ClientError(
+                    "FRAGMENT_ERROR",
+                    "Unexpected error during operation: proxy glitch",
+                    502,
+                ),
+            )
+        self.assertTrue(out and out.get("deferred"))
+        order.refresh_from_db()
+        self.assertEqual(order.status, BuyOrder.STATUS_FULFILLING)
+        self.assertFalse(order.freeze_code)
+        self.assertEqual(order.metadata.get("fragment_fulfill_defers"), 1)
+        apply_async.assert_called_once()
+
+    def test_defer_budget_exhausted_returns_none(self):
+        order = self._make_order(number=902)
+        order.metadata = {"fragment_fulfill_defers": FRAGMENT_FULFILL_MAX_DEFERS}
+        order.save(update_fields=["metadata"])
+        out = _defer_safe_fragment_fulfill(
+            order,
+            exc=ClientError("FRAGMENT_ERROR", "still failing", 502),
+        )
+        self.assertIsNone(out)
+
+    def test_defer_refused_when_broadcast_journal_uncertain(self):
+        order = self._make_order(number=903)
+        self._make_claim(
+            order,
+            metadata={
+                "fragment_tx_tracking": True,
+                "fragment_tx": {"state": "uncertain", "attempts": [{"outcome": "uncertain"}]},
+            },
+        )
+        self.assertFalse(_claim_safe_to_release_for_fragment_retry(
+            OnChainTransfer.objects.filter(order=order).first()
+        ))
+        out = _defer_safe_fragment_fulfill(
+            order,
+            exc=ClientError("FRAGMENT_ERROR", "timeout after send", 502),
+        )
+        self.assertIsNone(out)
+
+    def test_release_refused_when_journal_uncertain(self):
+        order = self._make_order(number=904)
+        self._make_claim(
+            order,
+            metadata={
+                "fragment_tx_tracking": True,
+                "fragment_tx": {"state": "uncertain", "attempts": []},
+            },
+        )
+        self.assertFalse(_release_empty_payout_claim_for_retry(order, reason="test"))
+        self.claim = OnChainTransfer.objects.filter(order=order, kind=OnChainTransfer.KIND_PAYOUT).first()
+        self.assertEqual(self.claim.status, OnChainTransfer.STATUS_SUBMITTED)
+
+    def test_defer_skipped_after_abort(self):
+        order = self._make_order(number=905)
+        self._make_claim(order, metadata={})
+        abort_fragment_fulfill_retries(order, reason="admin_freeze")
+        order.refresh_from_db()
+        self.assertFalse(_fragment_auto_retry_allowed(order))
+        out = _defer_safe_fragment_fulfill(
+            order,
+            exc=ClientError("FRAGMENT_ERROR", "x", 502),
+        )
+        self.assertIsNone(out)
+
+    def test_defer_skipped_when_manual_fulfill_only(self):
+        order = self._make_order(number=906)
+        order.manual_fulfill_only = True
+        order.save(update_fields=["manual_fulfill_only", "updated_at"])
+        self.assertFalse(_fragment_auto_retry_allowed(order))
 
 
 @override_settings(CACHES=LOCMEM)

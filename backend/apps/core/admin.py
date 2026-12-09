@@ -3267,6 +3267,8 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         if not order:
             messages.error(request, _("Order not found"))
             return self._order_change_redirect(object_id)
+        from .services import abort_fragment_fulfill_retries
+
         order.manual_fulfill_only = not bool(order.manual_fulfill_only)
         update_fields = ["manual_fulfill_only", "updated_at"]
         if order.manual_fulfill_only:
@@ -3278,6 +3280,8 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             order.metadata = meta
             update_fields.append("metadata")
         order.save(update_fields=update_fields)
+        if order.manual_fulfill_only:
+            abort_fragment_fulfill_retries(order, reason="manual_fulfill_only")
         if order.manual_fulfill_only:
             messages.success(
                 request,

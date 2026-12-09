@@ -271,13 +271,17 @@ def _is_post_broadcast_failure(exc: BaseException) -> bool:
     return False
 
 
-def _map_fragment_error(exc: BaseException) -> ClientError:
+def _map_fragment_error(exc: BaseException, *, _depth: int = 0) -> ClientError:
     from .fragment_broadcast import find_client_error
 
     nested = find_client_error(exc)
     if nested is not None:
         return nested
     name = exc.__class__.__name__
+    if _depth < 4 and name in {"UnexpectedError", "FragmentUnexpectedError"}:
+        inner = exc.__cause__ or exc.__context__
+        if inner is not None and inner is not exc:
+            return _map_fragment_error(inner, _depth=_depth + 1)
     message = str(exc) or name
     # Must win over the transient check: "timed out" here means "sent, unconfirmed",
     # not a Cloudflare blip — falling back to another method would pay twice.
