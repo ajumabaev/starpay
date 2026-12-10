@@ -177,6 +177,16 @@ def _format_discount_percent(value) -> str:
     return f"-{text or '0'}%"
 
 
+def _giveaway_ticket_balance_text(user: User) -> str:
+    from .giveaway_tickets import get_or_create_ticket_balance
+
+    bal = get_or_create_ticket_balance(user)
+    return _("%(available)s available · %(lifetime)s lifetime earned") % {
+        "available": int(bal.available or 0),
+        "lifetime": int(bal.lifetime_earned or 0),
+    }
+
+
 def _fragment_usdt_amount(balances: dict | None) -> str:
     if not balances:
         return "—"
@@ -1103,7 +1113,14 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         from .rewards import get_or_create_reward_balance
 
         bal = get_or_create_reward_balance(obj)
-        return stars_amount_html(bal.available)
+        tickets = _giveaway_ticket_balance_text(obj)
+        return format_html(
+            "<div>{}</div><div style='margin-top:4px;font-size:12px;opacity:.85'>"
+            "<strong>{}</strong> {}</div>",
+            stars_amount_html(bal.available),
+            _("Giveaway tickets"),
+            tickets,
+        )
 
     @admin.display(description=_("Invitee stages (first 3 buys)"))
     def invitee_stages_summary(self, obj: User | None = None):
@@ -1677,6 +1694,7 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
 
         bal = get_or_create_reward_balance(obj)
         available = Decimal(bal.available)
+        tickets_summary = _giveaway_ticket_balance_text(obj)
 
         if request.method == "POST":
             form = AdminRewardAdjustForm(request.POST)
@@ -1722,11 +1740,13 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             form = AdminRewardAdjustForm(
                 initial={
                     "available": f"{format_stars_amount(available)} {REWARD_ASSET}",
+                    "giveaway_tickets": tickets_summary,
                     "direction": "increase",
                 }
             )
 
         form.fields["available"].initial = f"{format_stars_amount(available)} {REWARD_ASSET}"
+        form.fields["giveaway_tickets"].initial = tickets_summary
 
         admin_form = admin.helpers.AdminForm(form, [(None, {"fields": list(form.fields.keys())})], {})
         context = {
@@ -1935,10 +1955,17 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
 
 class AdminRewardAdjustForm(forms.Form):
     available = forms.CharField(
-        label=_("Current balance"),
+        label=_("Current balance (STARS)"),
         required=False,
         disabled=True,
         widget=UnfoldAdminTextInputWidget(),
+    )
+    giveaway_tickets = forms.CharField(
+        label=_("Giveaway tickets"),
+        required=False,
+        disabled=True,
+        widget=UnfoldAdminTextInputWidget(),
+        help_text=_("Read-only — adjust via Giveaway ticket balance in Configuration or user spend."),
     )
     direction = forms.ChoiceField(
         label=_("Action"),
