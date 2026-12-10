@@ -2119,6 +2119,9 @@ def orders_create(request, payload: CreateOrderIn):
 @router.get("/orders")
 def orders_list(request, page: int = 1, page_size: int = 20, status: str = ""):
     user = _require_user(request)
+    from .services import expire_stale_pending_buy_orders_for_user
+
+    expire_stale_pending_buy_orders_for_user(user)
     page = max(int(page or 1), 1)
     page_size = clamp_page_size(page_size)
     qs = BuyOrder.objects.filter(user=user).select_related("asset").prefetch_related("payments")
@@ -2150,6 +2153,10 @@ def orders_detail(request, order_id: str):
     )
     if not order:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
+    from .services import expire_pending_buy_order_if_stale
+
+    if expire_pending_buy_order_if_stale(order):
+        order.refresh_from_db()
     return serialize_order(order)
 
 

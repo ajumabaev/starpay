@@ -99,11 +99,19 @@ export function useProfileMenuItems() {
     href: "/profile/promocode",
   });
 
+  const ordersItem: ProfileMenuItem = {
+    id: "orders",
+    label: t.ordersTitle,
+    href: "/orders/all",
+  };
+
   const inventoryItem: ProfileMenuItem = {
     id: "inventory",
     label: t.inventoryTitle,
     href: publicConfig?.nft_inventory_enabled ? "/inventory/owned" : "/inventory/gifts",
   };
+
+  const quickAccessItems: ProfileMenuItem[] = [ordersItem, inventoryItem];
 
   const settingsItem: ProfileMenuItem = {
     id: "settings",
@@ -123,7 +131,7 @@ export function useProfileMenuItems() {
   );
 
   const groups: { id: string; items: ProfileMenuItem[] }[] = [
-    ...(inventoryItem ? [{ id: "inventory", items: [inventoryItem] }] : []),
+    { id: "quick-access", items: quickAccessItems },
     { id: "account", items: accountItems },
     { id: "settings", items: [settingsItem] },
   ];
@@ -133,7 +141,9 @@ export function useProfileMenuItems() {
     linkItems,
     subPending,
     settingsItem,
+    ordersItem,
     inventoryItem,
+    quickAccessItems,
     accountItems,
   };
 }

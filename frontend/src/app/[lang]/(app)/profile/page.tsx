@@ -18,6 +18,7 @@ export default function ProfilePage() {
 
   useEffect(() => {
     router.prefetch("/profile/promocode");
+    router.prefetch("/orders/all");
   }, [router]);
 
   if (desktopBrowser) {

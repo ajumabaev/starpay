@@ -8,7 +8,7 @@ from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
-from django.utils.html import format_html, format_html_escape
+from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
@@ -103,7 +103,7 @@ def system_broadcast_admin_html(copy: SystemBroadcastCopy) -> str:
             format_html(
                 "<p style=\"margin:0 0 8px\"><strong>{}</strong><br>{}</p>",
                 loc.upper(),
-                format_html_escape(raw),
+                escape(raw),
             )
         )
     return mark_safe("".join(blocks))

@@ -200,6 +200,16 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "icon": "lock",
                 "link": _admin_link("axes", "accessattempt"),
             },
+            {
+                "title": _("Broadcast runs"),
+                "icon": "play_circle",
+                "link": _admin_link("core", "broadcastrun"),
+            },
+            {
+                "title": _("Broadcast deliveries"),
+                "icon": "send",
+                "link": _admin_link("core", "broadcastdelivery"),
+            },
         ]
     )
 
@@ -292,6 +302,21 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "title": _("Shop announcements"),
                 "icon": "campaign",
                 "link": _shop_announcements_admin_link(),
+            },
+            {
+                "title": _("Order TTL & system broadcasts"),
+                "icon": "notifications_active",
+                "link": build_settings_link(),
+            },
+            {
+                "title": _("Broadcast messages"),
+                "icon": "forum",
+                "link": _admin_link("core", "broadcastmessage"),
+            },
+            {
+                "title": _("Broadcast campaigns"),
+                "icon": "campaign",
+                "link": _admin_link("core", "broadcastcampaign"),
             },
         ]
     )

@@ -181,7 +181,7 @@ class BroadcastMessageAdminForm(forms.ModelForm):
 
 
 @admin.register(BroadcastMessage, site=admin_site)
-class BroadcastMessageAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
+class BroadcastMessageAdmin(UnfoldModelAdmin):
     form = BroadcastMessageAdminForm
     list_display = ("id", "name", "content_type", "is_active", "parse_mode", "button_count", "updated_at")
     list_filter = ("is_active", "content_type", "parse_mode")
@@ -234,7 +234,7 @@ class BroadcastMessageAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
 
 
 @admin.register(BroadcastCampaign, site=admin_site)
-class BroadcastCampaignAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
+class BroadcastCampaignAdmin(UnfoldModelAdmin):
     form = BroadcastCampaignAdminForm
     list_display = (
         "id",
@@ -392,7 +392,7 @@ class BroadcastCampaignAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
 
 
 @admin.register(BroadcastRun, site=admin_site)
-class BroadcastRunAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
+class BroadcastRunAdmin(UnfoldModelAdmin):
     list_display = (
         "id",
         "campaign",
@@ -466,7 +466,7 @@ class BroadcastRunAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
 
 
 @admin.register(BroadcastDelivery, site=admin_site)
-class BroadcastDeliveryAdmin(HiddenBroadcastAdminMixin, UnfoldModelAdmin):
+class BroadcastDeliveryAdmin(UnfoldModelAdmin):
     list_display = (
         "id",
         "run",

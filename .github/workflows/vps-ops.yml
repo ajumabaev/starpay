@@ -17,6 +17,11 @@ on:
         type: boolean
         required: false
         default: false
+      order_broadcast_diagnostics:
+        description: "Celery/beat health, order TTL, stale pending orders, recent broadcast-related logs."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -27,7 +32,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        if: ${{ inputs.allow_ssh_ip != '' || inputs.recover_stack == true || inputs.install_disk_cron == true }}
+        if: ${{ inputs.allow_ssh_ip != '' || inputs.recover_stack == true || inputs.install_disk_cron == true || inputs.order_broadcast_diagnostics == true }}
 
       - name: Update UFW home SSH allowlist
         if: ${{ inputs.allow_ssh_ip != '' }}
@@ -66,3 +71,53 @@ jobs:
           rsync -a "${GITHUB_WORKSPACE}/deploy/" "${APP_DIR}/deploy/"
           chmod +x "${APP_DIR}/deploy/install-vps-disk-cron.sh" "${APP_DIR}/deploy/vps-disk-maintenance.sh"
           bash "${APP_DIR}/deploy/install-vps-disk-cron.sh" "$APP_DIR"
+
+      - name: Order TTL and broadcast diagnostics
+        if: ${{ inputs.order_broadcast_diagnostics == true }}
+        env:
+          APP_DIR: ${{ secrets.VPS_APP_PATH }}
+        run: |
+          set -euo pipefail
+          APP_DIR="${APP_DIR:-/opt/apps/starpay}"
+          cd "$APP_DIR"
+          COMPOSE=(docker compose --env-file .env --env-file deploy/images.env
+            -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.yml)
+          echo "=== compose ps ==="
+          "${COMPOSE[@]}" ps
+          echo "=== celery_beat last 40 lines ==="
+          "${COMPOSE[@]}" logs --tail 40 celery_beat 2>&1 || true
+          echo "=== celery_worker expire/broadcast grep (last 200 lines) ==="
+          "${COMPOSE[@]}" logs --tail 200 celery_worker 2>&1 | grep -iE 'expire_pending|order_system_broadcast|reminders_sent|broadcast' || true
+          echo "=== django shell: TTL + stale pending ==="
+          "${COMPOSE[@]}" exec -T backend python manage.py shell <<'PY'
+          from datetime import timedelta
+          from django.utils import timezone
+          from apps.core.models import AppConfigSingleton, BuyOrder
+          from apps.core.services import order_pending_ttl_minutes
+
+          cfg = AppConfigSingleton.objects.order_by("pk").first()
+          ttl = order_pending_ttl_minutes(cfg)
+          print("order_pending_ttl_minutes", ttl)
+          if cfg:
+              print("bot_token_set", bool((cfg.bot_token or "").strip()))
+              print("bot_runnable", cfg.is_runnable())
+          now = timezone.now()
+          cutoff = now - timedelta(minutes=ttl)
+          stale = BuyOrder.objects.filter(
+              status=BuyOrder.STATUS_PENDING_PAYMENT, created_at__lt=cutoff
+          ).count()
+          print("stale_pending_payment_orders", stale)
+          recent = (
+              BuyOrder.objects.filter(status=BuyOrder.STATUS_PENDING_PAYMENT)
+              .order_by("-created_at")[:5]
+          )
+          for o in recent:
+              meta = o.metadata if isinstance(o.metadata, dict) else {}
+              print(
+                  "pending",
+                  o.number,
+                  o.created_at.isoformat(),
+                  "reminder_sent",
+                  bool(meta.get("system_unpaid_reminder_sent_at")),
+              )
+          PY

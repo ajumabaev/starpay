@@ -35,7 +35,16 @@ def admin_sidebar_navigation() -> list[dict]:
                     "icon": "payments",
                     "link": lambda request: _reverse_admin("admin:core_payment_changelist"),
                 },
-                # Broadcasts UIs hidden for now — Celery/campaign code stays registered.
+                {
+                    "title": _("Broadcast campaigns"),
+                    "icon": "campaign",
+                    "link": lambda request: _reverse_admin("admin:core_broadcastcampaign_changelist"),
+                },
+                {
+                    "title": _("Broadcast runs"),
+                    "icon": "play_circle",
+                    "link": lambda request: _reverse_admin("admin:core_broadcastrun_changelist"),
+                },
             ],
         },
     ]

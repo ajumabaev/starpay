@@ -8,6 +8,7 @@ import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
 import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { useImagePreload } from "@/lib/hooks/use-image-preload";
+import { useAppMobileViewport } from "@/lib/hooks/use-app-mobile-viewport";
 import {
   useShopAnnouncements,
   type ShopAnnouncementSlide,
@@ -55,20 +56,21 @@ function warmNeighborAnnouncementImages(
 }
 
 export function HomeAnnouncementBanner() {
+  const isMobileViewport = useAppMobileViewport();
   const { slides, visible, hasMore, loadMore, loadingMore } = useShopAnnouncements({
-    enabled: true,
+    enabled: isMobileViewport,
   });
 
+  if (!isMobileViewport || !visible) return null;
+
   return (
-    <div className="lg:hidden min-h-0 min-w-0">
-      {visible ? (
-        <HomeAnnouncementCarousel
-          tiles={slides}
-          hasMore={hasMore}
-          loadMore={loadMore}
-          loadingMore={loadingMore}
-        />
-      ) : null}
+    <div className="min-h-0 min-w-0">
+      <HomeAnnouncementCarousel
+        tiles={slides}
+        hasMore={hasMore}
+        loadMore={loadMore}
+        loadingMore={loadingMore}
+      />
     </div>
   );
 }
@@ -318,7 +320,7 @@ function HomeAnnouncementCarousel({
   if (count === 0) return null;
 
   return (
-    <div className="lg:hidden" data-onboard="home-announcement">
+    <div data-onboard="home-announcement">
       <div
         ref={viewportRef}
         className="relative w-full min-w-0 overflow-x-hidden touch-pan-y"

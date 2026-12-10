@@ -47,14 +47,27 @@ export function ProfileNavPanels() {
   );
 }
 
+function profileNavItemActive(pathname: string, item: ProfileMenuItem): boolean {
+  if (!item.href) return false;
+  if (item.id === "orders") {
+    return (
+      pathname === item.href ||
+      pathname === "/orders" ||
+      pathname.startsWith("/orders/")
+    );
+  }
+  return pathname === item.href;
+}
+
 function ProfileNavRow({ item, pathname }: { item: ProfileMenuItem; pathname: string }) {
   const interactive =
     item.interactive !== false && Boolean(item.href || item.external || item.onClick);
+  const active = interactive && profileNavItemActive(pathname, item);
   const className = cn(
     "flex h-[72px] w-full items-center gap-3 px-4 text-sm font-medium",
     interactive &&
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    interactive && pathname === item.href
+    active
       ? "bg-nav-active text-foreground"
       : interactive
         ? "text-foreground hover:bg-surface-hover"
@@ -113,7 +126,7 @@ function ProfileNavRow({ item, pathname }: { item: ProfileMenuItem; pathname: st
       href={item.href}
       prefetch
       className={className}
-      aria-current={pathname === item.href ? "page" : undefined}
+      aria-current={active ? "page" : undefined}
     >
       {rowContent}
     </LocalizedLink>

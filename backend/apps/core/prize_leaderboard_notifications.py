@@ -375,7 +375,7 @@ def prize_broadcast_countdown_admin_html() -> str:
 
 
 def prize_broadcast_results_admin_html() -> str:
-    from django.utils.html import format_html, format_html_escape
+    from django.utils.html import escape, format_html
     from django.utils.safestring import mark_safe
 
     dm = prize_broadcast_admin_html(
@@ -386,14 +386,14 @@ def prize_broadcast_results_admin_html() -> str:
         "<p style=\"margin:12px 0 4px\"><strong>{}</strong></p>"
         "<pre style=\"white-space:pre-wrap;margin:0\">{}</pre>",
         "Channel post 1 — results (dynamic)",
-        format_html_escape(CHANNEL_RESULTS_SAMPLE),
+        escape(CHANNEL_RESULTS_SAMPLE),
     )
     channel2 = format_html(
         "<p style=\"margin:12px 0 4px\"><strong>{}</strong></p>"
         "<pre style=\"white-space:pre-wrap;margin:0\">{}</pre>"
         "<p style=\"margin:8px 0 0\">{}</p>",
         "Channel post 2 — new week (after results)",
-        format_html_escape(CHANNEL_NEW_WEEK_STARTED),
+        escape(CHANNEL_NEW_WEEK_STARTED),
         "Button: 📱 Открыть → /rating",
     )
     return mark_safe(format_html("{}{}{}", dm, channel, channel2))

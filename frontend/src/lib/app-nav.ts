@@ -1,5 +1,5 @@
 import type { Icon } from "@phosphor-icons/react";
-import { Coins, Gift, House, Package, Trophy } from "@phosphor-icons/react";
+import { Coins, Gift, House, Trophy } from "@phosphor-icons/react";
 
 export const ORDERS_LIST_PATHS = new Set([
   "/orders",
@@ -11,7 +11,7 @@ export const ORDERS_LIST_PATHS = new Set([
 export type AppNavItem = {
   id: string;
   href: string;
-  labelKey: "navHome" | "navMain" | "navGifts" | "navOrders" | "navRating" | "navTasks";
+  labelKey: "navHome" | "navMain" | "navGifts" | "navRating" | "navTasks";
   match: (path: string) => boolean;
   Icon: Icon | null;
   /** Bottom nav — StarPay mark on home tab. */
@@ -42,13 +42,6 @@ export const APP_PRIMARY_NAV: AppNavItem[] = [
       p === "/nfts" ||
       p.startsWith("/nfts/"),
     Icon: Gift,
-  },
-  {
-    id: "orders",
-    href: "/orders/all",
-    labelKey: "navOrders",
-    match: (p) => ORDERS_LIST_PATHS.has(p),
-    Icon: Package,
   },
   {
     id: "rating",

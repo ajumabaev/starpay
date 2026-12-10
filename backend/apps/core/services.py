@@ -1,7 +1,7 @@
 import logging
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
@@ -3267,12 +3267,69 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
     )
 
 
-def expire_pending_buy_orders(*, ttl_minutes: int | None = None) -> dict[str, int]:
-    """Auto-cancel stale pending_payment buy orders (frees unique payment amounts)."""
+def _pending_order_ttl_cutoff(*, ttl_minutes: int | None = None) -> tuple[int, datetime]:
     cfg = get_or_create_app_config()
     ttl = int(ttl_minutes) if ttl_minutes is not None else order_pending_ttl_minutes(cfg)
     ttl = max(5, min(ttl, 24 * 60))
-    cutoff = timezone.now() - timedelta(minutes=ttl)
+    return ttl, timezone.now() - timedelta(minutes=ttl)
+
+
+def _cancel_stale_pending_order_id(order_id) -> bool:
+    with transaction.atomic():
+        order = (
+            BuyOrder.objects.select_for_update(of=("self",))
+            .filter(id=order_id, status=BuyOrder.STATUS_PENDING_PAYMENT)
+            .first()
+        )
+        if not order:
+            return False
+        meta = dict(order.metadata or {})
+        meta["cancel_reason"] = "pending_ttl_expired"
+        order.metadata = meta
+        order.save(update_fields=["metadata", "updated_at"])
+        _cancel_pending_order_locked(order)
+        from .order_system_broadcasts import schedule_auto_cancel_notice
+
+        schedule_auto_cancel_notice(order_id=str(order.id))
+        return True
+
+
+def expire_stale_pending_buy_orders_for_user(
+    user: User,
+    *,
+    ttl_minutes: int | None = None,
+    limit: int = 12,
+) -> int:
+    """Lazy TTL cancel on read (orders list/detail) — same rules as the Celery sweeper."""
+    _ttl, cutoff = _pending_order_ttl_cutoff(ttl_minutes=ttl_minutes)
+    ids = list(
+        BuyOrder.objects.filter(
+            user=user,
+            status=BuyOrder.STATUS_PENDING_PAYMENT,
+            created_at__lt=cutoff,
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[: max(1, int(limit or 12))]
+    )
+    cancelled = 0
+    for order_id in ids:
+        if _cancel_stale_pending_order_id(order_id):
+            cancelled += 1
+    return cancelled
+
+
+def expire_pending_buy_order_if_stale(order: BuyOrder, *, ttl_minutes: int | None = None) -> bool:
+    if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
+        return False
+    _ttl, cutoff = _pending_order_ttl_cutoff(ttl_minutes=ttl_minutes)
+    if order.created_at >= cutoff:
+        return False
+    return _cancel_stale_pending_order_id(order.id)
+
+
+def expire_pending_buy_orders(*, ttl_minutes: int | None = None) -> dict[str, int]:
+    """Auto-cancel stale pending_payment buy orders (frees unique payment amounts)."""
+    ttl, cutoff = _pending_order_ttl_cutoff(ttl_minutes=ttl_minutes)
     cancelled = 0
     qs = (
         BuyOrder.objects.filter(
@@ -3283,22 +3340,7 @@ def expire_pending_buy_orders(*, ttl_minutes: int | None = None) -> dict[str, in
         .values_list("id", flat=True)[:200]
     )
     for order_id in list(qs):
-        with transaction.atomic():
-            order = (
-                BuyOrder.objects.select_for_update(of=("self",))
-                .filter(id=order_id, status=BuyOrder.STATUS_PENDING_PAYMENT)
-                .first()
-            )
-            if not order:
-                continue
-            meta = dict(order.metadata or {})
-            meta["cancel_reason"] = "pending_ttl_expired"
-            order.metadata = meta
-            order.save(update_fields=["metadata", "updated_at"])
-            _cancel_pending_order_locked(order)
-            from .order_system_broadcasts import schedule_auto_cancel_notice
-
-            schedule_auto_cancel_notice(order_id=str(order.id))
+        if _cancel_stale_pending_order_id(order_id):
             cancelled += 1
     if cancelled:
         logger.info("expire_pending_buy_orders cancelled=%s ttl_min=%s", cancelled, ttl)
