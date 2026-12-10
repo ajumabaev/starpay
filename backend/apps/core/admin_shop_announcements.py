@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from django import forms
 from django.contrib import admin
-from django.utils.html import format_html, format_html_join
+from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.widgets import UnfoldBooleanSwitchWidget
@@ -202,7 +203,10 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
             )
         if not parts:
             return "—"
-        return format_html('<div style="display:flex;flex-wrap:wrap;gap:12px">{}</div>', format_html_join("", parts))
+        return format_html(
+            '<div style="display:flex;flex-wrap:wrap;gap:12px">{}</div>',
+            mark_safe("".join(parts)),
+        )
 
     @admin.display(description=_("Link"), ordering="href")
     def href_display(self, obj: ShopAnnouncementFrame | None = None):
