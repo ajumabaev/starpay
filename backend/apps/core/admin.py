@@ -35,7 +35,7 @@ from .admin_widgets import (
 )
 from .phone_uz import format_uz_phone_national
 from .deposit_gift_guide import sync_deposit_gift_guide_frames
-from .admin_shop_announcements import shop_announcements_admin_urls, shop_announcements_view
+from . import admin_shop_announcements  # noqa: F401 — registers ShopAnnouncementFrameAdmin
 from .bot_docker import BotDockerError, remove_bot, restart_bot, start_bot, status, status_label
 from .decimal_fmt import format_stars_amount, format_uzs_spaced, parse_uzs_amount
 from .masking import mask_card_number, mask_ton_address
@@ -477,12 +477,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         ),
         (_("Configuration"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
     )
-
-    def get_urls(self):
-        return shop_announcements_admin_urls(self) + super().get_urls()
-
-    def shop_announcements_view(self, request):
-        return shop_announcements_view(self, request)
 
     def get_fieldsets(self, request, obj=None):
         fieldsets = list(super().get_fieldsets(request, obj))

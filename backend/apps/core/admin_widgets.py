@@ -671,7 +671,6 @@ class ShopAnnouncementMediaWidget(forms.Widget):
             '<div class="deposit-guide-widget shop-announcement-widget" id="{}" data-name="{}" data-next-index="{}">'
             '<div class="deposit-guide-list" id="{}">{}</div>'
             '<button type="button" class="deposit-guide-add {}">{}</button>'
-            '<p class="deposit-guide-hint help">{}</p>'
             "</div>",
             widget_id,
             name,
@@ -680,10 +679,6 @@ class ShopAnnouncementMediaWidget(forms.Widget):
             cards,
             _BTN_CLASS,
             _("Add slide"),
-            _(
-                "Mobile shop carousel only (hidden on desktop). Images are center-cropped to "
-                "1200×322 on upload. Order is left-to-right in the app."
-            ),
         )
 
 

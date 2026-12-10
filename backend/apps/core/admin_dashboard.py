@@ -298,10 +298,7 @@ def build_config_apps() -> list[dict[str, Any]]:
 
 
 def _shop_announcements_admin_link() -> str | None:
-    try:
-        return reverse("admin:core_appconfig_shop_announcements")
-    except NoReverseMatch:
-        return None
+    return _admin_link("core", "shopannouncementframe")
 
 
 def _tz_key(tz) -> str:

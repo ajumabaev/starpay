@@ -1,69 +1,133 @@
-"""Shop announcement carousel — standalone admin page under Configuration."""
+"""Shop announcement slides — standard admin list + add/change forms."""
 
 from __future__ import annotations
 
 from django import forms
-from django.contrib import messages
-from django.http import HttpResponseRedirect
-from django.template.response import TemplateResponse
-from django.urls import path, reverse
+from django.contrib import admin
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
-from .admin_widgets import ShopAnnouncementMediaField
+from unfold.admin import ModelAdmin as UnfoldModelAdmin
+
+from .admin_site import admin_site
+from .models import ShopAnnouncementFrame
 from .services import get_or_create_app_config
-from .shop_announcements import shop_announcement_frame_rows, sync_shop_announcement_frames
+from .shop_announcements import (
+    _media_from_upload,
+    invalidate_shop_announcements_public_cache,
+    normalize_announcement_href,
+    shop_announcement_frame_rows,
+)
 
 
-class ShopAnnouncementConfigForm(forms.Form):
-    shop_announcement_media = ShopAnnouncementMediaField(
-        label=_("Slides"),
+class ShopAnnouncementFrameForm(forms.ModelForm):
+    image = forms.ImageField(
+        label=_("Image"),
         required=False,
+        help_text=_("1200×322 px recommended. Center-cropped on upload if needed."),
     )
+
+    class Meta:
+        model = ShopAnnouncementFrame
+        fields = ("href", "sort_order")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            self.fields["image"].required = True
+
+    def clean_href(self):
+        raw = (self.cleaned_data.get("href") or "").strip()
+        try:
+            return normalize_announcement_href(raw)
+        except ValueError as exc:
+            raise forms.ValidationError(_("Enter a valid https:// link.")) from exc
+
+    def clean(self):
+        cleaned = super().clean()
+        upload = cleaned.get("image")
+        if not self.instance.pk and not upload:
+            self.add_error("image", _("Upload an image for a new slide."))
+        if self.instance.pk and not upload and not self.instance.media_id:
+            self.add_error("image", _("Upload an image."))
+        return cleaned
+
+
+@admin.register(ShopAnnouncementFrame, site=admin_site)
+class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
+    form = ShopAnnouncementFrameForm
+    list_display = ("preview_display", "href_display", "sort_order", "updated_at")
+    list_display_links = ("href_display",)
+    list_editable = ("sort_order",)
+    ordering = ("sort_order", "pk")
+    search_fields = ("href", "media__title")
+    list_select_related = ("media",)
+    readonly_fields = ("preview_display",)
+
+    def get_fields(self, request, obj=None):
+        if obj is None:
+            return ("href", "sort_order", "image")
+        return ("href", "sort_order", "image", "preview_display")
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
         cfg = get_or_create_app_config()
-        if not self.is_bound:
-            self.initial["shop_announcement_media"] = shop_announcement_frame_rows(cfg)
+        return qs.filter(app_config=cfg)
 
+    def get_changeform_initial_data(self, request):
+        initial = super().get_changeform_initial_data(request)
+        cfg = get_or_create_app_config()
+        last = (
+            ShopAnnouncementFrame.objects.filter(app_config=cfg)
+            .order_by("-sort_order")
+            .values_list("sort_order", flat=True)
+            .first()
+        )
+        initial.setdefault("sort_order", int(last or -1) + 1)
+        return initial
 
-def shop_announcements_admin_urls(model_admin):
-    return [
-        path(
-            "shop-announcements/",
-            model_admin.admin_site.admin_view(model_admin.shop_announcements_view),
-            name="core_appconfig_shop_announcements",
-        ),
-    ]
+    @admin.display(description=_("Preview"))
+    def preview_display(self, obj: ShopAnnouncementFrame | None = None):
+        if obj is None or not obj.media_id:
+            return "—"
+        rows = shop_announcement_frame_rows(get_or_create_app_config())
+        url = ""
+        for row in rows:
+            if row.get("frame_id") == str(obj.pk):
+                url = row.get("url") or ""
+                break
+        if not url:
+            return "—"
+        return format_html(
+            '<img src="{}" alt="" style="width:160px;max-width:100%;height:auto;border-radius:6px">',
+            url,
+        )
 
+    @admin.display(description=_("Link"), ordering="href")
+    def href_display(self, obj: ShopAnnouncementFrame | None = None):
+        if obj is None:
+            return "—"
+        text = (obj.href or "")[:80]
+        return text or "—"
 
-def shop_announcements_view(model_admin, request):
-    if not model_admin.has_view_permission(request) or not model_admin.has_change_permission(request):
-        from django.core.exceptions import PermissionDenied
+    def save_model(self, request, obj, form, change):
+        cfg = get_or_create_app_config()
+        obj.app_config = cfg
+        upload = form.cleaned_data.get("image")
+        title = (obj.href or "")[:128]
+        if upload:
+            obj.media = _media_from_upload(
+                upload=upload,
+                title=title or "Shop announcement",
+                uploaded_by=request.user if request.user.is_authenticated else None,
+            )
+        super().save_model(request, obj, form, change)
+        invalidate_shop_announcements_public_cache()
 
-        raise PermissionDenied
-    cfg = get_or_create_app_config()
-    if request.method == "POST":
-        form = ShopAnnouncementConfigForm(request.POST, request.FILES)
-        if form.is_valid():
-            rows = form.cleaned_data.get("shop_announcement_media")
-            if rows is not None:
-                sync_shop_announcement_frames(
-                    cfg,
-                    rows,
-                    uploaded_by=request.user if request.user.is_authenticated else None,
-                )
-            messages.success(request, _("Shop announcements saved."))
-            return HttpResponseRedirect(reverse("admin:core_appconfig_shop_announcements"))
-        messages.error(request, _("Fix the errors below and try again."))
-    else:
-        form = ShopAnnouncementConfigForm()
+    def delete_model(self, request, obj):
+        super().delete_model(request, obj)
+        invalidate_shop_announcements_public_cache()
 
-    context = {
-        **model_admin.admin_site.each_context(request),
-        "title": _("Shop announcements"),
-        "opts": model_admin.model._meta,
-        "form": form,
-        "dashboard_config_url": reverse("admin:index") + "#config",
-    }
-    return TemplateResponse(request, "admin/core/shop_announcements.html", context)
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset)
+        invalidate_shop_announcements_public_cache()
