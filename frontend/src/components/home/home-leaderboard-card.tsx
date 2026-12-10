@@ -683,11 +683,14 @@ export function HomeLeaderboardCard({
             </button>
           </div>
 
-          <div className="mt-4 flex items-start justify-between gap-3">
-            <div className="min-w-0 shrink-0">
+          <div className="mt-4 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3">
               <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
+              <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
+            </div>
+            <div className="flex justify-between gap-3">
               <div
-                className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5"
+                className="inline-flex max-w-[min(100%,14rem)] min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5"
                 style={{
                   backgroundColor: "color-mix(in srgb, var(--primary) 14%, transparent)",
                 }}
@@ -697,10 +700,7 @@ export function HomeLeaderboardCard({
                   {busy ? "—" : countdown}
                 </span>
               </div>
-            </div>
-            <div className="min-w-0 shrink-0 text-right">
-              <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
-              <div className="mt-1.5 flex items-center justify-end gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
                 <span className="text-sm font-semibold tabular-nums text-foreground">
                   {busy ? "—" : formatInteger(entries.length)}
