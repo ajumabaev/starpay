@@ -22,6 +22,8 @@ const ANNOUNCEMENT_IMAGE_SIZES = "100vw";
 const ASPECT_CLASS = "aspect-[1200/322]";
 /** Space between announcement cards in the carousel (matches `gap-2`). */
 const ANNOUNCEMENT_SLIDE_GAP_PX = 8;
+/** Card width vs content area when 2+ slides (active centered, neighbors peek). */
+const ANNOUNCEMENT_MULTI_CARD_WIDTH_RATIO = 0.94;
 
 const SWIPE_PX = 48;
 const SWIPE_VELOCITY = 0.4;
@@ -96,6 +98,7 @@ function HomeAnnouncementCarousel({
   const [dragging, setDragging] = useState(false);
   const [motionEnabled, setMotionEnabled] = useState(true);
   const [width, setWidth] = useState(0);
+  const [pagePadX, setPagePadX] = useState(12);
   const viewportRef = useRef<HTMLDivElement>(null);
   const startXRef = useRef(0);
   const startYRef = useRef(0);
@@ -127,6 +130,9 @@ function HomeAnnouncementCarousel({
     if (!el) return;
     const next = el.clientWidth;
     if (next > 0) setWidth(next);
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--space-page-x").trim();
+    const pad = parseFloat(raw);
+    if (Number.isFinite(pad) && pad >= 0) setPagePadX(pad);
   }, []);
 
   useLayoutEffect(() => {
@@ -303,10 +309,14 @@ function HomeAnnouncementCarousel({
 
   const viewportW = width > 0 ? width : typeof window !== "undefined" ? window.innerWidth : 390;
   const spaced = count > 1;
-  const cardW = Math.max(0, Math.round(viewportW));
+  const contentW = Math.max(0, viewportW - 2 * pagePadX);
+  const cardW = Math.max(
+    0,
+    Math.round(spaced ? contentW * ANNOUNCEMENT_MULTI_CARD_WIDTH_RATIO : contentW),
+  );
   const stride = spaced ? cardW + ANNOUNCEMENT_SLIDE_GAP_PX : cardW;
   const trackW = slides.length * cardW + Math.max(0, slides.length - 1) * (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0);
-  const centerBias = spaced ? viewportW / 2 - cardW / 2 : 0;
+  const centerBias = spaced ? viewportW / 2 - cardW / 2 - pagePadX : 0;
   const offset = centerBias - position * stride + dragX;
   const imageSizes =
     cardW > 0 ? `${Math.round(cardW)}px` : ANNOUNCEMENT_IMAGE_SIZES;
@@ -326,7 +336,7 @@ function HomeAnnouncementCarousel({
       >
         <div
           className={cn(
-            "flex",
+            "flex px-[var(--space-page-x)]",
             spaced && "gap-2",
             dragging || !motionEnabled
               ? "transition-none"
