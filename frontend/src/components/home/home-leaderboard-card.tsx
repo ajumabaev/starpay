@@ -570,7 +570,7 @@ export function HomeLeaderboardCard({
               <p className="text-[11px] font-medium text-primary">{t.leaderboardEndsIn}</p>
               <p className="text-[11px] font-medium text-muted-foreground">{t.leaderboardParticipants}</p>
             </div>
-            <div className="flex justify-between gap-3">
+            <div className="flex items-start justify-between gap-3">
               <div
                 className="inline-flex max-w-[min(100%,14rem)] min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5"
                 style={{

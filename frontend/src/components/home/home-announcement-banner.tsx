@@ -29,6 +29,39 @@ const SWIPE_PX = 48;
 const SWIPE_VELOCITY = 0.4;
 const AUTO_ADVANCE_MS = 5_000;
 const AUTO_FREEZE_AFTER_INTERACTION_MS = 12_000;
+const CAROUSEL_SESSION_KEY = "starpay:shop-announcement-carousel";
+
+type CarouselSession = {
+  slidesKey: string;
+  realIndex: number;
+  freezeAutoUntil: number;
+};
+
+function readCarouselSession(slidesKey: string): CarouselSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(CAROUSEL_SESSION_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as CarouselSession;
+    if (data.slidesKey !== slidesKey) return null;
+    if (!Number.isFinite(data.realIndex) || data.realIndex < 0) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function writeCarouselSession(slidesKey: string, realIndex: number, freezeAutoUntil: number) {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(
+      CAROUSEL_SESSION_KEY,
+      JSON.stringify({ slidesKey, realIndex, freezeAutoUntil } satisfies CarouselSession),
+    );
+  } catch {
+    /* quota / private mode */
+  }
+}
 
 function extendAutoFreeze(ref: React.RefObject<number>) {
   ref.current = Date.now() + AUTO_FREEZE_AFTER_INTERACTION_MS;
@@ -115,15 +148,29 @@ function HomeAnnouncementCarousel({
 
   useEffect(() => {
     const start = looped ? 1 : 0;
-    setPosition(start);
-    positionRef.current = start;
+    const saved = readCarouselSession(slidesKey);
+    const realIndex =
+      saved && count > 0 ? Math.min(Math.max(0, saved.realIndex), count - 1) : 0;
+    const initial = count > 0 ? (looped ? realIndex + 1 : realIndex) : start;
+    if (saved?.freezeAutoUntil) {
+      freezeAutoUntilRef.current = Math.max(freezeAutoUntilRef.current, saved.freezeAutoUntil);
+    }
+    setPosition(initial);
+    positionRef.current = initial;
     setDragX(0);
     dragXRef.current = 0;
     setDragging(false);
     setMotionEnabled(true);
     snappingRef.current = false;
     transitioningRef.current = false;
-  }, [looped, slidesKey]);
+  }, [count, looped, slidesKey]);
+
+  useEffect(() => {
+    if (count <= 0) return;
+    if (looped && (position === 0 || position === count + 1)) return;
+    const realIndex = tileIndexForSlide(position, count, looped);
+    writeCarouselSession(slidesKey, realIndex, freezeAutoUntilRef.current);
+  }, [count, looped, position, slidesKey]);
 
   const measureViewport = useCallback(() => {
     const el = viewportRef.current;
