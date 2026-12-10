@@ -263,6 +263,8 @@ def _user_payload(user) -> dict:
         from .user_profile_photo import nudge_profile_photo_sync
 
         nudge_profile_photo_sync(user)
+    from .inventory_tracking import user_inventory_premium_unlocked
+
     return {
         "id": user.id,
         "telegram_id": user.telegram_id,
@@ -280,6 +282,7 @@ def _user_payload(user) -> dict:
         "reward_stars": str(bal.available),
         "avatar_url": _user_avatar_url(user),
         "avatar_thumb_url": _user_avatar_thumb_url(user),
+        "inventory_premium_unlocked": user_inventory_premium_unlocked(user),
     }
 
 
@@ -594,12 +597,31 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
 
 
 @router.get("/public/shop-announcements")
-def public_shop_announcements(request):
-    from .shop_announcements import cached_shop_announcement_api_items, normalize_shop_announcement_locale
+def public_shop_announcements(
+    request,
+    locale: str = "",
+    appearance: str = "",
+    page: int = 1,
+    page_size: int = 6,
+):
+    from .shop_announcements import (
+        SHOP_ANNOUNCEMENTS_DEFAULT_PAGE_SIZE,
+        cached_shop_announcement_api_items,
+        normalize_shop_announcement_appearance,
+        normalize_shop_announcement_locale,
+        paginate_shop_announcement_items,
+    )
 
     accept_lang = (request.headers.get("Accept-Language") or "").split(",")[0].strip()
-    locale = normalize_shop_announcement_locale(accept_lang)
-    response = JsonResponse({"items": cached_shop_announcement_api_items(locale)})
+    loc = normalize_shop_announcement_locale((locale or "").strip() or accept_lang)
+    app = normalize_shop_announcement_appearance((appearance or "").strip() or "light")
+    items = cached_shop_announcement_api_items(loc, appearance=app)
+    payload = paginate_shop_announcement_items(
+        items,
+        page=page,
+        page_size=page_size or SHOP_ANNOUNCEMENTS_DEFAULT_PAGE_SIZE,
+    )
+    response = JsonResponse(payload)
     response["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
     response["Vary"] = "Accept-Language"
     return response
@@ -1547,19 +1569,60 @@ def inventory_deposit_info(request):
     }
 
 
+@router.get("/inventory/premium/unlocked")
+def inventory_premium_unlocked(request):
+    """Whether the Premium inventory tab should be shown (any grant ever)."""
+    user = _require_user(request)
+    from .inventory_tracking import user_inventory_premium_unlocked
+
+    return {"unlocked": user_inventory_premium_unlocked(user)}
+
+
+@router.get("/inventory/premium")
+def inventory_premium_list(request, page: int = 1, page_size: int = 24):
+    """Telegram Premium months in inventory (prize grants)."""
+    user = _require_user(request)
+    from .inventory_tracking import serialize_premium_grant, user_inventory_premium_unlocked
+    from .models import UserPremiumGrant
+
+    page = max(int(page or 1), 1)
+    page_size = min(clamp_page_size(page_size or 24), 48)
+    qs = (
+        UserPremiumGrant.objects.filter(
+            user=user,
+            status__in=(
+                UserPremiumGrant.STATUS_IN_INVENTORY,
+                UserPremiumGrant.STATUS_REDEEMING,
+            ),
+        )
+        .order_by("-created_at", "-id")
+    )
+    total = qs.count()
+    start = (page - 1) * page_size
+    rows = list(qs[start : start + page_size])
+    items = [serialize_premium_grant(row) for row in rows]
+    return {
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "has_more": start + len(items) < total,
+        "unlocked": user_inventory_premium_unlocked(user),
+    }
+
+
 @router.get("/inventory/history")
 def inventory_history(request, page: int = 1, page_size: int = 20):
     user = _require_user(request)
-    from .nft_inventory import assert_nft_inventory_enabled, user_nft_event_to_api_dict
+    from .inventory_tracking import merged_inventory_history
+    from .nft_inventory import nft_inventory_enabled
 
-    assert_nft_inventory_enabled()
-    page = max(int(page or 1), 1)
-    page_size = min(clamp_page_size(page_size or 20), 100)
-    qs = user.nft_events.select_related("asset").order_by("-created_at", "-id")
-    total = qs.count()
-    start = (page - 1) * page_size
-    items = [user_nft_event_to_api_dict(event) for event in qs[start : start + page_size]]
-    return {"page": page, "page_size": page_size, "total": total, "items": items}
+    return merged_inventory_history(
+        user,
+        page=page,
+        page_size=page_size,
+        include_nft=nft_inventory_enabled(),
+    )
 
 
 @router.get("/inventory/{slug}")

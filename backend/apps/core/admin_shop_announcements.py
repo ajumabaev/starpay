@@ -147,8 +147,18 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
         return fields
 
     def get_form(self, request, obj=None, change=False, **kwargs):
-        # Upload slots + preview_display are on the form / readonly admin only — not model fields.
-        kwargs["fields"] = list(ShopAnnouncementFrameForm.Meta.fields)
+        # Model fields + every non-model upload slot on ShopAnnouncementFrameForm.
+        seen: set[str] = set()
+        form_fields: list[str] = []
+        for name in (
+            *ShopAnnouncementFrameForm.Meta.fields,
+            *shop_announcement_all_upload_field_names(),
+        ):
+            if name in seen:
+                continue
+            seen.add(name)
+            form_fields.append(name)
+        kwargs["fields"] = form_fields
         return super().get_form(request, obj, change=change, **kwargs)
 
     def get_readonly_fields(self, request, obj=None):

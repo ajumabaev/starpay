@@ -18,6 +18,7 @@ import {
 } from "@/lib/theme-preference-store";
 import { showToast } from "@/lib/toast-store";
 import { syncTelegramThemeChromeForPreference } from "@/lib/telegram-theme-chrome";
+import { prefetchShopAnnouncements } from "@/lib/warm-app-data";
 
 export function useAppTheme() {
   const { locale, user, refreshMe } = useAuth();
@@ -39,6 +40,7 @@ export function useAppTheme() {
       setOptimisticThemePreference(nextId);
       syncTelegramThemeChromeForPreference(nextId);
       applyDocumentTheme(nextId);
+      prefetchShopAnnouncements();
 
       if (!user) return;
 

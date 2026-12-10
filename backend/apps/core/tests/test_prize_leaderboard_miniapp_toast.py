@@ -20,8 +20,8 @@ from apps.core.models import (
     User,
 )
 from apps.core.prize_leaderboard_miniapp_toast import (
+    _payload_for_award,
     ack_prize_win_toast,
-    format_award_prize_display,
     get_pending_prize_win_toast,
     stash_prize_win_toast_before_session_touch,
 )
@@ -62,6 +62,13 @@ class PrizeLeaderboardMiniappToastTests(TestCase):
             idempotency_key="toast-award-1",
         )
 
+    def test_payload_structured_without_display_copy(self):
+        payload = _payload_for_award(self.award)
+        self.assertEqual(payload["week_key"], "2026-W10")
+        self.assertEqual(payload["prize_kind"], PrizeSlotConfig.KIND_STARS)
+        self.assertEqual(payload["stars_amount"], 500)
+        self.assertNotIn("prize", payload)
+
     def test_pending_when_absent_since_week_end(self):
         fixed = dj_timezone.make_aware(self.now, dt_timezone.utc)
         self.user.last_miniapp_at = self.week.ends_at - timedelta(hours=2)
@@ -69,8 +76,7 @@ class PrizeLeaderboardMiniappToastTests(TestCase):
         with patch("apps.core.prize_leaderboard_miniapp_toast.dj_timezone.now", return_value=fixed):
             payload = get_pending_prize_win_toast(self.user)
         self.assertIsNotNone(payload)
-        self.assertEqual(payload["week_key"], "2026-W10")
-        self.assertEqual(payload["prize"], "500 ⭐")
+        self.assertEqual(payload["stars_amount"], 500)
 
     def test_skip_when_already_in_app_after_week_end(self):
         fixed = dj_timezone.make_aware(self.now, dt_timezone.utc)
@@ -89,12 +95,12 @@ class PrizeLeaderboardMiniappToastTests(TestCase):
         with patch("apps.core.prize_leaderboard_miniapp_toast.dj_timezone.now", return_value=fixed):
             stash_prize_win_toast_before_session_touch(self.user)
             cached = cache.get(f"starpay:prize_win_toast:{self.user.id}")
-        self.assertEqual(cached["week_key"], "2026-W10")
+        self.assertEqual(cached["prize_kind"], PrizeSlotConfig.KIND_STARS)
         self.user.last_miniapp_at = fixed
         self.user.save(update_fields=["last_miniapp_at"])
         with patch("apps.core.prize_leaderboard_miniapp_toast.dj_timezone.now", return_value=fixed):
             payload = get_pending_prize_win_toast(self.user)
-        self.assertEqual(payload["prize"], "500 ⭐")
+        self.assertEqual(payload["stars_amount"], 500)
 
     def test_ack_clears_pending(self):
         fixed = dj_timezone.make_aware(self.now, dt_timezone.utc)
@@ -107,31 +113,53 @@ class PrizeLeaderboardMiniappToastTests(TestCase):
         self.award.refresh_from_db()
         self.assertIsNotNone(self.award.miniapp_win_toast_ack_at)
 
-    def test_gift_and_nft_prize_labels_include_kind_prefix(self):
+    def test_premium_and_gift_payload_kind_only(self):
         gift = TelegramGift.objects.create(
             gift_id="toast-gift-1",
             title_en="Delicious Cake",
-            title_ru="Вкусный торт",
             is_available=True,
         )
-        nft = NftAsset.objects.create(slug="cool-duck", title="Cool Duck")
-        gift_award = PrizeAward(
+        week = PrizeContestWeek.objects.create(
+            week_key="2026-W09",
+            starts_at=self.now - timedelta(days=15),
+            ends_at=self.now - timedelta(days=8),
+            status=PrizeContestWeek.STATUS_CLOSED,
+        )
+        gift_award = PrizeAward.objects.create(
+            contest_week=week,
+            user=self.user,
+            place=2,
+            total_spent=Decimal("500"),
             kind=PrizeSlotConfig.KIND_GIFT,
             telegram_gift=gift,
+            status=PrizeAward.STATUS_INVENTORY,
+            idempotency_key="toast-gift-award",
         )
+        premium_award = PrizeAward.objects.create(
+            contest_week=week,
+            user=self.user,
+            place=3,
+            total_spent=Decimal("400"),
+            kind=PrizeSlotConfig.KIND_PREMIUM,
+            premium_months=3,
+            status=PrizeAward.STATUS_SKIPPED,
+            idempotency_key="toast-premium-award",
+        )
+        gift_payload = _payload_for_award(gift_award)
+        self.assertEqual(gift_payload["prize_kind"], PrizeSlotConfig.KIND_GIFT)
+        self.assertNotIn("stars_amount", gift_payload)
+
+        premium_payload = _payload_for_award(premium_award)
+        self.assertEqual(premium_payload["prize_kind"], PrizeSlotConfig.KIND_PREMIUM)
+
+        nft = NftAsset.objects.create(slug="cool-duck", title="Cool Duck")
         nft_award = PrizeAward(
             kind=PrizeSlotConfig.KIND_NFT,
             nft_asset=nft,
+            contest_week=week,
+            place=4,
         )
         self.assertEqual(
-            format_award_prize_display(gift_award, locale="ru"),
-            "подарок Вкусный торт",
-        )
-        self.assertEqual(
-            format_award_prize_display(nft_award, locale="ru"),
-            "NFT cool-duck",
-        )
-        self.assertEqual(
-            format_award_prize_display(gift_award, locale="en"),
-            "gift Delicious Cake",
+            _payload_for_award(nft_award)["prize_kind"],
+            PrizeSlotConfig.KIND_NFT,
         )

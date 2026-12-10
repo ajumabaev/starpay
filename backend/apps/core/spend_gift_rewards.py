@@ -224,6 +224,18 @@ def grant_unlocked_spend_gifts_to_inventory(user: User) -> int:
                             "mode": "inventory_auto",
                         },
                     )
+                    try:
+                        from .inventory_tracking import record_gift_credited
+
+                        locale = (getattr(user, "locale", None) or "en").lower()[:2]
+                        record_gift_credited(
+                            user_gift=user_gift,
+                            locale=locale,
+                            source=UserGift.SOURCE_SPEND,
+                            tier_id=str(tier.id),
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("spend_gift_event_failed user_gift=%s", user_gift.id)
                     return SpendGiftClaim.objects.create(
                         number=number,
                         user=user,

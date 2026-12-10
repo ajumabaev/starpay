@@ -47,6 +47,7 @@ const MOCK_ME = {
   privacy_show_purchases_nft: true,
   referral_code: "STARDEMO",
   reward_stars: "125",
+  inventory_premium_unlocked: false,
   avatar_url: "/api/users/1/avatar?v=demo",
   onboarding_pages_visited: [] as string[],
   onboarding_elements_seen: [] as string[],
@@ -1730,6 +1731,21 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       completed_at: new Date().toISOString(),
       created_at: new Date().toISOString(),
+    } as T;
+  }
+
+  if (pathname === "/inventory/premium/unlocked" && method === "GET") {
+    return { unlocked: MOCK_ME.inventory_premium_unlocked } as T;
+  }
+
+  if (pathname === "/inventory/premium" && method === "GET") {
+    return {
+      items: [],
+      page: 1,
+      page_size: 24,
+      total: 0,
+      has_more: false,
+      unlocked: MOCK_ME.inventory_premium_unlocked,
     } as T;
   }
 

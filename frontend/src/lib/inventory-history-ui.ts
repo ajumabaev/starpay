@@ -9,7 +9,15 @@ export type InventoryHistoryKind =
   | "sold"
   | "bought"
   | "withdrawn"
-  | "missing";
+  | "missing"
+  | "credited"
+  | "withdraw_started"
+  | "withdraw_failed"
+  | "redeem_started"
+  | "redeemed"
+  | "redeem_failed";
+
+export type InventoryHistoryItemType = "nft" | "gift" | "premium";
 
 export type InventoryHistoryAmountTone = "credit" | "debit" | "neutral";
 
@@ -19,6 +27,8 @@ export type InventoryHistoryEvent = {
   id: string;
   slug: string;
   kind: string;
+  item_type?: InventoryHistoryItemType;
+  ref_id?: string;
   status?: string;
   payload?: Record<string, unknown>;
   created_at: string;
@@ -44,6 +54,12 @@ const KIND_OPERATION_LABEL: Record<string, string> = {
   unlisted: "inventoryHistoryKind_unlisted",
   price_changed: "inventoryHistoryKind_price_changed",
   missing: "inventoryHistoryKind_missing",
+  credited: "inventoryHistoryKind_credited",
+  withdraw_started: "inventoryHistoryKind_withdraw_started",
+  withdraw_failed: "inventoryHistoryKind_withdraw_failed",
+  redeem_started: "inventoryHistoryKind_redeem_started",
+  redeemed: "inventoryHistoryKind_redeemed",
+  redeem_failed: "inventoryHistoryKind_redeem_failed",
 };
 
 export function inventoryHistoryOperationLabelKey(kind: string): string {
@@ -72,7 +88,10 @@ export function inventoryHistoryOpStatus(
   if (raw === "pending" || raw === "submitting") return "pending";
   if (raw === "completed" || raw === "succeeded") return "completed";
   // Legacy: missing events before status was stored.
-  if (event.kind === "missing") return "failed";
+  if (event.kind === "missing" || event.kind === "withdraw_failed" || event.kind === "redeem_failed") {
+    return "failed";
+  }
+  if (event.kind === "withdraw_started" || event.kind === "redeem_started") return "pending";
   return "completed";
 }
 
@@ -133,6 +152,12 @@ export function inventoryHistoryDetailRows(event: InventoryHistoryEvent): Invent
 
   push("orderId", payload.order_id, true);
   push("balanceOpDetail_item", event.name || event.title || event.slug);
+  if (event.item_type === "premium") {
+    const months = Number(event.payload?.premium_months);
+    if (Number.isFinite(months) && months > 0) {
+      push("inventoryHistoryPremiumMonths", String(months));
+    }
+  }
 
   const formatPrice = (value: unknown) => {
     const amount = Number(value);

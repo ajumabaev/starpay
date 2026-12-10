@@ -54,16 +54,54 @@ function warmNeighborAnnouncementImages(
 }
 
 export function HomeAnnouncementBanner() {
-  const { slides, visible, loading } = useShopAnnouncements();
-  const tiles = slides;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(false);
 
-  if (!visible && !loading) return null;
-  if (!visible) return null;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.some((e) => e.isIntersecting);
+        if (hit) setInView(true);
+      },
+      { root: null, rootMargin: "120px 0px", threshold: 0.01 },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
 
-  return <HomeAnnouncementCarousel tiles={tiles} />;
+  const { slides, visible, hasMore, loadMore, loadingMore } = useShopAnnouncements({
+    enabled: inView,
+  });
+
+  if (!visible) {
+    return <div ref={rootRef} className="lg:hidden min-h-0" aria-hidden />;
+  }
+
+  return (
+    <div ref={rootRef}>
+      <HomeAnnouncementCarousel
+        tiles={slides}
+        hasMore={hasMore}
+        loadMore={loadMore}
+        loadingMore={loadingMore}
+      />
+    </div>
+  );
 }
 
-function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementSlide[] }) {
+function HomeAnnouncementCarousel({
+  tiles,
+  hasMore,
+  loadMore,
+  loadingMore,
+}: {
+  tiles: ShopAnnouncementSlide[];
+  hasMore: boolean;
+  loadMore: () => void | Promise<void>;
+  loadingMore: boolean;
+}) {
   const count = tiles.length;
   const looped = count > 1;
 
@@ -262,6 +300,12 @@ function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementSlide[] })
     if (!tiles.length) return;
     warmNeighborAnnouncementImages(tiles, position, looped);
   }, [looped, position, tiles]);
+
+  useEffect(() => {
+    if (!hasMore || loadingMore || count <= 0) return;
+    const realIndex = tileIndexForSlide(position, count, looped);
+    if (realIndex >= count - 2) void loadMore();
+  }, [count, hasMore, loadMore, loadingMore, looped, position, tiles.length]);
 
   const viewportW = width || 390;
   const spaced = count > 1;

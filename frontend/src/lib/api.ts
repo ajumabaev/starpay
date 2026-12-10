@@ -14,6 +14,7 @@ function getApiBase(): string {
 }
 
 export class ClientApiError extends Error {
+  /** `clientMessage` is diagnostic only — never show it in UI; use `localizeApiError` + i18n toasts. */
   constructor(public code: string, public clientMessage: string, public status: number) {
     super(clientMessage);
   }

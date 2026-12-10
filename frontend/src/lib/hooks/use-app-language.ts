@@ -9,6 +9,7 @@ import { dictionaries } from "@/lib/i18n";
 import { getLanguageLabel, type AppLanguageId } from "@/lib/i18n/locale";
 import { getCurrentLocale } from "@/lib/locale-preference";
 import { showToast } from "@/lib/toast-store";
+import { prefetchShopAnnouncements } from "@/lib/warm-app-data";
 
 export function useAppLanguage() {
   const { locale, setLocale, user, refreshMe } = useAuth();
@@ -20,6 +21,7 @@ export function useAppLanguage() {
 
       const requestId = ++requestIdRef.current;
       setLocale(nextId);
+      prefetchShopAnnouncements(nextId);
 
       if (!user) return;
 

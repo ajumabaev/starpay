@@ -170,7 +170,7 @@ class PrizeLeaderboardTests(TestCase):
         bal = RewardBalance.objects.get(user=self.buyer, asset_symbol="STARS")
         self.assertEqual(bal.available, Decimal("250"))
 
-    def test_premium_chip_display_only_no_inventory(self):
+    def test_premium_chip_creates_inventory_grant(self):
         self.cfg.prize_leaderboard_enabled = True
         self.cfg.save(update_fields=["prize_leaderboard_enabled"])
         PrizeSlotConfig.objects.create(
@@ -206,10 +206,18 @@ class PrizeLeaderboardTests(TestCase):
             status=PrizeAward.STATUS_PENDING,
             idempotency_key=f"prize:{week.week_key}:{self.buyer.id}:1",
         )
+        from apps.core.models import UserPremiumGrant, UserPremiumEvent
+
         result = fulfill_award(award.id)
-        self.assertEqual(result.status, PrizeAward.STATUS_SKIPPED)
-        self.assertEqual(result.failure_code, "DISPLAY_ONLY")
+        self.assertEqual(result.status, PrizeAward.STATUS_INVENTORY)
         self.assertEqual(UserGift.objects.filter(user=self.buyer).count(), 0)
+        self.assertEqual(UserPremiumGrant.objects.filter(user=self.buyer, premium_months=3).count(), 1)
+        self.assertTrue(
+            UserPremiumEvent.objects.filter(
+                user=self.buyer,
+                kind=UserPremiumEvent.KIND_CREDITED,
+            ).exists()
+        )
         self.assertEqual(
             RewardLedgerEntry.objects.filter(
                 idempotency_key=award.idempotency_key,

@@ -58,6 +58,8 @@ export type Me = {
   /** Stored profile photo (`/api/users/{id}/avatar?v=…`); preferred over client TG CDN. */
   avatar_url?: string | null;
   avatar_thumb_url?: string | null;
+  /** Show Premium tab after the first premium grant (prize / admin). */
+  inventory_premium_unlocked?: boolean;
 };
 
 export type PublicConfig = {

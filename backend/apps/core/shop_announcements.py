@@ -40,8 +40,10 @@ SHOP_ANNOUNCEMENT_INTERNAL_PREFIXES = (
     "/tasks",
 )
 
-SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY = "api:shop_announcements:items:v3"
+SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY = "api:shop_announcements:items:v5"
 SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_TTL = 120
+SHOP_ANNOUNCEMENTS_DEFAULT_PAGE_SIZE = 6
+SHOP_ANNOUNCEMENTS_MAX_PAGE_SIZE = 12
 
 
 def normalize_shop_announcement_locale(raw: str | None) -> str:
@@ -58,8 +60,10 @@ def normalize_shop_announcement_appearance(raw: str | None) -> str:
     return "light"
 
 
-def _cache_key_for_locale(locale: str) -> str:
-    return f"{SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY}:{normalize_shop_announcement_locale(locale)}"
+def _cache_key_for_locale(locale: str, appearance: str) -> str:
+    loc = normalize_shop_announcement_locale(locale)
+    app = normalize_shop_announcement_appearance(appearance)
+    return f"{SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY}:{loc}:{app}"
 
 
 def invalidate_shop_announcements_public_cache() -> None:
@@ -67,11 +71,8 @@ def invalidate_shop_announcements_public_cache() -> None:
 
     try:
         for loc in SHOP_ANNOUNCEMENT_LOCALES:
-            cache.delete(_cache_key_for_locale(loc))
-        cache.delete("api:shop_announcements:items:v2")
-        cache.delete("api:shop_announcements:items:v2:en")
-        cache.delete("api:shop_announcements:items:v2:ru")
-        cache.delete("api:shop_announcements:items:v2:uz")
+            for app in SHOP_ANNOUNCEMENT_APPEARANCES:
+                cache.delete(_cache_key_for_locale(loc, app))
     except Exception:  # noqa: BLE001
         pass
 
@@ -474,10 +475,13 @@ def shop_announcement_api_items(
     app_config: AppConfigSingleton | None = None,
     *,
     locale: str = DEFAULT_SHOP_ANNOUNCEMENT_LOCALE,
+    appearance: str = "light",
 ) -> list[dict[str, str]]:
+    """Resolved slides for one locale + theme — single ``image_url`` per row (no variant bundle)."""
     from .services import get_or_create_app_config
 
     cfg = app_config or get_or_create_app_config()
+    app = normalize_shop_announcement_appearance(appearance)
     items: list[dict[str, str]] = []
     for row in shop_announcement_frame_rows(cfg, locale=locale):
         if row.get("file_missing"):
@@ -488,15 +492,17 @@ def shop_announcement_api_items(
         frame_id = (row.get("frame_id") or "").strip()
         if not href or not frame_id or (not url_light and not url_dark):
             continue
-        image_url = url_light or url_dark
+        image_url = url_light if app == "light" else url_dark
+        if not image_url:
+            image_url = url_dark if app == "light" else url_light
+        if not image_url:
+            continue
         items.append(
             {
                 "id": frame_id,
                 "href": href,
                 "href_type": announcement_href_kind(href),
                 "image_url": image_url,
-                "image_light_url": url_light or url_dark,
-                "image_dark_url": url_dark or url_light,
             }
         )
     return items
@@ -504,19 +510,41 @@ def shop_announcement_api_items(
 
 def cached_shop_announcement_api_items(
     locale: str = DEFAULT_SHOP_ANNOUNCEMENT_LOCALE,
+    *,
+    appearance: str = "light",
 ) -> list[dict[str, str]]:
     from django.core.cache import cache
 
-    key = _cache_key_for_locale(locale)
+    key = _cache_key_for_locale(locale, appearance)
     cached = cache.get(key)
     if isinstance(cached, list):
         return cached
-    items = shop_announcement_api_items(locale=locale)
+    items = shop_announcement_api_items(locale=locale, appearance=appearance)
     try:
         cache.set(key, items, SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_TTL)
     except Exception:  # noqa: BLE001
         pass
     return items
+
+
+def paginate_shop_announcement_items(
+    items: list[dict[str, str]],
+    *,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    page = max(int(page or 1), 1)
+    page_size = max(min(int(page_size or SHOP_ANNOUNCEMENTS_DEFAULT_PAGE_SIZE), SHOP_ANNOUNCEMENTS_MAX_PAGE_SIZE), 1)
+    total = len(items)
+    start = (page - 1) * page_size
+    chunk = items[start : start + page_size]
+    return {
+        "items": chunk,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "has_more": start + len(chunk) < total,
+    }
 
 
 def shop_announcement_upload_field_names(

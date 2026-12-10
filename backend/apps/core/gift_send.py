@@ -101,6 +101,22 @@ def start_user_gift_withdraw(
     row.metadata = meta
     row.save(update_fields=["status", "metadata", "updated_at"])
     try:
+        from .inventory_tracking import record_gift_event
+        from .models import UserGiftEvent
+
+        record_gift_event(
+            user=user,
+            user_gift=row,
+            kind=UserGiftEvent.KIND_WITHDRAW_STARTED,
+            payload={
+                "status": "pending",
+                "recipient": handle,
+            },
+            locale=(getattr(user, "locale", None) or "en").lower()[:2],
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("user_gift_event_withdraw_start_failed id=%s", row.id)
+    try:
         from .domain_events import INVENTORY_CHANGED
         from .event_bus import publish_user_event
 
@@ -176,6 +192,24 @@ def _execute_user_gift_withdraw_locked(user_gift_id: str) -> dict[str, Any]:
         row.status = UserGift.STATUS_IN_INVENTORY
         row.save(update_fields=["metadata", "status", "updated_at"])
         try:
+            from .inventory_tracking import record_gift_event
+            from .models import UserGiftEvent
+
+            record_gift_event(
+                user=row.user,
+                user_gift=row,
+                kind=UserGiftEvent.KIND_WITHDRAW_FAILED,
+                payload={
+                    "status": "failed",
+                    "failure_code": exc.code,
+                    "failure_reason": (exc.client_message or str(exc))[:255],
+                    "recipient": (withdraw.get("recipient") or ""),
+                },
+                locale=(getattr(row.user, "locale", None) or "en").lower()[:2],
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("user_gift_event_withdraw_fail id=%s", user_gift_id)
+        try:
             from .domain_events import INVENTORY_CHANGED
             from .event_bus import publish_user_event
 
@@ -195,6 +229,22 @@ def _execute_user_gift_withdraw_locked(user_gift_id: str) -> dict[str, Any]:
     row.metadata = meta
     row.status = UserGift.STATUS_WITHDRAWN
     row.save(update_fields=["metadata", "status", "updated_at"])
+    try:
+        from .inventory_tracking import record_gift_event
+        from .models import UserGiftEvent
+
+        record_gift_event(
+            user=row.user,
+            user_gift=row,
+            kind=UserGiftEvent.KIND_WITHDRAWN,
+            payload={
+                "status": "completed",
+                "recipient": (withdraw.get("recipient") or ""),
+            },
+            locale=(getattr(row.user, "locale", None) or "en").lower()[:2],
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("user_gift_event_withdrawn id=%s", user_gift_id)
     try:
         from .domain_events import INVENTORY_CHANGED
         from .event_bus import publish_user_event

@@ -115,7 +115,9 @@ function ToastItemUI({
         >
           <Icon size={18} weight="bold" />
         </span>
-        <span className="starpay-toast__message">{toast.message}</span>
+        <span className="starpay-toast__message">
+          {toast.content ?? toast.message}
+        </span>
       </div>
     </motion.div>
   );

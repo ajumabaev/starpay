@@ -7,12 +7,14 @@ export type ShopAnnouncementItem = {
   href: string;
   href_type: ShopAnnouncementHrefType;
   image_url: string;
-  image_light_url: string;
-  image_dark_url: string;
 };
 
-export type ShopAnnouncementsResponse = {
+export type ShopAnnouncementsPagedResponse = {
   items: ShopAnnouncementItem[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
 };
 
 function isAllowedExternalUrl(value: string): boolean {
@@ -38,75 +40,60 @@ function isAllowedAnnouncementImageUrl(value: string): boolean {
   return isAllowedExternalUrl(value);
 }
 
-/** Accept only backend-shaped slides with safe link targets and image URLs. */
+/** Accept only backend-shaped slides with safe link targets and a single resolved image URL. */
 export function parseShopAnnouncementItems(
-  raw: ShopAnnouncementsResponse | null | undefined,
+  rows: ShopAnnouncementItem[] | null | undefined,
 ): ShopAnnouncementItem[] {
-  const rows = raw?.items;
   if (!Array.isArray(rows) || rows.length === 0) return [];
 
   const out: ShopAnnouncementItem[] = [];
+  const seen = new Set<string>();
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const id = String(row.id ?? "").trim();
+    if (!id || seen.has(id)) continue;
     const href = String(row.href ?? "").trim();
     const href_type: ShopAnnouncementHrefType =
       row.href_type === "internal" || href.startsWith("/") ? "internal" : "external";
-    const image_light_url = String(row.image_light_url ?? row.image_url ?? "").trim();
-    const image_dark_url = String(row.image_dark_url ?? row.image_url ?? "").trim();
-    const image_url = String(row.image_url ?? image_light_url ?? image_dark_url).trim();
-    if (!id || !href || !image_url) continue;
+    const image_url = String(row.image_url ?? "").trim();
+    if (!href || !image_url) continue;
     const hrefOk =
       href_type === "internal" ? isAllowedInternalPath(href) : isAllowedExternalUrl(href);
     if (!hrefOk) continue;
-    if (
-      !isAllowedAnnouncementImageUrl(image_url) ||
-      !isAllowedAnnouncementImageUrl(image_light_url) ||
-      !isAllowedAnnouncementImageUrl(image_dark_url)
-    ) {
-      continue;
-    }
-    out.push({
-      id,
-      href,
-      href_type,
-      image_url,
-      image_light_url: image_light_url || image_url,
-      image_dark_url: image_dark_url || image_url,
-    });
+    if (!isAllowedAnnouncementImageUrl(image_url)) continue;
+    seen.add(id);
+    out.push({ id, href, href_type, image_url });
   }
   return out;
 }
 
-export function pickShopAnnouncementImage(
-  slide: ShopAnnouncementItem,
-  appearance: "light" | "dark",
-): string {
-  return appearance === "dark" ? slide.image_dark_url : slide.image_light_url;
+export function mergeShopAnnouncementItems(
+  ...groups: ShopAnnouncementItem[][]
+): ShopAnnouncementItem[] {
+  const seen = new Set<string>();
+  const out: ShopAnnouncementItem[] = [];
+  for (const group of groups) {
+    for (const item of group) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
-/** LCP-first warm: first slide immediately, then the rest (shop home / mini app). */
-export function warmShopAnnouncementImages(
-  slides: ShopAnnouncementItem[],
-  appearance: "light" | "dark" = "light",
-): void {
+/** LCP-first warm: first slide immediately, then neighbors (current theme already baked into image_url). */
+export function warmShopAnnouncementImages(slides: ShopAnnouncementItem[]): void {
   if (!slides.length || typeof window === "undefined") return;
-  const first = pickShopAnnouncementImage(slides[0]!, appearance);
-  warmImageUrl(first);
-  const alt =
-    appearance === "dark" ? slides[0]!.image_light_url : slides[0]!.image_dark_url;
-  if (alt !== first) warmImageUrl(alt);
+  warmImageUrl(slides[0]!.image_url);
   if (slides.length > 1) {
     warmImageUrls(
-      slides.slice(1).flatMap((s) => [s.image_light_url, s.image_dark_url]),
-      (slides.length - 1) * 2,
+      slides.slice(1).map((s) => s.image_url),
+      slides.length - 1,
     );
   }
 }
 
-export function warmShopAnnouncementImagesFromCache(
-  raw: ShopAnnouncementsResponse | null | undefined,
-  appearance: "light" | "dark" = "light",
-): void {
-  warmShopAnnouncementImages(parseShopAnnouncementItems(raw), appearance);
+export function warmShopAnnouncementImagesFromList(slides: ShopAnnouncementItem[]): void {
+  warmShopAnnouncementImages(slides);
 }

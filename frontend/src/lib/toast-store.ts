@@ -5,13 +5,17 @@
  * newest prepended, up to ~2 visible, older ones stack/exit with motion.
  */
 
+import type { ReactNode } from "react";
+
 type ToastType = "success" | "error" | "info" | "warning";
 
 export type ToastItem = {
   id: string;
+  /** Plain text for dedupe / screen readers when ``content`` is set. */
   message: string;
   type: ToastType;
   duration: number;
+  content?: ReactNode;
 };
 
 type Listener = () => void;
@@ -81,11 +85,12 @@ export function showToast(
   duration = 2200,
   dedupeKey?: string,
   skipDedupe = false,
+  content?: ReactNode,
 ) {
   const text = (message || "").trim();
-  if (!text) return;
+  if (!text && !content) return;
 
-  const fingerprint = `${type}:${text}`;
+  const fingerprint = `${type}:${text || dedupeKey || "rich"}`;
   const key = (dedupeKey || "").trim() || fingerprint;
   const windowMs =
     key.startsWith("order-status:") || key.startsWith("order-failed:") || key.startsWith("order-created:")
@@ -101,7 +106,7 @@ export function showToast(
 
   toastSeq += 1;
   const id = `t${toastSeq}-${Math.random().toString(36).slice(2, 8)}`;
-  activeToasts = [{ id, message: text, type, duration }, ...activeToasts];
+  activeToasts = [{ id, message: text, type, duration, content }, ...activeToasts];
   emit();
 
   // Keep stack short like premium-service (trim after paint).

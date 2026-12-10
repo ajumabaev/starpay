@@ -24,81 +24,19 @@ def _cache_key(user_id: int) -> str:
     return _CACHE_KEY.format(user_id=int(user_id))
 
 
-def _normalize_locale(locale: str | None) -> str:
-    raw = (locale or "en").strip().lower().replace("_", "-")
-    primary = raw.split("-", 1)[0] if raw else "en"
-    return primary if primary in {"en", "ru", "uz"} else "en"
-
-
-def _format_premium_display(months: int, locale: str) -> str:
-    m = int(months or 0)
-    if locale == "ru":
-        from .prize_leaderboard_notifications import _format_channel_premium_ru
-
-        return _format_channel_premium_ru(m)
-    if m == 12:
-        return "1 year Premium" if locale == "en" else "1 yil Premium"
-    if m == 6:
-        return "6 months Premium" if locale == "en" else "6 oy Premium"
-    if m == 3:
-        return "3 months Premium" if locale == "en" else "3 oy Premium"
-    if m == 1:
-        return "1 month Premium" if locale == "en" else "1 oy Premium"
-    if m > 0:
-        return (
-            f"{m} months Premium"
-            if locale == "en"
-            else f"{m} oy Premium"
-        )
-    return ""
-
-
-def _prize_item_kind_prefix(kind: str, locale: str) -> str:
+def _award_eligible_for_toast(award: PrizeAward) -> bool:
     from .models import PrizeSlotConfig
 
-    if kind == PrizeSlotConfig.KIND_GIFT:
-        if locale == "ru":
-            return "подарок"
-        if locale == "uz":
-            return "sovg‘a"
-        return "gift"
-    if kind == PrizeSlotConfig.KIND_NFT:
-        return "NFT"
-    return ""
-
-
-def _with_kind_prefix(*, kind: str, locale: str, detail: str) -> str:
-    label = (detail or "").strip()
-    if not label:
-        return ""
-    prefix = _prize_item_kind_prefix(kind, locale)
-    if not prefix:
-        return label[:80]
-    return f"{prefix} {label}"[:96]
-
-
-def format_award_prize_display(award: PrizeAward, *, locale: str | None) -> str:
-    """Client-facing single-line prize label (no HTML)."""
-    from .models import PrizeSlotConfig
-
-    loc = _normalize_locale(locale)
     kind = award.kind
     if kind == PrizeSlotConfig.KIND_STARS:
-        amount = int(award.stars_amount or 0)
-        return f"{amount} ⭐" if amount > 0 else ""
+        return int(award.stars_amount or 0) > 0
     if kind == PrizeSlotConfig.KIND_PREMIUM:
-        return _format_premium_display(int(award.premium_months or 0), loc)
-    if kind == PrizeSlotConfig.KIND_GIFT and award.telegram_gift_id:
-        gift = award.telegram_gift
-        if gift is not None:
-            title = (gift.resolve_title(loc) or gift.resolve_title("en") or "").strip()
-            return _with_kind_prefix(kind=kind, locale=loc, detail=title)
-        return ""
-    if kind == PrizeSlotConfig.KIND_NFT and award.nft_asset_id:
-        asset = award.nft_asset
-        slug = (getattr(asset, "slug", None) or "").strip()
-        return _with_kind_prefix(kind=kind, locale=loc, detail=slug)
-    return ""
+        return True
+    if kind == PrizeSlotConfig.KIND_GIFT:
+        return bool(award.telegram_gift_id)
+    if kind == PrizeSlotConfig.KIND_NFT:
+        return bool(award.nft_asset_id)
+    return False
 
 
 def _was_absent_since_week_end(*, last_miniapp_at: datetime | None, week_ends_at: datetime) -> bool:
@@ -142,8 +80,7 @@ def _find_unacked_award(
         .order_by("-contest_week__ends_at", "place")
     )
     for award in qs[:8]:
-        prize = format_award_prize_display(award, locale=user.locale)
-        if not prize:
+        if not _award_eligible_for_toast(award):
             continue
         week = award.contest_week
         if not _was_absent_since_week_end(
@@ -155,13 +92,18 @@ def _find_unacked_award(
     return None
 
 
-def _payload_for_award(award: PrizeAward, *, locale: str | None) -> dict[str, Any]:
-    prize = format_award_prize_display(award, locale=locale)
-    return {
+def _payload_for_award(award: PrizeAward) -> dict[str, Any]:
+    """Structured fields only — Mini App owns all toast copy."""
+    from .models import PrizeSlotConfig
+
+    payload: dict[str, Any] = {
         "week_key": award.contest_week.week_key,
         "place": int(award.place),
-        "prize": prize,
+        "prize_kind": str(award.kind or ""),
     }
+    if award.kind == PrizeSlotConfig.KIND_STARS:
+        payload["stars_amount"] = int(award.stars_amount or 0)
+    return payload
 
 
 def stash_prize_win_toast_before_session_touch(user: User) -> None:
@@ -171,8 +113,7 @@ def stash_prize_win_toast_before_session_touch(user: User) -> None:
         award = _find_unacked_award(user, now=now, last_activity_at=user.last_miniapp_at)
         if not award:
             return
-        payload = _payload_for_award(award, locale=user.locale)
-        cache.set(_cache_key(user.id), payload, timeout=_CACHE_SECONDS)
+        cache.set(_cache_key(user.id), _payload_for_award(award), timeout=_CACHE_SECONDS)
     except Exception:  # noqa: BLE001
         logger.exception("prize_win_toast_stash_failed user_id=%s", user.id)
 
@@ -181,14 +122,14 @@ def get_pending_prize_win_toast(user: User) -> dict[str, Any] | None:
     """Return pending win toast payload or ``None``."""
     try:
         cached = cache.get(_cache_key(user.id))
-        if isinstance(cached, dict) and cached.get("week_key") and cached.get("prize"):
+        if isinstance(cached, dict) and cached.get("week_key") and cached.get("prize_kind"):
             return cached
 
         now = dj_timezone.now()
         award = _find_unacked_award(user, now=now, last_activity_at=user.last_miniapp_at)
         if not award:
             return None
-        return _payload_for_award(award, locale=user.locale)
+        return _payload_for_award(award)
     except Exception:  # noqa: BLE001
         logger.exception("prize_win_toast_get_failed user_id=%s", user.id)
         return None

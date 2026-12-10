@@ -5,6 +5,7 @@ import type { Icon } from "@phosphor-icons/react";
 import {
   ArrowDown,
   ArrowUp,
+  Crown,
   Gift,
   ShoppingBag,
   SlidersHorizontal,
@@ -13,6 +14,7 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react";
 
+import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { ActionSheet } from "@/components/ui/action-sheet";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
@@ -54,6 +56,12 @@ const KIND_VISUALS: Record<InventoryHistoryKind, { Icon: Icon; iconBoxClass: str
   bought: { Icon: ShoppingBag, iconBoxClass: "bg-orange-500/15 text-orange-400" },
   withdrawn: { Icon: ArrowUp, iconBoxClass: "bg-destructive/15 text-destructive" },
   missing: { Icon: WarningCircle, iconBoxClass: "bg-destructive/15 text-destructive" },
+  credited: { Icon: Gift, iconBoxClass: "bg-emerald-500/15 text-emerald-500" },
+  withdraw_started: { Icon: ArrowUp, iconBoxClass: "bg-ping-warn/15 text-ping-warn" },
+  withdraw_failed: { Icon: WarningCircle, iconBoxClass: "bg-destructive/15 text-destructive" },
+  redeem_started: { Icon: Crown, iconBoxClass: "bg-ping-warn/15 text-ping-warn" },
+  redeemed: { Icon: Crown, iconBoxClass: "bg-emerald-500/15 text-emerald-500" },
+  redeem_failed: { Icon: WarningCircle, iconBoxClass: "bg-destructive/15 text-destructive" },
 };
 
 function InventoryHistoryKindIcon({
@@ -201,7 +209,11 @@ export function InventoryHistoryCard({
       : priceStars != null
         ? formatCrypto(String(priceStars))
         : "";
-  const previewSrc = event.slug ? nftPreviewProxyUrl(event.slug) : event.preview_url || "";
+  const itemType = event.item_type || "nft";
+  const previewSrc =
+    itemType === "nft" && event.slug
+      ? nftPreviewProxyUrl(event.slug)
+      : (event.preview_url || "").trim();
   const failed = inventoryHistoryIsFailed(event);
 
   return (
@@ -218,6 +230,13 @@ export function InventoryHistoryCard({
         <InventoryHistoryKindIcon kind={event.kind} />
         {previewSrc ? (
           <InventoryHistoryPreview src={previewSrc} className="h-9 w-9 rounded-[8px]" loading="lazy" />
+        ) : itemType === "premium" ? (
+          <span
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-surface-elevated text-primary"
+            aria-hidden
+          >
+            <CrownIcon className="h-5 w-5" color="currentColor" />
+          </span>
         ) : (
           <span className="h-9 w-9 shrink-0 rounded-[8px] bg-surface-elevated" aria-hidden />
         )}

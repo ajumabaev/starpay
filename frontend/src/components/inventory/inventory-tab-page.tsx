@@ -1,6 +1,6 @@
 "use client";
 
-import { ClockCounterClockwise, Cube, Gift } from "@phosphor-icons/react";
+import { ClockCounterClockwise, Crown, Cube, Gift } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -18,6 +18,8 @@ import {
 } from "@/components/inventory/inventory-history-card";
 import type { InventoryDepositInfo } from "@/lib/inventory-deposit";
 import type { InventoryGiftItem, InventoryGiftsPage } from "@/lib/inventory-gifts";
+import type { InventoryPremiumGrant, InventoryPremiumPage } from "@/lib/inventory-premium";
+import { premiumPeriodLabel } from "@/lib/i18n";
 import type { InventoryHistoryEvent } from "@/lib/inventory-history-ui";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
@@ -45,7 +47,7 @@ import { fetchQueryCache, writeQueryCache } from "@/lib/query-cache";
 import { seedInventoryDetailCache } from "@/lib/warm-app-data";
 import { warmImageUrl, warmImageUrls } from "@/lib/warm-media";
 
-export type InventoryTab = "owned" | "gifts" | "history";
+export type InventoryTab = "owned" | "gifts" | "premium" | "history";
 
 type DepositInfo = InventoryDepositInfo;
 type HistoryPage = { items: InventoryHistoryEvent[]; total: number };
@@ -67,10 +69,11 @@ function csv(values: string[]) {
 }
 
 export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
-  const { locale, user, publicConfig } = useAuth();
+  const { locale, user, publicConfig, refreshMe } = useAuth();
   const router = useRouter();
   const t = dictionaries[locale];
   const nftEnabled = Boolean(publicConfig?.nft_inventory_enabled);
+  const premiumTabUnlocked = Boolean(user?.inventory_premium_unlocked);
   const [filters, setFilters] = useState<NftCatalogFilters>(DEFAULT_FILTERS);
   const [debouncedQ, setDebouncedQ] = useState("");
   const [facets, setFacets] = useState<NftCatalogFacets>({
@@ -91,10 +94,15 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
 
   useEffect(() => {
     if (nftEnabled) return;
-    if (tab === "owned" || tab === "history") {
+    if (tab === "owned") {
       router.replace("/inventory/gifts");
     }
   }, [nftEnabled, router, tab]);
+
+  useEffect(() => {
+    if (premiumTabUnlocked || tab !== "premium") return;
+    router.replace("/inventory/gifts");
+  }, [premiumTabUnlocked, router, tab]);
 
   useEffect(() => {
     if (!(tab === "owned" && nftEnabled)) return;
@@ -161,9 +169,17 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     return { items: data.items || [], total: Number(data.total) || 0 };
   }, []);
 
-  const showGifts = tab === "gifts" || !nftEnabled;
+  const fetchPremiumPage = useCallback(async (page: number, pageSize: number) => {
+    const data = await apiFetch<InventoryPremiumPage>(
+      `/inventory/premium?page=${page}&page_size=${pageSize}`,
+    );
+    return { items: data.items || [], total: Number(data.total) || 0 };
+  }, []);
+
+  const showGifts = tab === "gifts";
+  const showPremium = tab === "premium";
   const showOwned = tab === "owned" && nftEnabled;
-  const showHistory = tab === "history" && nftEnabled;
+  const showHistory = tab === "history";
 
   const owned = useInfinitePagedQuery<NftListing>({
     key: showOwned ? ownedKey : null,
@@ -180,6 +196,13 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     fetchPage: fetchGiftsPage,
     getItemId: (item) => item.id,
   });
+  const premium = useInfinitePagedQuery<InventoryPremiumGrant>({
+    key: showPremium ? "inventory:premium" : null,
+    pageSize: 24,
+    staleMs: 60_000,
+    fetchPage: fetchPremiumPage,
+    getItemId: (item) => item.id,
+  });
   const history = useInfinitePagedQuery<InventoryHistoryEvent>({
     key: showHistory ? "inventory:history" : null,
     pageSize: 20,
@@ -187,33 +210,60 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     fetchPage: fetchHistoryPage,
     getItemId: (item) => item.id,
   });
-  const activeQuery = showOwned ? owned : showHistory ? history : gifts;
+  const activeQuery = showOwned
+    ? owned
+    : showHistory
+      ? history
+      : showPremium
+        ? premium
+        : gifts;
 
-  useDomainEventReload(INVENTORY_DOMAIN_EVENTS, activeQuery.reload, {
-    scope: "inventory",
-    debounceMs: 180,
-    invalidatePrefix: showOwned
-      ? "inventory:"
-      : showHistory
-        ? "inventory:history"
-        : "inventory:gifts",
-  });
+  useDomainEventReload(
+    INVENTORY_DOMAIN_EVENTS,
+    () => {
+      void activeQuery.reload();
+      if (!user?.inventory_premium_unlocked) void refreshMe();
+    },
+    {
+      scope: "inventory",
+      debounceMs: 180,
+      invalidatePrefix: showOwned
+        ? "inventory:"
+        : showHistory
+          ? "inventory:history"
+          : showPremium
+            ? "inventory:premium"
+            : "inventory:gifts",
+    },
+  );
 
   useEffect(() => {
     if (activeQuery.error) showApiErrorToast(activeQuery.error, locale);
   }, [activeQuery.error, locale]);
 
-  usePageOnboardingReady(
-    showOwned ? "/inventory/owned" : showHistory ? "/inventory/history" : "/inventory/gifts",
-    showOwned ? !owned.loading : showHistory ? !history.loading : !gifts.loading,
-    {
-      emptyList: showOwned
-        ? !owned.loading && owned.items.length === 0
-        : showHistory
-          ? !history.loading && history.items.length === 0
-          : !gifts.loading && gifts.items.length === 0,
-    },
-  );
+  const onboardingPage = showOwned
+    ? "/inventory/owned"
+    : showHistory
+      ? "/inventory/history"
+      : showPremium
+        ? "/inventory/premium"
+        : "/inventory/gifts";
+  const onboardingLoading = showOwned
+    ? owned.loading
+    : showHistory
+      ? history.loading
+      : showPremium
+        ? premium.loading
+        : gifts.loading;
+  const onboardingEmpty = showOwned
+    ? !owned.loading && owned.items.length === 0
+    : showHistory
+      ? !history.loading && history.items.length === 0
+      : showPremium
+        ? !premium.loading && premium.items.length === 0
+        : !gifts.loading && gifts.items.length === 0;
+
+  usePageOnboardingReady(onboardingPage, !onboardingLoading, { emptyList: onboardingEmpty });
 
   useEffect(() => {
     if (tab !== "owned" || owned.items.length === 0) return;
@@ -237,14 +287,29 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
   });
 
   const tabItems = useMemo(() => {
-    const giftsTab = { id: "gifts", href: "/inventory/gifts", label: t.inventoryTabGifts };
-    if (!nftEnabled) return [giftsTab];
-    return [
-      { id: "owned", href: "/inventory/owned", label: t.inventoryTabOwned },
-      giftsTab,
-      { id: "history", href: "/inventory/history", label: t.inventoryTabHistory },
-    ];
-  }, [nftEnabled, t.inventoryTabGifts, t.inventoryTabHistory, t.inventoryTabOwned]);
+    const core = [{ id: "gifts", href: "/inventory/gifts", label: t.inventoryTabGifts }];
+    if (premiumTabUnlocked) {
+      core.push({
+        id: "premium",
+        href: "/inventory/premium",
+        label: t.inventoryTabPremium,
+      });
+    }
+    core.push({
+      id: "history",
+      href: "/inventory/history",
+      label: t.inventoryTabHistory,
+    });
+    if (!nftEnabled) return core;
+    return [{ id: "owned", href: "/inventory/owned", label: t.inventoryTabOwned }, ...core];
+  }, [
+    nftEnabled,
+    premiumTabUnlocked,
+    t.inventoryTabGifts,
+    t.inventoryTabHistory,
+    t.inventoryTabOwned,
+    t.inventoryTabPremium,
+  ]);
 
   return (
     <>
@@ -278,6 +343,15 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
             loadingMore={history.loadingMore}
             hasMore={history.hasMore}
             sentinelRef={history.sentinelRef}
+          />
+        ) : showPremium ? (
+          <OwnedPremium
+            items={premium.items}
+            loading={premium.loading}
+            loadingMore={premium.loadingMore}
+            hasMore={premium.hasMore}
+            sentinelRef={premium.sentinelRef}
+            emptyLabel={t.inventoryPremiumEmpty}
           />
         ) : (
           <OwnedGifts
@@ -363,6 +437,81 @@ function OwnedInventory({
         </div>
       )}
     </>
+  );
+}
+
+function OwnedPremium({
+  items,
+  loading,
+  loadingMore,
+  hasMore,
+  sentinelRef,
+  emptyLabel,
+}: {
+  items: InventoryPremiumGrant[];
+  loading: boolean;
+  loadingMore: boolean;
+  hasMore: boolean;
+  sentinelRef: (node: HTMLDivElement | null) => void;
+  emptyLabel: string;
+}) {
+  const { locale } = useAuth();
+  const t = dictionaries[locale];
+
+  if (loading && items.length === 0) {
+    return (
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="aspect-[4/3] rounded-[14px]" />
+        ))}
+      </div>
+    );
+  }
+  if (!loading && items.length === 0) {
+    return <InventoryEmpty icon={<Crown size={34} weight="duotone" />} copy={emptyLabel} />;
+  }
+
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {items.map((item) => (
+        <PremiumGrantCard
+          key={item.id}
+          item={item}
+          label={premiumPeriodLabel(t, item.premium_months)}
+          sourceLabel={item.source === "prize" ? t.productPremium : item.source}
+        />
+      ))}
+      {loadingMore ? <Skeleton className="aspect-[4/3] rounded-[14px]" /> : null}
+      <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
+    </div>
+  );
+}
+
+function PremiumGrantCard({
+  item,
+  label,
+  sourceLabel,
+}: {
+  item: InventoryPremiumGrant;
+  label: string;
+  sourceLabel: string;
+}) {
+  return (
+    <article
+      className={cn(
+        "flex flex-col overflow-hidden rounded-[14px] bg-surface p-4",
+        item.status === "redeeming" && "opacity-80",
+      )}
+    >
+      <span
+        className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-surface-elevated text-primary"
+        aria-hidden
+      >
+        <Crown size={26} weight="fill" />
+      </span>
+      <p className="truncate text-sm font-semibold text-foreground">{label}</p>
+      <p className="mt-1 text-[11px] font-medium text-muted-foreground">{sourceLabel}</p>
+    </article>
   );
 }
 

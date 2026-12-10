@@ -15,11 +15,16 @@ import {
 } from "@/lib/quote-cache";
 import type { ReferralSummary, RewardsBalance } from "@/lib/rewards";
 import type { SpendGiftsResponse } from "@/lib/spend-gifts";
-import { shopAnnouncementsCacheKey } from "@/lib/hooks/use-shop-announcements";
+import { readStoredThemeMode, resolveEffectiveTheme } from "@/lib/app-theme";
+import {
+  shopAnnouncementsCacheKey,
+  shopAnnouncementsFetchPath,
+} from "@/lib/hooks/use-shop-announcements";
 import { getCurrentLocale } from "@/lib/locale-preference";
 import {
-  warmShopAnnouncementImagesFromCache,
-  type ShopAnnouncementsResponse,
+  parseShopAnnouncementItems,
+  warmShopAnnouncementImagesFromList,
+  type ShopAnnouncementsPagedResponse,
 } from "@/lib/shop-announcements";
 import type { SubscriptionPlansResponse, SubscriptionsMe } from "@/lib/subscriptions";
 import type { TasksPage } from "@/lib/tasks";
@@ -75,16 +80,29 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
  * Home buy-flow warm — fire-and-forget after splash gate.
  * Pages use skeletons + useCachedQuery; this only pre-fills the query cache.
  */
+function shopAnnouncementWarmAppearance(): "light" | "dark" {
+  return resolveEffectiveTheme(readStoredThemeMode());
+}
+
+/** Silent cache warm after locale/theme change (banner refetches from cache). */
+export function prefetchShopAnnouncements(locale?: string): void {
+  void warmShopAnnouncementsForLocale(locale || getCurrentLocale()).catch(() => undefined);
+}
+
+function warmShopAnnouncementsForLocale(locale: string): Promise<unknown> {
+  const appearance = shopAnnouncementWarmAppearance();
+  const loc = (locale || getCurrentLocale()).slice(0, 2);
+  return fetchQueryCache(shopAnnouncementsCacheKey(loc, appearance), () =>
+    apiFetch<ShopAnnouncementsPagedResponse>(shopAnnouncementsFetchPath(loc, appearance)),
+  ).then((data) => {
+    warmShopAnnouncementImagesFromList(parseShopAnnouncementItems(data.items));
+  });
+}
+
 function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
   const configVersion = opts.configVersion;
   const authed = opts.userId != null;
-  void fetchQueryCache(shopAnnouncementsCacheKey(getCurrentLocale()), () =>
-    apiFetch<ShopAnnouncementsResponse>("/public/shop-announcements"),
-  )
-    .then((data) => {
-      warmShopAnnouncementImagesFromCache(data);
-    })
-    .catch(() => undefined);
+  void warmShopAnnouncementsForLocale(getCurrentLocale()).catch(() => undefined);
   const packagesPromise = fetchQueryCache("home:packages", () =>
     apiFetch<PackagesPayload>("/packages"),
   ).catch(() => undefined);
@@ -233,13 +251,7 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   };
 
   if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
-    run(() =>
-      fetchQueryCache(shopAnnouncementsCacheKey(locale), () =>
-        apiFetch<ShopAnnouncementsResponse>("/public/shop-announcements"),
-      ).then((data) => {
-        warmShopAnnouncementImagesFromCache(data);
-      }),
-    );
+    run(() => warmShopAnnouncementsForLocale(locale));
     if (userKey != null) {
       run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
       run(() =>

@@ -3655,6 +3655,130 @@ class UserGift(models.Model):
         return f"gift:{self.telegram_gift_id} · {self.status}"
 
 
+class UserGiftEvent(models.Model):
+    """Gift inventory timeline — credit, withdraw, errors (parallel to UserNftEvent)."""
+
+    KIND_CREDITED = "credited"
+    KIND_WITHDRAW_STARTED = "withdraw_started"
+    KIND_WITHDRAWN = "withdrawn"
+    KIND_WITHDRAW_FAILED = "withdraw_failed"
+    KIND_CHOICES = (
+        (KIND_CREDITED, _("Credited")),
+        (KIND_WITHDRAW_STARTED, _("Withdraw started")),
+        (KIND_WITHDRAWN, _("Withdrawn")),
+        (KIND_WITHDRAW_FAILED, _("Withdraw failed")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="gift_events")
+    user_gift = models.ForeignKey(
+        UserGift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="events",
+    )
+    gift_row_id = models.UUIDField(db_index=True)
+    catalog_gift_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    title_snapshot = models.CharField(max_length=128, blank=True, default="")
+    kind = models.CharField(max_length=24, choices=KIND_CHOICES, db_index=True)
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "User gift event"
+        verbose_name_plural = "User gift events"
+        indexes = [models.Index(fields=["user", "-created_at"])]
+
+
+class UserPremiumGrant(models.Model):
+    """Premium months held in inventory (prize / admin) until redeemed manually."""
+
+    SOURCE_PRIZE = "prize"
+    SOURCE_ADMIN = "admin"
+    SOURCE_CHOICES = (
+        (SOURCE_PRIZE, _("Prize leaderboard")),
+        (SOURCE_ADMIN, _("Admin")),
+    )
+
+    STATUS_IN_INVENTORY = "in_inventory"
+    STATUS_REDEEMING = "redeeming"
+    STATUS_REDEEMED = "redeemed"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = (
+        (STATUS_IN_INVENTORY, _("In inventory")),
+        (STATUS_REDEEMING, _("Redeeming")),
+        (STATUS_REDEEMED, _("Redeemed")),
+        (STATUS_FAILED, _("Failed")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="premium_grants")
+    premium_months = models.PositiveSmallIntegerField(
+        choices=PrizeSlotConfig.PREMIUM_MONTHS_CHOICES,
+    )
+    source = models.CharField(max_length=16, choices=SOURCE_CHOICES, default=SOURCE_PRIZE, db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_IN_INVENTORY,
+        db_index=True,
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    prize_award = models.OneToOneField(
+        "PrizeAward",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="premium_grant",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "User premium grant"
+        verbose_name_plural = "User premium grants"
+        indexes = [models.Index(fields=["user", "status"])]
+
+
+class UserPremiumEvent(models.Model):
+    """Premium inventory timeline."""
+
+    KIND_CREDITED = "credited"
+    KIND_REDEEM_STARTED = "redeem_started"
+    KIND_REDEEMED = "redeemed"
+    KIND_REDEEM_FAILED = "redeem_failed"
+    KIND_CHOICES = (
+        (KIND_CREDITED, _("Credited")),
+        (KIND_REDEEM_STARTED, _("Redeem started")),
+        (KIND_REDEEMED, _("Redeemed")),
+        (KIND_REDEEM_FAILED, _("Redeem failed")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="premium_events")
+    grant = models.ForeignKey(
+        UserPremiumGrant,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="events",
+    )
+    grant_row_id = models.UUIDField(db_index=True)
+    premium_months = models.PositiveSmallIntegerField(default=0)
+    kind = models.CharField(max_length=24, choices=KIND_CHOICES, db_index=True)
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "User premium event"
+        verbose_name_plural = "User premium events"
+        indexes = [models.Index(fields=["user", "-created_at"])]
+
+
 class PrizeAward(models.Model):
     """One payout row per user×week×place for the prize leaderboard."""
 

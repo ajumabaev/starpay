@@ -95,7 +95,7 @@ class ShopAnnouncementSyncTests(TestCase):
         self.assertEqual(items[0]["href"], "https://t.me/example")
         self.assertEqual(items[0]["href_type"], "external")
         self.assertTrue(items[0]["image_url"])
-        self.assertTrue(items[0]["image_light_url"])
+        self.assertNotIn("image_light_url", items[0])
         frame = ShopAnnouncementFrame.objects.get(app_config=self.cfg)
         self.assertEqual((frame.media.metadata or {}).get("source"), "shop_announcement")
         self.assertTrue((frame.media.file.name or "").startswith("library/"))
@@ -199,3 +199,17 @@ class ShopAnnouncementLocaleThemeTests(TestCase):
         )
         self.assertEqual(resolve_frame_media(self.frame, "ru", "dark").pk, self.media_dark.pk)
         self.assertEqual(resolve_frame_media(self.frame, "en", "light").pk, self.media_en.pk)
+
+    def test_api_items_single_theme_url(self):
+        from apps.core.deposit_gift_guide import _media_public_url
+        from apps.core.shop_announcements import paginate_shop_announcement_items
+
+        light = shop_announcement_api_items(self.cfg, locale="ru", appearance="light")
+        dark = shop_announcement_api_items(self.cfg, locale="ru", appearance="dark")
+        self.assertEqual(len(light), 1)
+        self.assertEqual(light[0]["image_url"], _media_public_url(self.media_ru))
+        self.assertEqual(dark[0]["image_url"], _media_public_url(self.media_dark))
+        self.assertNotIn("image_dark_url", light[0])
+        page = paginate_shop_announcement_items(light, page=1, page_size=1)
+        self.assertEqual(page["total"], 1)
+        self.assertFalse(page["has_more"])

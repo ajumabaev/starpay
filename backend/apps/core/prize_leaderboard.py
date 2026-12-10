@@ -309,6 +309,19 @@ def fulfill_award(award_id) -> PrizeAward:
                     "updated_at",
                 ]
             )
+            try:
+                from .inventory_tracking import record_gift_credited
+
+                locale = (getattr(award.user, "locale", None) or "en").lower()[:2]
+                record_gift_credited(
+                    user_gift=user_gift,
+                    locale=locale,
+                    source=UserGift.SOURCE_PRIZE,
+                    week_key=award.contest_week.week_key,
+                    place=award.place,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("prize_gift_event_failed award=%s", award.pk)
             return award
 
         if award.kind == PrizeAward.KIND_NFT:
@@ -356,15 +369,30 @@ def fulfill_award(award_id) -> PrizeAward:
             return award
 
         if award.kind == PrizeAward.KIND_PREMIUM:
-            # Display-only prize: shown on the board, not stored in any inventory.
             months = int(award.premium_months or 0)
-            award.status = PrizeAward.STATUS_SKIPPED
-            award.failure_code = "DISPLAY_ONLY"
-            award.failure_reason = (
-                f"premium {months}m is display-only (no inventory grant)"
-                if months
-                else "premium is display-only (no inventory grant)"
+            if months not in {3, 6, 12}:
+                award.status = PrizeAward.STATUS_FAILED
+                award.failure_code = "INVALID_PREMIUM_MONTHS"
+                award.failure_reason = f"unsupported premium_months={months}"
+                award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+                return award
+            from .inventory_tracking import record_premium_grant
+            from .models import UserPremiumGrant
+
+            if UserPremiumGrant.objects.filter(prize_award=award).exists():
+                award.status = PrizeAward.STATUS_INVENTORY
+                award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
+                return award
+            record_premium_grant(
+                user=award.user,
+                months=months,
+                source=UserPremiumGrant.SOURCE_PRIZE,
+                prize_award=award,
+                metadata={"week_key": award.contest_week.week_key, "place": award.place},
             )
+            award.status = PrizeAward.STATUS_INVENTORY
+            award.failure_code = ""
+            award.failure_reason = ""
             award.save(update_fields=["status", "failure_code", "failure_reason", "updated_at"])
             return award
 
