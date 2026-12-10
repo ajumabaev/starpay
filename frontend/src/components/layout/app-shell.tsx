@@ -13,6 +13,7 @@ import { DesktopMainBottomCta } from "@/components/layout/desktop-main-bottom-ct
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
 import { OnboardingProvider } from "@/components/onboarding/onboarding-provider";
+import { PrizeWeekWinToast } from "@/components/prize-week-win-toast";
 import { PaymentMethodSheet } from "@/components/payments/payment-method-sheet";
 import { RouteWarmup } from "@/components/route-warmup";
 import { ScrollToTopOnNavigate } from "@/components/scroll-to-top-on-navigate";
@@ -93,6 +94,7 @@ export function AppShell({
           />
         ) : null}
         <OnboardingProvider />
+        <PrizeWeekWinToast />
         <ChannelSubscribeSheet />
         <PaymentMethodSheet />
         <div

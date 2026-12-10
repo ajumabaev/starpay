@@ -621,6 +621,12 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   if (pathname === "/me" && method === "GET") {
     return MOCK_ME as T;
   }
+  if (pathname === "/me/prize-week-win" && method === "GET") {
+    return { pending: false } as T;
+  }
+  if (pathname === "/me/prize-week-win/ack" && method === "POST") {
+    return { ok: true } as T;
+  }
   if (pathname === "/me" && method === "PATCH") {
     if (typeof body.preferred_currency === "string") {
       MOCK_ME.preferred_currency = body.preferred_currency;

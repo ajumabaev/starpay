@@ -98,6 +98,10 @@ class OnboardingSyncIn(Schema):
     elements: list[str] = Field(default_factory=list)
 
 
+class PrizeWeekWinAckIn(Schema):
+    week_key: str
+
+
 class QuoteIn(Schema):
     asset: str = "STARS"
     fiat_currency: str = "UZS"
@@ -398,6 +402,9 @@ def _issue_telegram_login(
     from django.utils import timezone as dj_timezone
 
     now = dj_timezone.now()
+    from .prize_leaderboard_miniapp_toast import stash_prize_win_toast_before_session_touch
+
+    stash_prize_win_toast_before_session_touch(user)
     user.last_login = now
     user.last_miniapp_at = now
     user.save(update_fields=["last_login", "last_miniapp_at"])
@@ -459,6 +466,9 @@ def auth_refresh(request):
     from django.utils import timezone as dj_timezone
 
     now = dj_timezone.now()
+    from .prize_leaderboard_miniapp_toast import stash_prize_win_toast_before_session_touch
+
+    stash_prize_win_toast_before_session_touch(user)
     user.last_login = now
     user.last_miniapp_at = now
     user.save(update_fields=["last_login", "last_miniapp_at"])
@@ -995,6 +1005,27 @@ def sync_onboarding(request, payload: OnboardingSyncIn):
         user.onboarding_elements_seen = elements
         user.save(update_fields=["onboarding_pages_visited", "onboarding_elements_seen"])
     return {"pages": pages, "elements": elements}
+
+
+@router.get("/me/prize-week-win")
+def me_prize_week_win(request):
+    """Pending weekly-rating win toast after a closed week (Mini App return)."""
+    user = _require_user(request)
+    from .prize_leaderboard_miniapp_toast import get_pending_prize_win_toast
+
+    payload = get_pending_prize_win_toast(user)
+    if not payload:
+        return {"pending": False}
+    return {"pending": True, **payload}
+
+
+@router.post("/me/prize-week-win/ack")
+def me_prize_week_win_ack(request, payload: PrizeWeekWinAckIn):
+    user = _require_user(request, mutation=True)
+    from .prize_leaderboard_miniapp_toast import ack_prize_win_toast
+
+    ok = ack_prize_win_toast(user=user, week_key=payload.week_key)
+    return {"ok": ok}
 
 
 @router.get("/assets")

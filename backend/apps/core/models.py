@@ -3738,6 +3738,12 @@ class PrizeAward(models.Model):
     )
     failure_code = models.CharField(max_length=64, blank=True, default="")
     failure_reason = models.CharField(max_length=255, blank=True, default="")
+    miniapp_win_toast_ack_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="When the user dismissed the post-week win toast in the Mini App.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

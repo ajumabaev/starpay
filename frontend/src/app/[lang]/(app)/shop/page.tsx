@@ -16,6 +16,8 @@ import { cn } from "@/lib/cn";
 import { copyWithFeedback } from "@/lib/copy";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { useReferralSummary } from "@/lib/hooks/use-referral";
+import { useShopAnnouncements } from "@/lib/hooks/use-shop-announcements";
+import { useSpendGifts } from "@/lib/hooks/use-spend-gifts";
 import { dictionaries } from "@/lib/i18n";
 import { formatDecimal } from "@/lib/numbers";
 import { shareReferralLink } from "@/lib/referral-share";
@@ -32,11 +34,16 @@ export default function ShopHomePage() {
   const { locale, user } = useAuth();
   const t = dictionaries[locale];
   const { data: summary, loading: summaryLoading } = useReferralSummary(Boolean(user));
+  const { loading: announcementsLoading, data: announcementsData } = useShopAnnouncements();
+  const { loading: spendLoading, visible: spendVisible, data: spendData } = useSpendGifts();
   const [sharing, setSharing] = useState(false);
 
   const inviteLink = summary?.deep_link || "";
   const summaryBusy = Boolean(user) && summaryLoading && !summary;
-  usePageOnboardingReady("/shop", !summaryBusy);
+  const announcementsBusy = announcementsLoading && !announcementsData;
+  const spendBusy = Boolean(user) && spendVisible && spendLoading && !spendData;
+  const shopContentReady = !summaryBusy && !announcementsBusy && !spendBusy;
+  usePageOnboardingReady("/shop", shopContentReady);
   const actionsDisabled = summaryBusy || !inviteLink || sharing;
 
   const inviteHint = useMemo(() => {
