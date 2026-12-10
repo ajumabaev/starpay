@@ -15,6 +15,12 @@ from django.utils.translation import gettext_lazy as _
 from .broadcast_i18n import normalize_locale, open_starpay_reply_markup
 from .broadcast_send import is_bot_block_error, send_broadcast_text
 from .models import BuyOrder, User
+from .system_broadcast_runtime import (
+    get_system_broadcast_message,
+    record_system_broadcast_delivery,
+    render_system_broadcast_text,
+    system_reply_markup,
+)
 from .services import get_or_create_app_config, order_pending_ttl_minutes
 
 logger = logging.getLogger(__name__)
@@ -56,15 +62,15 @@ SYSTEM_UNPAID_REMINDER = SystemBroadcastCopy(
     title=str(_("Unpaid order reminder")),
     texts={
         "en": (
-            "💳 Your order <b>№{number}</b> is still waiting for payment. "
+            "💳 Your order <b>№{number}</b> is still waiting for payment.\n\n"
             "Open the app to finish checkout, we'll hold it a little longer."
         ),
         "ru": (
-            "💳 Заказ <b>№{number}</b> ещё ждёт оплату. "
+            "💳 Заказ <b>№{number}</b> ещё ждёт оплату.\n\n"
             "Откройте приложение и завершите оплату, немного времени ещё есть."
         ),
         "uz": (
-            "💳 <b>№{number}</b> buyurtmangiz hali to‘lovni kutmoqda. "
+            "💳 <b>№{number}</b> buyurtmangiz hali to‘lovni kutmoqda.\n\n"
             "Ilovani oching va to‘lovni yakunlang, biroz vaqt bor."
         ),
     },
@@ -76,14 +82,15 @@ SYSTEM_AUTO_CANCEL = SystemBroadcastCopy(
     texts={
         "en": (
             "Your order <b>№{number}</b> was cancelled automatically, "
-            "payment didn't arrive in time. ⏱️ You can place a new order anytime in the app."
+            "payment didn't arrive in time. ⏱️\n\n"
+            "You can place a new order anytime in the app."
         ),
         "ru": (
-            "Заказ <b>№{number}</b> автоматически отменён, оплата не поступила вовремя. ⏱️ "
+            "Заказ <b>№{number}</b> автоматически отменён, оплата не поступила вовремя. ⏱️\n\n"
             "Новый заказ можно оформить в приложении в любой момент."
         ),
         "uz": (
-            "<b>№{number}</b> buyurtma avtomatik bekor qilindi, to‘lov o‘z vaqtida kelmadi. ⏱️ "
+            "<b>№{number}</b> buyurtma avtomatik bekor qilindi, to‘lov o‘z vaqtida kelmadi. ⏱️\n\n"
             "Ilovada istalgan vaqtda yangi buyurtma berishingiz mumkin."
         ),
     },
@@ -95,15 +102,24 @@ SYSTEM_BROADCASTS: tuple[SystemBroadcastCopy, ...] = (
 )
 
 
+def _admin_preview_body(raw: str) -> str:
+    """Render Telegram HTML preview with a visible gap between headline and help lines."""
+    text = (raw or "").replace("{number}", "12345")
+    if "\n\n" in text:
+        head, tail = text.split("\n\n", 1)
+        return format_html("{}<br><br>{}", escape(head), escape(tail))
+    return escape(text)
+
+
 def system_broadcast_admin_html(copy: SystemBroadcastCopy) -> str:
     blocks = []
     for loc in ("en", "ru", "uz"):
-        raw = (copy.texts.get(loc) or "").replace("{number}", "12345")
+        raw = copy.texts.get(loc) or ""
         blocks.append(
             format_html(
                 "<p style=\"margin:0 0 8px\"><strong>{}</strong><br>{}</p>",
                 loc.upper(),
-                escape(raw),
+                _admin_preview_body(raw),
             )
         )
     return mark_safe("".join(blocks))
@@ -119,7 +135,14 @@ def system_broadcast_timing_help_text(*, ttl_minutes: int) -> str:
     ) % {"half": half, "ttl": ttl_minutes}
 
 
-def _bot_send_text(*, user: User, text: str, page_key: str) -> bool:
+def _bot_send_system_message(
+    *,
+    user: User,
+    system_key: str,
+    text: str,
+    page_key: str,
+    buy_order: BuyOrder | None = None,
+) -> bool:
     if not user.telegram_id:
         return False
     if not (text or "").strip():
@@ -131,16 +154,25 @@ def _bot_send_text(*, user: User, text: str, page_key: str) -> bool:
     if not token:
         return False
     locale = user.locale
+    db_message = get_system_broadcast_message(system_key)
+    reply_markup = (
+        system_reply_markup(db_message, locale=locale)
+        if db_message
+        else open_starpay_reply_markup(locale, page_key=page_key)
+    )
+    ok = False
+    err = ""
     try:
         send_broadcast_text(
             token=token,
             chat_id=int(user.telegram_id),
             text=text,
             parse_mode="HTML",
-            reply_markup=open_starpay_reply_markup(locale, page_key=page_key),
+            reply_markup=reply_markup,
         )
-        return True
+        ok = True
     except Exception as exc:  # noqa: BLE001
+        err = str(exc)[:200]
         if is_bot_block_error(exc):
             logger.info(
                 "order_system_broadcast_blocked user=%s tg=%s",
@@ -152,25 +184,57 @@ def _bot_send_text(*, user: User, text: str, page_key: str) -> bool:
                 "order_system_broadcast_failed user=%s tg=%s err=%s",
                 user.pk,
                 user.telegram_id,
-                str(exc)[:200],
+                err,
             )
-        return False
+    if db_message:
+        record_system_broadcast_delivery(
+            message=db_message,
+            user=user,
+            ok=ok,
+            buy_order=buy_order,
+            error_detail=err,
+        )
+    return ok
+
+
+def _render_order_system_text(copy: SystemBroadcastCopy, *, order: BuyOrder) -> str:
+    user = order.user
+    db_message = get_system_broadcast_message(copy.slug)
+    if db_message:
+        return render_system_broadcast_text(
+            db_message,
+            locale=user.locale,
+            number=order.number,
+        )
+    return copy.render(locale=user.locale, number=order.number)
 
 
 def send_unpaid_order_reminder(*, order: BuyOrder) -> bool:
     if not is_order_unpaid_reminder_eligible(order):
         return False
     user = order.user
-    text = SYSTEM_UNPAID_REMINDER.render(locale=user.locale, number=order.number)
-    return _bot_send_text(user=user, text=text, page_key="orders")
+    text = _render_order_system_text(SYSTEM_UNPAID_REMINDER, order=order)
+    return _bot_send_system_message(
+        user=user,
+        system_key=SYSTEM_UNPAID_REMINDER.slug,
+        text=text,
+        page_key="orders",
+        buy_order=order,
+    )
 
 
 def send_auto_cancelled_order_notice(*, order: BuyOrder) -> bool:
     if not is_ttl_auto_cancel_notice_eligible(order):
         return False
     user = order.user
-    text = SYSTEM_AUTO_CANCEL.render(locale=user.locale, number=order.number)
-    return _bot_send_text(user=user, text=text, page_key="stars")
+    text = _render_order_system_text(SYSTEM_AUTO_CANCEL, order=order)
+    return _bot_send_system_message(
+        user=user,
+        system_key=SYSTEM_AUTO_CANCEL.slug,
+        text=text,
+        page_key="stars",
+        buy_order=order,
+    )
 
 
 def process_pending_order_payment_reminders(*, limit: int = 100) -> dict[str, Any]:

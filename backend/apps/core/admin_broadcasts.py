@@ -6,8 +6,10 @@ from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect
+from django.db.models import Count, Q
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.admin import TabularInline
@@ -24,6 +26,8 @@ from .models import (
     BroadcastMessage,
     BroadcastMessageButton,
     BroadcastRun,
+    PrizeLeaderboardNotifyLog,
+    SystemBroadcastDelivery,
 )
 
 apply_admin_model_labels(
@@ -34,6 +38,8 @@ apply_admin_model_labels(
         BroadcastCampaignMessage,
         BroadcastRun,
         BroadcastDelivery,
+        SystemBroadcastDelivery,
+        PrizeLeaderboardNotifyLog,
     )
 )
 
@@ -183,36 +189,161 @@ class BroadcastMessageAdminForm(forms.ModelForm):
 @admin.register(BroadcastMessage, site=admin_site)
 class BroadcastMessageAdmin(UnfoldModelAdmin):
     form = BroadcastMessageAdminForm
-    list_display = ("id", "name", "content_type", "is_active", "parse_mode", "button_count", "updated_at")
-    list_filter = ("is_active", "content_type", "parse_mode")
-    search_fields = ("name", "text_en", "text_ru", "text_uz", "sticker_file_id")
-    ordering = ("-updated_at",)
-    inlines = (BroadcastMessageButtonInline,)
-    fieldsets = (
-        (None, {"fields": ("name", "is_active", "content_type")}),
-        (
-            _("Text"),
-            {
-                "fields": ("body", "parse_mode"),
-                "description": _("Tabs: English / Русский / Oʻzbekcha. Used when content type is Text."),
-            },
-        ),
-        (
-            _("Sticker"),
-            {
-                "fields": ("sticker_file_id",),
-                "description": _(
-                    "Used when content type is Sticker. Paste Telegram sticker file_id; text is not sent."
-                ),
-            },
-        ),
+    list_display = (
+        "id",
+        "name",
+        "message_kind",
+        "system_group",
+        "system_key",
+        "content_type",
+        "is_active",
+        "system_sent_count",
+        "updated_at",
     )
+    list_filter = ("message_kind", "system_group", "is_active", "content_type", "parse_mode")
+    search_fields = ("name", "system_key", "text_en", "text_ru", "text_uz", "sticker_file_id")
+    ordering = ("message_kind", "system_group", "system_key", "name")
+    inlines = (BroadcastMessageButtonInline,)
+    readonly_fields = (
+        "message_kind",
+        "system_key",
+        "system_group",
+        "schedule_notes",
+        "webapp_page_key",
+        "system_deliveries_link",
+        "created_at",
+        "updated_at",
+    )
+
+    @admin.display(description=_("Sent (system)"), ordering="_sys_sent")
+    def system_sent_count(self, obj: BroadcastMessage) -> str:
+        if obj.message_kind != BroadcastMessage.KIND_SYSTEM:
+            return "—"
+        sent = getattr(obj, "_sys_sent", None)
+        if sent is None:
+            sent = obj.system_deliveries.filter(status=SystemBroadcastDelivery.STATUS_SENT).count()
+        return str(sent)
+
+    @admin.display(description=_("Deliveries"))
+    def system_deliveries_link(self, obj: BroadcastMessage | None = None):
+        if not obj or obj.message_kind != BroadcastMessage.KIND_SYSTEM:
+            return "—"
+        if obj.system_group == "order_system":
+            base = reverse("admin:core_systembroadcastdelivery_changelist")
+            url = f"{base}?message__id__exact={obj.pk}"
+            label = _("Order system deliveries")
+        else:
+            url = reverse("admin:core_prizeleaderboardnotifylog_changelist")
+            label = _("Prize notify log")
+        return format_html('<a class="text-primary-600" href="{}">{}</a>', url, label)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.annotate(
+            _sys_sent=Count(
+                "system_deliveries",
+                filter=Q(system_deliveries__status=SystemBroadcastDelivery.STATUS_SENT),
+            )
+        )
+
+    def get_fieldsets(self, request, obj=None):
+        if obj and obj.message_kind == BroadcastMessage.KIND_SYSTEM:
+            return (
+                (
+                    None,
+                    {
+                        "fields": (
+                            "name",
+                            "message_kind",
+                            "system_key",
+                            "system_group",
+                            "is_active",
+                            "webapp_page_key",
+                        ),
+                    },
+                ),
+                (
+                    _("Schedule"),
+                    {"fields": ("schedule_notes",)},
+                ),
+                (
+                    _("Text (read-only)"),
+                    {
+                        "fields": ("text_en", "text_ru", "text_uz", "parse_mode"),
+                        "description": _(
+                            "Synced from code on deploy/migrate. Edit templates in the repository, then redeploy."
+                        ),
+                    },
+                ),
+                (
+                    _("Monitoring"),
+                    {"fields": ("system_deliveries_link", "created_at", "updated_at")},
+                ),
+            )
+        return (
+            (None, {"fields": ("name", "is_active", "content_type", "message_kind")}),
+            (
+                _("Text"),
+                {
+                    "fields": ("body", "parse_mode"),
+                    "description": _("Tabs: English / Русский / Oʻzbekcha. Used when content type is Text."),
+                },
+            ),
+            (
+                _("Sticker"),
+                {
+                    "fields": ("sticker_file_id",),
+                    "description": _(
+                        "Used when content type is Sticker. Paste Telegram sticker file_id; text is not sent."
+                    ),
+                },
+            ),
+        )
+
+    def get_readonly_fields(self, request, obj=None):
+        ro = list(super().get_readonly_fields(request, obj))
+        if obj and obj.message_kind == BroadcastMessage.KIND_SYSTEM:
+            return tuple(
+                dict.fromkeys(
+                    [
+                        *ro,
+                        "name",
+                        "is_active",
+                        "text_en",
+                        "text_ru",
+                        "text_uz",
+                        "parse_mode",
+                        "content_type",
+                        "sticker_file_id",
+                    ]
+                )
+            )
+        return tuple(f for f in ro if f not in ("message_kind", "system_key", "system_group", "schedule_notes"))
+
+    def has_add_permission(self, request):
+        return True
+
+    def has_delete_permission(self, request, obj=None):
+        if obj and obj.message_kind == BroadcastMessage.KIND_SYSTEM:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        if change and obj.message_kind == BroadcastMessage.KIND_SYSTEM:
+            messages.warning(
+                request,
+                _("System messages are read-only. Run deploy to refresh texts from code."),
+            )
+            return
+        super().save_model(request, obj, form, change)
 
     @admin.display(description=_("Buttons"))
     def button_count(self, obj: BroadcastMessage) -> int:
         return obj.buttons.filter(is_active=True).count()
 
     def save_related(self, request, form, formsets, change):
+        if change and form.instance.message_kind == BroadcastMessage.KIND_SYSTEM:
+            return
         super().save_related(request, form, formsets, change)
         msg = form.instance
         if msg.buttons.count() == 0:
@@ -545,3 +676,66 @@ class BroadcastDeliveryAdmin(UnfoldModelAdmin):
         else:
             messages.warning(request, _("Could not queue retry."))
         return HttpResponseRedirect(reverse("admin:core_broadcastdelivery_change", args=[object_id]))
+
+
+@admin.register(SystemBroadcastDelivery, site=admin_site)
+class SystemBroadcastDeliveryAdmin(UnfoldModelAdmin):
+    list_display = (
+        "id",
+        "message",
+        "user",
+        "buy_order",
+        "status_display",
+        "error_detail",
+        "sent_at",
+    )
+    list_filter = ("status", "message", "message__system_group")
+    search_fields = (
+        "message__name",
+        "message__system_key",
+        "user__username",
+        "user__telegram_username",
+        "buy_order__number",
+        "error_detail",
+    )
+    list_select_related = ("message", "user", "buy_order")
+    ordering = ("-sent_at",)
+    readonly_fields = (
+        "message",
+        "user",
+        "buy_order",
+        "status",
+        "error_detail",
+        "sent_at",
+    )
+    date_hierarchy = "sent_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description=_("Status"))
+    def status_display(self, obj: SystemBroadcastDelivery):
+        return status_badge(obj.status)
+
+
+@admin.register(PrizeLeaderboardNotifyLog, site=admin_site)
+class PrizeLeaderboardNotifyLogAdmin(UnfoldModelAdmin):
+    list_display = ("id", "user", "week_key", "notify_key", "sent_at")
+    list_filter = ("week_key", "notify_key")
+    search_fields = ("user__username", "user__telegram_username", "notify_key", "week_key")
+    list_select_related = ("user",)
+    ordering = ("-sent_at",)
+    readonly_fields = ("user", "week_key", "notify_key", "sent_at")
+    date_hierarchy = "sent_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -17,13 +17,9 @@ import { localizePath } from "@/lib/i18n/locale";
 import { shopAnnouncementWarmUrls } from "@/lib/shop-announcements";
 import { warmImageUrls } from "@/lib/warm-media";
 
-/** Shop announcement creative, 1200×322 — mobile shop only. */
-const ANNOUNCEMENT_SIZES_FULL = "calc(100vw - 2 * var(--space-page-x))";
-const ANNOUNCEMENT_SIZES_CAROUSEL =
-  "calc((100vw - 2 * var(--space-page-x)) * 0.95)";
+/** Shop announcement creative, 1200×322 — mobile shop only; bleeds to device edges. */
+const ANNOUNCEMENT_IMAGE_SIZES = "100vw";
 const ASPECT_CLASS = "aspect-[1200/322]";
-/** Multi-slide carousel: narrower cards + center bias; single slide uses full column width. */
-const ANNOUNCEMENT_CARD_WIDTH_RATIO = 0.95;
 /** Space between announcement cards in the carousel (matches `gap-2`). */
 const ANNOUNCEMENT_SLIDE_GAP_PX = 8;
 
@@ -65,7 +61,7 @@ export function HomeAnnouncementBanner() {
   if (!isMobileViewport || !visible) return null;
 
   return (
-    <div className="-mx-[var(--space-page-x)] min-h-0 min-w-0 px-[var(--space-page-x)]">
+    <div className="-mx-[var(--space-page-x)] min-h-0 w-[calc(100%+2*var(--space-page-x))] max-w-[100vw]">
       <HomeAnnouncementCarousel
         tiles={slides}
         hasMore={hasMore}
@@ -307,14 +303,13 @@ function HomeAnnouncementCarousel({
 
   const viewportW = width > 0 ? width : typeof window !== "undefined" ? window.innerWidth : 390;
   const spaced = count > 1;
-  const cardColumnW = Math.max(0, viewportW - (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0));
-  const widthRatio = spaced ? ANNOUNCEMENT_CARD_WIDTH_RATIO : 1;
-  const cardW = Math.max(0, Math.round(cardColumnW * widthRatio));
+  const cardW = Math.max(0, Math.round(viewportW));
   const stride = spaced ? cardW + ANNOUNCEMENT_SLIDE_GAP_PX : cardW;
   const trackW = slides.length * cardW + Math.max(0, slides.length - 1) * (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0);
   const centerBias = spaced ? viewportW / 2 - cardW / 2 : 0;
   const offset = centerBias - position * stride + dragX;
-  const imageSizes = cardW > 0 ? `${Math.round(cardW)}px` : spaced ? ANNOUNCEMENT_SIZES_CAROUSEL : ANNOUNCEMENT_SIZES_FULL;
+  const imageSizes =
+    cardW > 0 ? `${Math.round(cardW)}px` : ANNOUNCEMENT_IMAGE_SIZES;
   const heroSrc = ensureHttpsMediaUrl(tiles[0]?.display_image_url);
   useImagePreload(count > 0 && Boolean(heroSrc), heroSrc ?? undefined, undefined, imageSizes);
 
@@ -354,6 +349,7 @@ function HomeAnnouncementCarousel({
                 priority={i === position}
                 loading={nearViewport ? "eager" : "lazy"}
                 dragXRef={dragXRef}
+                rounded={spaced}
               />
             );
           })}
@@ -370,6 +366,7 @@ function AnnouncementSlideLink({
   priority,
   loading,
   dragXRef,
+  rounded,
 }: {
   slide: ShopAnnouncementSlide;
   width: number;
@@ -377,6 +374,7 @@ function AnnouncementSlideLink({
   priority: boolean;
   loading: "eager" | "lazy";
   dragXRef: React.RefObject<number>;
+  rounded: boolean;
 }) {
   const router = useRouter();
   const { locale } = useAuth();
@@ -391,7 +389,8 @@ function AnnouncementSlideLink({
         target={isInternal ? undefined : "_blank"}
         rel={isInternal ? undefined : "noopener noreferrer"}
         className={cn(
-          "block overflow-hidden rounded-[14px] bg-surface-elevated",
+          "block overflow-hidden bg-surface-elevated",
+          rounded ? "rounded-[14px]" : "rounded-none",
           "transition-opacity duration-200 ease-out active:opacity-90",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}

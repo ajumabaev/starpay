@@ -101,7 +101,7 @@ export function useProfileMenuItems() {
 
   const ordersItem: ProfileMenuItem = {
     id: "orders",
-    label: t.ordersTitle,
+    label: t.navOrders,
     href: "/orders/all",
   };
 

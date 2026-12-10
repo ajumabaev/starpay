@@ -476,6 +476,20 @@ class BroadcastMessageButtonTests(TestCase):
         self.assertEqual(cell["text"], "📱 Открыть StarPay")
         self.assertEqual(cell["web_app"]["url"], "https://example.com/shop")
 
+    def test_webapp_page_urls_strip_entry_shop_suffix(self):
+        from apps.core.broadcast_i18n import open_starpay_reply_markup, webapp_page_url
+
+        entry = "https://market.jumabaev.com/shop"
+        with override_settings(WEBAPP_ENTRY_URL=entry, PUBLIC_ORIGIN="https://market.jumabaev.com"):
+            self.assertEqual(webapp_page_url("ru", "home"), f"{entry}")
+            self.assertEqual(webapp_page_url("ru", "stars"), "https://market.jumabaev.com/stars")
+            self.assertEqual(webapp_page_url("ru", "orders"), "https://market.jumabaev.com/orders/all")
+            markup = open_starpay_reply_markup("ru", page_key="stars")
+            self.assertEqual(
+                markup["inline_keyboard"][0][0]["web_app"]["url"],
+                "https://market.jumabaev.com/stars",
+            )
+
     def test_no_buttons_means_no_markup(self):
         from apps.core.broadcast_send import build_message_reply_markup
 

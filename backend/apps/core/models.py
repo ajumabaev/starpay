@@ -3076,7 +3076,14 @@ class UserTaskProgress(models.Model):
 
 
 class BroadcastMessage(models.Model):
-    """Reusable Telegram broadcast message body (library)."""
+    """Reusable Telegram broadcast message body (library + fixed system templates)."""
+
+    KIND_CAMPAIGN = "campaign"
+    KIND_SYSTEM = "system"
+    MESSAGE_KIND_CHOICES = [
+        (KIND_CAMPAIGN, _("Campaign library")),
+        (KIND_SYSTEM, _("System (fixed)")),
+    ]
 
     CONTENT_TEXT = "text"
     CONTENT_STICKER = "sticker"
@@ -3097,6 +3104,39 @@ class BroadcastMessage(models.Model):
     ]
 
     name = models.CharField(max_length=128)
+    message_kind = models.CharField(
+        max_length=16,
+        choices=MESSAGE_KIND_CHOICES,
+        default=KIND_CAMPAIGN,
+        db_index=True,
+    )
+    system_key = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        null=True,
+        unique=True,
+        db_index=True,
+        help_text="Stable slug for automated sends (order_unpaid_reminder, prize_daily_place_1, …).",
+    )
+    system_group = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="order_system, prize_rating — for admin filters and schedule notes.",
+    )
+    schedule_notes = models.TextField(
+        blank=True,
+        default="",
+        help_text="When/how this system message is sent (read-only in admin).",
+    )
+    webapp_page_key = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Open button target: home, stars, orders, rating, …",
+    )
     content_type = models.CharField(
         max_length=16,
         choices=CONTENT_TYPE_CHOICES,
@@ -3132,6 +3172,60 @@ class BroadcastMessage(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def is_system_message(self) -> bool:
+        return self.message_kind == self.KIND_SYSTEM and bool((self.system_key or "").strip())
+
+
+class SystemBroadcastDelivery(models.Model):
+    """Delivery ledger for automated system messages (orders, etc.)."""
+
+    STATUS_SENT = "sent"
+    STATUS_FAILED = "failed"
+    STATUS_SKIPPED = "skipped"
+    STATUS_CHOICES = [
+        (STATUS_SENT, _("Sent")),
+        (STATUS_FAILED, _("Failed")),
+        (STATUS_SKIPPED, _("Skipped")),
+    ]
+
+    message = models.ForeignKey(
+        BroadcastMessage,
+        on_delete=models.CASCADE,
+        related_name="system_deliveries",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="system_broadcast_deliveries",
+    )
+    buy_order = models.ForeignKey(
+        "BuyOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="system_broadcast_deliveries",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_SENT,
+        db_index=True,
+    )
+    error_detail = models.CharField(max_length=255, blank=True, default="")
+    sent_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-sent_at"]
+        indexes = [
+            models.Index(fields=["message", "status"], name="sys_bcast_msg_status_idx"),
+        ]
+        verbose_name = "System broadcast delivery"
+        verbose_name_plural = "System broadcast deliveries"
+
+    def __str__(self) -> str:
+        return f"{self.message_id}:{self.user_id}:{self.status}"
 
 
 class BroadcastMessageButton(models.Model):

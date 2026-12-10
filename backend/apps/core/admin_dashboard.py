@@ -210,6 +210,25 @@ def build_monitoring_apps() -> list[dict[str, Any]]:
                 "icon": "send",
                 "link": _admin_link("core", "broadcastdelivery"),
             },
+            {
+                "title": _("System deliveries"),
+                "icon": "outgoing_mail",
+                "link": _admin_link("core", "systembroadcastdelivery"),
+            },
+            {
+                "title": _("Prize notify log"),
+                "icon": "emoji_events",
+                "link": _admin_link("core", "prizeleaderboardnotifylog"),
+            },
+            {
+                "title": _("System Telegram texts"),
+                "icon": "notifications_active",
+                "link": _admin_link(
+                    "core",
+                    "broadcastmessage",
+                    query="?message_kind__exact=system",
+                ),
+            },
         ]
     )
 
@@ -302,11 +321,6 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "title": _("Shop announcements"),
                 "icon": "campaign",
                 "link": _shop_announcements_admin_link(),
-            },
-            {
-                "title": _("Order TTL & system broadcasts"),
-                "icon": "notifications_active",
-                "link": build_settings_link(),
             },
             {
                 "title": _("Broadcast messages"),

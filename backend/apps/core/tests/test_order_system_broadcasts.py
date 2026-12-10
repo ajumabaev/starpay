@@ -22,8 +22,10 @@ class OrderSystemBroadcastCopyTests(TestCase):
     def test_render_includes_order_number(self):
         text = SYSTEM_UNPAID_REMINDER.render(locale="ru", number=42)
         self.assertIn("42", text)
+        self.assertIn("\n\n", text)
         text2 = SYSTEM_AUTO_CANCEL.render(locale="en", number=99)
         self.assertIn("99", text2)
+        self.assertIn("\n\n", text2)
 
 
 class OrderSystemReminderTests(TestCase):
@@ -107,7 +109,7 @@ class OrderSystemReminderTests(TestCase):
         )
         self.assertFalse(is_ttl_auto_cancel_notice_eligible(order))
         with patch(
-            "apps.core.order_system_broadcasts._bot_send_text",
+            "apps.core.order_system_broadcasts._bot_send_system_message",
             return_value=True,
         ) as send_mock:
             self.assertFalse(send_auto_cancelled_order_notice(order=order))
@@ -117,7 +119,7 @@ class OrderSystemReminderTests(TestCase):
         order.save(update_fields=["metadata", "updated_at"])
         self.assertTrue(is_ttl_auto_cancel_notice_eligible(order))
         with patch(
-            "apps.core.order_system_broadcasts._bot_send_text",
+            "apps.core.order_system_broadcasts._bot_send_system_message",
             return_value=True,
         ) as send_mock2:
             self.assertTrue(send_auto_cancelled_order_notice(order=order))

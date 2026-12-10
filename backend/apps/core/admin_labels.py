@@ -45,6 +45,8 @@ MODEL_LABELS = {
     "BroadcastCampaignMessage": ("Campaign message", "Campaign messages"),
     "BroadcastRun": ("Broadcast run", "Broadcast runs"),
     "BroadcastDelivery": ("Broadcast delivery", "Broadcast deliveries"),
+    "SystemBroadcastDelivery": ("System delivery", "System deliveries"),
+    "PrizeLeaderboardNotifyLog": ("Prize notify log", "Prize notify logs"),
     "Wallet": ("Wallet", "Wallet"),
     "WalletLedgerEntry": ("Wallet ledger entry", "Wallet ledger"),
     "PrizeContestWeek": ("Prize contest week", "Prize contest weeks"),

@@ -252,7 +252,6 @@ class AppConfigForm(forms.ModelForm):
             "referral_invitee_percent_2",
             "referral_invitee_percent_3",
             "reward_withdraw_enabled",
-            "order_pending_ttl_minutes",
     )
 
     def __init__(self, *args, **kwargs):
@@ -432,14 +431,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "order_notify_status_display",
         "bot_container_status",
         "bot_controls",
-        "system_broadcast_timing_help",
-        "system_broadcast_unpaid_reminder_display",
-        "system_broadcast_auto_cancel_display",
-        "prize_broadcast_timing_help",
-        "prize_broadcast_daily_display",
-        "prize_broadcast_countdown_display",
-        "prize_broadcast_results_display",
-        "prize_broadcast_week_end_congrats_display",
     )
     # Changelist bulk actions; detail URLs stay registered via actions_detail,
     # but top bar is empty — controls render inside the Telegram bot fieldset.
@@ -491,35 +482,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                     "support_url",
                     "community_url",
                     "maintenance_mode",
-                    "order_pending_ttl_minutes",
-                ),
-            },
-        ),
-        (
-            _("System broadcasts"),
-            {
-                "fields": (
-                    "system_broadcast_timing_help",
-                    "system_broadcast_unpaid_reminder_display",
-                    "system_broadcast_auto_cancel_display",
-                ),
-                "description": _(
-                    "Automatic Telegram messages to buyers. Texts are fixed and cannot be edited here."
-                ),
-            },
-        ),
-        (
-            _("Prize rating broadcasts"),
-            {
-                "fields": (
-                    "prize_broadcast_timing_help",
-                    "prize_broadcast_daily_display",
-                    "prize_broadcast_countdown_display",
-                    "prize_broadcast_results_display",
-                    "prize_broadcast_week_end_congrats_display",
-                ),
-                "description": _(
-                    "Weekly prize leaderboard Telegram nudges. Texts are fixed and read-only."
                 ),
             },
         ),
@@ -585,62 +547,6 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             ),
         )
 
-    @admin.display(description=_("Schedule"))
-    def system_broadcast_timing_help(self, obj=None):
-        from .order_system_broadcasts import system_broadcast_timing_help_text
-        from .services import order_pending_ttl_minutes
-
-        ttl = order_pending_ttl_minutes(obj)
-        return system_broadcast_timing_help_text(ttl_minutes=ttl)
-
-    @admin.display(description=_("Unpaid order reminder"))
-    def system_broadcast_unpaid_reminder_display(self, obj=None):
-        del obj
-        from .order_system_broadcasts import SYSTEM_UNPAID_REMINDER, system_broadcast_admin_html
-
-        return system_broadcast_admin_html(SYSTEM_UNPAID_REMINDER)
-
-    @admin.display(description=_("Auto-cancel notice"))
-    def system_broadcast_auto_cancel_display(self, obj=None):
-        del obj
-        from .order_system_broadcasts import SYSTEM_AUTO_CANCEL, system_broadcast_admin_html
-
-        return system_broadcast_admin_html(SYSTEM_AUTO_CANCEL)
-
-    @admin.display(description=_("Schedule"))
-    def prize_broadcast_timing_help(self, obj=None):
-        del obj
-        from .prize_leaderboard_notifications import prize_broadcast_timing_help_text
-
-        return prize_broadcast_timing_help_text()
-
-    @admin.display(description=_("Daily rank messages"))
-    def prize_broadcast_daily_display(self, obj=None):
-        del obj
-        from .prize_leaderboard_notifications import prize_broadcast_daily_admin_html
-
-        return prize_broadcast_daily_admin_html()
-
-    @admin.display(description=_("Countdown messages"))
-    def prize_broadcast_countdown_display(self, obj=None):
-        del obj
-        from .prize_leaderboard_notifications import prize_broadcast_countdown_admin_html
-
-        return prize_broadcast_countdown_admin_html()
-
-    @admin.display(description=_("Week results"))
-    def prize_broadcast_results_display(self, obj=None):
-        del obj
-        from .prize_leaderboard_notifications import prize_broadcast_results_admin_html
-
-        return prize_broadcast_results_admin_html()
-
-    @admin.display(description=_("Week-end congrats DMs"))
-    def prize_broadcast_week_end_congrats_display(self, obj=None):
-        del obj
-        from .prize_leaderboard_notifications import prize_broadcast_week_end_congrats_admin_html
-
-        return prize_broadcast_week_end_congrats_admin_html()
 
     @admin.display(description=_("Status"))
     def ops_alert_binding_status(self, obj=None):
@@ -715,6 +621,18 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         if obj.pk:
             previous = AppConfigSingleton.objects.filter(pk=obj.pk).first()
         super().save_model(request, obj, form, change)
+        try:
+            from .models import BroadcastMessage
+            from .order_system_broadcasts import system_broadcast_timing_help_text
+            from .services import order_pending_ttl_minutes
+
+            BroadcastMessage.objects.filter(system_group="order_system").update(
+                schedule_notes=system_broadcast_timing_help_text(
+                    ttl_minutes=order_pending_ttl_minutes(obj),
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         # None = widget omitted from POST — keep existing frames (never wipe on accidental empty).
         guide_rows = form.cleaned_data.get("deposit_gift_guide_media", None)
         if guide_rows is not None:

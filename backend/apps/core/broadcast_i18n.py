@@ -30,11 +30,19 @@ def normalize_locale(locale: str | None) -> str:
 
 def webapp_origin() -> str:
     base = (getattr(settings, "WEBAPP_ENTRY_URL", None) or settings.PUBLIC_ORIGIN or "").rstrip("/")
-    # Strip any locale/shop segments the entry URL may carry (e.g. /en/shop).
-    for loc in SUPPORTED_LOCALES:
-        for tail in (f"/{loc}/shop", f"/{loc}"):
-            if base.endswith(tail):
-                return base[: -len(tail)]
+    # Entry defaults to {origin}/shop — strip locale and /shop so page paths are /stars, not /shop/stars.
+    strip_tails = (
+        "/en/shop",
+        "/ru/shop",
+        "/uz/shop",
+        "/en",
+        "/ru",
+        "/uz",
+        "/shop",
+    )
+    for tail in strip_tails:
+        if base.endswith(tail):
+            return base[: -len(tail)].rstrip("/")
     return base.rstrip("/")
 
 

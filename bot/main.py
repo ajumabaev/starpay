@@ -60,13 +60,20 @@ def support_url() -> str:
 
 def webapp_origin() -> str:
     base = webapp_url()
-    # Strip any locale/shop segments the entry URL may carry (e.g. /en/shop)
-    # so button URLs stay clean: https://host/shop, /stars, /gifts.
-    for loc in SUPPORTED:
-        for tail in (f"/{loc}/shop", f"/{loc}"):
-            if base.endswith(tail):
-                return base[: -len(tail)]
-    return base
+    # Strip locale + /shop entry suffix so pages are /shop, /stars, /orders/all — not /shop/stars.
+    strip_tails = (
+        "/en/shop",
+        "/ru/shop",
+        "/uz/shop",
+        "/en",
+        "/ru",
+        "/uz",
+        "/shop",
+    )
+    for tail in strip_tails:
+        if base.endswith(tail):
+            return base[: -len(tail)].rstrip("/")
+    return base.rstrip("/")
 
 
 def webapp_page(locale: str, page_key: str) -> str:
