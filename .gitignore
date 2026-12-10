@@ -8,6 +8,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 node_modules/
+*.tsbuildinfo
 .next/
 .next-design/
 dist/
