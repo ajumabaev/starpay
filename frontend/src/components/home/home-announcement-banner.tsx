@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
@@ -54,39 +54,20 @@ function warmNeighborAnnouncementImages(
 }
 
 export function HomeAnnouncementBanner() {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(false);
-
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        const hit = entries.some((e) => e.isIntersecting);
-        if (hit) setInView(true);
-      },
-      { root: null, rootMargin: "120px 0px", threshold: 0.01 },
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
-
   const { slides, visible, hasMore, loadMore, loadingMore } = useShopAnnouncements({
-    enabled: inView,
+    enabled: true,
   });
 
-  if (!visible) {
-    return <div ref={rootRef} className="lg:hidden min-h-0" aria-hidden />;
-  }
-
   return (
-    <div ref={rootRef}>
-      <HomeAnnouncementCarousel
-        tiles={slides}
-        hasMore={hasMore}
-        loadMore={loadMore}
-        loadingMore={loadingMore}
-      />
+    <div className="lg:hidden min-h-0 min-w-0">
+      {visible ? (
+        <HomeAnnouncementCarousel
+          tiles={slides}
+          hasMore={hasMore}
+          loadMore={loadMore}
+          loadingMore={loadingMore}
+        />
+      ) : null}
     </div>
   );
 }
@@ -141,11 +122,24 @@ function HomeAnnouncementCarousel({
     transitioningRef.current = false;
   }, [looped, slidesKey]);
 
+  const measureViewport = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const next = el.clientWidth;
+    if (next > 0) setWidth(next);
+  }, []);
+
+  useLayoutEffect(() => {
+    measureViewport();
+  }, [measureViewport, slidesKey, count]);
+
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-    const sync = () => setWidth(el.clientWidth || window.innerWidth);
-    sync();
+    const sync = () => {
+      const next = el.clientWidth;
+      if (next > 0) setWidth(next);
+    };
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
     ro?.observe(el);
     window.addEventListener("resize", sync);
@@ -153,7 +147,7 @@ function HomeAnnouncementCarousel({
       ro?.disconnect();
       window.removeEventListener("resize", sync);
     };
-  }, []);
+  }, [slidesKey, count]);
 
   const snapCloneIfNeeded = useCallback(
     (pos: number) => {
@@ -307,7 +301,7 @@ function HomeAnnouncementCarousel({
     if (realIndex >= count - 2) void loadMore();
   }, [count, hasMore, loadMore, loadingMore, looped, position, tiles.length]);
 
-  const viewportW = width || 390;
+  const viewportW = width > 0 ? width : typeof window !== "undefined" ? window.innerWidth : 390;
   const spaced = count > 1;
   const cardColumnW = Math.max(0, viewportW - (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0));
   const widthRatio = spaced ? ANNOUNCEMENT_CARD_WIDTH_RATIO : 1;
@@ -326,7 +320,7 @@ function HomeAnnouncementCarousel({
     <div className="lg:hidden" data-onboard="home-announcement">
       <div
         ref={viewportRef}
-        className="relative w-full touch-pan-y"
+        className="relative w-full min-w-0 overflow-x-hidden touch-pan-y"
         role="region"
         aria-roledescription="carousel"
         aria-label="Объявления"
