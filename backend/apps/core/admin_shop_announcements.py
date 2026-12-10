@@ -66,7 +66,7 @@ class ShopAnnouncementFrameForm(forms.ModelForm):
         else:
             label = f"{_LOCALE_LABELS.get(locale, locale)} — {_APPEARANCE_LABELS.get(appearance, appearance)}"
         field.label = label
-        field.help_text = _("1200×322 px.")
+        field.help_text = _("1200×322 px. Saved as WebP (display + mobile) on upload.")
         field.required = False
 
     def clean_href(self):

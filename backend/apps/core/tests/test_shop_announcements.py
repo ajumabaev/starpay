@@ -56,17 +56,26 @@ class ShopAnnouncementMediaTests(TestCase):
     def test_center_crop_to_1200_by_322(self):
         payload = _make_wide_png(1600, 900)
         upload = SimpleUploadedFile("banner.png", payload, content_type="image/png")
-        processed = prepare_shop_announcement_upload(upload)
-        processed.open("rb")
+        bundle = prepare_shop_announcement_upload(upload)
+        bundle.display.open("rb")
         try:
             from PIL import Image
 
-            with Image.open(processed) as img:
+            with Image.open(bundle.display) as img:
                 w, h = img.size
+                self.assertEqual(img.format, "WEBP")
         finally:
-            processed.close()
+            bundle.display.close()
         self.assertEqual(w, 1200)
         self.assertEqual(h, 322)
+        bundle.mobile.open("rb")
+        try:
+            from PIL import Image
+
+            with Image.open(bundle.mobile) as img:
+                self.assertLessEqual(img.size[0], 720)
+        finally:
+            bundle.mobile.close()
 
 
 class ShopAnnouncementSyncTests(TestCase):

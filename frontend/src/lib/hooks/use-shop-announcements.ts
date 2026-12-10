@@ -10,6 +10,7 @@ import { peekQueryCache } from "@/lib/query-cache";
 import {
   mergeShopAnnouncementItems,
   parseShopAnnouncementItems,
+  shopAnnouncementDisplayUrl,
   warmShopAnnouncementImages,
   type ShopAnnouncementItem,
   type ShopAnnouncementsPagedResponse,
@@ -22,7 +23,7 @@ import {
 export const SHOP_ANNOUNCEMENTS_PAGE_SIZE = 3;
 
 export function shopAnnouncementsCacheKey(locale: string, appearance: string): string {
-  return `shop-announcements:public:v5:${locale}:${appearance}`;
+  return `shop-announcements:public:v6:${locale}:${appearance}`;
 }
 
 export function shopAnnouncementsFetchPath(
@@ -42,6 +43,8 @@ export function shopAnnouncementsFetchPath(
 
 export type ShopAnnouncementSlide = ShopAnnouncementItem & {
   display_image_url: string;
+  display_image_srcset?: string;
+  display_image_fallback?: string;
 };
 
 type UseShopAnnouncementsOptions = {
@@ -103,6 +106,8 @@ export function useShopAnnouncements(options: UseShopAnnouncementsOptions = {}) 
     return items.map((item) => ({
       ...item,
       display_image_url: item.image_url,
+      display_image_srcset: item.image_srcset,
+      display_image_fallback: shopAnnouncementDisplayUrl(item),
     }));
   }, [items]);
 

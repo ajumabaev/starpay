@@ -11,7 +11,13 @@ from django.db import IntegrityError
 
 from .deposit_gift_guide import _media_file_missing, _media_public_url
 from .models import AppConfigSingleton, MediaAsset, ShopAnnouncementFrame, User
-from .shop_announcement_media import prepare_shop_announcement_upload
+from .shop_announcement_media import (
+    MAX_ANNOUNCEMENT_WIDTH,
+    MOBILE_ANNOUNCEMENT_WIDTH,
+    PreparedAnnouncementBundle,
+    announcement_mobile_storage_name,
+    prepare_shop_announcement_upload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +46,7 @@ SHOP_ANNOUNCEMENT_INTERNAL_PREFIXES = (
     "/tasks",
 )
 
-SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY = "api:shop_announcements:items:v5"
+SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY = "api:shop_announcements:items:v6"
 SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_TTL = 120
 SHOP_ANNOUNCEMENTS_DEFAULT_PAGE_SIZE = 6
 SHOP_ANNOUNCEMENTS_MAX_PAGE_SIZE = 12
@@ -229,12 +235,62 @@ def _local_file_missing(asset: MediaAsset) -> bool:
     return False
 
 
+def _persist_announcement_mobile_file(asset: MediaAsset, mobile: UploadedFile) -> None:
+    from django.core.files.base import ContentFile
+
+    main_name = (getattr(asset.file, "name", None) or "").strip()
+    if not main_name or not mobile:
+        return
+    mobile_name = announcement_mobile_storage_name(main_name)
+    try:
+        mobile.seek(0)
+        data = mobile.read()
+    except (AttributeError, OSError, ValueError):
+        return
+    if not data:
+        return
+    storage = asset.file.storage
+    try:
+        if storage.exists(mobile_name):
+            storage.delete(mobile_name)
+        storage.save(mobile_name, ContentFile(data))
+    except Exception:  # noqa: BLE001
+        logger.exception("shop_announcement_mobile_save_failed media_id=%s", asset.pk)
+        return
+    meta = dict(asset.metadata or {})
+    meta["announcement_mobile"] = mobile_name
+    asset.metadata = meta
+    asset.save(update_fields=["metadata", "updated_at"])
+
+
+def announcement_public_urls(media: MediaAsset) -> tuple[str, str]:
+    """Return (display_url, mobile_url) for carousel srcSet."""
+    display = _media_public_url(media)
+    mobile = display
+    meta = media.metadata if isinstance(media.metadata, dict) else {}
+    mobile_name = str(meta.get("announcement_mobile") or "").strip()
+    if mobile_name:
+        from config.storage_backends import stored_media_public_url
+
+        pub = stored_media_public_url(mobile_name)
+        if pub:
+            mobile = pub
+        elif not _media_file_missing(media):
+            try:
+                if media.file.storage.exists(mobile_name):
+                    mobile = stored_media_public_url(mobile_name) or display
+            except Exception:  # noqa: BLE001
+                pass
+    return display, mobile
+
+
 def _apply_upload_to_asset(
     asset: MediaAsset,
     *,
     upload: UploadedFile,
     title: str,
     uploaded_by: User | None,
+    mobile_upload: UploadedFile | None = None,
 ) -> MediaAsset:
     label = (title or upload.name or asset.title or "")[:128]
     asset.file = upload
@@ -250,11 +306,19 @@ def _apply_upload_to_asset(
     asset.compute_metadata()
     asset.save(skip_metadata=True)
     _remember_library_object(asset)
+    if mobile_upload is not None:
+        _persist_announcement_mobile_file(asset, mobile_upload)
     return asset
 
 
+def _prepare_bundle(upload: UploadedFile) -> PreparedAnnouncementBundle:
+    return prepare_shop_announcement_upload(upload)
+
+
 def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | None) -> MediaAsset:
-    upload = prepare_shop_announcement_upload(upload)
+    bundle = _prepare_bundle(upload)
+    upload = bundle.display
+    mobile_upload = bundle.mobile
     label = (title or upload.name or "")[:128]
     probe = MediaAsset(title=label, uploaded_by=uploaded_by)
     probe.file = upload
@@ -271,15 +335,22 @@ def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | 
                 )
                 try:
                     upload.seek(0)
+                    mobile_upload.seek(0)
                 except (AttributeError, OSError):
                     pass
-                upload = prepare_shop_announcement_upload(upload)
+                bundle = _prepare_bundle(upload)
                 return _apply_upload_to_asset(
-                    existing, upload=upload, title=label, uploaded_by=uploaded_by
+                    existing,
+                    upload=bundle.display,
+                    title=label,
+                    uploaded_by=uploaded_by,
+                    mobile_upload=bundle.mobile,
                 )
             if label and existing.title != label:
                 existing.title = label
                 existing.save(update_fields=["title", "updated_at"])
+            if not (existing.metadata or {}).get("announcement_mobile"):
+                _persist_announcement_mobile_file(existing, mobile_upload)
             return existing
 
     asset = MediaAsset(
@@ -302,6 +373,7 @@ def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | 
             pass
         asset.save(skip_metadata=True)
         _remember_library_object(asset)
+        _persist_announcement_mobile_file(asset, mobile_upload)
     except IntegrityError:
         if not probe.sha256:
             raise
@@ -309,13 +381,13 @@ def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | 
         if existing is None:
             raise
         if _media_file_missing(existing):
-            try:
-                upload.seek(0)
-            except (AttributeError, OSError):
-                pass
-            upload = prepare_shop_announcement_upload(upload)
+            bundle = _prepare_bundle(upload)
             return _apply_upload_to_asset(
-                existing, upload=upload, title=label, uploaded_by=uploaded_by
+                existing,
+                upload=bundle.display,
+                title=label,
+                uploaded_by=uploaded_by,
+                mobile_upload=bundle.mobile,
             )
         return existing
     return asset
@@ -477,32 +549,45 @@ def shop_announcement_api_items(
     locale: str = DEFAULT_SHOP_ANNOUNCEMENT_LOCALE,
     appearance: str = "light",
 ) -> list[dict[str, str]]:
-    """Resolved slides for one locale + theme — single ``image_url`` per row (no variant bundle)."""
+    """Resolved slides — mobile WebP ``image_url`` + optional ``image_srcset`` (like gift catalog)."""
     from .services import get_or_create_app_config
 
     cfg = app_config or get_or_create_app_config()
     app = normalize_shop_announcement_appearance(appearance)
+    loc = normalize_shop_announcement_locale(locale)
     items: list[dict[str, str]] = []
-    for row in shop_announcement_frame_rows(cfg, locale=locale):
-        if row.get("file_missing"):
+    frames = (
+        ShopAnnouncementFrame.objects.filter(app_config=cfg)
+        .select_related("media")
+        .prefetch_related("media_variants__media")
+        .order_by("sort_order", "pk")
+    )
+    for frame in frames:
+        media = resolve_frame_media(frame, loc, app)
+        if not media or _media_file_missing(media):
             continue
-        url_light = _safe_public_http_url(row.get("url_light") or row.get("url") or "")
-        url_dark = _safe_public_http_url(row.get("url_dark") or row.get("url") or "")
-        href = _safe_href_for_api(row.get("href") or "")
-        frame_id = (row.get("frame_id") or "").strip()
-        if not href or not frame_id or (not url_light and not url_dark):
+        href = _safe_href_for_api(frame.href or "")
+        if not href:
             continue
-        image_url = url_light if app == "light" else url_dark
-        if not image_url:
-            image_url = url_dark if app == "light" else url_light
-        if not image_url:
+        display_url, mobile_url = announcement_public_urls(media)
+        display_url = _safe_public_http_url(display_url)
+        mobile_url = _safe_public_http_url(mobile_url)
+        if not display_url and not mobile_url:
             continue
+        image_url = mobile_url or display_url
+        srcset = ""
+        if mobile_url and display_url and mobile_url != display_url:
+            srcset = (
+                f"{mobile_url} {MOBILE_ANNOUNCEMENT_WIDTH}w, "
+                f"{display_url} {MAX_ANNOUNCEMENT_WIDTH}w"
+            )
         items.append(
             {
-                "id": frame_id,
+                "id": str(frame.pk),
                 "href": href,
                 "href_type": announcement_href_kind(href),
                 "image_url": image_url,
+                "image_srcset": srcset,
             }
         )
     return items

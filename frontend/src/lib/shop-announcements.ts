@@ -6,7 +6,10 @@ export type ShopAnnouncementItem = {
   id: string;
   href: string;
   href_type: ShopAnnouncementHrefType;
+  /** Mobile WebP (720w) — default `src` for carousel LCP. */
   image_url: string;
+  /** e.g. `…_m.webp 720w, …webp 1200w` */
+  image_srcset?: string;
 };
 
 export type ShopAnnouncementsPagedResponse = {
@@ -56,15 +59,38 @@ export function parseShopAnnouncementItems(
     const href_type: ShopAnnouncementHrefType =
       row.href_type === "internal" || href.startsWith("/") ? "internal" : "external";
     const image_url = String(row.image_url ?? "").trim();
+    const image_srcset = String(row.image_srcset ?? "").trim() || undefined;
     if (!href || !image_url) continue;
     const hrefOk =
       href_type === "internal" ? isAllowedInternalPath(href) : isAllowedExternalUrl(href);
     if (!hrefOk) continue;
     if (!isAllowedAnnouncementImageUrl(image_url)) continue;
+    if (image_srcset) {
+      const urls = image_srcset.split(",").map((part) => part.trim().split(/\s+/)[0] ?? "");
+      if (urls.some((u) => u && !isAllowedAnnouncementImageUrl(u))) continue;
+    }
     seen.add(id);
-    out.push({ id, href, href_type, image_url });
+    out.push({ id, href, href_type, image_url, image_srcset });
   }
   return out;
+}
+
+/** Full-width WebP for srcSet fallback / warm (last candidate in srcset). */
+export function shopAnnouncementDisplayUrl(item: ShopAnnouncementItem): string | undefined {
+  const set = item.image_srcset?.trim();
+  if (!set) return undefined;
+  const parts = set.split(",").map((p) => p.trim());
+  const last = parts[parts.length - 1];
+  if (!last) return undefined;
+  const url = last.split(/\s+/)[0]?.trim();
+  return url || undefined;
+}
+
+export function shopAnnouncementWarmUrls(item: ShopAnnouncementItem): string[] {
+  const urls = [item.image_url];
+  const display = shopAnnouncementDisplayUrl(item);
+  if (display && display !== item.image_url) urls.push(display);
+  return urls;
 }
 
 export function mergeShopAnnouncementItems(
@@ -85,11 +111,11 @@ export function mergeShopAnnouncementItems(
 /** LCP-first warm: first slide immediately, then neighbors (current theme already baked into image_url). */
 export function warmShopAnnouncementImages(slides: ShopAnnouncementItem[]): void {
   if (!slides.length || typeof window === "undefined") return;
-  warmImageUrl(slides[0]!.image_url);
+  for (const url of shopAnnouncementWarmUrls(slides[0]!)) warmImageUrl(url);
   if (slides.length > 1) {
     warmImageUrls(
-      slides.slice(1).map((s) => s.image_url),
-      slides.length - 1,
+      slides.slice(1).flatMap((s) => shopAnnouncementWarmUrls(s)),
+      (slides.length - 1) * 2,
     );
   }
 }

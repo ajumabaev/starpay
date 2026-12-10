@@ -13,7 +13,8 @@ import {
   type ShopAnnouncementSlide,
 } from "@/lib/hooks/use-shop-announcements";
 import { localizePath } from "@/lib/i18n/locale";
-import { warmImageUrl } from "@/lib/warm-media";
+import { shopAnnouncementWarmUrls } from "@/lib/shop-announcements";
+import { warmImageUrls } from "@/lib/warm-media";
 
 /** Shop announcement creative, 1200×322 — mobile shop only. */
 const ANNOUNCEMENT_SIZES_FULL = "calc(100vw - 24px)";
@@ -49,7 +50,7 @@ function warmNeighborAnnouncementImages(
   if (!count) return;
   for (const slideIndex of [position - 1, position, position + 1]) {
     const tile = tiles[tileIndexForSlide(slideIndex, count, looped)];
-    if (tile?.display_image_url) warmImageUrl(tile.display_image_url);
+    if (tile) warmImageUrls(shopAnnouncementWarmUrls(tile), 2);
   }
 }
 
@@ -411,6 +412,8 @@ function AnnouncementSlideLink({
         <span className={cn("relative block w-full", ASPECT_CLASS)}>
           <CatalogMediaImage
             src={slide.display_image_url}
+            fallbackSrc={slide.display_image_fallback}
+            srcSet={slide.display_image_srcset}
             alt=""
             fit="cover"
             className={cn("absolute inset-0 h-full w-full", ASPECT_CLASS)}
