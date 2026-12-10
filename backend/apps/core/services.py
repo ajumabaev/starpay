@@ -3283,7 +3283,14 @@ def expire_pending_buy_orders(*, ttl_minutes: int | None = None) -> dict[str, in
             )
             if not order:
                 continue
+            meta = dict(order.metadata or {})
+            meta["cancel_reason"] = "pending_ttl_expired"
+            order.metadata = meta
+            order.save(update_fields=["metadata", "updated_at"])
             _cancel_pending_order_locked(order)
+            from .order_system_broadcasts import schedule_auto_cancel_notice
+
+            schedule_auto_cancel_notice(order_id=str(order.id))
             cancelled += 1
     if cancelled:
         logger.info("expire_pending_buy_orders cancelled=%s ttl_min=%s", cancelled, ttl)

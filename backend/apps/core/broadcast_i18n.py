@@ -41,7 +41,12 @@ def webapp_origin() -> str:
 def webapp_page_url(locale: str, page_key: str = "home") -> str:
     """Same path rules as bot/main.py WEBAPP_PAGES (locale-less)."""
     _ = locale
-    paths = {"home": "/shop", "stars": "/stars", "gifts": "/gifts"}
+    paths = {
+        "home": "/shop",
+        "stars": "/stars",
+        "gifts": "/gifts",
+        "orders": "/orders/all",
+    }
     return f"{webapp_origin()}{paths.get(page_key, '/shop')}"
 
 
@@ -82,6 +87,24 @@ def resolve_button_label(button, locale: str | None) -> str:
     preset = (getattr(button, "preset", None) or PRESET_OPEN_STARPAY).strip()
     defaults = DEFAULT_BUTTON_LABELS.get(preset) or DEFAULT_BUTTON_LABELS[PRESET_OPEN_STARPAY]
     return pick_locale_text(defaults, locale)[:64]
+
+
+def open_starpay_reply_markup(
+    locale: str | None,
+    *,
+    button_labels: dict[str, str] | None = None,
+    page_key: str = "home",
+) -> dict | None:
+    """Inline web_app open button for transactional bot messages."""
+    loc = normalize_locale(locale)
+    labels = button_labels or DEFAULT_BUTTON_LABELS[PRESET_OPEN_STARPAY]
+    label = pick_locale_text(labels, loc)
+    if not label:
+        return None
+    url = webapp_page_url(loc, page_key)
+    if not (url or "").lower().startswith("https://"):
+        return None
+    return {"inline_keyboard": [[{"text": label, "web_app": {"url": url}}]]}
 
 
 def resolve_button_cell(button, locale: str | None) -> dict | None:

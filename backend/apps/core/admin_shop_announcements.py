@@ -5,7 +5,6 @@ from __future__ import annotations
 from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
-from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.widgets import UnfoldBooleanSwitchWidget
@@ -19,6 +18,7 @@ from .shop_announcements import (
     _media_from_upload,
     invalidate_shop_announcements_public_cache,
     normalize_announcement_href,
+    shop_announcement_all_upload_field_names,
     shop_announcement_frame_rows,
     shop_announcement_upload_field_names,
     shop_announcement_variant_key_for_field,
@@ -29,9 +29,11 @@ _APPEARANCE_LABELS = {"light": _("Light theme"), "dark": _("Dark theme")}
 
 
 class ShopAnnouncementFrameForm(forms.ModelForm):
+    image = forms.ImageField(required=False)
+
     class Meta:
         model = ShopAnnouncementFrame
-        fields = ("href", "sort_order", "same_image_all_locales", "same_image_all_themes")
+        fields = ("href", "same_image_all_locales", "same_image_all_themes")
         widgets = {
             "same_image_all_locales": UnfoldBooleanSwitchWidget,
             "same_image_all_themes": UnfoldBooleanSwitchWidget,
@@ -44,19 +46,13 @@ class ShopAnnouncementFrameForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["same_image_all_locales"].label = _("Same image for all languages")
         self.fields["same_image_all_themes"].label = _("Same image for light and dark theme")
-        for name in shop_announcement_upload_field_names(same_locales=True, same_themes=True):
-            self._add_image_field(name)
-        for name in shop_announcement_upload_field_names(same_locales=True, same_themes=False):
-            if name not in self.fields:
-                self._add_image_field(name)
-        for name in shop_announcement_upload_field_names(same_locales=False, same_themes=True):
-            if name not in self.fields:
-                self._add_image_field(name)
-        for name in shop_announcement_upload_field_names(same_locales=False, same_themes=False):
-            if name not in self.fields:
-                self._add_image_field(name)
+        for name in shop_announcement_all_upload_field_names():
+            self._style_image_field(name)
 
-    def _add_image_field(self, name: str) -> None:
+    def _style_image_field(self, name: str) -> None:
+        field = self.fields.get(name)
+        if field is None:
+            return
         key = shop_announcement_variant_key_for_field(name)
         if key is None:
             return
@@ -69,11 +65,9 @@ class ShopAnnouncementFrameForm(forms.ModelForm):
             label = _LOCALE_LABELS[locale]
         else:
             label = f"{_LOCALE_LABELS.get(locale, locale)} — {_APPEARANCE_LABELS.get(appearance, appearance)}"
-        self.fields[name] = forms.ImageField(
-            label=label,
-            required=False,
-            help_text=_("1200×322 px."),
-        )
+        field.label = label
+        field.help_text = _("1200×322 px.")
+        field.required = False
 
     def clean_href(self):
         raw = (self.cleaned_data.get("href") or "").strip()
@@ -111,6 +105,12 @@ class ShopAnnouncementFrameForm(forms.ModelForm):
         return cleaned
 
 
+for _upload_name in shop_announcement_all_upload_field_names():
+    if _upload_name == "image":
+        continue
+    ShopAnnouncementFrameForm.base_fields[_upload_name] = forms.ImageField(required=False)
+
+
 @admin.register(ShopAnnouncementFrame, site=admin_site)
 class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
     form = ShopAnnouncementFrameForm
@@ -123,11 +123,8 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
         "href_display",
         "same_image_all_locales",
         "same_image_all_themes",
-        "sort_order",
-        "updated_at",
     )
     list_display_links = ("href_display",)
-    list_editable = ("sort_order",)
     list_filter = ("same_image_all_locales", "same_image_all_themes")
     ordering = ("sort_order", "pk")
     search_fields = ("href", "media__title")
@@ -141,24 +138,19 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
     def get_fields(self, request, obj=None):
         fields: list[str] = [
             "href",
-            "sort_order",
             "same_image_all_locales",
             "same_image_all_themes",
+            *shop_announcement_all_upload_field_names(),
         ]
-        fields.extend(
-            shop_announcement_upload_field_names(
-                same_locales=True,
-                same_themes=True,
-            )
-        )
-        fields.extend(["image_light", "image_dark"])
-        fields.extend(f"image_{loc}" for loc in SHOP_ANNOUNCEMENT_LOCALES)
-        for loc in SHOP_ANNOUNCEMENT_LOCALES:
-            for app in SHOP_ANNOUNCEMENT_APPEARANCES:
-                fields.append(f"image_{loc}_{app}")
         if obj is not None:
             fields.append("preview_display")
         return fields
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        # Image slots are form-only, not model fields — do not pass them into modelform_factory.
+        kwargs.pop("fields", None)
+        kwargs.pop("exclude", None)
+        return super().get_form(request, obj, change=change, **kwargs)
 
     def get_readonly_fields(self, request, obj=None):
         if obj is None:
@@ -167,19 +159,11 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
 
     def get_changeform_initial_data(self, request):
         initial = super().get_changeform_initial_data(request)
-        cfg = get_or_create_app_config()
-        last = (
-            ShopAnnouncementFrame.objects.filter(app_config=cfg)
-            .order_by("-sort_order")
-            .values_list("sort_order", flat=True)
-            .first()
-        )
-        initial.setdefault("sort_order", int(last or -1) + 1)
         initial.setdefault("same_image_all_locales", True)
         initial.setdefault("same_image_all_themes", True)
         return initial
 
-    @admin.display(description=_("Preview"))
+    @admin.display(description=_("Предпросмотр"))
     def preview_display(self, obj: ShopAnnouncementFrame | None = None):
         if obj is None or not obj.pk:
             return "—"
@@ -188,27 +172,15 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
         row = next((r for r in rows if r.get("frame_id") == str(obj.pk)), None)
         if not row:
             return "—"
-        parts = []
-        for label, url_key in (("L", "url_light"), ("D", "url_dark")):
-            url = row.get(url_key) or ""
-            if not url:
-                continue
-            parts.append(
-                format_html(
-                    '<div><span style="font-size:11px">{}</span><br>'
-                    '<img src="{}" alt="" style="width:120px;max-width:100%;height:auto;border-radius:6px;margin-top:4px"></div>',
-                    label,
-                    url,
-                )
-            )
-        if not parts:
+        url = row.get("url_light") or row.get("url_dark") or row.get("url") or ""
+        if not url:
             return "—"
         return format_html(
-            '<div style="display:flex;flex-wrap:wrap;gap:12px">{}</div>',
-            mark_safe("".join(parts)),
+            '<img src="{}" alt="" style="width:120px;max-width:100%;height:auto;border-radius:6px">',
+            url,
         )
 
-    @admin.display(description=_("Link"), ordering="href")
+    @admin.display(description=_("Ссылка"), ordering="href")
     def href_display(self, obj: ShopAnnouncementFrame | None = None):
         if obj is None:
             return "—"
@@ -218,6 +190,14 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
     def save_model(self, request, obj, form, change):
         cfg = get_or_create_app_config()
         obj.app_config = cfg
+        if not change:
+            last = (
+                ShopAnnouncementFrame.objects.filter(app_config=cfg)
+                .order_by("-sort_order")
+                .values_list("sort_order", flat=True)
+                .first()
+            )
+            obj.sort_order = int(last or -1) + 1
         same_locales = bool(form.cleaned_data.get("same_image_all_locales"))
         same_themes = bool(form.cleaned_data.get("same_image_all_themes"))
         title = (obj.href or "")[:128]

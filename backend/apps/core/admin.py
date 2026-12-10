@@ -252,6 +252,7 @@ class AppConfigForm(forms.ModelForm):
             "referral_invitee_percent_2",
             "referral_invitee_percent_3",
             "reward_withdraw_enabled",
+            "order_pending_ttl_minutes",
     )
 
     def __init__(self, *args, **kwargs):
@@ -431,6 +432,9 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "order_notify_status_display",
         "bot_container_status",
         "bot_controls",
+        "system_broadcast_timing_help",
+        "system_broadcast_unpaid_reminder_display",
+        "system_broadcast_auto_cancel_display",
     )
     # Changelist bulk actions; detail URLs stay registered via actions_detail,
     # but top bar is empty — controls render inside the Telegram bot fieldset.
@@ -475,7 +479,30 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 ),
             },
         ),
-        (_("Configuration"), {"fields": ("support_url", "community_url", "maintenance_mode")}),
+        (
+            _("Configuration"),
+            {
+                "fields": (
+                    "support_url",
+                    "community_url",
+                    "maintenance_mode",
+                    "order_pending_ttl_minutes",
+                ),
+            },
+        ),
+        (
+            _("System broadcasts"),
+            {
+                "fields": (
+                    "system_broadcast_timing_help",
+                    "system_broadcast_unpaid_reminder_display",
+                    "system_broadcast_auto_cancel_display",
+                ),
+                "description": _(
+                    "Automatic Telegram messages to buyers. Texts are fixed and cannot be edited here."
+                ),
+            },
+        ),
     )
 
     def get_fieldsets(self, request, obj=None):
@@ -537,6 +564,28 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 items,
             ),
         )
+
+    @admin.display(description=_("Schedule"))
+    def system_broadcast_timing_help(self, obj=None):
+        from .order_system_broadcasts import system_broadcast_timing_help_text
+        from .services import order_pending_ttl_minutes
+
+        ttl = order_pending_ttl_minutes(obj)
+        return system_broadcast_timing_help_text(ttl_minutes=ttl)
+
+    @admin.display(description=_("Unpaid order reminder"))
+    def system_broadcast_unpaid_reminder_display(self, obj=None):
+        del obj
+        from .order_system_broadcasts import SYSTEM_UNPAID_REMINDER, system_broadcast_admin_html
+
+        return system_broadcast_admin_html(SYSTEM_UNPAID_REMINDER)
+
+    @admin.display(description=_("Auto-cancel notice"))
+    def system_broadcast_auto_cancel_display(self, obj=None):
+        del obj
+        from .order_system_broadcasts import SYSTEM_AUTO_CANCEL, system_broadcast_admin_html
+
+        return system_broadcast_admin_html(SYSTEM_AUTO_CANCEL)
 
     @admin.display(description=_("Status"))
     def ops_alert_binding_status(self, obj=None):

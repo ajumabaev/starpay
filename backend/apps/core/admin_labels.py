@@ -78,8 +78,7 @@ MODEL_FIELD_LABELS: dict[str, dict[str, str]] = {
     "ShopAnnouncementFrame": {
         "same_image_all_locales": "Same image for all languages",
         "same_image_all_themes": "Same image for light and dark theme",
-        "href": "Link",
-        "sort_order": "Order",
+        "href": "Ссылка",
     },
 }
 

@@ -407,8 +407,10 @@ def expire_subscriptions_task() -> dict:
 def expire_pending_buy_orders_task() -> dict:
     """Cancel stale pending_payment buy orders and balance top-ups."""
     from .balance_topup import expire_pending_balance_topups
+    from .order_system_broadcasts import process_pending_order_payment_reminders
     from .services import expire_pending_buy_orders
 
+    reminders = process_pending_order_payment_reminders()
     buy = expire_pending_buy_orders()
     topup = expire_pending_balance_topups()
     return {
@@ -416,6 +418,7 @@ def expire_pending_buy_orders_task() -> dict:
         "buy_cancelled": buy.get("cancelled") or 0,
         "topup_cancelled": topup.get("cancelled") or 0,
         "ttl_minutes": buy.get("ttl_minutes") or topup.get("ttl_minutes"),
+        "reminders_sent": reminders.get("reminders_sent") or 0,
     }
 
 

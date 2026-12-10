@@ -36,6 +36,7 @@ WEBAPP_PAGES = {
     "home": "/shop",
     "stars": "/stars",
     "gifts": "/gifts",
+    "orders": "/orders/all",
 }
 
 RUNTIME = {

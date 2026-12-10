@@ -537,6 +537,22 @@ def shop_announcement_upload_field_names(
     return names
 
 
+def shop_announcement_all_upload_field_names() -> list[str]:
+    """Every admin upload slot (union of locale/theme toggle modes)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for same_locales in (True, False):
+        for same_themes in (True, False):
+            for name in shop_announcement_upload_field_names(
+                same_locales=same_locales,
+                same_themes=same_themes,
+            ):
+                if name not in seen:
+                    seen.add(name)
+                    out.append(name)
+    return out
+
+
 def shop_announcement_variant_key_for_field(field_name: str) -> tuple[str, str] | None:
     if field_name == "image":
         return LOCALE_ALL, APPEARANCE_ANY
