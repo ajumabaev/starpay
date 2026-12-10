@@ -304,47 +304,49 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         ) : null}
       </div>
 
-      <div className="rounded-[16px] bg-surface p-4">
-        <div className="mb-3 flex min-w-0 items-center gap-2">
-          <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
-          <div className="flex min-w-0 items-center gap-2">
-            <p className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
-              {t.giveawaysTopParticipants}
-            </p>
-            <span
-              className="inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary"
-              style={{ backgroundColor: "color-mix(in srgb, var(--primary) 16%, transparent)" }}
-            >
-              {formatInteger(topParticipantsCount)}
-            </span>
+      {visibleParticipants.length > 0 ? (
+        <div className="rounded-[16px] bg-surface p-4">
+          <div className="mb-3 flex min-w-0 items-center gap-2">
+            <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
+                {t.giveawaysTopParticipants}
+              </p>
+              <span
+                className="inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary"
+                style={{ backgroundColor: "color-mix(in srgb, var(--primary) 16%, transparent)" }}
+              >
+                {formatInteger(topParticipantsCount)}
+              </span>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-col gap-1.5">
-          {visibleParticipants.map((row) => (
-            <LeaderboardMetricRow
-              key={row.rank}
-              index={row.rank - 1}
-              density="compact"
-              name={row.name}
-              photoUrl={row.photo_url}
-              chipValue={formatGiveawayCompactCount(row.tickets)}
-              chipTitle={formatInteger(row.tickets)}
-              chipIcon={
-                <Ticket size={12} weight="fill" className="shrink-0 text-primary/70" aria-hidden />
-              }
-            />
-          ))}
-        </div>
-        {topParticipantsCount > PARTICIPANT_PREVIEW_COUNT && !showAllParticipants ? (
-          <div className="mt-3">
-            <SectionShowAllButton
-              label={t.giveawaysShowMore}
-              onClick={() => setShowAllParticipants(true)}
-            />
+          <div className="flex flex-col gap-1.5">
+            {visibleParticipants.map((row) => (
+              <LeaderboardMetricRow
+                key={row.rank}
+                index={row.rank - 1}
+                density="compact"
+                name={row.name}
+                photoUrl={row.photo_url}
+                chipValue={formatGiveawayCompactCount(row.tickets)}
+                chipTitle={formatInteger(row.tickets)}
+                chipIcon={
+                  <Ticket size={12} weight="fill" className="shrink-0 text-primary/70" aria-hidden />
+                }
+              />
+            ))}
           </div>
-        ) : null}
-      </div>
+          {topParticipantsCount > PARTICIPANT_PREVIEW_COUNT && !showAllParticipants ? (
+            <div className="mt-3">
+              <SectionShowAllButton
+                label={t.giveawaysShowMore}
+                onClick={() => setShowAllParticipants(true)}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <GiveawayEntryBottomDock
         active={entryOpen}
