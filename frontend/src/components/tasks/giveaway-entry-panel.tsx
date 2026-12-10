@@ -2,6 +2,7 @@
 
 import { Minus, Plus, Ticket } from "@phosphor-icons/react";
 
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/cn";
 import { formatInteger } from "@/lib/numbers";
 
@@ -40,9 +41,10 @@ export function GiveawayEntryPanel({
   className,
 }: Props) {
   const stepperLocked = availableTickets < minTickets;
+  const quantityUnavailable = stepperLocked || entering;
   const displayCount = stepperLocked ? minTickets : ticketCount;
-  const minusDisabled = stepperLocked || ticketCount <= minTickets;
-  const plusDisabled = stepperLocked || incrementDisabled;
+  const minusDisabled = quantityUnavailable || ticketCount <= minTickets;
+  const plusDisabled = quantityUnavailable || incrementDisabled;
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>
@@ -62,8 +64,10 @@ export function GiveawayEntryPanel({
       <div className="flex w-full items-center gap-2">
         <div
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2",
-            stepperLocked && "pointer-events-none opacity-40",
+            "flex min-w-0 flex-1 items-center gap-2 transition-opacity",
+            quantityUnavailable && "pointer-events-none",
+            entering && "opacity-60",
+            stepperLocked && !entering && "opacity-40",
           )}
         >
           <button
@@ -104,16 +108,23 @@ export function GiveawayEntryPanel({
         <button
           type="button"
           disabled={insufficient || entering || !onEnter}
+          aria-busy={entering || undefined}
           onClick={onEnter}
           className={cn(
             "flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3",
             "bg-primary text-sm font-semibold text-primary-foreground transition",
-            "disabled:cursor-not-allowed disabled:opacity-45",
+            "disabled:pointer-events-none disabled:opacity-60",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
         >
-          <Ticket size={16} weight="fill" className="shrink-0" aria-hidden />
-          <span className="min-w-0 truncate">{labels.giveawaysEnter}</span>
+          {entering ? (
+            <Spinner size={18} className="text-current" label={labels.giveawaysEnter} />
+          ) : (
+            <>
+              <Ticket size={16} weight="fill" className="shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">{labels.giveawaysEnter}</span>
+            </>
+          )}
         </button>
       </div>
     </div>
