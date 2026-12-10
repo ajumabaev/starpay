@@ -12,13 +12,16 @@ from django.utils import timezone as dj_timezone
 from apps.core.models import (
     AppConfigSingleton,
     Asset,
+    NftAsset,
     PrizeAward,
     PrizeContestWeek,
     PrizeSlotConfig,
+    TelegramGift,
     User,
 )
 from apps.core.prize_leaderboard_miniapp_toast import (
     ack_prize_win_toast,
+    format_award_prize_display,
     get_pending_prize_win_toast,
     stash_prize_win_toast_before_session_touch,
 )
@@ -103,3 +106,32 @@ class PrizeLeaderboardMiniappToastTests(TestCase):
             self.assertIsNone(get_pending_prize_win_toast(self.user))
         self.award.refresh_from_db()
         self.assertIsNotNone(self.award.miniapp_win_toast_ack_at)
+
+    def test_gift_and_nft_prize_labels_include_kind_prefix(self):
+        gift = TelegramGift.objects.create(
+            gift_id="toast-gift-1",
+            title_en="Delicious Cake",
+            title_ru="Вкусный торт",
+            is_available=True,
+        )
+        nft = NftAsset.objects.create(slug="cool-duck", title="Cool Duck")
+        gift_award = PrizeAward(
+            kind=PrizeSlotConfig.KIND_GIFT,
+            telegram_gift=gift,
+        )
+        nft_award = PrizeAward(
+            kind=PrizeSlotConfig.KIND_NFT,
+            nft_asset=nft,
+        )
+        self.assertEqual(
+            format_award_prize_display(gift_award, locale="ru"),
+            "подарок Вкусный торт",
+        )
+        self.assertEqual(
+            format_award_prize_display(nft_award, locale="ru"),
+            "NFT cool-duck",
+        )
+        self.assertEqual(
+            format_award_prize_display(gift_award, locale="en"),
+            "gift Delicious Cake",
+        )

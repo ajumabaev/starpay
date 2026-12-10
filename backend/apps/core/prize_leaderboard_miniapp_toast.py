@@ -53,6 +53,30 @@ def _format_premium_display(months: int, locale: str) -> str:
     return ""
 
 
+def _prize_item_kind_prefix(kind: str, locale: str) -> str:
+    from .models import PrizeSlotConfig
+
+    if kind == PrizeSlotConfig.KIND_GIFT:
+        if locale == "ru":
+            return "подарок"
+        if locale == "uz":
+            return "sovg‘a"
+        return "gift"
+    if kind == PrizeSlotConfig.KIND_NFT:
+        return "NFT"
+    return ""
+
+
+def _with_kind_prefix(*, kind: str, locale: str, detail: str) -> str:
+    label = (detail or "").strip()
+    if not label:
+        return ""
+    prefix = _prize_item_kind_prefix(kind, locale)
+    if not prefix:
+        return label[:80]
+    return f"{prefix} {label}"[:96]
+
+
 def format_award_prize_display(award: PrizeAward, *, locale: str | None) -> str:
     """Client-facing single-line prize label (no HTML)."""
     from .models import PrizeSlotConfig
@@ -67,12 +91,13 @@ def format_award_prize_display(award: PrizeAward, *, locale: str | None) -> str:
     if kind == PrizeSlotConfig.KIND_GIFT and award.telegram_gift_id:
         gift = award.telegram_gift
         if gift is not None:
-            return (gift.resolve_title(loc) or gift.resolve_title("en") or "").strip()[:80]
+            title = (gift.resolve_title(loc) or gift.resolve_title("en") or "").strip()
+            return _with_kind_prefix(kind=kind, locale=loc, detail=title)
         return ""
     if kind == PrizeSlotConfig.KIND_NFT and award.nft_asset_id:
         asset = award.nft_asset
         slug = (getattr(asset, "slug", None) or "").strip()
-        return slug[:80] if slug else ""
+        return _with_kind_prefix(kind=kind, locale=loc, detail=slug)
     return ""
 
 
