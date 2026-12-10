@@ -18,8 +18,9 @@ import { shopAnnouncementWarmUrls } from "@/lib/shop-announcements";
 import { warmImageUrls } from "@/lib/warm-media";
 
 /** Shop announcement creative, 1200×322 — mobile shop only. */
-const ANNOUNCEMENT_SIZES_FULL = "calc(100vw - 24px)";
-const ANNOUNCEMENT_SIZES_CAROUSEL = "calc((100vw - 24px) * 0.95)";
+const ANNOUNCEMENT_SIZES_FULL = "calc(100vw - 2 * var(--space-page-x))";
+const ANNOUNCEMENT_SIZES_CAROUSEL =
+  "calc((100vw - 2 * var(--space-page-x)) * 0.95)";
 const ASPECT_CLASS = "aspect-[1200/322]";
 /** Multi-slide carousel: narrower cards + center bias; single slide uses full column width. */
 const ANNOUNCEMENT_CARD_WIDTH_RATIO = 0.95;
@@ -64,7 +65,7 @@ export function HomeAnnouncementBanner() {
   if (!isMobileViewport || !visible) return null;
 
   return (
-    <div className="min-h-0 min-w-0">
+    <div className="-mx-[var(--space-page-x)] min-h-0 min-w-0 px-[var(--space-page-x)]">
       <HomeAnnouncementCarousel
         tiles={slides}
         hasMore={hasMore}
