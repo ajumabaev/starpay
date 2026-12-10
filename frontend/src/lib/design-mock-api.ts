@@ -982,12 +982,201 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
 
   if (pathname === "/giveaway/tickets" && method === "GET") {
     return {
-      available: 0,
-      lifetime_earned: 0,
-      spend_remainder_uzs: "0.00",
+      available: 12,
+      lifetime_earned: 24,
+      spend_remainder_uzs: "1200.00",
       threshold_uzs: "5000.00",
       enabled: true,
     } as T;
+  }
+
+  if (pathname === "/giveaways" && method === "GET") {
+    const status = String(query.get("status") || "active");
+    const scope = String(query.get("scope") || "all");
+    const sort = String(query.get("sort") || "date");
+    const activeItems = [
+      {
+        id: "gw-all-gifts",
+        title: "Все призы",
+        prize_count: 12,
+        prizes_preview: [
+          { id: "p1", title: "Pool Float", pattern_color: "#E8953D" },
+          { id: "p2", title: "Lunar Snake", pattern_color: "#7EC8E8" },
+          { id: "p3", title: "Pool Float", pattern_color: "#B8845E" },
+        ],
+        ticket_pool_total: 135_245,
+        ends_at: new Date(Date.now() + 105 * 60_000).toISOString(),
+        status: "active",
+        joined: true,
+        entry_open: true,
+        drawing_pending: false,
+      },
+      {
+        id: "gw-stars-burst",
+        title: "Все призы",
+        prize_count: 5,
+        prizes_preview: [
+          {
+            id: "p4",
+            title: "Jelly Bunny",
+            pattern_color: "#9B7BFF",
+            thumb_url: "/api/nfts/demo-jelly-bunny/preview-image",
+          },
+          {
+            id: "p5",
+            title: "Crystal Ball",
+            pattern_color: "#4C6FFF",
+            thumb_url: "/api/nfts/demo-crystal-ball/preview-image",
+          },
+          {
+            id: "p6",
+            title: "Owned Star",
+            pattern_color: "#F5C542",
+            thumb_url: "/api/nfts/demo-owned-star/preview-image",
+          },
+        ],
+        ticket_pool_total: 42_800,
+        ends_at: new Date(Date.now() + 2 * 86_400_000 + 3 * 3_600_000).toISOString(),
+        status: "active",
+        joined: false,
+        entry_open: true,
+        drawing_pending: false,
+      },
+    ];
+    const completedItems = [
+      {
+        id: "gw-feb-draw",
+        title: "Все призы",
+        prize_count: 3,
+        prizes_preview: activeItems[0]!.prizes_preview,
+        ticket_pool_total: 210_004,
+        ends_at: iso(-86_400_000),
+        status: "completed",
+        joined: true,
+      },
+    ];
+    let items = status === "completed" ? completedItems : activeItems;
+    if (scope === "mine") items = items.filter((row) => row.joined);
+    items = [...items];
+    if (sort === "pool") {
+      items.sort((a, b) => b.ticket_pool_total - a.ticket_pool_total);
+    } else {
+      items.sort(
+        (a, b) => new Date(a.ends_at).getTime() - new Date(b.ends_at).getTime(),
+      );
+    }
+    return { items } as T;
+  }
+
+  if (pathname.startsWith("/giveaways/") && method === "GET") {
+    const id = decodeURIComponent(pathname.replace(/^\/giveaways\//, ""));
+    const mockTopParticipants = (total: number) => {
+      const cap = Math.max(0, Math.min(total, 100));
+      const base = [
+        { rank: 1, name: "Lunar Sphinx", tickets: 13_700, photo_url: MOCK_ME.avatar_url },
+        { rank: 2, name: "Opal Nomad 346", tickets: 8_300, photo_url: MOCK_ME.avatar_url },
+        { rank: 3, name: "Fancy Badger", tickets: 6_700, photo_url: "" },
+        { rank: 4, name: "ik***v6", tickets: 5_200, photo_url: "" },
+        { rank: 5, name: "ph***sd", tickets: 4_900, photo_url: "" },
+        { rank: 6, name: "Nova Rider", tickets: 4_400, photo_url: "" },
+        { rank: 7, name: "Mint Cloud", tickets: 3_900, photo_url: "" },
+        { rank: 8, name: "tg***88", tickets: 3_500, photo_url: "" },
+        { rank: 9, name: "Star Hopper", tickets: 3_100, photo_url: "" },
+        { rank: 10, name: "Zen Fox", tickets: 2_800, photo_url: "" },
+      ];
+      if (cap <= base.length) return base.slice(0, cap);
+      const out = [...base];
+      for (let rank = base.length + 1; rank <= cap; rank += 1) {
+        out.push({
+          rank,
+          name: rank % 4 === 0 ? `tg***${String(rank).slice(-2)}` : `Player ${rank}`,
+          tickets: Math.max(50, Math.round(2_750 - rank * 24)),
+          photo_url: "",
+        });
+      }
+      return out;
+    };
+    const prizeCatalog = [
+      { id: "p1", title: "Pool Float", pattern_color: "#E8953D" },
+      { id: "p2", title: "Lunar Snake", pattern_color: "#7EC8E8" },
+      { id: "p3", title: "Pool Float", pattern_color: "#B8845E" },
+      { id: "p4", title: "Lunar Snake", pattern_color: "#6B9AC4" },
+      { id: "p5", title: "Lunar Snake", pattern_color: "#8B6F47" },
+      { id: "p6", title: "Lunar Snake", pattern_color: "#2E8B6E" },
+      { id: "p7", title: "Jelly Bunny", pattern_color: "#9B7BFF", thumb_url: "/api/nfts/demo-jelly-bunny/preview-image" },
+      { id: "p8", title: "Crystal Ball", pattern_color: "#4C6FFF", thumb_url: "/api/nfts/demo-crystal-ball/preview-image" },
+      { id: "p9", title: "Owned Star", pattern_color: "#F5C542", thumb_url: "/api/nfts/demo-owned-star/preview-image" },
+      { id: "p10", title: "Pool Float", pattern_color: "#D08030" },
+      { id: "p11", title: "Lunar Snake", pattern_color: "#5A7FB8" },
+      { id: "p12", title: "Pool Float", pattern_color: "#A06840" },
+    ];
+    const activeDetail = {
+      id: "gw-all-gifts",
+      title: "Все призы",
+      prize_count: 12,
+      prizes_preview: prizeCatalog.slice(0, 3),
+      ticket_pool_total: 165_344,
+      ends_at: new Date(Date.now() + 88 * 60_000).toISOString(),
+      status: "active" as const,
+      joined: true,
+      participant_count: 631,
+      prizes: prizeCatalog,
+      top_participants: mockTopParticipants(100),
+      top_participants_total: 100,
+      min_tickets_per_entry: 1,
+      entry_open: true,
+      drawing_pending: false,
+    };
+    const completedDetail = {
+      ...activeDetail,
+      id: "gw-feb-draw",
+      prize_count: 3,
+      prizes_preview: prizeCatalog.slice(0, 3),
+      prizes: prizeCatalog.slice(0, 3),
+      ticket_pool_total: 210_004,
+      ends_at: iso(-86_400_000),
+      status: "completed" as const,
+      entry_open: false,
+      drawing_pending: false,
+      participant_count: 412,
+      winners: [
+        {
+          id: "w1",
+          name: "Lunar Sphinx",
+          photo_url: MOCK_ME.avatar_url,
+          prize_title: "Pool Float",
+        },
+        {
+          id: "w2",
+          name: "Opal Nomad 346",
+          photo_url: MOCK_ME.avatar_url,
+          prize_title: "Lunar Snake",
+        },
+        {
+          id: "w3",
+          name: "Fancy Badger",
+          photo_url: "",
+          prize_title: "Jelly Bunny",
+        },
+      ],
+    };
+    const lookup: Record<string, typeof activeDetail | typeof completedDetail> = {
+      "gw-all-gifts": activeDetail,
+      "gw-stars-burst": {
+        ...activeDetail,
+        id: "gw-stars-burst",
+        prize_count: 5,
+        prizes: prizeCatalog.slice(6, 11),
+        prizes_preview: prizeCatalog.slice(6, 9),
+        ticket_pool_total: 42_800,
+        participant_count: 188,
+        top_participants: mockTopParticipants(48),
+        top_participants_total: 48,
+      },
+      "gw-feb-draw": completedDetail,
+    };
+    const row = lookup[id] ?? activeDetail;
+    return row as T;
   }
 
   if (pathname === "/rewards" && method === "GET") {

@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { AppHeader } from "@/components/layout/app-header";
@@ -25,7 +25,10 @@ import { useBottomCtaState } from "@/lib/hooks/use-bottom-cta";
 import { isAppSidebarIconMode } from "@/lib/app-sidebar";
 import { useAppSidebarState } from "@/lib/hooks/use-app-sidebar-state";
 import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
-
+import {
+  getGiveawayEntryDockActive,
+  subscribeGiveawayEntryDock,
+} from "@/lib/giveaway-entry-dock-store";
 const ORDERS_LIST = new Set(["/orders", "/orders/all", "/orders/completed", "/orders/cancelled"]);
 
 function needsBottomClearance(pathname: string, hasPageCta: boolean): boolean {
@@ -59,7 +62,13 @@ export function AppShell({
   const pageCta = useBottomCtaState();
   const browserDesktop = useBrowserDesktopShell();
   const sidebar = useAppSidebarState(browserDesktop);
+  const giveawayEntryDock = useSyncExternalStore(
+    subscribeGiveawayEntryDock,
+    getGiveawayEntryDockActive,
+    () => false,
+  );
   const bottomPad = needsBottomClearance(pathname, Boolean(pageCta));
+  const giveawayDetailPath = /^\/tasks\/giveaways\/[^/]+$/.test(pathname);
 
   const resolvedOffset =
     sidebar.enabled && (sidebar.open || sidebar.desktop) ? `${sidebar.width}px` : "0px";
@@ -120,7 +129,12 @@ export function AppShell({
               className={cn(
                 "flex min-w-0 flex-1 flex-col",
                 sidebar.enabled ? "max-lg:pt-[var(--mobile-top-clearance)]" : "pt-[var(--mobile-top-clearance)]",
-                bottomPad && "max-lg:pb-[var(--mobile-bottom-clearance)]",
+                bottomPad &&
+                  !giveawayEntryDock &&
+                  "max-lg:pb-[var(--mobile-bottom-clearance)]",
+                giveawayDetailPath &&
+                  giveawayEntryDock &&
+                  "max-lg:pb-[var(--giveaway-entry-dock-clearance,var(--mobile-bottom-clearance))]",
               )}
             >
               <main id="app-main" className="flex min-h-0 flex-1 flex-col">

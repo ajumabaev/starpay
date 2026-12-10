@@ -628,6 +628,14 @@ def prize_leaderboard_notifications_task() -> dict:
     return process_prize_leaderboard_notifications()
 
 
+@shared_task(acks_late=True, soft_time_limit=120, time_limit=180)
+def draw_due_giveaways_task() -> dict:
+    """Complete ended active giveaways (weighted ticket draw + inventory payout)."""
+    from .giveaways import draw_due_giveaways
+
+    return draw_due_giveaways()
+
+
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="30/m")
 def warm_fragment_recipient_for_user_task(user_id: int) -> dict:
     """Low-priority: prime Fragment stars-recipient cache + R2 avatar (see rate_limit)."""

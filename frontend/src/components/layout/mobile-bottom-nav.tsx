@@ -18,8 +18,16 @@ import { getActiveOverlayHidesNav, subscribeOverlay } from "@/lib/overlay-store"
 import { useVirtualKeyboardOpen } from "@/lib/hooks/use-virtual-keyboard";
 import { warmRouteData } from "@/lib/warm-app-data";
 import { APP_PRIMARY_NAV } from "@/lib/app-nav";
+import {
+  getGiveawayEntryDockActive,
+  subscribeGiveawayEntryDock,
+} from "@/lib/giveaway-entry-dock-store";
 
 /** Default home / gifts(+nfts) / rating / tasks chrome — nowhere else. */
+function isGiveawayDetailPath(pathname: string): boolean {
+  return /^\/tasks\/giveaways\/[^/]+$/.test(pathname);
+}
+
 function isDefaultNavPath(pathname: string): boolean {
   return (
     pathname === "/shop" ||
@@ -144,8 +152,15 @@ export function MobileBottomNav() {
   const browserDesktop = useBrowserDesktopShell();
   const ctaHidden = useBottomCtaHidden();
   const bar = useBottomCtaBarModel();
+  const giveawayDock = useSyncExternalStore(
+    subscribeGiveawayEntryDock,
+    getGiveawayEntryDockActive,
+    () => false,
+  );
 
   if (browserDesktop) return null;
+
+  if (giveawayDock || isGiveawayDetailPath(pathname)) return null;
 
   if (bar && !ctaHidden) {
     return <NavCtaFrame label={bar.label}>{bar.content}</NavCtaFrame>;

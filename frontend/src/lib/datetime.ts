@@ -90,6 +90,65 @@ export function formatDateTimeNoSeconds(
   return `${dayMonthLabel(date, tz, locale, includeYear)} ${zonedClock(date, tz, locale)}`;
 }
 
+/** Leaderboard / giveaway countdown — `leaderboardCountdown` template with zero-part omission. */
+export function formatCountdownMs(ms: number, template: string): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const omit = new Set<string>();
+  if (d === 0) omit.add("d");
+  if (h === 0) omit.add("h");
+  if (d > 0) omit.add("s");
+  const segments = template.match(/\{[dhms]\}[^{]*/g) ?? [];
+  return segments
+    .filter((seg) => !omit.has(seg.charAt(1)))
+    .map((seg) =>
+      seg
+        .replace("{d}", String(d))
+        .replace("{h}", String(h))
+        .replace("{m}", String(m))
+        .replace("{s}", String(s))
+        .trim(),
+    )
+    .join(" ");
+}
+
+/** Time until ISO end — localized like rating countdown. */
+export function formatTimeLeftUntil(
+  endsAtIso: string,
+  locale: Locale,
+  nowMs = Date.now(),
+): string {
+  const end = new Date(endsAtIso).getTime();
+  if (!Number.isFinite(end)) return "—";
+  const diff = Math.max(0, end - nowMs);
+  const template = dictionaries[locale].leaderboardCountdown;
+  return formatCountdownMs(diff, template);
+}
+
+/** Giveaway completed stamp: `10 дек. 03:15` (short month; year when not current). */
+export function formatDateTimeShortMonth(
+  value: string,
+  locale: Locale,
+  timeZone?: string | null,
+): string {
+  const tz = resolveTimeZone(timeZone);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const now = new Date();
+  const includeYear = yearOf(date, tz) !== yearOf(now, tz);
+  let datePart = new Intl.DateTimeFormat(localeTag(locale), {
+    timeZone: tz,
+    day: "numeric",
+    month: "short",
+    ...(includeYear ? { year: "numeric" } : {}),
+  }).format(date);
+  datePart = datePart.replace(/\s*г\.?\s*$/u, "").trim();
+  return `${datePart} ${zonedClock(date, tz, locale)}`;
+}
+
 export function formatClockTime(value: string, locale: Locale, timeZone?: string | null): string {
   const tz = resolveTimeZone(timeZone);
   const date = new Date(value);

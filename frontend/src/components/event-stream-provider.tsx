@@ -13,7 +13,9 @@ import {
 import { startDomainEventStream, stopDomainEventStream, subscribeDomainEvents } from "@/lib/domain-events";
 import {
   CRYPTO_OPERATION_STATUS_CHANGED,
+  GIVEAWAY_COMPLETED,
   GIVEAWAY_TICKETS_CREDITED,
+  GIVEAWAY_TICKETS_SPENT,
   isDomainMutationSuppressed,
   isHomeDomainEvent,
   LEADERBOARD_UPDATED,
@@ -178,6 +180,17 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (evt.event === GIVEAWAY_TICKETS_SPENT) {
+        markQueryCacheStale("giveaway-tickets:");
+        markQueryCacheStale("giveaways:");
+        return;
+      }
+
+      if (evt.event === GIVEAWAY_COMPLETED) {
+        markQueryCacheStale("giveaways:");
+        return;
+      }
+
       if (evt.event === LEADERBOARD_UPDATED) {
         markQueryCacheStale("home:leaderboards");
         return;
@@ -191,6 +204,7 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
         markQueryCacheStale("nfts:");
         markQueryCacheStale("spend-gifts:");
         markQueryCacheStale("giveaway-tickets:");
+        markQueryCacheStale("giveaways:");
         markQueryCacheStale("home:leaderboards");
         return;
       }

@@ -35,6 +35,11 @@ def admin_sidebar_navigation() -> list[dict]:
                     "icon": "payments",
                     "link": lambda request: _reverse_admin("admin:core_payment_changelist"),
                 },
+                {
+                    "title": _("Giveaways"),
+                    "icon": "confirmation_number",
+                    "link": lambda request: _reverse_admin("admin:core_giveaway_changelist"),
+                },
             ],
         },
     ]

@@ -3703,10 +3703,12 @@ class UserGift(models.Model):
     SOURCE_PRIZE = "prize"
     SOURCE_SPEND = "spend"
     SOURCE_ADMIN = "admin"
+    SOURCE_GIVEAWAY = "giveaway"
     SOURCE_CHOICES = (
         (SOURCE_PRIZE, _("Prize leaderboard")),
         (SOURCE_SPEND, _("Spend rewards")),
         (SOURCE_ADMIN, _("Admin")),
+        (SOURCE_GIVEAWAY, _("Giveaway")),
     )
 
     STATUS_IN_INVENTORY = "in_inventory"
@@ -4047,6 +4049,204 @@ class GiveawayTicketLedgerEntry(models.Model):
 
     def __str__(self) -> str:
         return f"+{self.tickets} tickets · {self.idempotency_key}"
+
+
+class Giveaway(models.Model):
+    """Ticket-weighted prize draw configured in admin."""
+
+    STATUS_DRAFT = "draft"
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_DRAFT, _("Draft")),
+        (STATUS_ACTIVE, _("Active")),
+        (STATUS_COMPLETED, _("Completed")),
+        (STATUS_CANCELLED, _("Cancelled")),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=128)
+    ends_at = models.DateTimeField(db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_DRAFT,
+        db_index=True,
+    )
+    min_tickets_per_entry = models.PositiveSmallIntegerField(default=1)
+    ticket_pool_total = models.PositiveIntegerField(
+        default=0,
+        help_text="Denormalized sum of tickets spent on entries (for sorting).",
+    )
+    participant_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Denormalized count of users with at least one entry.",
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    drawn_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-ends_at"]
+        verbose_name = "Giveaway"
+        verbose_name_plural = "Giveaways"
+        indexes = [
+            models.Index(fields=["status", "ends_at"], name="giveaway_status_ends_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.title} · {self.status}"
+
+
+class GiveawayPrize(models.Model):
+    """One inventory Telegram gift slot in a giveaway."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    giveaway = models.ForeignKey(
+        Giveaway,
+        on_delete=models.CASCADE,
+        related_name="prizes",
+    )
+    telegram_gift = models.ForeignKey(
+        TelegramGift,
+        on_delete=models.PROTECT,
+        related_name="giveaway_prizes",
+    )
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["sort_order", "created_at"]
+        verbose_name = "Giveaway prize"
+        verbose_name_plural = "Giveaway prizes"
+
+    def __str__(self) -> str:
+        return f"prize:{self.telegram_gift_id} · sort={self.sort_order}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        gift = self.telegram_gift
+        if gift is None:
+            return
+        if not gift.is_available or not gift.titles_complete():
+            raise ValidationError(
+                {"telegram_gift": "Pick an available Telegram gift with all titles filled."}
+            )
+
+
+class GiveawayParticipation(models.Model):
+    """Per-user ticket weight in one giveaway."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    giveaway = models.ForeignKey(
+        Giveaway,
+        on_delete=models.CASCADE,
+        related_name="participations",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="giveaway_participations",
+    )
+    tickets_total = models.PositiveIntegerField(default=0)
+    first_entered_at = models.DateTimeField(auto_now_add=True)
+    last_entered_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = (("giveaway", "user"),)
+        verbose_name = "Giveaway participation"
+        verbose_name_plural = "Giveaway participations"
+        indexes = [
+            models.Index(
+                fields=["giveaway", "-tickets_total"],
+                name="giveaway_part_gw_tickets_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"gw={self.giveaway_id} user={self.user_id} tickets={self.tickets_total}"
+
+
+class GiveawayEntry(models.Model):
+    """Audit row for each participate action."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    giveaway = models.ForeignKey(
+        Giveaway,
+        on_delete=models.CASCADE,
+        related_name="entries",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="giveaway_entries",
+    )
+    tickets = models.PositiveIntegerField()
+    idempotency_key = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Giveaway entry"
+        verbose_name_plural = "Giveaway entries"
+        indexes = [
+            models.Index(fields=["giveaway", "user", "created_at"], name="giveaway_entry_gw_user_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["idempotency_key"],
+                condition=~models.Q(idempotency_key=""),
+                name="giveaway_entry_idempotency_uniq",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"gw={self.giveaway_id} user={self.user_id} tickets={self.tickets}"
+
+
+class GiveawayWinner(models.Model):
+    """Draw outcome — one prize assigned to one user."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    giveaway = models.ForeignKey(
+        Giveaway,
+        on_delete=models.CASCADE,
+        related_name="winners",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="giveaway_wins",
+    )
+    giveaway_prize = models.ForeignKey(
+        GiveawayPrize,
+        on_delete=models.PROTECT,
+        related_name="winners",
+    )
+    place = models.PositiveIntegerField()
+    user_gift = models.ForeignKey(
+        UserGift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="giveaway_wins",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["place"]
+        unique_together = (("giveaway", "giveaway_prize"),)
+        verbose_name = "Giveaway winner"
+        verbose_name_plural = "Giveaway winners"
+        indexes = [
+            models.Index(fields=["giveaway", "place"], name="giveaway_winner_gw_place_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"gw={self.giveaway_id} place={self.place} user={self.user_id}"
 
 
 class PromoCode(models.Model):

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
+import { GiveawayCard } from "@/components/tasks/giveaway-card";
 import { GiveawaysTicketsHelpSheet } from "@/components/tasks/giveaways-tickets-help-sheet";
 import { TaskCard } from "@/components/tasks/task-card";
 import { SegmentedTabNav } from "@/components/ui/segmented-tab-nav";
@@ -12,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { useGiveawayTickets } from "@/lib/hooks/use-giveaway-tickets";
+import { useGiveawaysList } from "@/lib/hooks/use-giveaways-list";
 import { useAllTasksSections } from "@/lib/hooks/use-tasks";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
@@ -130,6 +132,16 @@ function GiveawaysTicketsCard({
   );
 }
 
+function GiveawaysListSkeleton() {
+  return (
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      {Array.from({ length: 2 }).map((_, i) => (
+        <Skeleton key={i} className="h-[320px] w-full rounded-[14px]" />
+      ))}
+    </div>
+  );
+}
+
 function GiveawaysPanel({ t }: { t: Record<string, string> }) {
   const { user } = useAuth();
   const ticketsQuery = useGiveawayTickets(Boolean(user));
@@ -137,6 +149,10 @@ function GiveawaysPanel({ t }: { t: Record<string, string> }) {
   const emptyMessage =
     innerTab === "active" ? t.tasksEmptyGiveawaysActive : t.tasksEmptyGiveawaysCompleted;
   const available = ticketsQuery.data?.available ?? 0;
+  const giveawaysListEnabled = Boolean(user);
+  const listQuery = useGiveawaysList(innerTab, "all", "date", giveawaysListEnabled);
+  const items = listQuery.data?.items ?? [];
+  const listLoading = listQuery.loading && listQuery.data == null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -182,8 +198,18 @@ function GiveawaysPanel({ t }: { t: Record<string, string> }) {
             })}
           </div>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col p-3">
-          <EmptyState message={emptyMessage || t.tasksEmptyGiveaways} compact />
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+          {listLoading ? (
+            <GiveawaysListSkeleton />
+          ) : items.length === 0 ? (
+            <EmptyState message={emptyMessage || t.tasksEmptyGiveaways} compact />
+          ) : (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {items.map((item) => (
+                <GiveawayCard key={item.id} item={item} t={t} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

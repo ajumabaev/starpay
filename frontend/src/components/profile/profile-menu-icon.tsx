@@ -19,7 +19,7 @@ export function ProfileMenuIcon({ id, size = 16 }: { id: string; size?: number }
   if (id === "community") {
     return <Broadcast className={className} size={size} weight="regular" aria-hidden />;
   }
-  if (id === "orders") return <Package className={className} size={size} weight="fill" aria-hidden />;
+  if (id === "orders") return <Package className={className} size={size} weight="regular" aria-hidden />;
   if (id === "inventory") return <Cube className={className} size={size} weight="duotone" aria-hidden />;
   if (id === "subscribe" || id === "subscription") {
     return <Crown className={className} size={size} weight="regular" aria-hidden />;

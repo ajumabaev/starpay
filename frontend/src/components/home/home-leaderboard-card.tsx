@@ -10,7 +10,11 @@ import { StarsMark } from "@/components/icons/stars-mark";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { UserAvatar } from "@/components/ui/user-avatar";
+import {
+  LEADERBOARD_CHIP_BG,
+  LEADERBOARD_ROW_GRID_PRIZE,
+  LeaderboardMetricRow,
+} from "@/components/home/leaderboard-metric-row";
 import {
   resolveLeaderboardAvatarFallback,
   resolveLeaderboardAvatarUrl,
@@ -29,6 +33,7 @@ import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries, type Locale } from "@/lib/i18n";
 import type { AppCurrencyId } from "@/lib/i18n/locale";
 import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
+import { formatCountdownMs } from "@/lib/datetime";
 import { formatInteger } from "@/lib/numbers";
 
 export type LeaderboardPeriod = "daily" | "weekly" | "monthly";
@@ -96,15 +101,6 @@ function cycleRemainingFromBounds(
   if (Number.isFinite(end)) return Math.max(0, end - now);
   return null;
 }
-
-/**
- * Shared header + row columns — same track sizes on every row (separate grids).
- * Plain (no-prize) drops the middle prize column.
- */
-const ROW_GRID_PRIZE =
-  "grid grid-cols-[minmax(0,1fr)_64px_64px] items-center gap-3";
-const ROW_GRID_PLAIN =
-  "grid grid-cols-[minmax(0,1fr)_64px] items-center gap-3";
 
 const LEADERBOARD_TITLE_MAX_PX = {
   /** Column header — default text-sm (14px). */
@@ -198,42 +194,6 @@ function LeaderboardFitTitle({
   );
 }
 
-/**
- * Prize / rank chips.
- * Mobile (no outer list box): elevated on surface rows.
- * Desktop (`lg:` list panel is surface): recessed surface so chips don’t blend with elevated rows.
- */
-const CHIP_BG =
-  "rounded-full bg-surface-elevated text-foreground lg:bg-surface";
-
-/** Non-medal rank badge — same nest rule as CHIP_BG. */
-const RANK_BADGE_BG = "bg-surface-elevated text-foreground lg:bg-surface";
-
-/** Non-medal / non-me row fill — elevated inside the desktop list panel. */
-const ROW_BG = "bg-surface text-foreground lg:bg-surface-elevated";
-
-/** Viewer row outside top-3 — light primary wash + rim (not full `bg-primary`). */
-const ME_ROW_CLASS = cn(
-  "bg-[color-mix(in_srgb,var(--primary)_10%,var(--surface))] text-foreground",
-  "lg:bg-[color-mix(in_srgb,var(--primary)_10%,var(--surface-elevated))]",
-  "shadow-[0_0_0_1px_color-mix(in_srgb,var(--primary)_24%,transparent)]",
-);
-
-/**
- * Top-3 — gold / silver / bronze wash + rim; metallic gradients in dark, warm tints in light.
- */
-const MEDAL_ROW_CLASS = [
-  "shadow-[0_0_0_1px_rgba(212,175,55,0.42)] light:bg-[linear-gradient(105deg,#FFF6E0_0%,#F8EDD0_42%,#EFE3C4_100%)] dark:bg-[linear-gradient(105deg,#6B5420_0%,#3F3418_42%,#2A2414_100%)]",
-  "shadow-[0_0_0_1px_rgba(168,174,184,0.38)] light:bg-[linear-gradient(105deg,#F2F4F8_0%,#E6EAEF_42%,#DADFE8_100%)] dark:bg-[linear-gradient(105deg,#555B68_0%,#3A3E48_42%,#2A2C32_100%)]",
-  "shadow-[0_0_0_1px_rgba(224,154,74,0.4)] light:bg-[linear-gradient(105deg,#FBF0E4_0%,#F0E0D0_42%,#E6D2BC_100%)] dark:bg-[linear-gradient(105deg,#6A4020_0%,#3F2A18_42%,#2A1E14_100%)]",
-] as const;
-
-const MEDAL_BADGE_CLASS = [
-  "bg-[linear-gradient(145deg,#FFE58F_0%,#F9A42F_48%,#E8940F_100%)] text-foreground",
-  "bg-[linear-gradient(145deg,#B8BEC8_0%,#8B929E_52%,#6E7582_100%)] text-foreground",
-  "bg-[linear-gradient(145deg,#F6C08A_0%,#E09A4A_48%,#C87828_100%)] text-foreground",
-] as const;
-
 /** Compact amount for the fixed 64×41.6 chip: short number + currency text (USD / …). */
 function formatLeaderboardChipAmount(
   amountUzs: string,
@@ -256,36 +216,6 @@ function formatLeaderboardChipAmount(
   else if (currency === "UZS") value = String(Math.trunc(n));
   else value = abs >= 100 ? String(Math.trunc(n)) : compact1(n);
   return { value, currencyLabel };
-}
-
-/** Rank badge label — cap very large places so the chip stays readable. */
-function formatRankLabel(index: number): string {
-  const rank = index + 1;
-  return rank > 999 ? "999+" : String(rank);
-}
-
-function formatCountdown(ms: number, template: string): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const d = Math.floor(totalSec / 86400);
-  const h = Math.floor((totalSec % 86400) / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  const omit = new Set<string>();
-  if (d === 0) omit.add("d");
-  if (h === 0) omit.add("h");
-  // Template segments like "{d}д " / "{h} soat " — drop zero day/hour parts.
-  const segments = template.match(/\{[dhms]\}[^{]*/g) ?? [];
-  return segments
-    .filter((seg) => !omit.has(seg.charAt(1)))
-    .map((seg) =>
-      seg
-        .replace("{d}", String(d))
-        .replace("{h}", String(h))
-        .replace("{m}", String(m))
-        .replace("{s}", String(s))
-        .trim(),
-    )
-    .join(" ");
 }
 
 /**
@@ -325,7 +255,7 @@ function useAuthoritativeCountdown(
         return;
       }
       const left = Math.max(0, base.remaining - (Date.now() - base.at));
-      setLabel(formatCountdown(left, template));
+      setLabel(formatCountdownMs(left, template));
       if (left <= 0 && !expiredRef.current) {
         expiredRef.current = true;
         onExpiredRef.current?.();
@@ -376,108 +306,60 @@ function PrizeLeaderboardRow({
   const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
   const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
   const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
-  const medalRow = MEDAL_ROW_CLASS[index];
-  const medalBadge = MEDAL_BADGE_CLASS[index];
 
-  return (
-    <div
-      role="row"
-      className={cn(
-        showPrize ? ROW_GRID_PRIZE : ROW_GRID_PLAIN,
-        "rounded-full px-3 py-2 text-foreground",
-        medalRow ??
-          cn(
-            isMe
-              ? ME_ROW_CLASS
-              : cn(
-                  "shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
-                  ROW_BG,
-                ),
-          ),
-        className,
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-3">
-        <span
-          className={cn(
-            "inline-flex size-8 shrink-0 aspect-square items-center justify-center rounded-full text-sm font-semibold tabular-nums",
-            medalBadge ?? RANK_BADGE_BG,
-          )}
-        >
-          {formatRankLabel(index)}
-        </span>
-        <span className="inline-flex size-8 shrink-0 aspect-square min-[420px]:size-10">
-          <UserAvatar
-            photoUrl={resolveLeaderboardAvatarUrl(entry.photo_url, {
-              isMe,
-              meStoredAvatar,
-              meInitDataPhoto,
-            })}
-            fallbackPhotoUrl={resolveLeaderboardAvatarFallback(entry.photo_url, {
-              isMe,
-              meStoredAvatar,
-              meInitDataPhoto,
-            })}
-            name={entry.name}
-            /* Desktop list panel uses elevated rows — default avatar must not match them. */
-            className="size-full rounded-full lg:bg-surface"
-            sizes="40px"
-          />
-        </span>
-        <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
-      </div>
-      {showPrize ? (
-        <div className="flex w-full items-center justify-center">
-          {prizeImageSrc ? (
-            <span
-              className={cn(
-                "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center overflow-hidden",
-                CHIP_BG,
-              )}
-            >
-              <img src={prizeImageSrc} alt="" className="h-full w-full object-cover" decoding="async" />
-            </span>
-          ) : hasPrize ? (
-            <span
-              className={cn(
-                "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
-                CHIP_BG,
-              )}
-              title={prizeLabelDisplay}
-            >
-              <span
-                className={cn(
-                  "font-semibold leading-none tabular-nums",
-                  showStarsMark || showPremiumMark
-                    ? "text-[11px]"
-                    : "text-[9px] tracking-tight",
-                )}
-              >
-                {prizeLabelDisplay}
-              </span>
-              {showStarsMark ? <StarsMark className="h-3 w-3 shrink-0" /> : null}
-              {showPremiumMark ? (
-                <CrownIcon className="h-3 w-3 shrink-0" color="currentColor" />
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+  const prizeMiddle = showPrize ? (
+    prizeImageSrc ? (
       <span
         className={cn(
-          "inline-flex h-[41.6px] w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full px-1 leading-none text-primary",
-          "bg-[color-mix(in_srgb,var(--primary)_16%,transparent)]",
+          "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center overflow-hidden",
+          LEADERBOARD_CHIP_BG,
         )}
-        title={amountFull || amountChipTitle}
       >
-        <span className="max-w-full truncate text-[11px] font-semibold tabular-nums">
-          {amountChip.value}
-        </span>
-        <span className="max-w-full truncate text-[9px] font-semibold uppercase tracking-wide text-primary/70">
-          {amountChip.currencyLabel}
-        </span>
+        <img src={prizeImageSrc} alt="" className="h-full w-full object-cover" decoding="async" />
       </span>
-    </div>
+    ) : hasPrize ? (
+      <span
+        className={cn(
+          "inline-flex size-[38.4px] shrink-0 aspect-square items-center justify-center gap-px text-price",
+          LEADERBOARD_CHIP_BG,
+        )}
+        title={prizeLabelDisplay}
+      >
+        <span
+          className={cn(
+            "font-semibold leading-none tabular-nums",
+            showStarsMark || showPremiumMark ? "text-[11px]" : "text-[9px] tracking-tight",
+          )}
+        >
+          {prizeLabelDisplay}
+        </span>
+        {showStarsMark ? <StarsMark className="h-3 w-3 shrink-0" /> : null}
+        {showPremiumMark ? <CrownIcon className="h-3 w-3 shrink-0" color="currentColor" /> : null}
+      </span>
+    ) : null
+  ) : undefined;
+
+  return (
+    <LeaderboardMetricRow
+      index={index}
+      name={entry.name}
+      photoUrl={resolveLeaderboardAvatarUrl(entry.photo_url, {
+        isMe,
+        meStoredAvatar,
+        meInitDataPhoto,
+      })}
+      fallbackPhotoUrl={resolveLeaderboardAvatarFallback(entry.photo_url, {
+        isMe,
+        meStoredAvatar,
+        meInitDataPhoto,
+      })}
+      isMe={isMe}
+      chipValue={amountChip.value}
+      chipLabel={amountChip.currencyLabel}
+      chipTitle={amountFull || amountChipTitle}
+      middle={prizeMiddle}
+      className={className}
+    />
   );
 }
 
@@ -769,7 +651,7 @@ export function HomeLeaderboardCard({
       >
         {prizeMode && !busy ? (
           <div
-            className={cn(ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
+            className={cn(LEADERBOARD_ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
             role="row"
           >
             <div className="flex w-fit max-w-full min-w-0 items-center gap-2">

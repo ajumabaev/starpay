@@ -2290,6 +2290,64 @@ def giveaway_tickets_balance(request):
     return tickets_snapshot(user)
 
 
+class GiveawayEnterIn(Schema):
+    tickets: int
+    idempotency_key: str | None = None
+
+
+@router.get("/giveaways")
+def giveaways_list(
+    request,
+    status: str = "active",
+    scope: str = "all",
+    sort: str = "date",
+):
+    user = _require_user(request)
+    from .giveaways import list_giveaways_for_user, locale_from_request
+
+    st = (status or "active").strip().lower()
+    if st not in {"active", "completed"}:
+        st = "active"
+    sc = (scope or "all").strip().lower()
+    if sc not in {"all", "mine"}:
+        sc = "all"
+    so = (sort or "date").strip().lower()
+    if so not in {"date", "pool"}:
+        so = "date"
+    locale = locale_from_request(request)
+    items = list_giveaways_for_user(user, status=st, scope=sc, sort=so, locale=locale)
+    return {"items": items}
+
+
+@router.get("/giveaways/{giveaway_id}")
+def giveaways_detail(request, giveaway_id: str):
+    user = _require_user(request)
+    from .giveaways import get_giveaway_detail, locale_from_request
+
+    locale = locale_from_request(request)
+    return get_giveaway_detail(giveaway_id, user, locale=locale)
+
+
+@router.post("/giveaways/{giveaway_id}/enter")
+def giveaways_enter(request, giveaway_id: str, payload: GiveawayEnterIn):
+    user = _require_user(request, mutation=True)
+    from .giveaways import spend_tickets_for_entry
+    from .models import Giveaway
+
+    giveaway = (
+        Giveaway.objects.filter(pk=giveaway_id, status=Giveaway.STATUS_ACTIVE).first()
+    )
+    if giveaway is None:
+        raise ClientError("NOT_FOUND", "Giveaway not found", 404)
+
+    return spend_tickets_for_entry(
+        user,
+        giveaway,
+        int(payload.tickets),
+        idempotency_key=(payload.idempotency_key or "").strip(),
+    )
+
+
 @router.get("/rewards")
 def rewards_balance(request):
     user = _require_user(request)

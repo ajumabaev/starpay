@@ -54,6 +54,7 @@ export function resolveAppHeaderTitle(
   if (path === "/subscriptions") return t.subscriptionTitle;
   if (/^\/subscriptions\/orders\/[^/]+\/pay$/.test(path)) return t.payTitle;
   if (path === "/rating") return t.ratingTitle;
+  if (/^\/tasks\/giveaways\/[^/]+$/.test(path)) return t.giveawayDetailTitle;
   if (path === "/tasks" || path.startsWith("/tasks/")) return t.tasksTitle;
   if (path.startsWith("/rewards/withdraw")) return t.withdrawTitle;
   return t.navBrand;

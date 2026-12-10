@@ -16,5 +16,6 @@ class CoreConfig(AppConfig):
         from . import admin as _admin  # noqa: F401
         from . import admin_broadcasts as _admin_broadcasts  # noqa: F401
         from . import admin_promocodes as _admin_promocodes  # noqa: F401
+        from . import admin_giveaways as _admin_giveaways  # noqa: F401
 
         configure_admin_site()
