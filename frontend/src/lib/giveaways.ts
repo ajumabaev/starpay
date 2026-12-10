@@ -14,9 +14,9 @@ export type GiveawayPrizePreview = {
 
 export type GiveawayStatus = "active" | "completed";
 
+/** No giveaway display name from API — list/detail cards use `giveawaysPrizesSectionTitle` for the prize grid heading. */
 export type GiveawayListItem = {
   id: string;
-  title: string;
   prize_count: number;
   prizes_preview: GiveawayPrizePreview[];
   ticket_pool_total: number;

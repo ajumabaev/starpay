@@ -1,9 +1,10 @@
 "use client";
 
-import { Clock, Gift, Ticket, Trophy } from "@phosphor-icons/react";
+import { Clock, Ticket, Trophy } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { GiveawayPrizesSectionHeader } from "@/components/tasks/giveaway-prizes-section-header";
 import { GiveawayPrizeTile } from "@/components/tasks/giveaway-prize-tile";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
@@ -37,20 +38,10 @@ export function GiveawayCard({ item, t, onOpen }: GiveawayCardProps) {
 
   return (
     <article className="rounded-[14px] bg-surface-elevated p-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <Gift size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <p className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
-            {item.title?.trim() || t.giveawaysAllPrizes}
-          </p>
-          <span
-            className="inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary"
-            style={{ backgroundColor: "color-mix(in srgb, var(--primary) 16%, transparent)" }}
-          >
-            {formatInteger(item.prize_count)}
-          </span>
-        </div>
-      </div>
+      <GiveawayPrizesSectionHeader
+        sectionTitle={t.giveawaysPrizesSectionTitle}
+        prizeCount={item.prize_count}
+      />
 
       <div className="mt-3 grid grid-cols-3 gap-2">
         {prizes.map((prize) => (

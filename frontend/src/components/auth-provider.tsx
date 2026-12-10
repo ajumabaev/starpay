@@ -11,6 +11,7 @@ import { startAnalyticsSession, stopAnalytics } from "@/lib/analytics";
 import { resolveUserPhotoUrl } from "@/lib/design-avatar";
 import { readTelegramInitDataPhotoUrl } from "@/lib/telegram-init-data-photo";
 import { warmImageUrl } from "@/lib/warm-media";
+import { isDevBrowserAuth } from "@/lib/dev-browser-auth";
 import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
 import type { Locale } from "@/lib/i18n";
@@ -399,6 +400,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               return;
             }
 
+            const clientTimezone =
+              typeof Intl !== "undefined"
+                ? Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+                : undefined;
+
+            const loginDevBrowser = async (): Promise<Me | null> => {
+              if (!isDevBrowserAuth()) return null;
+              try {
+                const login = await apiFetch<{ user: Me }>("/auth/dev", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    referral_code: null,
+                    timezone: clientTimezone || null,
+                  }),
+                  skipAuthRefresh: true,
+                });
+                writeSessionHint(true);
+                return login.user;
+              } catch {
+                return null;
+              }
+            };
+
             let me: Me;
             if ("me" in early) {
               me = early.me;
@@ -407,11 +431,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               // Only an expired access cookie (401) is worth a refresh; network / 5xx → guest view.
               if (!(failure instanceof ClientApiError && failure.status === 401)) throw failure;
               const refreshed = await refreshBrowserSession<Me>();
-              if (refreshed.state !== "ok") {
-                if (refreshed.state === "denied") writeSessionHint(false);
-                throw new ClientApiError("AUTH_REQUIRED", "", 401);
+              if (refreshed.state === "ok") {
+                me = refreshed.user ?? (await apiFetch<Me>("/me", { skipAuthRefresh: true }));
+              } else {
+                const devMe = await loginDevBrowser();
+                if (devMe) {
+                  me = devMe;
+                } else {
+                  if (refreshed.state === "denied") writeSessionHint(false);
+                  throw new ClientApiError("AUTH_REQUIRED", "", 401);
+                }
               }
-              me = refreshed.user ?? (await apiFetch<Me>("/me", { skipAuthRefresh: true }));
             }
             if (cancelled) return;
             startAnalyticsSession();

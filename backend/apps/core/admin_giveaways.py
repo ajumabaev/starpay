@@ -39,7 +39,6 @@ class GiveawayAdminForm(forms.ModelForm):
     class Meta:
         model = Giveaway
         fields = (
-            "title",
             "ends_at",
             "status",
             "min_tickets_per_entry",
@@ -62,7 +61,6 @@ class GiveawayAdmin(UnfoldModelAdmin):
     form = GiveawayAdminForm
     inlines = (GiveawayPrizeInline,)
     list_display = (
-        "title",
         "status",
         "ends_at",
         "prize_count_display",
@@ -71,7 +69,7 @@ class GiveawayAdmin(UnfoldModelAdmin):
         "drawn_at",
     )
     list_filter = ("status",)
-    search_fields = ("title",)
+    search_fields = ("id",)
     readonly_fields = (
         "ticket_pool_total",
         "participant_count",
@@ -91,7 +89,7 @@ class GiveawayAdmin(UnfoldModelAdmin):
     def get_readonly_fields(self, request, obj=None):
         ro = list(self.readonly_fields)
         if obj and obj.drawn_at is not None:
-            ro.extend(["title", "ends_at", "status", "min_tickets_per_entry"])
+            ro.extend(["ends_at", "status", "min_tickets_per_entry"])
         return ro
 
     def save_formset(self, request, form, formset, change):
@@ -116,10 +114,10 @@ class GiveawayAdmin(UnfoldModelAdmin):
         done = 0
         for gw in queryset:
             if gw.status != Giveaway.STATUS_ACTIVE:
-                messages.warning(request, _("%(title)s: not active") % {"title": gw.title})
+                messages.warning(request, _("%(label)s: not active") % {"label": gw})
                 continue
             if gw.ends_at > timezone.now():
-                messages.warning(request, _("%(title)s: not ended yet") % {"title": gw.title})
+                messages.warning(request, _("%(label)s: not ended yet") % {"label": gw})
                 continue
             result = draw_giveaway(str(gw.id), force=True)
             if result.get("ok"):
@@ -127,8 +125,8 @@ class GiveawayAdmin(UnfoldModelAdmin):
             else:
                 messages.error(
                     request,
-                    _("%(title)s: draw failed (%(reason)s)")
-                    % {"title": gw.title, "reason": result.get("reason", "?")},
+                    _("%(label)s: draw failed (%(reason)s)")
+                    % {"label": gw, "reason": result.get("reason", "?")},
                 )
         if done:
             messages.success(request, _("Drew %(n)s giveaway(s).") % {"n": done})
@@ -138,7 +136,7 @@ class GiveawayAdmin(UnfoldModelAdmin):
 class GiveawayParticipationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = ("giveaway", "user", "tickets_total", "first_entered_at", "last_entered_at")
     list_filter = ("giveaway",)
-    search_fields = ("user__telegram_id", "user__username", "giveaway__title")
+    search_fields = ("user__telegram_id", "user__username", "giveaway__id")
     date_hierarchy = "last_entered_at"
 
 
@@ -146,7 +144,7 @@ class GiveawayParticipationAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 class GiveawayEntryAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = ("giveaway", "user", "tickets", "created_at")
     list_filter = ("giveaway",)
-    search_fields = ("user__telegram_id", "user__username", "giveaway__title")
+    search_fields = ("user__telegram_id", "user__username", "giveaway__id")
     date_hierarchy = "created_at"
 
 
@@ -154,7 +152,7 @@ class GiveawayEntryAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 class GiveawayWinnerAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     list_display = ("giveaway", "place", "user", "prize_title", "user_gift", "created_at")
     list_filter = ("giveaway",)
-    search_fields = ("user__telegram_id", "user__username", "giveaway__title")
+    search_fields = ("user__telegram_id", "user__username", "giveaway__id")
     date_hierarchy = "created_at"
 
     @admin.display(description=_("Prize"))

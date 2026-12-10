@@ -492,6 +492,22 @@ def auth_logout(request):
     return response
 
 
+@router.post("/auth/dev")
+def auth_dev(request, payload: TGAuthIn):
+    """Development-only browser session (no Telegram bot / widget)."""
+    from .dev_browser_auth import dev_browser_auth_enabled, dev_browser_tg_user
+
+    if not dev_browser_auth_enabled():
+        raise ClientError("NOT_FOUND", "Not found", 404)
+    enforce_client_access(user=None, path=request.path, method=request.method)
+    return _issue_telegram_login(
+        request,
+        dev_browser_tg_user(),
+        payload,
+        locale_hint="ru",
+    )
+
+
 @router.get("/internal/bot-config")
 def internal_bot_config(request):
     _require_internal(request)

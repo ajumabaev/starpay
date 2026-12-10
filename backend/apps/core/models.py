@@ -4066,7 +4066,6 @@ class Giveaway(models.Model):
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    title = models.CharField(max_length=128)
     ends_at = models.DateTimeField(db_index=True)
     status = models.CharField(
         max_length=16,
@@ -4097,7 +4096,7 @@ class Giveaway(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.title} · {self.status}"
+        return f"{self.ends_at:%Y-%m-%d %H:%M} · {self.status}"
 
 
 class GiveawayPrize(models.Model):

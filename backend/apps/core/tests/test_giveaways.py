@@ -49,7 +49,6 @@ class GiveawayServiceTests(TestCase):
         )
         ends = timezone.now() + timedelta(hours=2)
         self.giveaway = Giveaway.objects.create(
-            title="Test draw",
             ends_at=ends,
             status=Giveaway.STATUS_ACTIVE,
             min_tickets_per_entry=1,
@@ -181,7 +180,6 @@ class GiveawayApiTests(TestCase):
             telegram_present=True,
         )
         self.active = Giveaway.objects.create(
-            title="Active GW",
             ends_at=timezone.now() + timedelta(days=1),
             status=Giveaway.STATUS_ACTIVE,
             ticket_pool_total=100,
@@ -190,7 +188,6 @@ class GiveawayApiTests(TestCase):
 
     def test_list_sort_pool(self):
         low = Giveaway.objects.create(
-            title="Low pool",
             ends_at=timezone.now() + timedelta(days=2),
             status=Giveaway.STATUS_ACTIVE,
             ticket_pool_total=10,

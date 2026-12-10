@@ -308,6 +308,11 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "link": _admin_link("core", "taskdefinition"),
             },
             {
+                "title": _("Giveaways"),
+                "icon": "confirmation_number",
+                "link": _admin_link("core", "giveaway"),
+            },
+            {
                 "title": _("Prize leaderboard slots"),
                 "icon": "emoji_events",
                 "link": _admin_link("core", "prizeslotconfig"),

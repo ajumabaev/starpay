@@ -997,7 +997,6 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     const activeItems = [
       {
         id: "gw-all-gifts",
-        title: "Все призы",
         prize_count: 12,
         prizes_preview: [
           { id: "p1", title: "Pool Float", pattern_color: "#E8953D" },
@@ -1013,7 +1012,6 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       {
         id: "gw-stars-burst",
-        title: "Все призы",
         prize_count: 5,
         prizes_preview: [
           {
@@ -1046,7 +1044,6 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     const completedItems = [
       {
         id: "gw-feb-draw",
-        title: "Все призы",
         prize_count: 3,
         prizes_preview: activeItems[0]!.prizes_preview,
         ticket_pool_total: 210_004,
@@ -1112,7 +1109,6 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     ];
     const activeDetail = {
       id: "gw-all-gifts",
-      title: "Все призы",
       prize_count: 12,
       prizes_preview: prizeCatalog.slice(0, 3),
       ticket_pool_total: 165_344,

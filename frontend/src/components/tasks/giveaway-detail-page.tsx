@@ -8,6 +8,7 @@ import { PageContainer } from "@/components/layout/page-section";
 import { LeaderboardMetricRow } from "@/components/home/leaderboard-metric-row";
 import { GiveawayEntryBottomDock } from "@/components/tasks/giveaway-entry-bottom-dock";
 import { GiveawayEntryPanel } from "@/components/tasks/giveaway-entry-panel";
+import { GiveawayPrizesSectionHeader } from "@/components/tasks/giveaway-prizes-section-header";
 import { GiveawayPrizeTile } from "@/components/tasks/giveaway-prize-tile";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -178,9 +179,6 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
 
   return (
     <PageContainer className="flex flex-col gap-3 pb-6">
-      {detail.title?.trim() ? (
-        <h1 className="px-0.5 text-lg font-semibold tracking-tight text-foreground">{detail.title}</h1>
-      ) : null}
       <div className="flex overflow-hidden rounded-[16px] bg-surface">
         <StatColumn
           icon={<UsersThree size={20} weight="regular" className="text-emerald-500" aria-hidden />}
@@ -286,20 +284,10 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
       ) : null}
 
       <div className="rounded-[16px] bg-surface p-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <Gift size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <p className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
-              {t.giveawaysAllPrizes}
-            </p>
-            <span
-              className="inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums text-primary"
-              style={{ backgroundColor: "color-mix(in srgb, var(--primary) 16%, transparent)" }}
-            >
-              {formatInteger(detail.prize_count)}
-            </span>
-          </div>
-        </div>
+        <GiveawayPrizesSectionHeader
+          sectionTitle={t.giveawaysPrizesSectionTitle}
+          prizeCount={detail.prize_count}
+        />
 
         <div className="mt-3 grid grid-cols-3 gap-2">
           {visiblePrizes.map((prize) => (

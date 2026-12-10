@@ -139,7 +139,6 @@ def list_giveaways_for_user(
         items.append(
             {
                 "id": str(gw.id),
-                "title": gw.title,
                 "prize_count": len(prizes),
                 "prizes_preview": preview,
                 "ticket_pool_total": int(gw.ticket_pool_total or 0),
@@ -208,7 +207,6 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
     flags = _giveaway_flags(gw)
     detail: dict[str, Any] = {
         "id": str(gw.id),
-        "title": gw.title,
         "prize_count": len(prizes),
         "prizes_preview": [_serialize_prize_row(p, locale=locale) for p in prizes[:PREVIEW_PRIZE_COUNT]],
         "ticket_pool_total": int(gw.ticket_pool_total or 0),
