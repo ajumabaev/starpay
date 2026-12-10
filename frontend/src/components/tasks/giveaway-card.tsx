@@ -41,6 +41,8 @@ export function GiveawayCard({ item, t, onOpen }: GiveawayCardProps) {
       <GiveawayPrizesSectionHeader
         sectionTitle={t.giveawaysPrizesSectionTitle}
         prizeCount={item.prize_count}
+        yourTickets={item.your_tickets ?? 0}
+        yourTicketsLabel={t.giveawaysTicketsInGiveaway}
       />
 
       <div className="mt-3 grid grid-cols-3 gap-2">

@@ -25,6 +25,8 @@ export type GiveawayListItem = {
   status: GiveawayStatus;
   /** User has entered at least once. */
   joined: boolean;
+  /** Tickets spent in this giveaway (0 when not joined). */
+  your_tickets: number;
   /** False after ends_at until the draw completes. */
   entry_open?: boolean;
   drawing_pending?: boolean;

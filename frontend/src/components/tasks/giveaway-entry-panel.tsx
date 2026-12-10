@@ -10,6 +10,8 @@ export type GiveawayEntryPanelLabels = {
   giveawaysYourBalance: string;
   giveawaysEnter: string;
   giveawaysOneTicketOneChance: string;
+  /** `{count}` replaced with ticket count in this giveaway. */
+  giveawaysTicketsInGiveaway?: string;
 };
 
 type Props = {
@@ -24,6 +26,7 @@ type Props = {
   entering?: boolean;
   /** Disable + when count reaches available ticket balance. */
   incrementDisabled?: boolean;
+  ticketsInGiveaway?: number;
   className?: string;
 };
 
@@ -38,6 +41,7 @@ export function GiveawayEntryPanel({
   onEnter,
   entering = false,
   incrementDisabled = false,
+  ticketsInGiveaway = 0,
   className,
 }: Props) {
   const stepperLocked = availableTickets < minTickets;
@@ -56,9 +60,16 @@ export function GiveawayEntryPanel({
             {formatInteger(availableTickets)}
           </span>
         </div>
-        <p className="min-w-0 shrink text-right text-[11px] text-muted-foreground">
-          {labels.giveawaysOneTicketOneChance}
-        </p>
+        {ticketsInGiveaway > 0 && labels.giveawaysTicketsInGiveaway ? (
+          <p className="inline-flex min-w-0 shrink items-center justify-end gap-1 text-right text-[11px] font-semibold tabular-nums text-emerald-500">
+            <Ticket size={14} weight="fill" className="shrink-0" aria-hidden />
+            {labels.giveawaysTicketsInGiveaway.replaceAll("{count}", formatInteger(ticketsInGiveaway))}
+          </p>
+        ) : (
+          <p className="min-w-0 shrink text-right text-[11px] text-muted-foreground">
+            {labels.giveawaysOneTicketOneChance}
+          </p>
+        )}
       </div>
 
       <div className="flex w-full items-center gap-2">

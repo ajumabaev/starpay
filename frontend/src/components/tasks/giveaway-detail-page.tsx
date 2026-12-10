@@ -88,11 +88,14 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
   const insufficient = cannotAffordMin || ticketCount > availableTickets;
   const incrementDisabled = cannotAffordMin || ticketCount >= availableTickets;
 
+  const yourTicketsInGiveaway = detail?.your_tickets ?? 0;
+
   const entryLabels = useMemo(
     () => ({
       giveawaysYourBalance: t.giveawaysYourBalance,
       giveawaysEnter: t.giveawaysEnter,
       giveawaysOneTicketOneChance: t.giveawaysOneTicketOneChance,
+      giveawaysTicketsInGiveaway: t.giveawaysTicketsInGiveaway,
     }),
     [t],
   );
@@ -101,7 +104,10 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
     if (insufficient || submitting) return;
     const ok = await enter(ticketCount);
     if (ok) {
-      await Promise.all([detailQuery.reload(), ticketsQuery.reload()]);
+      await Promise.all([
+        detailQuery.reload({ silent: true }),
+        ticketsQuery.reload({ silent: true }),
+      ]);
     }
   };
 
@@ -275,6 +281,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
             minTickets={minTickets}
             insufficient={insufficient}
             incrementDisabled={incrementDisabled}
+            ticketsInGiveaway={yourTicketsInGiveaway}
             onDecrement={() => setTicketCount((n) => Math.max(minTickets, n - 1))}
             onIncrement={() => setTicketCount((n) => n + 1)}
             onEnter={handleEnter}
@@ -287,6 +294,8 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         <GiveawayPrizesSectionHeader
           sectionTitle={t.giveawaysPrizesSectionTitle}
           prizeCount={detail.prize_count}
+          yourTickets={yourTicketsInGiveaway}
+          yourTicketsLabel={t.giveawaysTicketsInGiveaway}
         />
 
         <div className="mt-3 grid grid-cols-3 gap-2">
@@ -356,6 +365,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         minTickets={minTickets}
         insufficient={insufficient}
         incrementDisabled={incrementDisabled}
+        ticketsInGiveaway={yourTicketsInGiveaway}
         onDecrement={() => setTicketCount((n) => Math.max(minTickets, n - 1))}
         onIncrement={() => setTicketCount((n) => n + 1)}
         onEnter={handleEnter}

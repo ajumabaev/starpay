@@ -1007,6 +1007,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         ends_at: new Date(Date.now() + 105 * 60_000).toISOString(),
         status: "active",
         joined: true,
+        your_tickets: 5,
         entry_open: true,
         drawing_pending: false,
       },
@@ -1037,6 +1038,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         ends_at: new Date(Date.now() + 2 * 86_400_000 + 3 * 3_600_000).toISOString(),
         status: "active",
         joined: false,
+        your_tickets: 0,
         entry_open: true,
         drawing_pending: false,
       },
@@ -1050,6 +1052,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         ends_at: iso(-86_400_000),
         status: "completed",
         joined: true,
+        your_tickets: 12,
       },
     ];
     let items = status === "completed" ? completedItems : activeItems;
@@ -1115,6 +1118,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       ends_at: new Date(Date.now() + 88 * 60_000).toISOString(),
       status: "active" as const,
       joined: true,
+      your_tickets: 5,
       participant_count: 631,
       prizes: prizeCatalog,
       top_participants: mockTopParticipants(100),

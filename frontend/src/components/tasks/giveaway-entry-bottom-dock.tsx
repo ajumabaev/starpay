@@ -20,6 +20,7 @@ type Props = {
   minTickets: number;
   insufficient: boolean;
   incrementDisabled?: boolean;
+  ticketsInGiveaway?: number;
   onDecrement: () => void;
   onIncrement: () => void;
   onEnter?: () => void;
@@ -44,6 +45,7 @@ export function GiveawayEntryBottomDock({
   minTickets,
   insufficient,
   incrementDisabled,
+  ticketsInGiveaway,
   onDecrement,
   onIncrement,
   onEnter,
@@ -101,6 +103,7 @@ export function GiveawayEntryBottomDock({
         minTickets={minTickets}
         insufficient={insufficient}
         incrementDisabled={incrementDisabled}
+        ticketsInGiveaway={ticketsInGiveaway}
         onDecrement={onDecrement}
         onIncrement={onIncrement}
         onEnter={onEnter}

@@ -2,12 +2,11 @@
 
 import { useCallback, useState } from "react";
 
-import { apiFetch, ClientApiError } from "@/lib/api";
-import { localizeApiError } from "@/lib/api-errors";
+import { apiFetch } from "@/lib/api";
+import { showApiErrorToast, showGiveawayEnterToast } from "@/lib/api-errors";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { getCurrentLocale } from "@/lib/locale-preference";
 import { invalidateQueryCache } from "@/lib/query-cache";
-import { showToast } from "@/lib/toast-store";
 
 export type GiveawayEnterResponse = {
   ok: boolean;
@@ -24,12 +23,13 @@ export function useGiveawayEnter(giveawayId: string) {
     async (tickets: number) => {
       if (submitting) return false;
       setSubmitting(true);
+      const locale = getCurrentLocale();
       try {
         const idempotencyKey =
           typeof crypto !== "undefined" && "randomUUID" in crypto
             ? crypto.randomUUID()
             : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        await apiFetch<GiveawayEnterResponse>(
+        const res = await apiFetch<GiveawayEnterResponse>(
           `/giveaways/${encodeURIComponent(giveawayId)}/enter`,
           {
             method: "POST",
@@ -41,13 +41,13 @@ export function useGiveawayEnter(giveawayId: string) {
         invalidateQueryCache("giveaway-tickets:");
         invalidateQueryCache(`giveaways:detail:${giveawayId}`);
         invalidateQueryCache("giveaways:list:");
+        showGiveawayEnterToast(locale, {
+          tickets,
+          idempotent: Boolean(res.idempotent),
+        });
         return true;
       } catch (error) {
-        const locale = getCurrentLocale();
-        showToast(localizeApiError(error, locale), "error");
-        if (error instanceof ClientApiError && error.code === "INSUFFICIENT_TICKETS") {
-          invalidateQueryCache("giveaway-tickets:");
-        }
+        showApiErrorToast(error, locale);
         return false;
       } finally {
         setSubmitting(false);

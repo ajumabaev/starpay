@@ -106,13 +106,15 @@ def list_giveaways_for_user(
         qs = qs.filter(status=Giveaway.STATUS_ACTIVE)
 
     joined_ids: set[str] = set()
+    tickets_by_giveaway: dict[str, int] = {}
     if user and user.is_authenticated:
-        joined_ids = {
-            str(gid)
-            for gid in GiveawayParticipation.objects.filter(user=user, tickets_total__gt=0).values_list(
-                "giveaway_id", flat=True
+        tickets_by_giveaway = {
+            str(row["giveaway_id"]): int(row["tickets_total"] or 0)
+            for row in GiveawayParticipation.objects.filter(user=user, tickets_total__gt=0).values(
+                "giveaway_id", "tickets_total"
             )
         }
+        joined_ids = set(tickets_by_giveaway.keys())
         if scope == "mine":
             if not joined_ids:
                 return []
@@ -145,6 +147,7 @@ def list_giveaways_for_user(
                 "ends_at": gw.ends_at.isoformat(),
                 "status": _public_status(gw),
                 "joined": str(gw.id) in joined_ids,
+                "your_tickets": int(tickets_by_giveaway.get(str(gw.id), 0)),
                 "entry_open": flags["entry_open"],
                 "drawing_pending": flags["drawing_pending"],
             }
@@ -179,10 +182,16 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
 
     prizes = list(gw.prizes.all())
     joined = False
+    your_tickets = 0
     if user and user.is_authenticated:
-        joined = GiveawayParticipation.objects.filter(
-            giveaway=gw, user=user, tickets_total__gt=0
-        ).exists()
+        part = (
+            GiveawayParticipation.objects.filter(giveaway=gw, user=user, tickets_total__gt=0)
+            .only("tickets_total")
+            .first()
+        )
+        if part:
+            your_tickets = int(part.tickets_total or 0)
+            joined = your_tickets > 0
 
     participations = (
         GiveawayParticipation.objects.filter(giveaway=gw, tickets_total__gt=0)
@@ -213,6 +222,7 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
         "ends_at": gw.ends_at.isoformat(),
         "status": _public_status(gw),
         "joined": joined,
+        "your_tickets": your_tickets,
         "entry_open": flags["entry_open"],
         "drawing_pending": flags["drawing_pending"],
         "participant_count": participant_count,
