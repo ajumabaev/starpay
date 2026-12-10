@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from urllib.parse import urlparse
 
 from django.core.files.uploadedfile import UploadedFile
@@ -15,21 +15,185 @@ from .shop_announcement_media import prepare_shop_announcement_upload
 
 logger = logging.getLogger(__name__)
 
-SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY = "api:shop_announcements:items:v1"
+SHOP_ANNOUNCEMENT_LOCALES = ("en", "ru", "uz")
+DEFAULT_SHOP_ANNOUNCEMENT_LOCALE = "en"
+SHOP_ANNOUNCEMENT_APPEARANCES = ("light", "dark")
+LOCALE_ALL = "all"
+APPEARANCE_ANY = "any"
+
+AnnouncementHrefKind = Literal["external", "internal"]
+
+SHOP_ANNOUNCEMENT_INTERNAL_PREFIXES = (
+    "/shop",
+    "/balance",
+    "/gifts",
+    "/inventory",
+    "/nfts",
+    "/orders",
+    "/premium",
+    "/profile",
+    "/rating",
+    "/referral",
+    "/rewards",
+    "/stars",
+    "/subscriptions",
+    "/tasks",
+)
+
+SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY = "api:shop_announcements:items:v3"
 SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_TTL = 120
+
+
+def normalize_shop_announcement_locale(raw: str | None) -> str:
+    code = (raw or "").strip().lower()[:2]
+    if code in SHOP_ANNOUNCEMENT_LOCALES:
+        return code
+    return DEFAULT_SHOP_ANNOUNCEMENT_LOCALE
+
+
+def normalize_shop_announcement_appearance(raw: str | None) -> str:
+    code = (raw or "").strip().lower()
+    if code in SHOP_ANNOUNCEMENT_APPEARANCES:
+        return code
+    return "light"
+
+
+def _cache_key_for_locale(locale: str) -> str:
+    return f"{SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY}:{normalize_shop_announcement_locale(locale)}"
 
 
 def invalidate_shop_announcements_public_cache() -> None:
     from django.core.cache import cache
 
     try:
-        cache.delete(SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY)
+        for loc in SHOP_ANNOUNCEMENT_LOCALES:
+            cache.delete(_cache_key_for_locale(loc))
+        cache.delete("api:shop_announcements:items:v2")
+        cache.delete("api:shop_announcements:items:v2:en")
+        cache.delete("api:shop_announcements:items:v2:ru")
+        cache.delete("api:shop_announcements:items:v2:uz")
     except Exception:  # noqa: BLE001
         pass
 
 
+def _strip_locale_from_internal_path(path: str) -> str:
+    if path == "/":
+        return path
+    segments = [s for s in path.split("/") if s != ""]
+    if segments and segments[0] in SHOP_ANNOUNCEMENT_LOCALES:
+        rest = "/" + "/".join(segments[1:]) if len(segments) > 1 else "/"
+        return rest
+    return path if path.startswith("/") else f"/{path}"
+
+
+def _validate_internal_announcement_path(path: str) -> str:
+    if not path.startswith("/") or path.startswith("//"):
+        raise ValueError("invalid_href")
+    if ".." in path:
+        raise ValueError("invalid_href")
+    if path.startswith("/api/") or path == "/api":
+        raise ValueError("invalid_href")
+    base = path.split("?", 1)[0].split("#", 1)[0]
+    canonical = _strip_locale_from_internal_path(base)
+    if canonical != "/" and not any(
+        canonical == prefix or canonical.startswith(prefix + "/")
+        for prefix in SHOP_ANNOUNCEMENT_INTERNAL_PREFIXES
+    ):
+        raise ValueError("invalid_href")
+    return path
+
+
+def announcement_href_kind(value: str) -> AnnouncementHrefKind:
+    raw = (value or "").strip()
+    if raw.startswith("/") and not raw.startswith("//"):
+        return "internal"
+    return "external"
+
+
+def normalize_announcement_href(value: str) -> str:
+    raw = (value or "").strip()
+    if not raw or len(raw) > 512:
+        raise ValueError("invalid_href")
+    if announcement_href_kind(raw) == "internal":
+        _validate_internal_announcement_path(raw)
+        base = raw.split("?", 1)[0].split("#", 1)[0]
+        tail = raw[len(base) :]
+        canonical = _strip_locale_from_internal_path(base)
+        return f"{canonical}{tail}"
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("invalid_href")
+    if parsed.username or parsed.password:
+        raise ValueError("invalid_href")
+    return raw
+
+
+def _variant_locale_key(frame: ShopAnnouncementFrame, locale: str) -> str:
+    if frame.same_image_all_locales:
+        return LOCALE_ALL
+    return normalize_shop_announcement_locale(locale)
+
+
+def _variant_appearance_key(frame: ShopAnnouncementFrame, appearance: str) -> str:
+    if frame.same_image_all_themes:
+        return APPEARANCE_ANY
+    return normalize_shop_announcement_appearance(appearance)
+
+
+def _lookup_variant_media(
+    frame: ShopAnnouncementFrame,
+    *,
+    locale: str,
+    appearance: str,
+) -> MediaAsset | None:
+    if not hasattr(frame, "media_variants"):
+        return None
+    loc = _variant_locale_key(frame, locale)
+    app = _variant_appearance_key(frame, appearance)
+    variants = list(frame.media_variants.all())
+    for row in variants:
+        if row.locale == loc and row.appearance == app and row.media_id:
+            return row.media
+    if app != APPEARANCE_ANY:
+        for row in variants:
+            if row.locale == loc and row.appearance == APPEARANCE_ANY and row.media_id:
+                return row.media
+    if loc != LOCALE_ALL:
+        for row in variants:
+            if row.locale == LOCALE_ALL and row.appearance == app and row.media_id:
+                return row.media
+        if app != APPEARANCE_ANY:
+            for row in variants:
+                if row.locale == LOCALE_ALL and row.appearance == APPEARANCE_ANY and row.media_id:
+                    return row.media
+        for fallback in (DEFAULT_SHOP_ANNOUNCEMENT_LOCALE, *SHOP_ANNOUNCEMENT_LOCALES):
+            if fallback == loc:
+                continue
+            for row in variants:
+                if row.locale == fallback and row.appearance == app and row.media_id:
+                    return row.media
+            if app != APPEARANCE_ANY:
+                for row in variants:
+                    if row.locale == fallback and row.appearance == APPEARANCE_ANY and row.media_id:
+                        return row.media
+    return None
+
+
+def resolve_frame_media(
+    frame: ShopAnnouncementFrame,
+    locale: str,
+    appearance: str = "light",
+) -> MediaAsset | None:
+    media = _lookup_variant_media(frame, locale=locale, appearance=appearance)
+    if media is not None:
+        return media
+    if frame.same_image_all_locales and frame.same_image_all_themes:
+        return frame.media if frame.media_id else None
+    return frame.media if frame.media_id else None
+
+
 def _remember_library_object(asset: MediaAsset) -> None:
-    """CDN/R2 HEAD cache — same path as gift library uploads (GradualPublicStorage)."""
     stored = getattr(asset, "file", None)
     name = (getattr(stored, "name", None) or "").strip() if stored else ""
     if not name:
@@ -156,19 +320,6 @@ def _media_from_upload(*, upload: UploadedFile, title: str, uploaded_by: User | 
     return asset
 
 
-def normalize_announcement_href(value: str) -> str:
-    raw = (value or "").strip()
-    if not raw or len(raw) > 512:
-        raise ValueError("invalid_href")
-    parsed = urlparse(raw)
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError("invalid_href")
-    if parsed.username or parsed.password:
-        raise ValueError("invalid_href")
-    return raw
-
-
 def _safe_public_http_url(url: str) -> str:
     raw = (url or "").strip()
     if not raw or len(raw) > 2048:
@@ -256,76 +407,149 @@ def sync_shop_announcement_frames(
     invalidate_shop_announcements_public_cache()
 
 
-def shop_announcement_frame_rows(app_config: AppConfigSingleton) -> list[dict[str, Any]]:
+def _public_url_for_frame_media(
+    frame: ShopAnnouncementFrame,
+    locale: str,
+    appearance: str,
+) -> tuple[str, bool]:
+    media = resolve_frame_media(frame, locale, appearance)
+    if not media:
+        return "", True
+    local_gone = _local_file_missing(media)
+    missing = _media_file_missing(media)
+    url = _media_public_url(media)
+    if local_gone:
+        logger.warning(
+            "shop_announcement_media_missing media_id=%s name=%s has_external=%s",
+            media.pk,
+            getattr(media.file, "name", ""),
+            bool((media.external_url or "").strip()),
+        )
+    return url, missing
+
+
+def shop_announcement_frame_rows(
+    app_config: AppConfigSingleton,
+    *,
+    locale: str = DEFAULT_SHOP_ANNOUNCEMENT_LOCALE,
+) -> list[dict[str, Any]]:
     frames = (
         ShopAnnouncementFrame.objects.filter(app_config=app_config)
         .select_related("media")
+        .prefetch_related("media_variants__media")
         .order_by("sort_order", "pk")
     )
     out: list[dict[str, Any]] = []
     for frame in frames:
-        if not frame.media_id or not frame.media:
+        url_light, missing_light = _public_url_for_frame_media(frame, locale, "light")
+        url_dark, missing_dark = _public_url_for_frame_media(frame, locale, "dark")
+        missing = missing_light and missing_dark
+        if not url_light and not url_dark and missing:
             continue
-        media = frame.media
-        local_gone = _local_file_missing(media)
-        missing = _media_file_missing(media)
-        url = _media_public_url(media)
-        if local_gone:
-            logger.warning(
-                "shop_announcement_media_missing media_id=%s name=%s has_external=%s",
-                frame.media_id,
-                getattr(media.file, "name", ""),
-                bool((media.external_url or "").strip()),
-            )
-        if not url and missing:
+        primary = url_light or url_dark
+        if not primary:
             continue
         out.append(
             {
                 "frame_id": str(frame.pk),
-                "media_id": str(frame.media_id),
+                "media_id": str(frame.media_id or ""),
                 "href": frame.href or "",
-                "url": url,
+                "url": primary,
+                "url_light": url_light or url_dark,
+                "url_dark": url_dark or url_light,
                 "file_missing": missing,
             }
         )
     return out
 
 
-def shop_announcement_api_items(app_config: AppConfigSingleton | None = None) -> list[dict[str, str]]:
+def _safe_href_for_api(raw: str) -> str:
+    try:
+        return normalize_announcement_href(raw)
+    except ValueError:
+        return ""
+
+
+def shop_announcement_api_items(
+    app_config: AppConfigSingleton | None = None,
+    *,
+    locale: str = DEFAULT_SHOP_ANNOUNCEMENT_LOCALE,
+) -> list[dict[str, str]]:
     from .services import get_or_create_app_config
 
     cfg = app_config or get_or_create_app_config()
     items: list[dict[str, str]] = []
-    for row in shop_announcement_frame_rows(cfg):
+    for row in shop_announcement_frame_rows(cfg, locale=locale):
         if row.get("file_missing"):
             continue
-        url = _safe_public_http_url(row.get("url") or "")
-        try:
-            href = normalize_announcement_href(row.get("href") or "")
-        except ValueError:
-            continue
+        url_light = _safe_public_http_url(row.get("url_light") or row.get("url") or "")
+        url_dark = _safe_public_http_url(row.get("url_dark") or row.get("url") or "")
+        href = _safe_href_for_api(row.get("href") or "")
         frame_id = (row.get("frame_id") or "").strip()
-        if not url or not href or not frame_id:
+        if not href or not frame_id or (not url_light and not url_dark):
             continue
+        image_url = url_light or url_dark
         items.append(
             {
                 "id": frame_id,
                 "href": href,
-                "image_url": url,
+                "href_type": announcement_href_kind(href),
+                "image_url": image_url,
+                "image_light_url": url_light or url_dark,
+                "image_dark_url": url_dark or url_light,
             }
         )
     return items
 
 
-def cached_shop_announcement_api_items() -> list[dict[str, str]]:
+def cached_shop_announcement_api_items(
+    locale: str = DEFAULT_SHOP_ANNOUNCEMENT_LOCALE,
+) -> list[dict[str, str]]:
     from django.core.cache import cache
 
-    cached = cache.get(SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY)
+    key = _cache_key_for_locale(locale)
+    cached = cache.get(key)
     if isinstance(cached, list):
         return cached
-    items = shop_announcement_api_items()
+    items = shop_announcement_api_items(locale=locale)
     try:
-        cache.set(SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_KEY, items, SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_TTL)
+        cache.set(key, items, SHOP_ANNOUNCEMENTS_PUBLIC_CACHE_TTL)
     except Exception:  # noqa: BLE001
         pass
     return items
+
+
+def shop_announcement_upload_field_names(
+    *,
+    same_locales: bool,
+    same_themes: bool,
+) -> list[str]:
+    """Admin form image field names required for the toggles."""
+    if same_locales and same_themes:
+        return ["image"]
+    if same_locales and not same_themes:
+        return ["image_light", "image_dark"]
+    if not same_locales and same_themes:
+        return [f"image_{loc}" for loc in SHOP_ANNOUNCEMENT_LOCALES]
+    names: list[str] = []
+    for loc in SHOP_ANNOUNCEMENT_LOCALES:
+        names.extend(f"image_{loc}_{app}" for app in SHOP_ANNOUNCEMENT_APPEARANCES)
+    return names
+
+
+def shop_announcement_variant_key_for_field(field_name: str) -> tuple[str, str] | None:
+    if field_name == "image":
+        return LOCALE_ALL, APPEARANCE_ANY
+    if field_name == "image_light":
+        return LOCALE_ALL, "light"
+    if field_name == "image_dark":
+        return LOCALE_ALL, "dark"
+    if field_name.startswith("image_") and field_name.count("_") == 1:
+        loc = field_name.removeprefix("image_")
+        if loc in SHOP_ANNOUNCEMENT_LOCALES:
+            return loc, APPEARANCE_ANY
+    if field_name.startswith("image_") and field_name.count("_") == 2:
+        _, loc, app = field_name.split("_", 2)
+        if loc in SHOP_ANNOUNCEMENT_LOCALES and app in SHOP_ANNOUNCEMENT_APPEARANCES:
+            return loc, app
+    return None

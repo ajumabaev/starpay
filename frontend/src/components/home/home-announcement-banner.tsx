@@ -1,19 +1,25 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
 import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { useImagePreload } from "@/lib/hooks/use-image-preload";
-import { useShopAnnouncements } from "@/lib/hooks/use-shop-announcements";
-import type { ShopAnnouncementItem } from "@/lib/shop-announcements";
+import {
+  useShopAnnouncements,
+  type ShopAnnouncementSlide,
+} from "@/lib/hooks/use-shop-announcements";
+import { localizePath } from "@/lib/i18n/locale";
 import { warmImageUrl } from "@/lib/warm-media";
 
 /** Shop announcement creative, 1200×322 — mobile shop only. */
-const ANNOUNCEMENT_SIZES = "calc((100vw - 24px) * 0.95)";
+const ANNOUNCEMENT_SIZES_FULL = "calc(100vw - 24px)";
+const ANNOUNCEMENT_SIZES_CAROUSEL = "calc((100vw - 24px) * 0.95)";
 const ASPECT_CLASS = "aspect-[1200/322]";
-/** Narrower than the shop column; active slide stays centered. */
+/** Multi-slide carousel: narrower cards + center bias; single slide uses full column width. */
 const ANNOUNCEMENT_CARD_WIDTH_RATIO = 0.95;
 /** Space between announcement cards in the carousel (matches `gap-2`). */
 const ANNOUNCEMENT_SLIDE_GAP_PX = 8;
@@ -35,7 +41,7 @@ function tileIndexForSlide(slideIndex: number, count: number, looped: boolean): 
 }
 
 function warmNeighborAnnouncementImages(
-  tiles: ShopAnnouncementItem[],
+  tiles: ShopAnnouncementSlide[],
   position: number,
   looped: boolean,
 ) {
@@ -43,7 +49,7 @@ function warmNeighborAnnouncementImages(
   if (!count) return;
   for (const slideIndex of [position - 1, position, position + 1]) {
     const tile = tiles[tileIndexForSlide(slideIndex, count, looped)];
-    if (tile?.image_url) warmImageUrl(tile.image_url);
+    if (tile?.display_image_url) warmImageUrl(tile.display_image_url);
   }
 }
 
@@ -57,7 +63,7 @@ export function HomeAnnouncementBanner() {
   return <HomeAnnouncementCarousel tiles={tiles} />;
 }
 
-function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementItem[] }) {
+function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementSlide[] }) {
   const count = tiles.length;
   const looped = count > 1;
 
@@ -260,13 +266,14 @@ function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementItem[] }) 
   const viewportW = width || 390;
   const spaced = count > 1;
   const cardColumnW = Math.max(0, viewportW - (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0));
-  const cardW = Math.max(0, Math.round(cardColumnW * ANNOUNCEMENT_CARD_WIDTH_RATIO));
+  const widthRatio = spaced ? ANNOUNCEMENT_CARD_WIDTH_RATIO : 1;
+  const cardW = Math.max(0, Math.round(cardColumnW * widthRatio));
   const stride = spaced ? cardW + ANNOUNCEMENT_SLIDE_GAP_PX : cardW;
   const trackW = slides.length * cardW + Math.max(0, slides.length - 1) * (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0);
-  const centerBias = viewportW / 2 - cardW / 2;
+  const centerBias = spaced ? viewportW / 2 - cardW / 2 : 0;
   const offset = centerBias - position * stride + dragX;
-  const imageSizes = cardW > 0 ? `${Math.round(cardW)}px` : ANNOUNCEMENT_SIZES;
-  const heroSrc = ensureHttpsMediaUrl(tiles[0]?.image_url);
+  const imageSizes = cardW > 0 ? `${Math.round(cardW)}px` : spaced ? ANNOUNCEMENT_SIZES_CAROUSEL : ANNOUNCEMENT_SIZES_FULL;
+  const heroSrc = ensureHttpsMediaUrl(tiles[0]?.display_image_url);
   useImagePreload(count > 0 && Boolean(heroSrc), heroSrc ?? undefined, undefined, imageSizes);
 
   if (count === 0) return null;
@@ -322,19 +329,25 @@ function AnnouncementSlideLink({
   loading,
   dragXRef,
 }: {
-  slide: ShopAnnouncementItem;
+  slide: ShopAnnouncementSlide;
   width: number;
   imageSizes: string;
   priority: boolean;
   loading: "eager" | "lazy";
   dragXRef: React.RefObject<number>;
 }) {
+  const router = useRouter();
+  const { locale } = useAuth();
+  const isInternal = slide.href_type === "internal";
+  const externalHref = isInternal ? undefined : slide.href;
+  const internalPath = isInternal ? localizePath(slide.href, locale) : undefined;
+
   return (
     <div className="shrink-0" style={{ width }}>
       <a
-        href={slide.href}
-        target="_blank"
-        rel="noopener noreferrer"
+        href={isInternal ? internalPath : externalHref}
+        target={isInternal ? undefined : "_blank"}
+        rel={isInternal ? undefined : "noopener noreferrer"}
         className={cn(
           "block overflow-hidden rounded-[14px] bg-surface-elevated",
           "transition-opacity duration-200 ease-out active:opacity-90",
@@ -343,12 +356,23 @@ function AnnouncementSlideLink({
         onClick={(e) => {
           if (Math.abs(dragXRef.current) > 8) {
             e.preventDefault();
+            return;
           }
+          if (!isInternal) {
+            const tg = typeof window !== "undefined" ? window.Telegram?.WebApp : undefined;
+            if (tg?.openLink && externalHref) {
+              e.preventDefault();
+              tg.openLink(externalHref);
+            }
+            return;
+          }
+          e.preventDefault();
+          if (internalPath) router.push(internalPath);
         }}
       >
         <span className={cn("relative block w-full", ASPECT_CLASS)}>
           <CatalogMediaImage
-            src={slide.image_url}
+            src={slide.display_image_url}
             alt=""
             fit="cover"
             className={cn("absolute inset-0 h-full w-full", ASPECT_CLASS)}

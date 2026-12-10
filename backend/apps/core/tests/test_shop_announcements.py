@@ -4,11 +4,14 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
-from apps.core.models import MediaAsset, ShopAnnouncementFrame
+from apps.core.models import MediaAsset, ShopAnnouncementFrame, ShopAnnouncementMediaVariant
 from apps.core.services import get_or_create_app_config
 from apps.core.shop_announcement_media import prepare_shop_announcement_upload
 from apps.core.shop_announcements import (
+    announcement_href_kind,
     normalize_announcement_href,
+    normalize_shop_announcement_locale,
+    resolve_frame_media,
     shop_announcement_api_items,
     shop_announcement_frame_rows,
     sync_shop_announcement_frames,
@@ -21,9 +24,20 @@ class ShopAnnouncementHrefTests(TestCase):
     def test_accepts_https(self):
         self.assertEqual(normalize_announcement_href("https://t.me/bot"), "https://t.me/bot")
 
+    def test_accepts_internal_shop(self):
+        self.assertEqual(normalize_announcement_href("/shop"), "/shop")
+        self.assertEqual(announcement_href_kind("/tasks"), "internal")
+
+    def test_strips_locale_prefix(self):
+        self.assertEqual(normalize_announcement_href("/ru/shop"), "/shop")
+
     def test_rejects_javascript(self):
         with self.assertRaises(ValueError):
             normalize_announcement_href("javascript:alert(1)")
+
+    def test_rejects_api_path(self):
+        with self.assertRaises(ValueError):
+            normalize_announcement_href("/api/secret")
 
     def test_rejects_credentials(self):
         with self.assertRaises(ValueError):
@@ -76,10 +90,12 @@ class ShopAnnouncementSyncTests(TestCase):
             uploaded_by=self.user,
         )
         self.assertEqual(ShopAnnouncementFrame.objects.filter(app_config=self.cfg).count(), 1)
-        items = shop_announcement_api_items(self.cfg)
+        items = shop_announcement_api_items(self.cfg, locale="en")
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["href"], "https://t.me/example")
+        self.assertEqual(items[0]["href_type"], "external")
         self.assertTrue(items[0]["image_url"])
+        self.assertTrue(items[0]["image_light_url"])
         frame = ShopAnnouncementFrame.objects.get(app_config=self.cfg)
         self.assertEqual((frame.media.metadata or {}).get("source"), "shop_announcement")
         self.assertTrue((frame.media.file.name or "").startswith("library/"))
@@ -100,3 +116,86 @@ class ShopAnnouncementSyncTests(TestCase):
         self.assertEqual(len(rows), 1)
         items = shop_announcement_api_items(self.cfg)
         self.assertEqual(len(items), 1)
+
+    def test_internal_href_in_api(self):
+        media = MediaAsset.objects.create(title="m", external_url="https://cdn.example/x.png")
+        ShopAnnouncementFrame.objects.create(
+            app_config=self.cfg,
+            media=media,
+            href="/tasks",
+            sort_order=0,
+        )
+        items = shop_announcement_api_items(self.cfg)
+        self.assertEqual(items[0]["href"], "/tasks")
+        self.assertEqual(items[0]["href_type"], "internal")
+
+
+class ShopAnnouncementLocaleThemeTests(TestCase):
+    def setUp(self):
+        self.cfg = get_or_create_app_config()
+        ShopAnnouncementFrame.objects.filter(app_config=self.cfg).delete()
+        self.user = User.objects.create_user(username="shop_ann_loc", password="x")
+        from apps.core.shop_announcements import _media_from_upload
+
+        self.media_en = _media_from_upload(
+            upload=SimpleUploadedFile(
+                "en.png", _make_wide_png(800, 600), content_type="image/png"
+            ),
+            title="en",
+            uploaded_by=self.user,
+        )
+        self.media_ru = _media_from_upload(
+            upload=SimpleUploadedFile(
+                "ru.png", _make_wide_png(900, 700), content_type="image/png"
+            ),
+            title="ru",
+            uploaded_by=self.user,
+        )
+        self.media_dark = _media_from_upload(
+            upload=SimpleUploadedFile(
+                "dark.png", _make_wide_png(850, 650), content_type="image/png"
+            ),
+            title="dark",
+            uploaded_by=self.user,
+        )
+        self.frame = ShopAnnouncementFrame.objects.create(
+            app_config=self.cfg,
+            media=self.media_en,
+            href="https://example.com/promo",
+            sort_order=0,
+            same_image_all_locales=False,
+            same_image_all_themes=False,
+        )
+        ShopAnnouncementMediaVariant.objects.create(
+            frame=self.frame, locale="en", appearance="any", media=self.media_en
+        )
+        ShopAnnouncementMediaVariant.objects.create(
+            frame=self.frame, locale="ru", appearance="any", media=self.media_ru
+        )
+        ShopAnnouncementMediaVariant.objects.create(
+            frame=self.frame, locale="all", appearance="dark", media=self.media_dark
+        )
+
+    def test_normalize_locale(self):
+        self.assertEqual(normalize_shop_announcement_locale("ru-RU"), "ru")
+        self.assertEqual(normalize_shop_announcement_locale("xx"), "en")
+
+    def test_resolve_per_locale(self):
+        self.frame.same_image_all_themes = True
+        self.frame.save(update_fields=["same_image_all_themes", "updated_at"])
+        self.assertEqual(resolve_frame_media(self.frame, "ru", "light").pk, self.media_ru.pk)
+        self.assertEqual(resolve_frame_media(self.frame, "en", "light").pk, self.media_en.pk)
+
+    def test_resolve_theme_variant(self):
+        self.frame.same_image_all_locales = True
+        self.frame.same_image_all_themes = False
+        self.frame.save(update_fields=["same_image_all_locales", "same_image_all_themes", "updated_at"])
+        ShopAnnouncementMediaVariant.objects.filter(frame=self.frame).delete()
+        ShopAnnouncementMediaVariant.objects.create(
+            frame=self.frame, locale="all", appearance="light", media=self.media_en
+        )
+        ShopAnnouncementMediaVariant.objects.create(
+            frame=self.frame, locale="all", appearance="dark", media=self.media_dark
+        )
+        self.assertEqual(resolve_frame_media(self.frame, "ru", "dark").pk, self.media_dark.pk)
+        self.assertEqual(resolve_frame_media(self.frame, "en", "light").pk, self.media_en.pk)

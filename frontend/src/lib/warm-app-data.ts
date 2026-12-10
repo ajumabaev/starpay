@@ -15,6 +15,8 @@ import {
 } from "@/lib/quote-cache";
 import type { ReferralSummary, RewardsBalance } from "@/lib/rewards";
 import type { SpendGiftsResponse } from "@/lib/spend-gifts";
+import { shopAnnouncementsCacheKey } from "@/lib/hooks/use-shop-announcements";
+import { getCurrentLocale } from "@/lib/locale-preference";
 import {
   warmShopAnnouncementImagesFromCache,
   type ShopAnnouncementsResponse,
@@ -76,7 +78,7 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
 function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
   const configVersion = opts.configVersion;
   const authed = opts.userId != null;
-  void fetchQueryCache("shop-announcements:public:v2", () =>
+  void fetchQueryCache(shopAnnouncementsCacheKey(getCurrentLocale()), () =>
     apiFetch<ShopAnnouncementsResponse>("/public/shop-announcements"),
   )
     .then((data) => {
@@ -232,7 +234,7 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
 
   if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
     run(() =>
-      fetchQueryCache("shop-announcements:public:v2", () =>
+      fetchQueryCache(shopAnnouncementsCacheKey(locale), () =>
         apiFetch<ShopAnnouncementsResponse>("/public/shop-announcements"),
       ).then((data) => {
         warmShopAnnouncementImagesFromCache(data);

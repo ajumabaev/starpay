@@ -571,12 +571,18 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         {
           id: "design-crypto-1",
           href: "https://t.me/bitz_exchange_bot",
+          href_type: "external",
           image_url: cryptoBanner,
+          image_light_url: cryptoBanner,
+          image_dark_url: cryptoBanner,
         },
         {
           id: "design-crypto-2",
           href: "https://t.me/bitz_exchange_bot",
+          href_type: "external",
           image_url: cryptoBanner,
+          image_light_url: cryptoBanner,
+          image_dark_url: cryptoBanner,
         },
       ],
     } as T;

@@ -746,7 +746,18 @@ class ShopAnnouncementFrame(models.Model):
         on_delete=models.PROTECT,
         related_name="shop_announcement_frames",
     )
-    href = models.URLField(max_length=512)
+    same_image_all_locales = models.BooleanField(
+        default=True,
+        help_text="One creative for all app languages; when off, upload per locale below.",
+    )
+    same_image_all_themes = models.BooleanField(
+        default=True,
+        help_text="One creative for light and dark theme; when off, upload light and dark variants.",
+    )
+    href = models.CharField(
+        max_length=512,
+        help_text="https://… for external links, or in-app path like /shop or /tasks.",
+    )
     sort_order = models.PositiveIntegerField(default=0, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -758,6 +769,46 @@ class ShopAnnouncementFrame(models.Model):
 
     def __str__(self) -> str:
         return (self.href or "")[:80] or f"Slide {self.sort_order + 1}"
+
+
+class ShopAnnouncementMediaVariant(models.Model):
+    """Locale/theme creative when frame toggles are off."""
+
+    frame = models.ForeignKey(
+        ShopAnnouncementFrame,
+        on_delete=models.CASCADE,
+        related_name="media_variants",
+    )
+    locale = models.CharField(
+        max_length=5,
+        choices=(
+            ("all", "All languages"),
+            ("en", "English"),
+            ("ru", "Русский"),
+            ("uz", "O‘zbekcha"),
+        ),
+    )
+    appearance = models.CharField(
+        max_length=8,
+        choices=(
+            ("any", "Light and dark"),
+            ("light", "Light"),
+            ("dark", "Dark"),
+        ),
+    )
+    media = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.PROTECT,
+        related_name="shop_announcement_media_variants",
+    )
+
+    class Meta:
+        unique_together = (("frame", "locale", "appearance"),)
+        verbose_name = "Shop announcement media variant"
+        verbose_name_plural = "Shop announcement media variants"
+
+    def __str__(self) -> str:
+        return f"{self.frame_id}:{self.locale}:{self.appearance}"
 
 
 class Account(models.Model):

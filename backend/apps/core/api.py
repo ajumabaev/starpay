@@ -585,10 +585,13 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
 
 @router.get("/public/shop-announcements")
 def public_shop_announcements(request):
-    from .shop_announcements import cached_shop_announcement_api_items
+    from .shop_announcements import cached_shop_announcement_api_items, normalize_shop_announcement_locale
 
-    response = JsonResponse({"items": cached_shop_announcement_api_items()})
+    accept_lang = (request.headers.get("Accept-Language") or "").split(",")[0].strip()
+    locale = normalize_shop_announcement_locale(accept_lang)
+    response = JsonResponse({"items": cached_shop_announcement_api_items(locale)})
     response["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
+    response["Vary"] = "Accept-Language"
     return response
 
 

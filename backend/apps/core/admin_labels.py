@@ -52,6 +52,11 @@ MODEL_LABELS = {
     "PrizeSlotConfig": ("Prize leaderboard slot", "Prize leaderboard slots"),
     "PromoCode": ("Promo code", "Promo codes"),
     "PromoCodeRedemption": ("Promo code redemption", "Promo code redemptions"),
+    "ShopAnnouncementFrame": ("Shop announcement slide", "Shop announcement slides"),
+    "ShopAnnouncementMediaVariant": (
+        "Shop announcement media variant",
+        "Shop announcement media variants",
+    ),
 }
 
 # Per-model field labels (win over FIELD_LABELS). Avoid global renames like kind→Reward.
@@ -69,6 +74,12 @@ MODEL_FIELD_LABELS: dict[str, dict[str, str]] = {
     },
     "User": {
         "theme_mode": "Theme",
+    },
+    "ShopAnnouncementFrame": {
+        "same_image_all_locales": "Same image for all languages",
+        "same_image_all_themes": "Same image for light and dark theme",
+        "href": "Link",
+        "sort_order": "Order",
     },
 }
 
