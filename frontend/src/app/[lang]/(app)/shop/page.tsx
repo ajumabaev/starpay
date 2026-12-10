@@ -99,6 +99,8 @@ export default function ShopHomePage() {
         ))}
       </div>
 
+      <HomeAnnouncementBanner />
+
       <HomeDiscountCard />
 
       {user ? (
@@ -184,8 +186,6 @@ export default function ShopHomePage() {
           <HomeSpendGiftsCarousel className="lg:min-w-0" />
         </div>
       ) : null}
-
-      <HomeAnnouncementBanner />
     </PageContainer>
   );
 }

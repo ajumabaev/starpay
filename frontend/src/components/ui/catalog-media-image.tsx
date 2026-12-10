@@ -25,6 +25,7 @@ type Props = {
   loading?: "lazy" | "eager";
   onLoad?: () => void;
   onError?: () => void;
+  /** Fade bitmap in on first load; when false, show at full opacity as soon as ready. */
   reveal?: boolean;
   fallback?: ReactNode;
   /** When false, no gray plate under the bitmap (NFT/gift heroes). Default true for list cards. */
@@ -154,7 +155,7 @@ export function CatalogMediaImage({
   }, [active]);
 
   const showImg = Boolean(active) && status !== "error";
-  const visible = showImg && status === "ready" && reveal;
+  const isReady = showImg && status === "ready";
 
   return (
     <div
@@ -178,9 +179,9 @@ export function CatalogMediaImage({
           draggable={false}
           className={cn(
             "h-full w-full",
-            !skipFade && "transition-opacity duration-200",
+            reveal && !skipFade && "transition-opacity duration-200",
             fit === "cover" ? "object-cover" : "object-contain",
-            visible ? "opacity-100" : "opacity-0",
+            isReady ? "opacity-100" : "opacity-0",
             imgClassName,
           )}
           onLoad={markReady}
@@ -188,7 +189,7 @@ export function CatalogMediaImage({
         />
       ) : null}
 
-      {!visible ? (
+      {!isReady ? (
         <div
           className={cn(
             "pointer-events-none absolute inset-0 flex items-center justify-center",

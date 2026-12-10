@@ -288,8 +288,20 @@ def build_config_apps() -> list[dict[str, Any]]:
                 "icon": "sell",
                 "link": _admin_link("core", "promocode"),
             },
+            {
+                "title": _("Shop announcements"),
+                "icon": "campaign",
+                "link": _shop_announcements_admin_link(),
+            },
         ]
     )
+
+
+def _shop_announcements_admin_link() -> str | None:
+    try:
+        return reverse("admin:core_appconfig_shop_announcements")
+    except NoReverseMatch:
+        return None
 
 
 def _tz_key(tz) -> str:

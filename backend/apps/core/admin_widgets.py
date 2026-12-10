@@ -550,6 +550,192 @@ class DepositGiftGuideMediaField(forms.Field):
                 )
 
 
+class ShopAnnouncementMediaWidget(forms.Widget):
+    """Ordered shop announcement slides — image upload + link, mobile carousel."""
+
+    needs_multipart_form = True
+
+    class Media:
+        js = ("core/js/admin_shop_announcement.js",)
+        css = {"all": ("core/css/admin_deposit_gift_guide.css",)}
+
+    def value_from_datadict(self, data, files, name):
+        indices: set[str] = set()
+        prefix = f"{name}_"
+        for key in data:
+            if key.startswith(prefix) and key.endswith("_frame_id"):
+                indices.add(key[len(prefix) : -len("_frame_id")])
+        for key in files:
+            if key.startswith(prefix) and "_file_" in key:
+                idx = key.rsplit("_", 1)[-1]
+                if idx.isdigit():
+                    indices.add(idx)
+
+        if not indices:
+            return None
+
+        rows: list[dict[str, object]] = []
+        for idx in sorted(indices, key=lambda value: int(value)):
+            removed = data.get(f"{name}_removed_{idx}") == "1"
+            rows.append(
+                {
+                    "frame_id": (data.get(f"{name}_frame_id_{idx}") or "").strip(),
+                    "media_id": (data.get(f"{name}_media_id_{idx}") or "").strip(),
+                    "href": (data.get(f"{name}_href_{idx}") or "").strip(),
+                    "file": files.get(f"{name}_file_{idx}"),
+                    "removed": removed,
+                }
+            )
+        return rows
+
+    def format_value(self, value):
+        if not value:
+            return []
+        if isinstance(value, list):
+            return value
+        return []
+
+    def render(self, name, value, attrs=None, renderer=None):
+        rows = self.format_value(value)
+        final_attrs = self.build_attrs(attrs or {})
+        widget_id = final_attrs.get("id") or f"id_{name}"
+        list_id = f"{widget_id}_list"
+        next_index = len(rows)
+
+        cards = format_html_join(
+            "",
+            (
+                '<div class="deposit-guide-row" data-index="{}">'
+                '<input type="hidden" name="{}_frame_id_{}" value="{}">'
+                '<input type="hidden" name="{}_media_id_{}" value="{}">'
+                '<input type="hidden" name="{}_removed_{}" value="0" class="deposit-guide-removed-flag">'
+                '<div class="deposit-guide-preview">{}</div>'
+                '<div class="deposit-guide-fields">'
+                '<label class="deposit-guide-label">{}'
+                '<input type="url" name="{}_href_{}" value="{}" class="{}" '
+                'maxlength="512" autocomplete="off" placeholder="https://..." required>'
+                "</label>"
+                '<label class="deposit-guide-label">{}'
+                '<input type="file" name="{}_file_{}" accept="image/*" class="deposit-guide-file">'
+                "</label>"
+                '<div class="deposit-guide-actions">'
+                '<button type="button" class="deposit-guide-move-up {}" aria-label="{}">↑</button>'
+                '<button type="button" class="deposit-guide-move-down {}" aria-label="{}">↓</button>'
+                '<button type="button" class="deposit-guide-remove {}">{}</button>'
+                "</div>"
+                "</div>"
+                "</div>"
+            ),
+            (
+                (
+                    idx,
+                    name,
+                    idx,
+                    row.get("frame_id") or "",
+                    name,
+                    idx,
+                    row.get("media_id") or "",
+                    name,
+                    idx,
+                    format_html(
+                        '<img src="{}" alt="" class="deposit-guide-thumb deposit-guide-thumb--wide">',
+                        row.get("url") or "",
+                    )
+                    if row.get("url")
+                    else format_html(
+                        '<span class="deposit-guide-thumb-empty">{}</span>',
+                        _("File missing — upload again")
+                        if row.get("file_missing")
+                        else _("No image"),
+                    ),
+                    _("Link"),
+                    name,
+                    idx,
+                    row.get("href") or "",
+                    _INPUT_CLASS,
+                    _("Upload / replace"),
+                    name,
+                    idx,
+                    _BTN_CLASS,
+                    _("Move up"),
+                    _BTN_CLASS,
+                    _("Move down"),
+                    _BTN_DANGER_CLASS,
+                    _("Remove"),
+                )
+                for idx, row in enumerate(rows)
+            ),
+        )
+
+        return format_html(
+            '<div class="deposit-guide-widget shop-announcement-widget" id="{}" data-name="{}" data-next-index="{}">'
+            '<div class="deposit-guide-list" id="{}">{}</div>'
+            '<button type="button" class="deposit-guide-add {}">{}</button>'
+            '<p class="deposit-guide-hint help">{}</p>'
+            "</div>",
+            widget_id,
+            name,
+            next_index,
+            list_id,
+            cards,
+            _BTN_CLASS,
+            _("Add slide"),
+            _(
+                "Mobile shop carousel only (hidden on desktop). Images are center-cropped to "
+                "1200×322 on upload. Order is left-to-right in the app."
+            ),
+        )
+
+
+class ShopAnnouncementMediaField(forms.Field):
+    """Virtual AppConfig field — persists ShopAnnouncementFrame + MediaAsset rows."""
+
+    widget = ShopAnnouncementMediaWidget
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("widget", ShopAnnouncementMediaWidget())
+        super().__init__(*args, **kwargs)
+
+    def to_python(self, value):
+        if value is None:
+            return None
+        if value in self.empty_values:
+            return []
+        if not isinstance(value, list):
+            return []
+        return value
+
+    def validate(self, value):
+        super().validate(value)
+        if value is None or not value:
+            return
+        from .shop_announcements import normalize_announcement_href
+
+        active = [row for row in value if not row.get("removed")]
+        for row in active:
+            has_file = bool(row.get("file"))
+            has_media = bool((row.get("media_id") or "").strip())
+            href = (row.get("href") or "").strip()
+            if not href:
+                raise forms.ValidationError(
+                    _("Each announcement slide needs a link."),
+                    code="invalid",
+                )
+            try:
+                normalize_announcement_href(href)
+            except ValueError as exc:
+                raise forms.ValidationError(
+                    _("Enter a valid http(s) link."),
+                    code="invalid",
+                ) from exc
+            if not has_file and not has_media:
+                raise forms.ValidationError(
+                    _("Each announcement slide needs an upload or an existing image."),
+                    code="invalid",
+                )
+
+
 class UzPhoneWidget(forms.TextInput):
     """Readonly ``+998`` prefix + national ``XX XXX XX XX`` input."""
 

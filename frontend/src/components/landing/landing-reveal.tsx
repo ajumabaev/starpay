@@ -1,12 +1,14 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, useInView, useReducedMotion } from "framer-motion";
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   landingRevealContainer,
   landingRevealItem,
   landingRevealViewport,
+  LANDING_REVEAL_SAFETY_MS,
 } from "@/components/landing/landing-motion";
 import { cn } from "@/lib/cn";
 
@@ -17,6 +19,48 @@ type CommonProps = {
   style?: CSSProperties;
 };
 
+function usePrefersStaticLandingMotion(): boolean {
+  const reduceMotion = useReducedMotion();
+  const [mediaReduce, setMediaReduce] = useState(false);
+
+  useEffect(() => {
+    if (reduceMotion === true) {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setMediaReduce(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, [reduceMotion]);
+
+  return reduceMotion === true || mediaReduce;
+}
+
+/**
+ * Scroll-reveal with fallbacks: reduced motion → static markup;
+ * otherwise animate when in view, or show content after a safety timeout
+ * (OEM “animations off”, blocked Web Animations, IntersectionObserver quirks).
+ */
+function useLandingRevealVisible<T extends HTMLElement = HTMLDivElement>() {
+  const prefersStatic = usePrefersStaticLandingMotion();
+  const ref = useRef<T>(null);
+  const isInView = useInView(ref, landingRevealViewport);
+  const [forceVisible, setForceVisible] = useState(false);
+
+  useEffect(() => {
+    if (prefersStatic) {
+      return;
+    }
+    const safety = window.setTimeout(() => setForceVisible(true), LANDING_REVEAL_SAFETY_MS);
+    return () => window.clearTimeout(safety);
+  }, [prefersStatic]);
+
+  const showVisible = prefersStatic || isInView || forceVisible;
+
+  return { ref, prefersStatic, showVisible };
+}
+
 export function LandingReveal({
   children,
   className,
@@ -24,9 +68,9 @@ export function LandingReveal({
   id,
   style,
 }: CommonProps & { delay?: number }) {
-  const reduceMotion = useReducedMotion();
+  const { ref, prefersStatic, showVisible } = useLandingRevealVisible<HTMLDivElement>();
 
-  if (reduceMotion) {
+  if (prefersStatic) {
     return (
       <div className={cn("landing-reveal", className)} id={id} style={style}>
         {children}
@@ -36,12 +80,12 @@ export function LandingReveal({
 
   return (
     <motion.div
+      ref={ref}
       className={cn("landing-reveal", className)}
       id={id}
       style={style}
       initial="hidden"
-      whileInView="visible"
-      viewport={landingRevealViewport}
+      animate={showVisible ? "visible" : "hidden"}
       variants={landingRevealItem}
       transition={{ delay }}
     >
@@ -63,10 +107,10 @@ export function LandingRevealGroup({
   role?: HTMLAttributes<HTMLElement>["role"];
   "aria-label"?: string;
 }) {
-  const reduceMotion = useReducedMotion();
+  const { ref, prefersStatic, showVisible } = useLandingRevealVisible<HTMLElement>();
   const Component = motion[as];
 
-  if (reduceMotion) {
+  if (prefersStatic) {
     const Tag = as;
     return (
       <Tag className={cn("landing-reveal-group", className)} id={id} style={style} role={role} aria-label={ariaLabel}>
@@ -77,14 +121,15 @@ export function LandingRevealGroup({
 
   return (
     <Component
+      // motion[as] ref type is a union; viewport node is any HTMLElement.
+      ref={ref as never}
       className={cn("landing-reveal-group", className)}
       id={id}
       style={style}
       role={role}
       aria-label={ariaLabel}
       initial="hidden"
-      whileInView="visible"
-      viewport={landingRevealViewport}
+      animate={showVisible ? "visible" : "hidden"}
       variants={landingRevealContainer}
     >
       {children}
@@ -101,10 +146,10 @@ export function LandingRevealItem({
 }: CommonProps & {
   as?: "div" | "li" | "article" | "section";
 }) {
-  const reduceMotion = useReducedMotion();
+  const { ref, prefersStatic, showVisible } = useLandingRevealVisible<HTMLElement>();
   const Component = motion[as];
 
-  if (reduceMotion) {
+  if (prefersStatic) {
     const Tag = as;
     return (
       <Tag className={cn("landing-reveal-item", className)} id={id} style={style}>
@@ -115,12 +160,12 @@ export function LandingRevealItem({
 
   return (
     <Component
+      ref={ref as never}
       className={cn("landing-reveal-item", className)}
       id={id}
       style={style}
       initial="hidden"
-      whileInView="visible"
-      viewport={landingRevealViewport}
+      animate={showVisible ? "visible" : "hidden"}
       variants={landingRevealItem}
     >
       {children}

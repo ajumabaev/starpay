@@ -98,12 +98,6 @@ html.dark {
   will-change: background-color, border-color;
 }
 
-@media (max-width: 767.98px) {
-  :root {
-    --app-shell-max-width: 28rem;
-  }
-}
-
 @media (min-width: 1024px) {
   html:not(.tg-webapp) {
     --app-shell-max-width: none;
@@ -113,7 +107,7 @@ html.dark {
 }
 
 html.tg-webapp {
-  --app-shell-max-width: 28rem;
+  --app-shell-max-width: none;
 }
 
 html.light {

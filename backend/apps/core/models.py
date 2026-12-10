@@ -733,6 +733,33 @@ class DepositGiftGuideFrame(models.Model):
         return label or f"Frame {self.sort_order + 1}"
 
 
+class ShopAnnouncementFrame(models.Model):
+    """Ordered carousel slide for the mobile shop announcement strip (AppConfig singleton)."""
+
+    app_config = models.ForeignKey(
+        AppConfigSingleton,
+        on_delete=models.CASCADE,
+        related_name="shop_announcement_frames",
+    )
+    media = models.ForeignKey(
+        MediaAsset,
+        on_delete=models.PROTECT,
+        related_name="shop_announcement_frames",
+    )
+    href = models.URLField(max_length=512)
+    sort_order = models.PositiveIntegerField(default=0, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "pk"]
+        verbose_name = "Shop announcement slide"
+        verbose_name_plural = "Shop announcement slides"
+
+    def __str__(self) -> str:
+        return (self.href or "")[:80] or f"Slide {self.sort_order + 1}"
+
+
 class Account(models.Model):
     """Telethon session(s): HUMO payment monitor, gift ops, and NFT parse pool.
 

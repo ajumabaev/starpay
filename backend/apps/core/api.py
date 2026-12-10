@@ -583,6 +583,15 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
     )
 
 
+@router.get("/public/shop-announcements")
+def public_shop_announcements(request):
+    from .shop_announcements import cached_shop_announcement_api_items
+
+    response = JsonResponse({"items": cached_shop_announcement_api_items()})
+    response["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
+    return response
+
+
 @router.get("/public/config")
 def public_config(request):
     from .fx import get_usd_rub_rate, get_usd_uzs_rate

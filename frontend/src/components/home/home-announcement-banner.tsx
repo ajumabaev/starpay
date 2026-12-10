@@ -1,52 +1,327 @@
 "use client";
 
-import { CaretRight } from "@phosphor-icons/react";
-import Image from "next/image";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
+import { useShopAnnouncements } from "@/lib/hooks/use-shop-announcements";
+import type { ShopAnnouncementItem } from "@/lib/shop-announcements";
 
-/** Shop announcement creative, 1200×600 (2:1). */
-const ANNOUNCEMENT_IMAGE = "/images/shop/announcement.jpg";
-const ANNOUNCEMENT_HREF = "https://t.me/bitz_exchange_bot";
-const ANNOUNCEMENT_CTA = "Перейти";
-/** Column is the page width on phones and 800px in the desktop shell (832 minus padding). */
-const ANNOUNCEMENT_SIZES = "(min-width: 1024px) 800px, calc(100vw - 24px)";
+/** Shop announcement creative, 1200×322 — mobile shop only. */
+const ANNOUNCEMENT_SIZES = "calc((100vw - 24px) * 0.95)";
+const ASPECT_CLASS = "aspect-[1200/322]";
+/** Narrower than the shop column; active slide stays centered. */
+const ANNOUNCEMENT_CARD_WIDTH_RATIO = 0.95;
+/** Space between announcement cards in the carousel (matches `gap-2`). */
+const ANNOUNCEMENT_SLIDE_GAP_PX = 8;
 
-const frameClass = cn(
-  "block overflow-hidden rounded-[14px] bg-surface",
-  "transition-opacity duration-200 ease-out hover:opacity-90 active:scale-[0.98]",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-);
+const SWIPE_PX = 48;
+const SWIPE_VELOCITY = 0.4;
+const AUTO_ADVANCE_MS = 5_000;
+const AUTO_FREEZE_AFTER_INTERACTION_MS = 12_000;
 
-function AnnouncementImage({ cta }: { cta: string }) {
-  return (
-    <span className="relative block aspect-[1200/600] w-full">
-      <Image
-        src={ANNOUNCEMENT_IMAGE}
-        alt=""
-        fill
-        sizes={ANNOUNCEMENT_SIZES}
-        quality={90}
-        className="object-cover"
-        draggable={false}
-      />
-      <span className="absolute bottom-3 left-3 inline-flex h-10 items-center gap-1 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground sm:bottom-4 sm:left-4">
-        {cta}
-        <CaretRight size={16} weight="bold" aria-hidden />
-      </span>
-    </span>
-  );
+function extendAutoFreeze(ref: React.RefObject<number>) {
+  ref.current = Date.now() + AUTO_FREEZE_AFTER_INTERACTION_MS;
 }
 
 export function HomeAnnouncementBanner() {
+  const { slides, visible, loading } = useShopAnnouncements();
+  const tiles = slides;
+
+  if (!visible && !loading) return null;
+  if (!visible) return null;
+
+  return <HomeAnnouncementCarousel tiles={tiles} />;
+}
+
+function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementItem[] }) {
+  const count = tiles.length;
+  const looped = count > 1;
+
+  const slides = useMemo(() => {
+    if (!looped) return tiles;
+    return [tiles[count - 1]!, ...tiles, tiles[0]!];
+  }, [count, looped, tiles]);
+
+  const [position, setPosition] = useState(looped ? 1 : 0);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [motionEnabled, setMotionEnabled] = useState(true);
+  const [width, setWidth] = useState(0);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const startTsRef = useRef(0);
+  const dragXRef = useRef(0);
+  const axisRef = useRef<"x" | "y" | null>(null);
+  const positionRef = useRef(looped ? 1 : 0);
+  const freezeAutoUntilRef = useRef(0);
+  const snappingRef = useRef(false);
+  const transitioningRef = useRef(false);
+  const slidesKey = useMemo(() => tiles.map((s) => s.id).join("\0"), [tiles]);
+
+  positionRef.current = position;
+
+  useEffect(() => {
+    const start = looped ? 1 : 0;
+    setPosition(start);
+    positionRef.current = start;
+    setDragX(0);
+    dragXRef.current = 0;
+    setDragging(false);
+    setMotionEnabled(true);
+    snappingRef.current = false;
+    transitioningRef.current = false;
+  }, [looped, slidesKey]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const sync = () => setWidth(el.clientWidth || window.innerWidth);
+    sync();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", sync);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const snapCloneIfNeeded = useCallback(
+    (pos: number) => {
+      if (!looped || snappingRef.current) return;
+      if (pos !== 0 && pos !== count + 1) return;
+      snappingRef.current = true;
+      transitioningRef.current = false;
+      setMotionEnabled(false);
+      setPosition(pos === 0 ? count : 1);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setMotionEnabled(true);
+          snappingRef.current = false;
+        });
+      });
+    },
+    [count, looped],
+  );
+
+  const goTo = useCallback(
+    (next: number, fromUser = false) => {
+      if (count <= 0) return;
+      if (fromUser) {
+        freezeAutoUntilRef.current = Date.now() + AUTO_FREEZE_AFTER_INTERACTION_MS;
+      }
+      const clamped = looped
+        ? Math.max(0, Math.min(next, count + 1))
+        : Math.max(0, Math.min(next, count - 1));
+      setMotionEnabled(true);
+      transitioningRef.current = true;
+      setPosition(clamped);
+      setDragX(0);
+      dragXRef.current = 0;
+    },
+    [count, looped],
+  );
+
+  useEffect(() => {
+    if (count <= 1) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() < freezeAutoUntilRef.current) return;
+      if (transitioningRef.current || snappingRef.current) return;
+      const pos = positionRef.current;
+      if (looped && (pos === 0 || pos >= count + 1)) {
+        snapCloneIfNeeded(pos);
+        return;
+      }
+      goTo(pos + 1);
+    }, AUTO_ADVANCE_MS);
+    return () => window.clearInterval(timer);
+  }, [count, goTo, looped, snapCloneIfNeeded]);
+
+  const onTrackTransitionEnd = useCallback(
+    (event: React.TransitionEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.propertyName !== "transform") return;
+      if (dragging) return;
+      transitioningRef.current = false;
+      snapCloneIfNeeded(positionRef.current);
+    },
+    [dragging, snapCloneIfNeeded],
+  );
+
+  useEffect(() => {
+    if (!looped || dragging || count <= 1) return;
+    if (position !== 0 && position !== count + 1) return;
+    const timer = window.setTimeout(() => {
+      if (!dragging) snapCloneIfNeeded(positionRef.current);
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [count, dragging, looped, position, snapCloneIfNeeded]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || count <= 1) return;
+
+    const onStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) return;
+      extendAutoFreeze(freezeAutoUntilRef);
+      const touch = event.touches[0]!;
+      startXRef.current = touch.clientX;
+      startYRef.current = touch.clientY;
+      startTsRef.current = performance.now();
+      dragXRef.current = 0;
+      axisRef.current = null;
+      setDragging(true);
+      setDragX(0);
+    };
+
+    const onMove = (event: TouchEvent) => {
+      if (axisRef.current === "y") return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      const dx = touch.clientX - startXRef.current;
+      const dy = touch.clientY - startYRef.current;
+      if (axisRef.current == null) {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        axisRef.current = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+        if (axisRef.current === "y") {
+          setDragging(false);
+          setDragX(0);
+          dragXRef.current = 0;
+          return;
+        }
+        extendAutoFreeze(freezeAutoUntilRef);
+      }
+      event.preventDefault();
+      dragXRef.current = dx;
+      setDragX(dx);
+    };
+
+    const onEnd = () => {
+      if (axisRef.current !== "x") {
+        setDragging(false);
+        axisRef.current = null;
+        return;
+      }
+      const dx = dragXRef.current;
+      const elapsed = Math.max(16, performance.now() - startTsRef.current);
+      const velocity = Math.abs(dx) / elapsed;
+      setDragging(false);
+      axisRef.current = null;
+      if (Math.abs(dx) >= SWIPE_PX || velocity >= SWIPE_VELOCITY) {
+        goTo(positionRef.current + (dx < 0 ? 1 : -1), true);
+        return;
+      }
+      setDragX(0);
+      dragXRef.current = 0;
+    };
+
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
+  }, [count, goTo]);
+
+  if (count === 0) return null;
+
+  const viewportW = width || 390;
+  const spaced = count > 1;
+  const cardColumnW = Math.max(0, viewportW - (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0));
+  const cardW = Math.max(0, Math.round(cardColumnW * ANNOUNCEMENT_CARD_WIDTH_RATIO));
+  const stride = spaced ? cardW + ANNOUNCEMENT_SLIDE_GAP_PX : cardW;
+  const trackW = slides.length * cardW + Math.max(0, slides.length - 1) * (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0);
+  const centerBias = viewportW / 2 - cardW / 2;
+  const offset = centerBias - position * stride + dragX;
+  const imageSizes = ANNOUNCEMENT_SIZES;
+
   return (
-    <a
-      href={ANNOUNCEMENT_HREF}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={frameClass}
-    >
-      <AnnouncementImage cta={ANNOUNCEMENT_CTA} />
-    </a>
+    <div className="lg:hidden" data-onboard="home-announcement">
+      <div
+        ref={viewportRef}
+        className="relative w-full touch-pan-y"
+        role="region"
+        aria-roledescription="carousel"
+        aria-label="Объявления"
+      >
+        <div
+          className={cn(
+            "flex",
+            spaced && "gap-2",
+            dragging || !motionEnabled
+              ? "transition-none"
+              : "transition-transform duration-300 ease-out",
+          )}
+          style={{
+            width: trackW,
+            transform: `translate3d(${offset}px, 0, 0)`,
+          }}
+          onTransitionEnd={onTrackTransitionEnd}
+        >
+          {slides.map((slide, i) => (
+            <AnnouncementSlideLink
+              key={`${slide.id}-${i}`}
+              slide={slide}
+              width={cardW}
+              imageSizes={imageSizes}
+              dragXRef={dragXRef}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AnnouncementSlideLink({
+  slide,
+  width,
+  imageSizes,
+  dragXRef,
+}: {
+  slide: ShopAnnouncementItem;
+  width: number;
+  imageSizes: string;
+  dragXRef: React.RefObject<number>;
+}) {
+  return (
+    <div className="shrink-0" style={{ width }}>
+      <a
+        href={slide.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={cn(
+          "block overflow-hidden rounded-[14px] bg-surface-elevated",
+          "transition-opacity duration-200 ease-out active:opacity-90",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        )}
+        onClick={(e) => {
+          if (Math.abs(dragXRef.current) > 8) {
+            e.preventDefault();
+          }
+        }}
+      >
+        <span className={cn("relative block w-full", ASPECT_CLASS)}>
+          <CatalogMediaImage
+            src={slide.image_url}
+            alt=""
+            fit="cover"
+            className={cn("absolute inset-0 h-full w-full", ASPECT_CLASS)}
+            imgClassName="h-full w-full object-cover"
+            sizes={imageSizes}
+            priority
+            loading="eager"
+            surface={false}
+            reveal={false}
+          />
+        </span>
+      </a>
+    </div>
   );
 }

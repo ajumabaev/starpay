@@ -132,6 +132,7 @@ FIELD_LABELS = {
     "nft_sale_fee_percent": "NFT sale platform fee (%)",
     "nft_sale_fee_min_stars": "NFT sale platform fee min (Stars)",
     "deposit_gift_guide_media": "Deposit guide carousel images",
+    "shop_announcement_media": "Shop announcements (mobile)",
     "nft_custody_use_gift_ops_account": "Reuse gift-ops account for NFT custody",
     "list_price_stars": "List price (Stars)",
     "privacy_transparent": "Transparent profile (public surfaces)",

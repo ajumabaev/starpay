@@ -220,6 +220,11 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   };
 
   if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
+    run(() =>
+      fetchQueryCache("shop-announcements:public:v2", () =>
+        apiFetch<{ items: unknown[] }>("/public/shop-announcements"),
+      ),
+    );
     if (userKey != null) {
       run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));
       run(() =>

@@ -51,6 +51,14 @@
   object-fit: cover;
 }
 
+.shop-announcement-widget .deposit-guide-preview {
+  aspect-ratio: 1200 / 322;
+}
+
+.deposit-guide-thumb--wide {
+  object-fit: cover;
+}
+
 .deposit-guide-thumb-empty {
   padding: 0.5rem;
   text-align: center;

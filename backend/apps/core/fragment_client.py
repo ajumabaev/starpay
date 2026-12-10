@@ -512,7 +512,11 @@ async def _with_client(fn, *, client_kwargs: dict[str, Any]):
         except Exception as exc2:  # noqa: BLE001
             if not is_proxy_transport_failure(exc2):
                 raise
-            force_proxy_bypass("fragment", ttl_sec=PROXY_BYPASS_TTL_SEC)
+            force_proxy_bypass(
+                "fragment",
+                ttl_sec=PROXY_BYPASS_TTL_SEC,
+                reason=f"Proxy retries failed: {exc!s}"[:200] + f" → {exc2!s}"[:120],
+            )
             logger.warning(
                 "fragment_proxy_bypass_direct err=%s",
                 str(exc2)[:160],
@@ -841,7 +845,7 @@ def authenticate(*, phone: str | None = None, force: bool = False) -> dict[str, 
         except Exception as exc:  # noqa: BLE001
             if not proxy_wanted or not is_proxy_transport_failure(exc):
                 raise
-            force_proxy_bypass("fragment")
+            force_proxy_bypass("fragment", reason=f"Fragment auth via proxy: {exc!s}"[:280])
             logger.warning("fragment_proxy_bypass_direct auth err=%s", str(exc)[:160])
             with fragment_http_proxy_patch():
                 cookies = _run(_auth())

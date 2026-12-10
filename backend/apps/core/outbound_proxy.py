@@ -42,7 +42,12 @@ PROXY_BYPASS_TTL_SEC = 120
 _PROXY_BYPASS_CACHE_PREFIX = "outbound_proxy:bypass:"
 
 
-def force_proxy_bypass(kind: str, *, ttl_sec: int = PROXY_BYPASS_TTL_SEC) -> None:
+def force_proxy_bypass(
+    kind: str,
+    *,
+    ttl_sec: int = PROXY_BYPASS_TTL_SEC,
+    reason: str = "",
+) -> None:
     """Skip proxy for ``kind`` (``fragment`` / ``telethon``) until TTL elapses."""
     import time
 
@@ -59,18 +64,27 @@ def force_proxy_bypass(kind: str, *, ttl_sec: int = PROXY_BYPASS_TTL_SEC) -> Non
         cache.set(f"{_PROXY_BYPASS_CACHE_PREFIX}{key}", "1", timeout=ttl)
     except Exception:  # noqa: BLE001
         pass
-    logger.warning("proxy_bypass_armed kind=%s ttl_sec=%s", key, ttl)
+    detail = (reason or "").strip()[:320]
+    logger.warning(
+        "proxy_bypass_armed kind=%s ttl_sec=%s reason=%s",
+        key,
+        ttl,
+        detail or "-",
+    )
     if key == "fragment":
         try:
             from django.core.cache import cache
             from .ops_alerts import enqueue_ops_alert
 
             if cache.add("ops:proxy_bypass_alert:fragment", "1", timeout=ttl):
-                enqueue_ops_alert(
-                    "⚠️ Fragment proxy bypass armed\n"
-                    f"DataImpulse transport failed twice — direct mode for ~{ttl}s.\n"
-                    "Quotes may use stale prices; watch for Cloudflare blocks on origin IP."
-                )
+                lines = [
+                    "⚠️ Fragment proxy bypass armed",
+                    detail
+                    or "DataImpulse transport failed twice after a sticky session retry.",
+                    f"Direct mode for ~{ttl}s.",
+                    "Quotes may use stale prices; watch for Cloudflare blocks on origin IP.",
+                ]
+                enqueue_ops_alert("\n".join(lines))
         except Exception:  # noqa: BLE001
             pass
 

@@ -564,6 +564,23 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   if (pathname === "/public/config" && method === "GET") {
     return MOCK_CONFIG as T;
   }
+  if (pathname === "/public/shop-announcements" && method === "GET") {
+    const cryptoBanner = "/images/shop/announcement.jpg";
+    return {
+      items: [
+        {
+          id: "design-crypto-1",
+          href: "https://t.me/bitz_exchange_bot",
+          image_url: cryptoBanner,
+        },
+        {
+          id: "design-crypto-2",
+          href: "https://t.me/bitz_exchange_bot",
+          image_url: cryptoBanner,
+        },
+      ],
+    } as T;
+  }
   if (pathname === "/public/stars-pricing" && method === "GET") {
     const quantities = [500, 1000, 2500, 5000];
     return {
