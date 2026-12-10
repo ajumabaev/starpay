@@ -12,7 +12,14 @@ export function warmImageUrl(url: string | null | undefined): void {
   warmedImages.add(safe);
   const img = new Image();
   img.decoding = "async";
-  img.onload = () => markMediaUrlReady(safe);
+  img.onload = () => {
+    const ready = () => markMediaUrlReady(safe);
+    if (typeof img.decode === "function") {
+      void img.decode().then(ready).catch(ready);
+    } else {
+      ready();
+    }
+  };
   img.src = safe;
 }
 

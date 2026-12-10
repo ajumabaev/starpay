@@ -7,9 +7,9 @@ import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { peekQueryCache } from "@/lib/query-cache";
 import {
   parseShopAnnouncementItems,
+  warmShopAnnouncementImages,
   type ShopAnnouncementsResponse,
 } from "@/lib/shop-announcements";
-import { warmImageUrls } from "@/lib/warm-media";
 
 const SHOP_ANNOUNCEMENTS_CACHE_KEY = "shop-announcements:public:v2";
 
@@ -30,11 +30,7 @@ export function useShopAnnouncements() {
   const slides = useMemo(() => parseShopAnnouncementItems(data), [data]);
 
   useEffect(() => {
-    if (!slides.length) return;
-    warmImageUrls(
-      slides.map((s) => s.image_url),
-      slides.length,
-    );
+    warmShopAnnouncementImages(slides);
   }, [slides]);
 
   return { ...query, data, slides, visible: slides.length > 0 };

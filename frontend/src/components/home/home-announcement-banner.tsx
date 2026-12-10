@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
+import { useImagePreload } from "@/lib/hooks/use-image-preload";
 import { useShopAnnouncements } from "@/lib/hooks/use-shop-announcements";
 import type { ShopAnnouncementItem } from "@/lib/shop-announcements";
+import { warmImageUrl } from "@/lib/warm-media";
 
 /** Shop announcement creative, 1200×322 — mobile shop only. */
 const ANNOUNCEMENT_SIZES = "calc((100vw - 24px) * 0.95)";
@@ -22,6 +25,26 @@ const AUTO_FREEZE_AFTER_INTERACTION_MS = 12_000;
 
 function extendAutoFreeze(ref: React.RefObject<number>) {
   ref.current = Date.now() + AUTO_FREEZE_AFTER_INTERACTION_MS;
+}
+
+function tileIndexForSlide(slideIndex: number, count: number, looped: boolean): number {
+  if (!looped || count <= 0) return slideIndex;
+  if (slideIndex <= 0) return count - 1;
+  if (slideIndex >= count + 1) return 0;
+  return slideIndex - 1;
+}
+
+function warmNeighborAnnouncementImages(
+  tiles: ShopAnnouncementItem[],
+  position: number,
+  looped: boolean,
+) {
+  const count = tiles.length;
+  if (!count) return;
+  for (const slideIndex of [position - 1, position, position + 1]) {
+    const tile = tiles[tileIndexForSlide(slideIndex, count, looped)];
+    if (tile?.image_url) warmImageUrl(tile.image_url);
+  }
 }
 
 export function HomeAnnouncementBanner() {
@@ -229,7 +252,10 @@ function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementItem[] }) 
     };
   }, [count, goTo]);
 
-  if (count === 0) return null;
+  useEffect(() => {
+    if (!tiles.length) return;
+    warmNeighborAnnouncementImages(tiles, position, looped);
+  }, [looped, position, tiles]);
 
   const viewportW = width || 390;
   const spaced = count > 1;
@@ -239,7 +265,11 @@ function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementItem[] }) 
   const trackW = slides.length * cardW + Math.max(0, slides.length - 1) * (spaced ? ANNOUNCEMENT_SLIDE_GAP_PX : 0);
   const centerBias = viewportW / 2 - cardW / 2;
   const offset = centerBias - position * stride + dragX;
-  const imageSizes = ANNOUNCEMENT_SIZES;
+  const imageSizes = cardW > 0 ? `${Math.round(cardW)}px` : ANNOUNCEMENT_SIZES;
+  const heroSrc = ensureHttpsMediaUrl(tiles[0]?.image_url);
+  useImagePreload(count > 0 && Boolean(heroSrc), heroSrc ?? undefined, undefined, imageSizes);
+
+  if (count === 0) return null;
 
   return (
     <div className="lg:hidden" data-onboard="home-announcement">
@@ -264,15 +294,20 @@ function HomeAnnouncementCarousel({ tiles }: { tiles: ShopAnnouncementItem[] }) 
           }}
           onTransitionEnd={onTrackTransitionEnd}
         >
-          {slides.map((slide, i) => (
-            <AnnouncementSlideLink
-              key={`${slide.id}-${i}`}
-              slide={slide}
-              width={cardW}
-              imageSizes={imageSizes}
-              dragXRef={dragXRef}
-            />
-          ))}
+          {slides.map((slide, i) => {
+            const nearViewport = Math.abs(i - position) <= 1;
+            return (
+              <AnnouncementSlideLink
+                key={`${slide.id}-${i}`}
+                slide={slide}
+                width={cardW}
+                imageSizes={imageSizes}
+                priority={i === position}
+                loading={nearViewport ? "eager" : "lazy"}
+                dragXRef={dragXRef}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
@@ -283,11 +318,15 @@ function AnnouncementSlideLink({
   slide,
   width,
   imageSizes,
+  priority,
+  loading,
   dragXRef,
 }: {
   slide: ShopAnnouncementItem;
   width: number;
   imageSizes: string;
+  priority: boolean;
+  loading: "eager" | "lazy";
   dragXRef: React.RefObject<number>;
 }) {
   return (
@@ -315,8 +354,8 @@ function AnnouncementSlideLink({
             className={cn("absolute inset-0 h-full w-full", ASPECT_CLASS)}
             imgClassName="h-full w-full object-cover"
             sizes={imageSizes}
-            priority
-            loading="eager"
+            priority={priority}
+            loading={loading}
             surface={false}
             reveal={false}
           />

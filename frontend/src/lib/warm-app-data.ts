@@ -15,6 +15,10 @@ import {
 } from "@/lib/quote-cache";
 import type { ReferralSummary, RewardsBalance } from "@/lib/rewards";
 import type { SpendGiftsResponse } from "@/lib/spend-gifts";
+import {
+  warmShopAnnouncementImagesFromCache,
+  type ShopAnnouncementsResponse,
+} from "@/lib/shop-announcements";
 import type { SubscriptionPlansResponse, SubscriptionsMe } from "@/lib/subscriptions";
 import type { TasksPage } from "@/lib/tasks";
 
@@ -72,6 +76,13 @@ function warmNftsListIfEmpty(userId: number | null | undefined): Promise<unknown
 function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
   const configVersion = opts.configVersion;
   const authed = opts.userId != null;
+  void fetchQueryCache("shop-announcements:public:v2", () =>
+    apiFetch<ShopAnnouncementsResponse>("/public/shop-announcements"),
+  )
+    .then((data) => {
+      warmShopAnnouncementImagesFromCache(data);
+    })
+    .catch(() => undefined);
   const packagesPromise = fetchQueryCache("home:packages", () =>
     apiFetch<PackagesPayload>("/packages"),
   ).catch(() => undefined);
@@ -222,8 +233,10 @@ export function warmRouteData(href: string, opts: WarmAppDataOpts = {}): void {
   if (path === "/shop" || path === "/" || path.endsWith("/en") || /\/[a-z]{2}$/.test(path)) {
     run(() =>
       fetchQueryCache("shop-announcements:public:v2", () =>
-        apiFetch<{ items: unknown[] }>("/public/shop-announcements"),
-      ),
+        apiFetch<ShopAnnouncementsResponse>("/public/shop-announcements"),
+      ).then((data) => {
+        warmShopAnnouncementImagesFromCache(data);
+      }),
     );
     if (userKey != null) {
       run(() => fetchQueryCache("referral:summary", () => apiFetch("/referral")));

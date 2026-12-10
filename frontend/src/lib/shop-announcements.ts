@@ -1,3 +1,5 @@
+import { warmImageUrl, warmImageUrls } from "@/lib/warm-media";
+
 export type ShopAnnouncementItem = {
   id: string;
   href: string;
@@ -43,4 +45,22 @@ function isAllowedAnnouncementImageUrl(value: string): boolean {
     return true;
   }
   return isAllowedHttpUrl(value);
+}
+
+/** LCP-first warm: first slide immediately, then the rest (shop home / mini app). */
+export function warmShopAnnouncementImages(slides: ShopAnnouncementItem[]): void {
+  if (!slides.length || typeof window === "undefined") return;
+  warmImageUrl(slides[0]!.image_url);
+  if (slides.length > 1) {
+    warmImageUrls(
+      slides.slice(1).map((s) => s.image_url),
+      slides.length - 1,
+    );
+  }
+}
+
+export function warmShopAnnouncementImagesFromCache(
+  raw: ShopAnnouncementsResponse | null | undefined,
+): void {
+  warmShopAnnouncementImages(parseShopAnnouncementItems(raw));
 }
