@@ -408,11 +408,21 @@ def payout_closed_weeks(*, now: datetime | None = None) -> dict[str, Any]:
     for week in due_weeks:
         with transaction.atomic():
             locked = PrizeContestWeek.objects.select_for_update().get(pk=week.pk)
+            publish_week_id: int | None = None
             if locked.status == PrizeContestWeek.STATUS_OPEN and locked.ends_at <= aware_now:
                 locked.status = PrizeContestWeek.STATUS_CLOSED
                 locked.save(update_fields=["status", "updated_at"])
                 closed += 1
+                publish_week_id = int(locked.pk)
             created += _create_awards_for_week(locked)
+
+        if publish_week_id is not None:
+            from .prize_leaderboard_notifications import publish_prize_week_results
+
+            try:
+                publish_prize_week_results(week_id=publish_week_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("prize_results_publish_failed week_id=%s", publish_week_id)
 
     pending_ids = list(
         PrizeAward.objects.filter(

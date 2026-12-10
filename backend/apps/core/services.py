@@ -1983,6 +1983,10 @@ def cancel_buy_order(*, user: User, order_id: str) -> BuyOrder:
     if order.status != BuyOrder.STATUS_PENDING_PAYMENT:
         raise ClientError("ORDER_NOT_CANCELLABLE", "Order cannot be cancelled", 400)
 
+    meta = dict(order.metadata or {})
+    meta["cancel_reason"] = "user_cancelled"
+    order.metadata = meta
+    order.save(update_fields=["metadata", "updated_at"])
     _cancel_pending_order_locked(order)
     return order
 
@@ -3240,6 +3244,10 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
     if not order:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
     if order.status == BuyOrder.STATUS_PENDING_PAYMENT:
+        meta = dict(order.metadata or {})
+        meta["cancel_reason"] = "admin_cancelled"
+        order.metadata = meta
+        order.save(update_fields=["metadata", "updated_at"])
         _cancel_pending_order_locked(order)
         return {"ok": True, "status": order.status}
     if order.status in {BuyOrder.STATUS_FAILED, BuyOrder.STATUS_FROZEN}:

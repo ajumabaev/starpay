@@ -6,10 +6,14 @@ from django.utils import timezone
 
 from apps.core.models import Asset, BuyOrder, User
 from apps.core.order_system_broadcasts import (
+    CANCEL_REASON_TTL,
     META_UNPAID_REMINDER_SENT,
     SYSTEM_AUTO_CANCEL,
     SYSTEM_UNPAID_REMINDER,
+    is_order_unpaid_reminder_eligible,
+    is_ttl_auto_cancel_notice_eligible,
     process_pending_order_payment_reminders,
+    send_auto_cancelled_order_notice,
 )
 from apps.core.services import get_or_create_app_config
 
@@ -66,3 +70,55 @@ class OrderSystemReminderTests(TestCase):
             out2 = process_pending_order_payment_reminders()
         self.assertEqual(out2["reminders_sent"], 0)
         send_mock2.assert_not_called()
+
+    def test_reminder_not_sent_when_not_pending_payment(self):
+        order = BuyOrder.objects.create(
+            user=self.user,
+            asset=self.asset,
+            number=BuyOrder.objects.count() + 5001,
+            status=BuyOrder.STATUS_PAID,
+            amount_crypto=100,
+            amount_fiat=1000,
+            amount_usdt_cost=1,
+            amount_usdt_charged=1,
+            idempotency_key="remind-paid-1",
+            created_at=timezone.now() - timedelta(minutes=16),
+        )
+        self.assertFalse(is_order_unpaid_reminder_eligible(order))
+        with patch(
+            "apps.core.order_system_broadcasts.send_unpaid_order_reminder",
+            return_value=True,
+        ) as send_mock:
+            process_pending_order_payment_reminders()
+        send_mock.assert_not_called()
+
+    def test_auto_cancel_notice_only_for_ttl_reason(self):
+        order = BuyOrder.objects.create(
+            user=self.user,
+            asset=self.asset,
+            number=BuyOrder.objects.count() + 5002,
+            status=BuyOrder.STATUS_CANCELLED,
+            amount_crypto=100,
+            amount_fiat=1000,
+            amount_usdt_cost=1,
+            amount_usdt_charged=1,
+            idempotency_key="auto-cancel-1",
+            metadata={"cancel_reason": "user_cancelled"},
+        )
+        self.assertFalse(is_ttl_auto_cancel_notice_eligible(order))
+        with patch(
+            "apps.core.order_system_broadcasts._bot_send_text",
+            return_value=True,
+        ) as send_mock:
+            self.assertFalse(send_auto_cancelled_order_notice(order=order))
+        send_mock.assert_not_called()
+
+        order.metadata = {"cancel_reason": CANCEL_REASON_TTL}
+        order.save(update_fields=["metadata", "updated_at"])
+        self.assertTrue(is_ttl_auto_cancel_notice_eligible(order))
+        with patch(
+            "apps.core.order_system_broadcasts._bot_send_text",
+            return_value=True,
+        ) as send_mock2:
+            self.assertTrue(send_auto_cancelled_order_notice(order=order))
+        send_mock2.assert_called_once()

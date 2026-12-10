@@ -3535,6 +3535,8 @@ class PrizeContestWeek(models.Model):
         default=STATUS_OPEN,
         db_index=True,
     )
+    results_channel_chat_id = models.BigIntegerField(null=True, blank=True)
+    results_channel_message_id = models.BigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3545,6 +3547,60 @@ class PrizeContestWeek(models.Model):
 
     def __str__(self) -> str:
         return f"{self.week_key} · {self.status}"
+
+
+class PrizeLeaderboardDailyPlace(models.Model):
+    """Viewer-local calendar day snapshot of weekly prize rank (for daily bot nudges)."""
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="prize_daily_places",
+    )
+    contest_week = models.ForeignKey(
+        PrizeContestWeek,
+        on_delete=models.CASCADE,
+        related_name="daily_places",
+    )
+    week_key = models.CharField(max_length=16, db_index=True)
+    local_date = models.DateField(db_index=True)
+    place = models.PositiveIntegerField(
+        default=0,
+        help_text="1-based rank in the prize week; 0 = outside top leaderboard slice.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = (("user", "week_key", "local_date"),)
+        indexes = [
+            models.Index(fields=["week_key", "local_date", "place"]),
+        ]
+        verbose_name = "Prize daily place"
+        verbose_name_plural = "Prize daily places"
+
+    def __str__(self) -> str:
+        return f"{self.user_id}:{self.week_key}:{self.local_date}={self.place}"
+
+
+class PrizeLeaderboardNotifyLog(models.Model):
+    """Idempotent log for prize leaderboard Telegram notifications."""
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="prize_notify_logs",
+    )
+    week_key = models.CharField(max_length=16, db_index=True)
+    notify_key = models.CharField(max_length=64, db_index=True)
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = (("user", "week_key", "notify_key"),)
+        verbose_name = "Prize notify log"
+        verbose_name_plural = "Prize notify logs"
+
+    def __str__(self) -> str:
+        return f"{self.user_id}:{self.week_key}:{self.notify_key}"
 
 
 class UserGift(models.Model):

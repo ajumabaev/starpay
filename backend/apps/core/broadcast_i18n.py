@@ -46,6 +46,7 @@ def webapp_page_url(locale: str, page_key: str = "home") -> str:
         "stars": "/stars",
         "gifts": "/gifts",
         "orders": "/orders/all",
+        "rating": "/rating",
     }
     return f"{webapp_origin()}{paths.get(page_key, '/shop')}"
 
@@ -87,6 +88,34 @@ def resolve_button_label(button, locale: str | None) -> str:
     preset = (getattr(button, "preset", None) or PRESET_OPEN_STARPAY).strip()
     defaults = DEFAULT_BUTTON_LABELS.get(preset) or DEFAULT_BUTTON_LABELS[PRESET_OPEN_STARPAY]
     return pick_locale_text(defaults, locale)[:64]
+
+
+def rating_reply_markup(
+    locale: str | None,
+    *,
+    url: str | None = None,
+    url_labels: dict[str, str] | None = None,
+) -> dict | None:
+    """Rating web_app button, optional first-row URL (e.g. channel results)."""
+    loc = normalize_locale(locale)
+    rows: list[list[dict]] = []
+    if url and (url or "").strip().lower().startswith("https://"):
+        link_labels = url_labels or {
+            "en": "📣 Results in channel",
+            "ru": "📣 Итоги в канале",
+            "uz": "📣 Natijalar kanalda",
+        }
+        link_text = pick_locale_text(link_labels, loc)
+        if link_text:
+            rows.append([{"text": link_text[:64], "url": url.strip()}])
+    open_labels = DEFAULT_BUTTON_LABELS[PRESET_OPEN_STARPAY]
+    open_text = pick_locale_text(open_labels, loc)
+    page_url = webapp_page_url(loc, "rating")
+    if open_text and (page_url or "").lower().startswith("https://"):
+        rows.append([{"text": open_text[:64], "web_app": {"url": page_url}}])
+    if not rows:
+        return None
+    return {"inline_keyboard": rows}
 
 
 def open_starpay_reply_markup(

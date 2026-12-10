@@ -147,9 +147,8 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
         return fields
 
     def get_form(self, request, obj=None, change=False, **kwargs):
-        # Image slots are form-only, not model fields — do not pass them into modelform_factory.
-        kwargs.pop("fields", None)
-        kwargs.pop("exclude", None)
+        # Upload slots + preview_display are on the form / readonly admin only — not model fields.
+        kwargs["fields"] = list(ShopAnnouncementFrameForm.Meta.fields)
         return super().get_form(request, obj, change=change, **kwargs)
 
     def get_readonly_fields(self, request, obj=None):

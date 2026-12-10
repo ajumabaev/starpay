@@ -620,6 +620,14 @@ def payout_prize_leaderboard_task() -> dict:
     return payout_closed_weeks()
 
 
+@shared_task(acks_late=True, soft_time_limit=120, time_limit=180)
+def prize_leaderboard_notifications_task() -> dict:
+    """Daily prize-rank DMs (user local noon) and pre-deadline countdowns."""
+    from .prize_leaderboard_notifications import process_prize_leaderboard_notifications
+
+    return process_prize_leaderboard_notifications()
+
+
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="30/m")
 def warm_fragment_recipient_for_user_task(user_id: int) -> dict:
     """Low-priority: prime Fragment stars-recipient cache + R2 avatar (see rate_limit)."""

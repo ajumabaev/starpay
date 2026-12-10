@@ -21,6 +21,21 @@ logger = logging.getLogger(__name__)
 
 META_UNPAID_REMINDER_SENT = "system_unpaid_reminder_sent_at"
 CANCEL_REASON_TTL = "pending_ttl_expired"
+CANCEL_REASON_USER = "user_cancelled"
+CANCEL_REASON_ADMIN = "admin_cancelled"
+
+
+def is_order_unpaid_reminder_eligible(order: BuyOrder) -> bool:
+    """Only buy orders waiting for checkout (not paid, fulfilling, cancelled, etc.)."""
+    return order.status == BuyOrder.STATUS_PENDING_PAYMENT
+
+
+def is_ttl_auto_cancel_notice_eligible(order: BuyOrder) -> bool:
+    """Only orders auto-expired by pending TTL — not user/admin/manual cancel."""
+    if order.status != BuyOrder.STATUS_CANCELLED:
+        return False
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    return str(meta.get("cancel_reason") or "") == CANCEL_REASON_TTL
 
 @dataclass(frozen=True)
 class SystemBroadcastCopy:
@@ -97,9 +112,10 @@ def system_broadcast_admin_html(copy: SystemBroadcastCopy) -> str:
 def system_broadcast_timing_help_text(*, ttl_minutes: int) -> str:
     half = max(1, ttl_minutes // 2)
     return _(
-        "Runs automatically via the bot. Unpaid reminder is sent at half of the pending "
-        "order TTL (%(half)s min when TTL is %(ttl)s min). Auto-cancel notice is sent when "
-        "the order is cancelled for TTL expiry."
+        "Runs automatically via the bot. Unpaid reminder only for orders in status "
+        "“pending_payment”, once, at half of the pending order TTL (%(half)s min when TTL "
+        "is %(ttl)s min). Auto-cancel notice only when status is “cancelled” and "
+        "cancel_reason is “pending_ttl_expired” (TTL job), never for manual/admin cancel."
     ) % {"half": half, "ttl": ttl_minutes}
 
 
@@ -142,12 +158,16 @@ def _bot_send_text(*, user: User, text: str, page_key: str) -> bool:
 
 
 def send_unpaid_order_reminder(*, order: BuyOrder) -> bool:
+    if not is_order_unpaid_reminder_eligible(order):
+        return False
     user = order.user
     text = SYSTEM_UNPAID_REMINDER.render(locale=user.locale, number=order.number)
     return _bot_send_text(user=user, text=text, page_key="orders")
 
 
 def send_auto_cancelled_order_notice(*, order: BuyOrder) -> bool:
+    if not is_ttl_auto_cancel_notice_eligible(order):
+        return False
     user = order.user
     text = SYSTEM_AUTO_CANCEL.render(locale=user.locale, number=order.number)
     return _bot_send_text(user=user, text=text, page_key="stars")
@@ -186,7 +206,7 @@ def process_pending_order_payment_reminders(*, limit: int = 100) -> dict[str, An
                 )
                 .first()
             )
-            if not order:
+            if not order or not is_order_unpaid_reminder_eligible(order):
                 continue
             meta = dict(order.metadata or {})
             if meta.get(META_UNPAID_REMINDER_SENT):
@@ -205,12 +225,8 @@ def process_pending_order_payment_reminders(*, limit: int = 100) -> dict[str, An
 
 def schedule_auto_cancel_notice(*, order_id: str) -> None:
     def _send() -> None:
-        order = (
-            BuyOrder.objects.select_related("user")
-            .filter(id=order_id, status=BuyOrder.STATUS_CANCELLED)
-            .first()
-        )
-        if not order:
+        order = BuyOrder.objects.select_related("user").filter(id=order_id).first()
+        if not order or not is_ttl_auto_cancel_notice_eligible(order):
             return
         send_auto_cancelled_order_notice(order=order)
 

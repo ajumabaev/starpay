@@ -435,6 +435,11 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         "system_broadcast_timing_help",
         "system_broadcast_unpaid_reminder_display",
         "system_broadcast_auto_cancel_display",
+        "prize_broadcast_timing_help",
+        "prize_broadcast_daily_display",
+        "prize_broadcast_countdown_display",
+        "prize_broadcast_results_display",
+        "prize_broadcast_week_end_congrats_display",
     )
     # Changelist bulk actions; detail URLs stay registered via actions_detail,
     # but top bar is empty — controls render inside the Telegram bot fieldset.
@@ -500,6 +505,21 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
                 ),
                 "description": _(
                     "Automatic Telegram messages to buyers. Texts are fixed and cannot be edited here."
+                ),
+            },
+        ),
+        (
+            _("Prize rating broadcasts"),
+            {
+                "fields": (
+                    "prize_broadcast_timing_help",
+                    "prize_broadcast_daily_display",
+                    "prize_broadcast_countdown_display",
+                    "prize_broadcast_results_display",
+                    "prize_broadcast_week_end_congrats_display",
+                ),
+                "description": _(
+                    "Weekly prize leaderboard Telegram nudges. Texts are fixed and read-only."
                 ),
             },
         ),
@@ -586,6 +606,41 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         from .order_system_broadcasts import SYSTEM_AUTO_CANCEL, system_broadcast_admin_html
 
         return system_broadcast_admin_html(SYSTEM_AUTO_CANCEL)
+
+    @admin.display(description=_("Schedule"))
+    def prize_broadcast_timing_help(self, obj=None):
+        del obj
+        from .prize_leaderboard_notifications import prize_broadcast_timing_help_text
+
+        return prize_broadcast_timing_help_text()
+
+    @admin.display(description=_("Daily rank messages"))
+    def prize_broadcast_daily_display(self, obj=None):
+        del obj
+        from .prize_leaderboard_notifications import prize_broadcast_daily_admin_html
+
+        return prize_broadcast_daily_admin_html()
+
+    @admin.display(description=_("Countdown messages"))
+    def prize_broadcast_countdown_display(self, obj=None):
+        del obj
+        from .prize_leaderboard_notifications import prize_broadcast_countdown_admin_html
+
+        return prize_broadcast_countdown_admin_html()
+
+    @admin.display(description=_("Week results"))
+    def prize_broadcast_results_display(self, obj=None):
+        del obj
+        from .prize_leaderboard_notifications import prize_broadcast_results_admin_html
+
+        return prize_broadcast_results_admin_html()
+
+    @admin.display(description=_("Week-end congrats DMs"))
+    def prize_broadcast_week_end_congrats_display(self, obj=None):
+        del obj
+        from .prize_leaderboard_notifications import prize_broadcast_week_end_congrats_admin_html
+
+        return prize_broadcast_week_end_congrats_admin_html()
 
     @admin.display(description=_("Status"))
     def ops_alert_binding_status(self, obj=None):
