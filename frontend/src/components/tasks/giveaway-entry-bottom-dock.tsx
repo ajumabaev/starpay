@@ -91,7 +91,7 @@ export function GiveawayEntryBottomDock({
       className={cn(
         "starpay-fixed-frame starpay-keyboard-hide fixed z-40 shrink-0 lg:hidden",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
-        "rounded-[20px] border-t border-border-subtle bg-header p-4 shadow-[var(--nav-float-shadow)]",
+        "rounded-[20px] border border-border/55 bg-surface p-4 shadow-[var(--nav-float-shadow)]",
       )}
       aria-label="Giveaway participation"
       style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))" }}

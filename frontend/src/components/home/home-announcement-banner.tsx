@@ -32,35 +32,53 @@ const AUTO_FREEZE_AFTER_INTERACTION_MS = 12_000;
 const CAROUSEL_SESSION_KEY = "starpay:shop-announcement-carousel";
 
 type CarouselSession = {
-  slidesKey: string;
-  realIndex: number;
+  slideId: string;
   freezeAutoUntil: number;
 };
 
-function readCarouselSession(slidesKey: string): CarouselSession | null {
+function readCarouselSession(): CarouselSession | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = sessionStorage.getItem(CAROUSEL_SESSION_KEY);
     if (!raw) return null;
-    const data = JSON.parse(raw) as CarouselSession;
-    if (data.slidesKey !== slidesKey) return null;
-    if (!Number.isFinite(data.realIndex) || data.realIndex < 0) return null;
-    return data;
+    const data = JSON.parse(raw) as Partial<CarouselSession>;
+    const slideId = typeof data.slideId === "string" ? data.slideId.trim() : "";
+    if (!slideId) return null;
+    const freezeAutoUntil =
+      typeof data.freezeAutoUntil === "number" && Number.isFinite(data.freezeAutoUntil)
+        ? data.freezeAutoUntil
+        : 0;
+    return { slideId, freezeAutoUntil };
   } catch {
     return null;
   }
 }
 
-function writeCarouselSession(slidesKey: string, realIndex: number, freezeAutoUntil: number) {
+function writeCarouselSession(slideId: string, freezeAutoUntil: number) {
   if (typeof window === "undefined") return;
+  const id = slideId.trim();
+  if (!id) return;
   try {
     sessionStorage.setItem(
       CAROUSEL_SESSION_KEY,
-      JSON.stringify({ slidesKey, realIndex, freezeAutoUntil } satisfies CarouselSession),
+      JSON.stringify({ slideId: id, freezeAutoUntil } satisfies CarouselSession),
     );
   } catch {
     /* quota / private mode */
   }
+}
+
+function realIndexFromSession(tiles: ShopAnnouncementSlide[]): number {
+  const saved = readCarouselSession();
+  if (!saved) return 0;
+  const idx = tiles.findIndex((t) => t.id === saved.slideId);
+  return idx >= 0 ? idx : 0;
+}
+
+function loopedPosition(realIndex: number, count: number, looped: boolean): number {
+  if (count <= 0) return 0;
+  const clamped = Math.min(Math.max(0, realIndex), count - 1);
+  return looped ? clamped + 1 : clamped;
 }
 
 function extendAutoFreeze(ref: React.RefObject<number>) {
@@ -126,7 +144,10 @@ function HomeAnnouncementCarousel({
     return [tiles[count - 1]!, ...tiles, tiles[0]!];
   }, [count, looped, tiles]);
 
-  const [position, setPosition] = useState(looped ? 1 : 0);
+  const [position, setPosition] = useState(() => {
+    const real = realIndexFromSession(tiles);
+    return loopedPosition(real, tiles.length, tiles.length > 1);
+  });
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [motionEnabled, setMotionEnabled] = useState(true);
@@ -138,39 +159,29 @@ function HomeAnnouncementCarousel({
   const startTsRef = useRef(0);
   const dragXRef = useRef(0);
   const axisRef = useRef<"x" | "y" | null>(null);
-  const positionRef = useRef(looped ? 1 : 0);
+  const positionRef = useRef(0);
   const freezeAutoUntilRef = useRef(0);
   const snappingRef = useRef(false);
   const transitioningRef = useRef(false);
   const slidesKey = useMemo(() => tiles.map((s) => s.id).join("\0"), [tiles]);
+  const layoutReady = width > 0;
 
   positionRef.current = position;
 
-  useEffect(() => {
-    const start = looped ? 1 : 0;
-    const saved = readCarouselSession(slidesKey);
-    const realIndex =
-      saved && count > 0 ? Math.min(Math.max(0, saved.realIndex), count - 1) : 0;
-    const initial = count > 0 ? (looped ? realIndex + 1 : realIndex) : start;
+  useLayoutEffect(() => {
+    const saved = readCarouselSession();
     if (saved?.freezeAutoUntil) {
       freezeAutoUntilRef.current = Math.max(freezeAutoUntilRef.current, saved.freezeAutoUntil);
     }
-    setPosition(initial);
-    positionRef.current = initial;
-    setDragX(0);
-    dragXRef.current = 0;
-    setDragging(false);
-    setMotionEnabled(true);
-    snappingRef.current = false;
-    transitioningRef.current = false;
-  }, [count, looped, slidesKey]);
+  }, []);
 
   useEffect(() => {
     if (count <= 0) return;
     if (looped && (position === 0 || position === count + 1)) return;
     const realIndex = tileIndexForSlide(position, count, looped);
-    writeCarouselSession(slidesKey, realIndex, freezeAutoUntilRef.current);
-  }, [count, looped, position, slidesKey]);
+    const slide = tiles[realIndex];
+    if (slide) writeCarouselSession(slide.id, freezeAutoUntilRef.current);
+  }, [count, looped, position, tiles]);
 
   const measureViewport = useCallback(() => {
     const el = viewportRef.current;
@@ -385,7 +396,7 @@ function HomeAnnouncementCarousel({
           className={cn(
             "flex px-[var(--space-page-x)]",
             spaced && "gap-2",
-            dragging || !motionEnabled
+            dragging || !motionEnabled || !layoutReady
               ? "transition-none"
               : "transition-transform duration-300 ease-out",
           )}
