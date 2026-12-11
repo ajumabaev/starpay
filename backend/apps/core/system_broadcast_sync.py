@@ -45,15 +45,18 @@ def sync_system_broadcast_messages() -> dict[str, int]:
                     is_active=True,
                 )
     try:
-        from .order_system_broadcasts import system_broadcast_timing_help_text
-        from .services import order_pending_ttl_minutes
+        # Nested atomic = savepoint so a failed AppConfig read during an older
+        # migration (model ahead of schema) cannot abort the outer migration txn.
+        with transaction.atomic():
+            from .order_system_broadcasts import system_broadcast_timing_help_text
+            from .services import order_pending_ttl_minutes
 
-        order_notes = system_broadcast_timing_help_text(
-            ttl_minutes=order_pending_ttl_minutes(),
-        )
-        BroadcastMessage.objects.filter(system_group="order_system").update(
-            schedule_notes=order_notes,
-        )
+            order_notes = system_broadcast_timing_help_text(
+                ttl_minutes=order_pending_ttl_minutes(),
+            )
+            BroadcastMessage.objects.filter(system_group="order_system").update(
+                schedule_notes=order_notes,
+            )
     except Exception:  # noqa: BLE001
         logger.exception("sync_system_broadcast_messages_schedule_notes_failed")
     logger.info("sync_system_broadcast_messages created=%s updated=%s", created, updated)
