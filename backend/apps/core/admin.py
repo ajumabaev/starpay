@@ -257,6 +257,7 @@ class AppConfigForm(forms.ModelForm):
             "order_notify_chat",
             "giveaway_ticket_spend_uzs",
             "prize_leaderboard_enabled",
+            "referral_prize_leaderboard_enabled",
             "referral_referrer_percent",
             "referral_invitee_percent_1",
             "referral_invitee_percent_2",
@@ -330,8 +331,11 @@ class AppConfigForm(forms.ModelForm):
             ),
         )
         if "prize_leaderboard_enabled" in self.fields:
-            self.fields["prize_leaderboard_enabled"].label = _("Prize leaderboard")
+            self.fields["prize_leaderboard_enabled"].label = _("Prize leaderboard (buyers)")
             self.fields["prize_leaderboard_enabled"].help_text = ""
+        if "referral_prize_leaderboard_enabled" in self.fields:
+            self.fields["referral_prize_leaderboard_enabled"].label = _("Prize leaderboard (referrals)")
+            self.fields["referral_prize_leaderboard_enabled"].help_text = ""
         if "reward_withdraw_enabled" in self.fields:
             self.fields["reward_withdraw_enabled"].label = _("Reward withdraw")
             self.fields["reward_withdraw_enabled"].help_text = ""
@@ -476,6 +480,7 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
             {
                 "fields": (
                     "prize_leaderboard_enabled",
+                    "referral_prize_leaderboard_enabled",
                     "giveaway_ticket_spend_uzs",
                     "referral_referrer_percent",
                     "referral_invitee_percent_1",
@@ -3896,16 +3901,18 @@ class SpendGiftTierAdmin(UnfoldModelAdmin):
 @admin.register(PrizeSlotConfig, site=admin_site)
 class PrizeSlotConfigAdmin(UnfoldModelAdmin):
     list_display = (
+        "board_display",
         "place_display",
         "reward_display",
         "active_display",
     )
-    list_filter = ("kind", "is_active")
+    list_filter = ("board", "kind", "is_active")
     list_select_related = ("telegram_gift", "nft_asset")
     search_fields = ("telegram_gift__gift_id", "nft_asset__slug")
     autocomplete_fields = ("telegram_gift", "nft_asset")
-    ordering = ("place",)
+    ordering = ("board", "place")
     fields = (
+        "board",
         "place",
         "kind",
         "stars_amount",
@@ -3921,6 +3928,7 @@ class PrizeSlotConfigAdmin(UnfoldModelAdmin):
     def get_form(self, request, obj=None, change=False, **kwargs):
         form = super().get_form(request, obj, change=change, **kwargs)
         labels = {
+            "board": _("Leaderboard"),
             "place": _("Place"),
             "kind": _("Reward"),
             "stars_amount": _("Quantity"),
@@ -3958,6 +3966,12 @@ class PrizeSlotConfigAdmin(UnfoldModelAdmin):
         from .telethon_nft import fragment_nft_preview_url
 
         return fragment_nft_preview_url(asset.slug) or None
+
+    @admin.display(description=_("Leaderboard"), ordering="board")
+    def board_display(self, obj: PrizeSlotConfig | None = None):
+        if obj is None:
+            return "—"
+        return obj.get_board_display()
 
     @admin.display(description=_("Place"), ordering="place")
     def place_display(self, obj: PrizeSlotConfig | None = None):
@@ -4015,7 +4029,7 @@ class PrizeContestWeekAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "status_display",
     )
     list_display_links = ("week_key_display",)
-    list_filter = ("status",)
+    list_filter = ("board", "status")
     search_fields = ("week_key",)
     ordering = ("-starts_at",)
     readonly_fields = (
@@ -4035,7 +4049,11 @@ class PrizeContestWeekAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     def week_key_display(self, obj: PrizeContestWeek | None = None):
         if obj is None:
             return "—"
-        return obj.week_key or "—"
+        label = obj.week_key or "—"
+        board = (getattr(obj, "board", None) or "").strip()
+        if board and board != PrizeContestWeek.BOARD_BUYERS:
+            return f"{label} ({board})"
+        return label
 
     @admin.display(description=_("Started"), ordering="starts_at")
     def starts_at_display(self, obj: PrizeContestWeek | None = None):

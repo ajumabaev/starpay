@@ -10,7 +10,7 @@ from django.core.cache import cache
 from django.utils import timezone as dj_timezone
 
 from .models import PrizeAward, PrizeContestWeek, User
-from .prize_leaderboard import _prize_enabled, tashkent_week_bounds
+from .prize_leaderboard import BOARD_BUYERS, _prize_enabled, tashkent_week_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +69,7 @@ def _find_unacked_award(
         PrizeAward.objects.filter(
             user=user,
             miniapp_win_toast_ack_at__isnull=True,
+            contest_week__board=BOARD_BUYERS,
             contest_week__status__in=(
                 PrizeContestWeek.STATUS_CLOSED,
                 PrizeContestWeek.STATUS_PAID_OUT,

@@ -531,6 +531,13 @@ class AppConfigSingleton(models.Model):
         default=Decimal("5000.00"),
     )
     prize_leaderboard_enabled = models.BooleanField(default=False)
+    referral_prize_leaderboard_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "When True, Mini App /rating shows the weekly referral contest "
+            "(distinct prizes from the buyer prize board)."
+        ),
+    )
     referral_referrer_percent = models.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -3516,6 +3523,13 @@ class BroadcastDelivery(models.Model):
 class PrizeSlotConfig(models.Model):
     """Admin template for weekly prize-leaderboard awards (places 1/2/3/others)."""
 
+    BOARD_BUYERS = "buyers"
+    BOARD_REFERRALS = "referrals"
+    BOARD_CHOICES = (
+        (BOARD_BUYERS, _("Buyer leaderboard")),
+        (BOARD_REFERRALS, _("Referral leaderboard")),
+    )
+
     PLACE_OTHERS = 0
     PLACE_CHOICES = (
         (1, _("1st place")),
@@ -3542,7 +3556,13 @@ class PrizeSlotConfig(models.Model):
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    place = models.PositiveSmallIntegerField(choices=PLACE_CHOICES, unique=True, db_index=True)
+    board = models.CharField(
+        max_length=16,
+        choices=BOARD_CHOICES,
+        default=BOARD_BUYERS,
+        db_index=True,
+    )
+    place = models.PositiveSmallIntegerField(choices=PLACE_CHOICES, db_index=True)
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_STARS)
     stars_amount = models.PositiveIntegerField(
         default=0,
@@ -3580,12 +3600,18 @@ class PrizeSlotConfig(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["place"]
+        ordering = ["board", "place"]
         verbose_name = "Prize leaderboard slot"
         verbose_name_plural = "Prize leaderboard slots"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["board", "place"],
+                name="prize_slot_board_place_uniq",
+            ),
+        ]
 
     def __str__(self) -> str:
-        return f"prize-slot place={self.place} kind={self.kind}"
+        return f"prize-slot board={self.board} place={self.place} kind={self.kind}"
 
     def clean(self):
         from django.core.exceptions import ValidationError
@@ -3610,6 +3636,10 @@ class PrizeSlotConfig(models.Model):
 class PrizeContestWeek(models.Model):
     """Immutable weekly prize contest window (Asia/Tashkent calendar week)."""
 
+    BOARD_BUYERS = PrizeSlotConfig.BOARD_BUYERS
+    BOARD_REFERRALS = PrizeSlotConfig.BOARD_REFERRALS
+    BOARD_CHOICES = PrizeSlotConfig.BOARD_CHOICES
+
     STATUS_OPEN = "open"
     STATUS_CLOSED = "closed"
     STATUS_PAID_OUT = "paid_out"
@@ -3620,7 +3650,13 @@ class PrizeContestWeek(models.Model):
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    week_key = models.CharField(max_length=16, unique=True, db_index=True)
+    board = models.CharField(
+        max_length=16,
+        choices=BOARD_CHOICES,
+        default=BOARD_BUYERS,
+        db_index=True,
+    )
+    week_key = models.CharField(max_length=16, db_index=True)
     starts_at = models.DateTimeField(db_index=True)
     ends_at = models.DateTimeField(db_index=True)
     status = models.CharField(
@@ -3638,9 +3674,15 @@ class PrizeContestWeek(models.Model):
         ordering = ["-starts_at"]
         verbose_name = "Prize contest week"
         verbose_name_plural = "Prize contest weeks"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["board", "week_key"],
+                name="prize_week_board_key_uniq",
+            ),
+        ]
 
     def __str__(self) -> str:
-        return f"{self.week_key} · {self.status}"
+        return f"{self.board}:{self.week_key} · {self.status}"
 
 
 class PrizeLeaderboardDailyPlace(models.Model):

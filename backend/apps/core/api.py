@@ -670,6 +670,10 @@ def public_config(request):
         "community_url": cfg.community_url or None,
         "bot_username": cfg.bot_username or None,
         "referral_enabled": bool(cfg.referral_enabled),
+        "prize_leaderboard_enabled": bool(getattr(cfg, "prize_leaderboard_enabled", False)),
+        "referral_prize_leaderboard_enabled": bool(
+            getattr(cfg, "referral_prize_leaderboard_enabled", False)
+        ),
         "spend_gifts_enabled": bool(getattr(cfg, "spend_gifts_enabled", False)),
         "giveaway_tickets_enabled": bool(getattr(cfg, "giveaway_tickets_enabled", True)),
         "giveaway_ticket_spend_uzs": str(
@@ -2285,6 +2289,20 @@ def leaderboards(request):
     from .leaderboards import build_leaderboards
 
     return build_leaderboards(viewer=user)
+
+
+@router.get("/leaderboards/referrals")
+def leaderboards_referrals(request):
+    """Weekly referral points board (prize mode when enabled in App Config)."""
+    from .leaderboards import build_referral_leaderboards
+
+    cfg = get_or_create_app_config()
+    if not bool(getattr(cfg, "referral_prize_leaderboard_enabled", False)):
+        from ninja.errors import HttpError
+
+        raise HttpError(404, "Referral leaderboard is disabled")
+    user = _optional_user(request)
+    return build_referral_leaderboards(viewer=user)
 
 
 @router.get("/referral/invitees")

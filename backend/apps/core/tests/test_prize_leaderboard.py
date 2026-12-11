@@ -63,6 +63,36 @@ class PrizeLeaderboardTests(TestCase):
             idempotency_key=f"prize-lb-{user.id}-{amount}-{when.timestamp()}",
         )
 
+    def test_buyer_prize_independent_of_referral_flag(self):
+        self.cfg.prize_leaderboard_enabled = True
+        self.cfg.referral_prize_leaderboard_enabled = True
+        self.cfg.save(
+            update_fields=["prize_leaderboard_enabled", "referral_prize_leaderboard_enabled"]
+        )
+        PrizeSlotConfig.objects.create(
+            board=PrizeSlotConfig.BOARD_BUYERS,
+            place=1,
+            kind=PrizeSlotConfig.KIND_STARS,
+            stars_amount=10,
+            is_active=True,
+        )
+        PrizeSlotConfig.objects.create(
+            board=PrizeSlotConfig.BOARD_REFERRALS,
+            place=1,
+            kind=PrizeSlotConfig.KIND_STARS,
+            stars_amount=20,
+            is_active=True,
+        )
+        self._complete_order(user=self.buyer, amount="100000", when=self.now)
+        with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
+            buyer_payload = build_prize_payload()
+            ref_payload = build_prize_payload(board=PrizeSlotConfig.BOARD_REFERRALS)
+        self.assertIsNotNone(buyer_payload)
+        self.assertIsNotNone(ref_payload)
+        self.assertEqual(len(buyer_payload["entries"]), 1)
+        self.assertEqual(buyer_payload["entries"][0]["prize_label"], "+10")
+        self.assertEqual(ref_payload["entries"], [])
+
     def test_disabled_stays_periodic(self):
         self.cfg.prize_leaderboard_enabled = False
         self.cfg.save(update_fields=["prize_leaderboard_enabled"])
@@ -98,7 +128,10 @@ class PrizeLeaderboardTests(TestCase):
         self.assertEqual(len(payload["entries"]), 1)
         self.assertEqual(payload["entries"][0]["prize_label"], "+500")
         self.assertIsNone(payload["entries"][0]["prize_image_url"])
-        week_row = PrizeContestWeek.objects.get(week_key=_week_key)
+        week_row = PrizeContestWeek.objects.get(
+            board=PrizeContestWeek.BOARD_BUYERS,
+            week_key=_week_key,
+        )
         self.assertEqual(week_row.status, PrizeContestWeek.STATUS_OPEN)
         self.assertEqual(week_row.starts_at, start)
         self.assertEqual(week_row.ends_at, end)
@@ -129,7 +162,7 @@ class PrizeLeaderboardTests(TestCase):
         with patch("apps.core.prize_leaderboard.dj_timezone.now", return_value=self.now):
             payout_closed_weeks(now=self.now)
         # Current week stays OPEN; a missing previous week is not recreated.
-        current = PrizeContestWeek.objects.get(week_key=week_key)
+        current = PrizeContestWeek.objects.get(board=PrizeContestWeek.BOARD_BUYERS, week_key=week_key)
         self.assertEqual(current.status, PrizeContestWeek.STATUS_OPEN)
         prev_start = start - timedelta(days=7)
         prev_iso = prev_start.astimezone(ZoneInfo("Asia/Tashkent")).isocalendar()

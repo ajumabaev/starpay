@@ -35,8 +35,10 @@ import type { AppCurrencyId } from "@/lib/i18n/locale";
 import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { formatCountdownMs } from "@/lib/datetime";
 import { formatInteger } from "@/lib/numbers";
+import { referralLeaderboardDisplayPoints } from "@/lib/referral-leaderboard-points";
 
 export type LeaderboardPeriod = "daily" | "weekly" | "monthly";
+export type RatingBoardKind = "buyers" | "referrals";
 
 export type LeaderboardEntry = {
   user_id: number;
@@ -49,6 +51,8 @@ export type LeaderboardEntry = {
   prize_image_url?: string | null;
   /** Slot kind: stars | gift | nft | premium — controls chip icon (stars mark only for stars). */
   prize_kind?: string | null;
+  /** Referral contest: qualifying invitee count (points). Falls back to UZS heuristic. */
+  points?: number | null;
 };
 
 export type LeaderboardCycleBounds = {
@@ -276,6 +280,7 @@ function PrizeLeaderboardRow({
   locale,
   currencyId,
   publicConfig,
+  boardKind = "buyers",
   showPrize = true,
   meStoredAvatar,
   meInitDataPhoto,
@@ -291,10 +296,12 @@ function PrizeLeaderboardRow({
   locale: Locale;
   currencyId: AppCurrencyId;
   publicConfig: FxDisplayRates | null | undefined;
+  boardKind?: RatingBoardKind;
   /** Contest prize chip column — off for classic periodic boards. */
   showPrize?: boolean;
   className?: string;
 }) {
+  const t = dictionaries[locale];
   const prizeLabel = (entry.prize_label ?? "").trim();
   const hasPrize = Boolean(prizeLabel || entry.prize_image_url);
   const prizeKind = (entry.prize_kind ?? "").trim().toLowerCase();
@@ -306,6 +313,16 @@ function PrizeLeaderboardRow({
   const amountFull = formatUzsAsDisplay(entry.total_spent, currencyId, publicConfig, locale);
   const amountChip = formatLeaderboardChipAmount(entry.total_spent, currencyId, publicConfig, locale);
   const amountChipTitle = `${amountChip.value} ${amountChip.currencyLabel}`;
+  const referralPoints =
+    boardKind === "referrals" ? referralLeaderboardDisplayPoints(entry) : null;
+  const referralPointsLabel =
+    referralPoints != null ? formatInteger(referralPoints) : null;
+  const chipValue = referralPointsLabel ?? amountChip.value;
+  const chipLabel = referralPoints != null ? undefined : amountChip.currencyLabel;
+  const chipTitle =
+    referralPoints != null && referralPointsLabel != null
+      ? t.leaderboardReferralPointsTitle.replaceAll("{count}", referralPointsLabel)
+      : amountFull || amountChipTitle;
 
   const prizeMiddle = showPrize ? (
     prizeImageSrc ? (
@@ -354,9 +371,9 @@ function PrizeLeaderboardRow({
         meInitDataPhoto,
       })}
       isMe={isMe}
-      chipValue={amountChip.value}
-      chipLabel={amountChip.currencyLabel}
-      chipTitle={amountFull || amountChipTitle}
+      chipValue={chipValue}
+      chipLabel={chipLabel}
+      chipTitle={chipTitle}
       middle={prizeMiddle}
       className={className}
     />
@@ -364,8 +381,10 @@ function PrizeLeaderboardRow({
 }
 
 export function HomeLeaderboardCard({
+  kind = "buyers",
   onReadyChange,
 }: {
+  kind?: RatingBoardKind;
   onReadyChange?: (ready: boolean) => void;
 }) {
   const {
@@ -384,27 +403,32 @@ export function HomeLeaderboardCard({
   const [helpOpen, setHelpOpen] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>("/leaderboards"), []);
+  const referralBoardEnabled = Boolean(publicConfig?.referral_prize_leaderboard_enabled);
+  const fetchReferrals = kind === "referrals" && referralBoardEnabled;
+  const boardPath = fetchReferrals ? "/leaderboards/referrals" : "/leaderboards";
+  const cacheKey = fetchReferrals ? "home:leaderboards:referrals" : "home:leaderboards";
+  const fetcher = useCallback(() => apiFetch<LeaderboardsPayload>(boardPath), [boardPath]);
   const leaderboardStaleMs = 20_000;
+  const queryEnabled = kind !== "referrals" || referralBoardEnabled;
   const { data, loading, refreshing, reload } = useCachedQuery<LeaderboardsPayload>(
-    "home:leaderboards",
+    cacheKey,
     fetcher,
-    { staleMs: leaderboardStaleMs },
+    { staleMs: leaderboardStaleMs, enabled: queryEnabled },
   );
   useDomainEventReload([...LEADERBOARD_DOMAIN_EVENTS], reload, {
-    invalidatePrefix: "home:leaderboards",
+    invalidatePrefix: cacheKey,
     debounceMs: 150,
   });
 
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      if (isQueryCacheFresh("home:leaderboards", leaderboardStaleMs)) return;
+      if (isQueryCacheFresh(cacheKey, leaderboardStaleMs)) return;
       void reload({ silent: true }).catch(() => undefined);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [reload]);
+  }, [cacheKey, leaderboardStaleMs, reload]);
 
   const onRefresh = useCallback(() => {
     if (refreshing) return;
@@ -592,7 +616,7 @@ export function HomeLeaderboardCard({
           </div>
 
           <p className="mt-4 text-center text-xs leading-relaxed text-muted-foreground">
-            {t.leaderboardHeroBody}
+            {kind === "referrals" ? t.leaderboardHeroBodyReferrals : t.leaderboardHeroBody}
           </p>
         </div>
       ) : (
@@ -661,7 +685,10 @@ export function HomeLeaderboardCard({
                 className="ml-1 shrink-0 text-primary"
                 aria-hidden
               />
-              <LeaderboardFitTitle text={t.leaderboardColBuyers} size="sm" />
+              <LeaderboardFitTitle
+                text={kind === "referrals" ? t.leaderboardColReferrers : t.leaderboardColBuyers}
+                size="sm"
+              />
               <button
                 type="button"
                 className={cn(
@@ -685,10 +712,10 @@ export function HomeLeaderboardCard({
               </button>
             </div>
             <span className="truncate text-center text-xs font-semibold text-muted-foreground">
-              {t.leaderboardColPrize}
+              {kind === "referrals" ? t.leaderboardColPrizeReferrals : t.leaderboardColPrize}
             </span>
             <span className="truncate text-center text-xs font-semibold text-muted-foreground">
-              {t.leaderboardColAmount}
+              {kind === "referrals" ? t.leaderboardColAmountReferrals : t.leaderboardColAmount}
             </span>
           </div>
         ) : null}
@@ -708,7 +735,9 @@ export function HomeLeaderboardCard({
             >
               <Trophy size={34} weight="bold" />
             </span>
-            <p className="text-center text-sm text-muted-foreground">{t.leaderboardEmpty}</p>
+            <p className="text-center text-sm text-muted-foreground">
+              {kind === "referrals" ? t.leaderboardEmptyReferrers : t.leaderboardEmpty}
+            </p>
           </div>
         ) : (
           <>
@@ -723,6 +752,7 @@ export function HomeLeaderboardCard({
                   locale={locale}
                   currencyId={currencyId}
                   publicConfig={publicConfig}
+                  boardKind={kind}
                   showPrize={showPrizeColumn}
                   meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
                   meInitDataPhoto={meInitDataPhotoUrl}
@@ -761,6 +791,7 @@ export function HomeLeaderboardCard({
               locale={locale}
               currencyId={currencyId}
               publicConfig={publicConfig}
+              boardKind={kind}
               showPrize={showPrizeColumn}
               meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
               meInitDataPhoto={meInitDataPhotoUrl}
@@ -769,7 +800,7 @@ export function HomeLeaderboardCard({
         </div>
       ) : null}
 
-      <LeaderboardHelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <LeaderboardHelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} kind={kind} />
     </section>
   );
 }

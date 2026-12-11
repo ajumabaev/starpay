@@ -73,6 +73,9 @@ export type PublicConfig = {
   community_url?: string;
   bot_username?: string;
   referral_enabled?: boolean;
+  /** Buyer weekly prize board on /rating (independent of referral prize board). */
+  prize_leaderboard_enabled?: boolean;
+  referral_prize_leaderboard_enabled?: boolean;
   spend_gifts_enabled?: boolean;
   giveaway_tickets_enabled?: boolean;
   /** UZS spend required for 1 giveaway ticket (Decimal string). */

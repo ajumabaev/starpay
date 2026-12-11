@@ -89,6 +89,12 @@ def invalidate_leaderboards_cache() -> None:
             cache.set(CACHE_VER_KEY, _cache_version() + 1, timeout=None)
     except Exception:  # noqa: BLE001
         logger.exception("leaderboard_cache_invalidate_failed")
+    try:
+        from .referral_leaderboards import invalidate_referral_leaderboards_cache
+
+        invalidate_referral_leaderboards_cache()
+    except Exception:  # noqa: BLE001
+        logger.exception("referral_leaderboard_cache_invalidate_failed")
 
 
 def _display_name(user: User) -> str:
@@ -216,5 +222,26 @@ def build_leaderboards(*, viewer: User | None) -> dict[str, Any]:
         "weekly": boards["weekly"],
         "monthly": boards["monthly"],
         "periods": periods,
+        "prize": prize,
+    }
+
+
+def build_referral_leaderboards(*, viewer: User | None) -> dict[str, Any]:
+    """Referral weekly prize board (no day/week/month tabs on the client)."""
+    now = dj_timezone.now()
+    if dj_timezone.is_naive(now):
+        now = dj_timezone.make_aware(now, dt_timezone.utc)
+
+    from .prize_leaderboard import BOARD_REFERRALS, build_prize_payload
+
+    prize = build_prize_payload(board=BOARD_REFERRALS, now=now)
+    mode = "prize" if prize is not None else "periodic"
+    return {
+        "mode": mode,
+        "server_now": now.isoformat(),
+        "daily": [],
+        "weekly": [],
+        "monthly": [],
+        "periods": {},
         "prize": prize,
     }

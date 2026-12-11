@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 PRIZE_TZ = ZoneInfo("Asia/Tashkent")
 
+BOARD_BUYERS = PrizeSlotConfig.BOARD_BUYERS
+BOARD_REFERRALS = PrizeSlotConfig.BOARD_REFERRALS
+
 
 def tashkent_week_bounds(*, now: datetime | None = None) -> tuple[str, datetime, datetime]:
     """Return (week_key, starts_at_utc, ends_at_utc) for Mon 00:00 Asia/Tashkent week."""
@@ -45,13 +48,22 @@ def tashkent_week_bounds(*, now: datetime | None = None) -> tuple[str, datetime,
     return week_key, starts_at, ends_at
 
 
-def _prize_enabled() -> bool:
+def _prize_enabled_for_board(board: str = BOARD_BUYERS) -> bool:
+    """Buyer and referral weekly contests use separate App Config toggles and prize slots."""
     cfg = AppConfigSingleton.objects.order_by("id").first()
-    return bool(cfg and getattr(cfg, "prize_leaderboard_enabled", False))
+    if not cfg:
+        return False
+    if board == BOARD_REFERRALS:
+        return bool(getattr(cfg, "referral_prize_leaderboard_enabled", False))
+    return bool(getattr(cfg, "prize_leaderboard_enabled", False))
 
 
-def _slots_by_place() -> dict[int, PrizeSlotConfig]:
-    rows = PrizeSlotConfig.objects.filter(is_active=True).select_related(
+def _prize_enabled() -> bool:
+    return _prize_enabled_for_board(BOARD_BUYERS)
+
+
+def _slots_by_place(board: str = BOARD_BUYERS) -> dict[int, PrizeSlotConfig]:
+    rows = PrizeSlotConfig.objects.filter(is_active=True, board=board).select_related(
         "telegram_gift",
         "telegram_gift__media_revision",
         "nft_asset",
@@ -121,8 +133,12 @@ def format_prize_chip(
     return None, None, kind
 
 
-def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    slots = _slots_by_place()
+def annotate_prize_entries(
+    entries: list[dict[str, Any]],
+    *,
+    board: str = BOARD_BUYERS,
+) -> list[dict[str, Any]]:
+    slots = _slots_by_place(board)
     out: list[dict[str, Any]] = []
     for index, entry in enumerate(entries):
         place = index + 1
@@ -136,7 +152,11 @@ def annotate_prize_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
-def ensure_current_open_week(*, now: datetime | None = None) -> PrizeContestWeek | None:
+def ensure_current_open_week(
+    *,
+    board: str = BOARD_BUYERS,
+    now: datetime | None = None,
+) -> PrizeContestWeek | None:
     """Materialize the current Tashkent week as OPEN when prize mode is enabled.
 
     Public leaderboard reads compute the window live and do not need a DB row, but
@@ -144,13 +164,14 @@ def ensure_current_open_week(*, now: datetime | None = None) -> PrizeContestWeek
     appears until the previous week is closed by the payout task (which only
     get_or_creates the *previous* week as CLOSED).
     """
-    if not _prize_enabled():
+    if not _prize_enabled_for_board(board):
         return None
     aware_now = now or dj_timezone.now()
     if dj_timezone.is_naive(aware_now):
         aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
     week_key, starts_at, ends_at = tashkent_week_bounds(now=aware_now)
     week, _created = PrizeContestWeek.objects.get_or_create(
+        board=board,
         week_key=week_key,
         defaults={
             "starts_at": starts_at,
@@ -161,22 +182,30 @@ def ensure_current_open_week(*, now: datetime | None = None) -> PrizeContestWeek
     return week
 
 
-def build_prize_payload(*, now: datetime | None = None) -> dict[str, Any] | None:
+def build_prize_payload(
+    *,
+    board: str = BOARD_BUYERS,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
     """Active weekly prize board, or None when disabled (periodic mode).
 
     Contest window is always Mon 00:00 → next Mon Asia/Tashkent — independent of
     the viewer's profile timezone. ``remaining_ms`` is computed against that end.
     """
-    if not _prize_enabled():
+    if not _prize_enabled_for_board(board):
         return None
     aware_now = now or dj_timezone.now()
     if dj_timezone.is_naive(aware_now):
         aware_now = dj_timezone.make_aware(aware_now, dt_timezone.utc)
     week_key, starts_at, ends_at = tashkent_week_bounds(now=aware_now)
-    ensure_current_open_week(now=aware_now)
-    entries = annotate_prize_entries(
-        cached_top_buyers(starts_at, ends_at, scope=f"prize:{week_key}")
-    )
+    ensure_current_open_week(board=board, now=aware_now)
+    if board == BOARD_REFERRALS:
+        from .referral_leaderboards import cached_top_referrers
+
+        ranked = cached_top_referrers(starts_at, ends_at, scope=f"prize:{week_key}")
+    else:
+        ranked = cached_top_buyers(starts_at, ends_at, scope=f"prize:{week_key}")
+    entries = annotate_prize_entries(ranked, board=board)
     return {
         "starts_at": starts_at.isoformat(),
         "ends_at": ends_at.isoformat(),
@@ -188,26 +217,43 @@ def build_prize_payload(*, now: datetime | None = None) -> dict[str, Any] | None
     }
 
 
+def _award_idempotency_key(*, board: str, week_key: str, user_id: int, place: int) -> str:
+    if board == BOARD_BUYERS:
+        return f"prize:{week_key}:{user_id}:{place}"
+    return f"referral:prize:{week_key}:{user_id}:{place}"
+
+
 def _create_awards_for_week(week: PrizeContestWeek) -> int:
     from .leaderboards import _top_buyers
+    from .referral_leaderboards import _top_referrers_by_points
 
-    slots = _slots_by_place()
+    board = getattr(week, "board", BOARD_BUYERS) or BOARD_BUYERS
+    slots = _slots_by_place(board)
     # Payout must see live totals — bypass read cache.
-    ranked = _top_buyers(week.starts_at, week.ends_at)
+    if board == BOARD_REFERRALS:
+        ranked = _top_referrers_by_points(week.starts_at, week.ends_at)
+    else:
+        ranked = _top_buyers(week.starts_at, week.ends_at)
     created = 0
     for index, row in enumerate(ranked):
         place = index + 1
         slot = _slot_for_place(place, slots)
         if slot is None:
             continue
-        key = f"prize:{week.week_key}:{row['user_id']}:{place}"
+        score = row.get("total_spent", row.get("points", 0))
+        key = _award_idempotency_key(
+            board=board,
+            week_key=week.week_key,
+            user_id=int(row["user_id"]),
+            place=place,
+        )
         _award, was_created = PrizeAward.objects.get_or_create(
             idempotency_key=key,
             defaults={
                 "contest_week": week,
                 "user_id": int(row["user_id"]),
                 "place": place,
-                "total_spent": Decimal(row["total_spent"]),
+                "total_spent": Decimal(str(score)),
                 "kind": slot.kind,
                 "stars_amount": int(slot.stars_amount or 0)
                 if slot.kind == PrizeSlotConfig.KIND_STARS
@@ -423,8 +469,10 @@ def payout_closed_weeks(*, now: datetime | None = None) -> dict[str, Any]:
 
     # Keep the live Tashkent week materialized as OPEN. Ended weeks are closed below
     # from existing OPEN rows — do not resurrect a deleted previous week_key.
-    if _prize_enabled():
-        ensure_current_open_week(now=aware_now)
+    if _prize_enabled_for_board(BOARD_BUYERS):
+        ensure_current_open_week(board=BOARD_BUYERS, now=aware_now)
+    if _prize_enabled_for_board(BOARD_REFERRALS):
+        ensure_current_open_week(board=BOARD_REFERRALS, now=aware_now)
 
     due_weeks = list(
         PrizeContestWeek.objects.filter(
@@ -444,7 +492,7 @@ def payout_closed_weeks(*, now: datetime | None = None) -> dict[str, Any]:
                 publish_week_id = int(locked.pk)
             created += _create_awards_for_week(locked)
 
-        if publish_week_id is not None:
+        if publish_week_id is not None and locked.board == BOARD_BUYERS:
             from .prize_leaderboard_notifications import publish_prize_week_results
 
             try:

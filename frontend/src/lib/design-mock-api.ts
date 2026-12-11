@@ -110,6 +110,8 @@ const MOCK_CONFIG = {
   community_url: "https://t.me/starpay_news",
   bot_username: "starpay_bot",
   referral_enabled: true,
+  prize_leaderboard_enabled: true,
+  referral_prize_leaderboard_enabled: true,
   spend_gifts_enabled: true,
   giveaway_tickets_enabled: true,
   giveaway_ticket_spend_uzs: "5000.00",
@@ -772,8 +774,12 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     orders.set(id, order);
     return order as T;
   }
-  if (pathname === "/leaderboards" && method === "GET") {
-    const mockNames = [
+  if (
+    (pathname === "/leaderboards" || pathname === "/leaderboards/referrals") &&
+    method === "GET"
+  ) {
+    const referralBoard = pathname === "/leaderboards/referrals";
+    const mockBuyerNames = [
       "Star Pay",
       "Alice Johnson",
       "Bob Smith",
@@ -805,6 +811,39 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       "Bella Cruz",
       "Chris Ng",
     ];
+    const mockReferrerNames = [
+      "Referral Hero",
+      "Invite King",
+      "Share Master",
+      "Network Pro",
+      "Friends Hub",
+      "Link Builder",
+      "Community Star",
+      "Partner One",
+      "Grow Team",
+      "Ambassador",
+      "Connector",
+      "Spread Star",
+      "Circle Lead",
+      "Boost Agent",
+      "Channel Fan",
+      "Crew Captain",
+      "Squad Lead",
+      "Team Driver",
+      "Viral Ace",
+      "Word Mouth",
+      "Trust Guide",
+      "Buddy Boss",
+      "Pal Partner",
+      "Crew Star",
+      "Invite Wave",
+      "Share Wave",
+      "Ref Champion",
+      "Link Star",
+      "Net Builder",
+      "Club Host",
+    ];
+    const mockNames = referralBoard ? mockReferrerNames : mockBuyerNames;
     const meName = `${MOCK_ME.telegram_first_name} ${MOCK_ME.telegram_last_name}`.trim();
     const board = (base: number, withPrizes = false) => {
       const step = Math.max(1_500, Math.floor(base / 40));
@@ -814,18 +853,31 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         return i + 2;
       };
       const displayName = (i: number, fallback: string) => (i === 3 ? meName : fallback);
-      return mockNames.map((name, i) => ({
+      const prizeLabels = referralBoard
+        ? (["+200", "2m", "5%", "+100"] as const)
+        : (["+500", "3m", "+1", "+1"] as const);
+      const prizeKinds = referralBoard
+        ? (["stars", "premium", "stars", "stars"] as const)
+        : (["stars", "premium", "stars", "stars"] as const);
+      const prizeImages = referralBoard
+        ? [null, null, null, null]
+        : [null, null, "/api/gifts/5170233102089322756/thumb", null];
+      return mockNames.map((name, i) => {
+        const points = Math.max(1, Math.floor((base - i * step) / 10_000));
+        return {
         user_id: mockUserId(i),
         name: displayName(i, name),
-        total_spent: (base - i * step).toFixed(2),
+        total_spent: referralBoard ? String(points) : (base - i * step).toFixed(2),
+        ...(referralBoard ? { points } : {}),
         photo_url:
           mockUserId(i) === MOCK_ME.id
             ? "/api/users/1/avatar?v=demo"
             : (null as string | null),
-        prize_label: withPrizes ? (["+500", "3m", "+1", "+1"][i] ?? null) : null,
-        prize_kind: withPrizes ? (["stars", "premium", "stars", "stars"][i] ?? null) : null,
-        prize_image_url: null as string | null,
-      }));
+        prize_label: withPrizes ? (prizeLabels[i] ?? null) : null,
+        prize_kind: withPrizes ? (prizeKinds[i] ?? null) : null,
+        prize_image_url: withPrizes ? (prizeImages[i] ?? null) : null,
+      };
+      });
     };
     const serverNow = iso(0);
     const withCycle = (startsDelta: number, endsDelta: number, timezone: string) => ({
@@ -835,26 +887,24 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       remaining_ms: Math.max(0, endsDelta),
     });
     const periods = {
-      // Periodic boards follow the viewer's local TZ (same as production API).
       daily: withCycle(-12 * 3_600_000, 12 * 3_600_000, MOCK_VIEWER_TZ),
       weekly: withCycle(-3 * 86_400_000, 4 * 86_400_000, MOCK_VIEWER_TZ),
       monthly: withCycle(-10 * 86_400_000, 20 * 86_400_000, MOCK_VIEWER_TZ),
     };
-    // Design preview: prizes off by default; set NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE=1 to preview.
-    const prizeOn = process.env.NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE === "1";
-    const prizeEntries = board(640_000, true);
+    const prizeOn = process.env.NEXT_PUBLIC_DESIGN_LEADERBOARD_PRIZE !== "0";
+    const spendBase = referralBoard ? 210_000 : 640_000;
+    const prizeEntries = board(spendBase, true);
     return {
       mode: prizeOn ? "prize" : "periodic",
       server_now: serverNow,
-      daily: board(125_000),
-      weekly: board(410_000),
-      monthly: board(920_000),
+      daily: board(referralBoard ? 48_000 : 125_000),
+      weekly: board(referralBoard ? 132_000 : 410_000),
+      monthly: board(referralBoard ? 280_000 : 920_000),
       periods,
       prize: prizeOn
         ? {
-            // Prize contest clock is always Asia/Tashkent on backend.
             ...withCycle(-5 * 86_400_000, 12 * 3_600_000, "Asia/Tashkent"),
-            week_key: "2026-W10",
+            week_key: referralBoard ? "2026-W10-ref" : "2026-W10",
             entries: prizeEntries,
           }
         : null,

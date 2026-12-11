@@ -1,9 +1,10 @@
 "use client";
 
-import { ChartLine, Gift, Lightning } from "@phosphor-icons/react";
+import { ChartLine, Gift, Lightning, ShareNetwork, UsersThree } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import type { RatingBoardKind } from "@/components/home/home-leaderboard-card";
 import { CrownIcon } from "@/components/icons/crown-icon";
 import { StarIcon } from "@/components/icons/star-icon";
 import { ActionSheet } from "@/components/ui/action-sheet";
@@ -55,19 +56,21 @@ function HelpStepRow({
 type Props = {
   open: boolean;
   onClose: () => void;
+  kind?: RatingBoardKind;
 };
 
-export function LeaderboardHelpSheet({ open, onClose }: Props) {
+export function LeaderboardHelpSheet({ open, onClose, kind = "buyers" }: Props) {
   const { locale } = useAuth();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
+  const referral = kind === "referrals";
   const productVars = {
     stars: t.productStars,
     premium: t.productPremium,
     telegram: t.brandTelegram,
   };
 
-  const steps = [
+  const buyerSteps = [
     {
       key: "stars",
       icon: <StarIcon className="h-5 w-5" color="currentColor" />,
@@ -98,11 +101,37 @@ export function LeaderboardHelpSheet({ open, onClose }: Props) {
     },
   ];
 
+  const referralSteps = [
+    {
+      key: "invite",
+      icon: <ShareNetwork className="h-5 w-5" weight="bold" />,
+      iconClass: "bg-[color-mix(in_srgb,var(--primary)_22%,transparent)] text-primary",
+      title: t.leaderboardReferralHelpInviteTitle,
+      body: t.leaderboardReferralHelpInviteBody,
+    },
+    {
+      key: "earn",
+      icon: <UsersThree className="h-5 w-5" weight="fill" />,
+      iconClass: "bg-[color-mix(in_srgb,#E09A4A_22%,transparent)] text-[#F0C28A]",
+      title: t.leaderboardReferralHelpEarnTitle,
+      body: t.leaderboardReferralHelpEarnBody,
+    },
+    {
+      key: "active",
+      icon: <ChartLine className="h-5 w-5" weight="bold" />,
+      iconClass: "bg-[color-mix(in_srgb,#22C55E_20%,transparent)] text-[#86EFAC]",
+      title: t.leaderboardReferralHelpActiveTitle,
+      body: t.leaderboardReferralHelpActiveBody,
+    },
+  ];
+
+  const steps = referral ? referralSteps : buyerSteps;
+
   return (
     <ActionSheet
       open={open}
       onClose={onClose}
-      title={t.leaderboardHelpTitle}
+      title={referral ? t.leaderboardReferralHelpTitle : t.leaderboardHelpTitle}
       titleAlign="left"
       maxHeight="78%"
       fill
@@ -132,10 +161,12 @@ export function LeaderboardHelpSheet({ open, onClose }: Props) {
           >
             <div className="flex items-center gap-2 text-primary">
               <Lightning size={16} weight="fill" className="shrink-0" aria-hidden />
-              <p className="text-sm font-semibold">{t.leaderboardHelpCyclesTitle}</p>
+              <p className="text-sm font-semibold">
+                {referral ? t.leaderboardReferralHelpCyclesTitle : t.leaderboardHelpCyclesTitle}
+              </p>
             </div>
             <p className="mt-2 text-[13px] leading-relaxed text-foreground/70">
-              {t.leaderboardHelpBody}
+              {referral ? t.leaderboardReferralHelpBody : t.leaderboardHelpBody}
             </p>
           </div>
 
@@ -144,11 +175,15 @@ export function LeaderboardHelpSheet({ open, onClose }: Props) {
             className="w-full"
             onClick={() => {
               onClose();
-              router.push("/stars");
+              router.push(referral ? "/referral" : "/stars");
             }}
           >
-            <StarIcon className="h-[18px] w-[18px]" color="currentColor" />
-            {fillHelp(t.leaderboardHelpCta, productVars)}
+            {referral ? (
+              <UsersThree className="h-[18px] w-[18px]" weight="fill" aria-hidden />
+            ) : (
+              <StarIcon className="h-[18px] w-[18px]" color="currentColor" />
+            )}
+            {referral ? t.leaderboardReferralHelpCta : fillHelp(t.leaderboardHelpCta, productVars)}
           </Button>
         </div>
       </div>
