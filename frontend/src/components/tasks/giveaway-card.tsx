@@ -47,7 +47,7 @@ export function GiveawayCard({ item, t, onOpen }: GiveawayCardProps) {
 
       <div className="mt-3 grid grid-cols-3 gap-2">
         {prizes.map((prize) => (
-          <GiveawayPrizeTile key={prize.id} prize={prize} />
+          <GiveawayPrizeTile key={prize.id} prize={prize} onElevatedSurface />
         ))}
       </div>
 

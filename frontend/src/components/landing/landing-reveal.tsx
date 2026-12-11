@@ -2,7 +2,7 @@
 
 import { motion, useInView, useReducedMotion } from "framer-motion";
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import {
   landingRevealContainer,
@@ -19,9 +19,16 @@ type CommonProps = {
   style?: CSSProperties;
 };
 
+function readPrefersReducedMotionMedia(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function usePrefersStaticLandingMotion(): boolean {
   const reduceMotion = useReducedMotion();
-  const [mediaReduce, setMediaReduce] = useState(false);
+  const [mediaReduce, setMediaReduce] = useState(readPrefersReducedMotionMedia);
 
   useEffect(() => {
     if (reduceMotion === true) {
@@ -36,6 +43,13 @@ function usePrefersStaticLandingMotion(): boolean {
 
   return reduceMotion === true || mediaReduce;
 }
+
+type LandingRevealScope = {
+  prefersStatic: boolean;
+  showVisible: boolean;
+};
+
+const LandingRevealScopeContext = createContext<LandingRevealScope | null>(null);
 
 /**
  * Scroll-reveal with fallbacks: reduced motion → static markup;
@@ -110,30 +124,36 @@ export function LandingRevealGroup({
   const { ref, prefersStatic, showVisible } = useLandingRevealVisible<HTMLElement>();
   const Component = motion[as];
 
+  const scope: LandingRevealScope = { prefersStatic, showVisible };
+
   if (prefersStatic) {
     const Tag = as;
     return (
-      <Tag className={cn("landing-reveal-group", className)} id={id} style={style} role={role} aria-label={ariaLabel}>
-        {children}
-      </Tag>
+      <LandingRevealScopeContext.Provider value={scope}>
+        <Tag className={cn("landing-reveal-group", className)} id={id} style={style} role={role} aria-label={ariaLabel}>
+          {children}
+        </Tag>
+      </LandingRevealScopeContext.Provider>
     );
   }
 
   return (
-    <Component
-      // motion[as] ref type is a union; viewport node is any HTMLElement.
-      ref={ref as never}
-      className={cn("landing-reveal-group", className)}
-      id={id}
-      style={style}
-      role={role}
-      aria-label={ariaLabel}
-      initial="hidden"
-      animate={showVisible ? "visible" : "hidden"}
-      variants={landingRevealContainer}
-    >
-      {children}
-    </Component>
+    <LandingRevealScopeContext.Provider value={scope}>
+      <Component
+        // motion[as] ref type is a union; viewport node is any HTMLElement.
+        ref={ref as never}
+        className={cn("landing-reveal-group", className)}
+        id={id}
+        style={style}
+        role={role}
+        aria-label={ariaLabel}
+        initial="hidden"
+        animate={showVisible ? "visible" : "hidden"}
+        variants={landingRevealContainer}
+      >
+        {children}
+      </Component>
+    </LandingRevealScopeContext.Provider>
   );
 }
 
@@ -146,7 +166,11 @@ export function LandingRevealItem({
 }: CommonProps & {
   as?: "div" | "li" | "article" | "section";
 }) {
-  const { ref, prefersStatic, showVisible } = useLandingRevealVisible<HTMLElement>();
+  const scope = useContext(LandingRevealScopeContext);
+  const own = useLandingRevealVisible<HTMLElement>();
+  const prefersStatic = scope?.prefersStatic ?? own.prefersStatic;
+  const showVisible = scope?.showVisible ?? own.showVisible;
+  const ref = scope ? null : own.ref;
   const Component = motion[as];
 
   if (prefersStatic) {
@@ -173,6 +197,11 @@ export function LandingRevealItem({
   );
 }
 
+function useLandingHeroEnterAnimates(): boolean {
+  const prefersStatic = usePrefersStaticLandingMotion();
+  return !prefersStatic;
+}
+
 /**
  * First screen — CSS-only enter animation (`.landing-hero-enter-item` in globals.css).
  * It must not wait for hydration: the H1 is the LCP element and has to be visible in the SSR HTML.
@@ -186,5 +215,8 @@ export function LandingHeroEnter({ children, className, style }: CommonProps) {
 }
 
 export function LandingHeroEnterItem({ children, className }: CommonProps) {
-  return <div className={cn("landing-hero-enter-item", className)}>{children}</div>;
+  const animates = useLandingHeroEnterAnimates();
+  return (
+    <div className={cn(animates && "landing-hero-enter-item", className)}>{children}</div>
+  );
 }

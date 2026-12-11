@@ -6,7 +6,14 @@ import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { cn } from "@/lib/cn";
 import type { GiveawayPrizePreview } from "@/lib/giveaways";
 
-export function GiveawayPrizeTile({ prize }: { prize: GiveawayPrizePreview }) {
+export function GiveawayPrizeTile({
+  prize,
+  /** List card uses `bg-surface-elevated`; prize box needs `bg-surface` for contrast (detail page does not). */
+  onElevatedSurface = false,
+}: {
+  prize: GiveawayPrizePreview;
+  onElevatedSurface?: boolean;
+}) {
   const preview = prize.preview_url || prize.thumb_url;
   const thumb = prize.thumb_url && prize.thumb_url !== preview ? prize.thumb_url : undefined;
   return (
@@ -14,7 +21,7 @@ export function GiveawayPrizeTile({ prize }: { prize: GiveawayPrizePreview }) {
       <div
         className={cn(
           "relative aspect-square w-full overflow-hidden rounded-[12px]",
-          "border border-border/55 bg-surface-elevated",
+          onElevatedSurface ? "border border-border/55 bg-surface" : "border border-border/55 bg-surface-elevated",
         )}
       >
         {preview ? (

@@ -116,6 +116,11 @@
       opacity: 1 !important;
       transform: none !important;
     }
+    /* Framer scroll-reveal must not stay on hidden variants when OS reduces motion. */
+    .landing-shell :is(.landing-reveal, .landing-reveal-group, .landing-reveal-item) {
+      opacity: 1 !important;
+      transform: none !important;
+    }
   }
   @keyframes landing-hero-enter {
     from {
