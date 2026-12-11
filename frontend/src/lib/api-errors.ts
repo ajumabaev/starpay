@@ -1,6 +1,5 @@
 import { ClientApiError } from "@/lib/api";
 import { formatCrypto } from "@/lib/format";
-import { giveawayTicketNoun } from "@/lib/giveaways";
 import { dictionaries, type Locale } from "@/lib/i18n";
 import { showToast } from "@/lib/toast-store";
 
@@ -168,28 +167,6 @@ export function showOrderStatusToast(
     `order-status:${status}:${opts.orderId || "x"}`,
     false,
   );
-}
-
-/** Client toast for SSE `giveaway.tickets_credited` (call after order-toast gap). */
-export function showGiveawayEnterToast(
-  locale: Locale,
-  opts: { tickets: number; idempotent?: boolean },
-) {
-  const t = dictionaries[locale];
-  const count = Math.max(0, Math.floor(Number(opts.tickets) || 0));
-  if (opts.idempotent) {
-    const message = t.giveawaysEnterToastIdempotent;
-    if (!message) return;
-    showToast(message, "success", 3200, `giveaway-enter:idempotent:${count}`, false);
-    return;
-  }
-  const ticketsWord = giveawayTicketNoun(locale, count);
-  const template = t.giveawaysEnterToastSuccess;
-  if (!template) return;
-  const message = template
-    .replaceAll("{count}", String(count))
-    .replaceAll("{tickets}", ticketsWord || "");
-  showToast(message, "success", 3600, `giveaway-enter:${count}:${Date.now()}`, false);
 }
 
 export function showGiveawayTicketsToast(

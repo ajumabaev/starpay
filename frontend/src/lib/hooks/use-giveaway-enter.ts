@@ -3,7 +3,8 @@
 import { useCallback, useState } from "react";
 
 import { apiFetch } from "@/lib/api";
-import { showApiErrorToast, showGiveawayEnterToast } from "@/lib/api-errors";
+import { showApiErrorToast } from "@/lib/api-errors";
+import { showGiveawayEnterToast } from "@/lib/giveaway-enter-toast";
 import { noteLocalDomainMutation } from "@/lib/domain-sync";
 import { getCurrentLocale } from "@/lib/locale-preference";
 import { invalidateQueryCache } from "@/lib/query-cache";
