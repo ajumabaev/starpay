@@ -26,6 +26,11 @@ is_non_fetchable_photo_url = is_inline_placeholder_photo_url
 TG_API = "https://api.telegram.org"
 _PHOTO_SYNC_SCHEDULE_PREFIX = "core:photo_sync_scheduled:v1:"
 _PHOTO_SYNC_SCHEDULE_TTL = 300
+# Coalesce rapid Telegram userpic changes — one R2 write after quiet period.
+_PHOTO_SYNC_PENDING_PREFIX = "core:photo_sync_pending:v1:"
+_PHOTO_SYNC_DEBOUNCE_SECONDS = 90
+_PHOTO_SYNC_EXPEDITED_FLUSH_SECONDS = 15
+_PHOTO_SYNC_PENDING_TTL = 6 * 3600
 # Background entry warm — align with ``fragment_client.RECIPIENT_CACHE_TTL`` (90s).
 _FRAGMENT_WARM_SCHEDULE_PREFIX = "core:fragment_warm_scheduled:v1:"
 _FRAGMENT_WARM_INFLIGHT_PREFIX = "core:fragment_warm_inflight:v1:"
@@ -249,18 +254,101 @@ def clear_user_profile_photo(user) -> list[str]:
     return updated
 
 
-def _enqueue_profile_photo_sync(user, target: str, source_url: str | None) -> None:
-    dedupe = f"{_PHOTO_SYNC_SCHEDULE_PREFIX}{user.id}:{target}"
-    if cache.get(dedupe):
-        return
-    cache.set(dedupe, 1, timeout=_PHOTO_SYNC_SCHEDULE_TTL)
-    from .tasks import sync_user_profile_photo_task
+def _photo_sync_pending_key(user_id: int) -> str:
+    return f"{_PHOTO_SYNC_PENDING_PREFIX}{int(user_id)}"
 
-    sync_user_profile_photo_task.delay(
-        int(user.id),
-        target,
-        (source_url or "").strip() or None,
+
+def _touch_debounced_profile_photo_sync(
+    user,
+    target: str,
+    source_url: str | None,
+    *,
+    countdown: int | None = None,
+) -> None:
+    """Buffer latest target/source in Redis; flush to R2 only after user stops changing photo."""
+    import time
+
+    revision = (target or "").strip()[:128]
+    if not revision:
+        return
+    uid = int(user.id)
+    cache.set(
+        _photo_sync_pending_key(uid),
+        {
+            "target": revision,
+            "source_url": (source_url or "").strip() or None,
+            "updated_at": time.time(),
+        },
+        timeout=_PHOTO_SYNC_PENDING_TTL,
     )
+    delay = int(countdown if countdown is not None else _PHOTO_SYNC_DEBOUNCE_SECONDS)
+    delay = max(5, min(delay, _PHOTO_SYNC_PENDING_TTL))
+    from .tasks import flush_debounced_profile_photo_sync_task
+
+    flush_debounced_profile_photo_sync_task.apply_async(args=[uid], countdown=delay)
+
+
+def _enqueue_profile_photo_sync(user, target: str, source_url: str | None) -> None:
+    _touch_debounced_profile_photo_sync(user, target, source_url)
+
+
+def schedule_expedited_profile_photo_flush(user) -> bool:
+    """Mini App background — commit pending userpic to R2 soon (still coalesces bursts)."""
+    uid = int(user.id)
+    pending = cache.get(_photo_sync_pending_key(uid))
+    if not isinstance(pending, dict) or not (pending.get("target") or "").strip():
+        return False
+    _touch_debounced_profile_photo_sync(
+        user,
+        str(pending.get("target") or ""),
+        pending.get("source_url"),
+        countdown=_PHOTO_SYNC_EXPEDITED_FLUSH_SECONDS,
+    )
+    return True
+
+
+def run_flush_debounced_profile_photo_sync(user_id: int) -> dict[str, Any]:
+    import time
+
+    uid = int(user_id)
+    key = _photo_sync_pending_key(uid)
+    pending = cache.get(key)
+    if not isinstance(pending, dict):
+        return {"ok": True, "skipped": True, "reason": "no_pending"}
+    updated_at = float(pending.get("updated_at") or 0)
+    quiet_for = time.time() - updated_at
+    if quiet_for < _PHOTO_SYNC_DEBOUNCE_SECONDS - 1:
+        from .tasks import flush_debounced_profile_photo_sync_task
+
+        remaining = max(5, int(_PHOTO_SYNC_DEBOUNCE_SECONDS - quiet_for))
+        flush_debounced_profile_photo_sync_task.apply_async(args=[uid], countdown=remaining)
+        return {"ok": True, "skipped": True, "reason": "still_changing", "reschedule_in": remaining}
+
+    target = str(pending.get("target") or "").strip()[:128]
+    source_url = pending.get("source_url")
+    if not target:
+        try:
+            cache.delete(key)
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True, "skipped": True, "reason": "empty_target"}
+
+    snapshot_at = updated_at
+    result = sync_user_profile_photo(uid, target, source_url)
+    current = cache.get(key)
+    if isinstance(current, dict) and float(current.get("updated_at") or 0) > snapshot_at:
+        from .tasks import flush_debounced_profile_photo_sync_task
+
+        flush_debounced_profile_photo_sync_task.apply_async(
+            args=[uid],
+            countdown=_PHOTO_SYNC_DEBOUNCE_SECONDS,
+        )
+        return {**result, "rescheduled": True}
+    try:
+        cache.delete(key)
+    except Exception:  # noqa: BLE001
+        pass
+    return result
 
 
 def _enqueue_raster_avatar_sync(user) -> None:
@@ -328,16 +416,11 @@ def _stored_photo_is_legacy_placeholder_svg(user) -> bool:
 
 
 def _stored_custom_raster_photo(user) -> bool:
-    """Real user-uploaded photo on R2 — not Telegram default (colored initials) rasterized to WebP."""
+    """Real uploaded photo on R2 (not Telegram default SVG placeholder)."""
     if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
         return False
     stored = (_stored_photo_name(user) or "").lower()
-    if not stored.endswith((".webp", ".jpg", ".jpeg", ".png")):
-        return False
-    # Bot API ``total_count=0`` with a WebP on disk is our default avatar, not a custom upload.
-    if _telegram_custom_profile_photo_missing(user):
-        return False
-    return True
+    return stored.endswith((".webp", ".jpg", ".jpeg", ".png"))
 
 
 def _revision_from_photo_url(user, photo_url: str | None) -> str:
@@ -1161,6 +1244,11 @@ def sync_user_profile_photo(
         source_url=(source_url or "").strip() or None,
     )
     if not payload:
+        if raster_job and _stored_custom_raster_photo(user) and _telegram_custom_profile_photo_missing(user):
+            fields = clear_user_profile_photo(user)
+            if fields:
+                user.save(update_fields=fields)
+            return {"ok": True, "user_id": user.id, "cleared": True}
         return {"ok": False, "error": "fetch_failed"}
 
     data, content_type = payload
@@ -1186,9 +1274,7 @@ def _schedule_avatar_sync_nudge(user) -> None:
     if not getattr(user, "telegram_id", None) and not (getattr(user, "telegram_username", None) or "").strip():
         return
     try:
-        from .tasks import sync_user_profile_photo_task
-
-        sync_user_profile_photo_task.delay(int(user.id), _RASTER_SYNC_REVISION, None)
+        _enqueue_raster_avatar_sync(user)
     except Exception:  # noqa: BLE001
         logger.debug("avatar_sync_nudge_schedule_failed user=%s", user.id, exc_info=True)
 

@@ -967,6 +967,16 @@ def me_avatar(request):
     return {"photo_url": None}
 
 
+@router.post("/me/profile-photo-flush")
+def me_profile_photo_flush(request):
+    """Schedule pending debounced userpic → R2 (Mini App background / user left)."""
+    user = _require_user(request)
+    from .user_profile_photo import schedule_expedited_profile_photo_flush
+
+    scheduled = schedule_expedited_profile_photo_flush(user)
+    return {"ok": True, "scheduled": scheduled}
+
+
 @router.get("/me/channel-subscription")
 def me_channel_subscription(request):
     """News-channel membership for the visit ActionSheet."""

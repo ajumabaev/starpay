@@ -910,6 +910,9 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   if (pathname === "/recipients/warm-gift" && method === "POST") {
     return { ok: true } as T;
   }
+  if (pathname === "/me/profile-photo-flush" && method === "POST") {
+    return { ok: true, scheduled: false } as T;
+  }
   if (pathname === "/orders/quote" && method === "POST") {
     return buildQuote(body) as T;
   }

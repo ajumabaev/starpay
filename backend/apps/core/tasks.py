@@ -712,6 +712,14 @@ def sync_user_profile_photo_task(
     return sync_user_profile_photo(user_id, target_revision, source_url=source_url)
 
 
+@shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="120/m")
+def flush_debounced_profile_photo_sync_task(user_id: int) -> dict:
+    """Apply pending profile photo to R2 after user stopped changing Telegram userpic."""
+    from .user_profile_photo import run_flush_debounced_profile_photo_sync
+
+    return run_flush_debounced_profile_photo_sync(int(user_id))
+
+
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60)
 def upgrade_user_avatar_webp_task(user_id: int) -> dict:
     """JPEG/PNG (or WebP missing thumb) → WebP thumb + preview in R2."""

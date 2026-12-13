@@ -268,7 +268,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     syncInitDataPhotoUrl();
     const onVisible = () => {
-      if (document.visibilityState === "visible") syncInitDataPhotoUrl({ bumpSvgCache: true });
+      if (document.visibilityState === "visible") {
+        syncInitDataPhotoUrl({ bumpSvgCache: true });
+        return;
+      }
+      if (document.visibilityState === "hidden") {
+        void apiFetch("/me/profile-photo-flush", { method: "POST" }).catch(() => undefined);
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);

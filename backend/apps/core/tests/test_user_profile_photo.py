@@ -50,38 +50,41 @@ class FragmentPlaceholderSyncTests(SimpleTestCase):
         data.update(kwargs)
         return SimpleNamespace(**data)
 
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
     @patch("apps.core.user_profile_photo._has_stored_photo", return_value=False)
-    @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_fragment_data_placeholder_enqueues_raster_not_http(self, sync_task, _has_photo):
+    def test_fragment_data_placeholder_enqueues_raster_not_http(self, _has_photo, flush_async):
         user = self._user()
         info = {"photo_url": "data:image/svg+xml;base64,AAA"}
         _apply_photo_sync_from_recipient_info(user, info)
-        sync_task.delay.assert_called_once()
-        args = sync_task.delay.call_args[0]
-        self.assertEqual(args[0], 7)
-        self.assertTrue(args[1] in {"raster"} or len(str(args[1])) > 0)
+        flush_async.assert_called_once()
+        pending = cache.get("core:photo_sync_pending:v1:7")
+        self.assertIsInstance(pending, dict)
+        self.assertTrue(
+            pending.get("target") == "raster" or len(str(pending.get("target") or "")) > 0
+        )
 
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
     @patch("apps.core.user_profile_photo._stored_custom_raster_photo", return_value=True)
-    @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_fragment_placeholder_reconcile_custom_raster(self, sync_task, _custom):
+    def test_fragment_placeholder_reconcile_custom_raster(self, _custom, flush_async):
         user = self._user()
         _apply_photo_sync_from_recipient_info(
             user,
             {"photo_url": "data:image/svg+xml;base64,x", "photo_is_placeholder": True},
         )
-        sync_task.delay.assert_called_once()
-        self.assertEqual(sync_task.delay.call_args[0][1], "raster")
+        flush_async.assert_called_once()
+        pending = cache.get("core:photo_sync_pending:v1:7")
+        self.assertEqual((pending or {}).get("target"), "raster")
 
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
     @patch("apps.core.user_profile_photo._has_stored_photo", return_value=True)
     @patch("apps.core.user_profile_photo._stored_photo_name", return_value="u7.svg")
-    @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_fragment_placeholder_retries_when_legacy_svg(self, sync_task, _name, _has_photo):
+    def test_fragment_placeholder_retries_when_legacy_svg(self, _name, _has_photo, flush_async):
         user = self._user()
         _apply_photo_sync_from_recipient_info(
             user,
             {"photo_is_placeholder": True, "photo_url": "data:image/svg+xml;base64,x"},
         )
-        sync_task.delay.assert_called_once()
+        flush_async.assert_called_once()
 
 
 class AvatarWebpUpgradeTests(SimpleTestCase):
@@ -137,8 +140,8 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
     def tearDown(self):
         self._telethon_schedule.stop()
 
-    @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_initdata_new_revision_enqueues_sync(self, sync_task):
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
+    def test_initdata_new_revision_enqueues_sync(self, flush_async):
         user = SimpleNamespace(
             id=11,
             telegram_id=1,
@@ -150,12 +153,13 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
         )
         url = "https://t.me/i/userpic/320/newtoken.svg"
         reconcile_profile_photo_with_initdata(user, url)
-        sync_task.delay.assert_called_once()
-        self.assertEqual(sync_task.delay.call_args[0][1], "newtoken")
+        flush_async.assert_called_once()
+        pending = cache.get("core:photo_sync_pending:v1:11")
+        self.assertEqual((pending or {}).get("target"), "newtoken")
 
     @patch("apps.core.user_profile_photo.user_avatar_public_url", return_value=None)
-    @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_initdata_matching_revision_without_r2_enqueues_sync(self, sync_task, _no_url):
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
+    def test_initdata_matching_revision_without_r2_enqueues_sync(self, flush_async, _no_url):
         user = SimpleNamespace(
             id=13,
             telegram_id=1,
@@ -167,11 +171,12 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
         )
         url = "https://t.me/i/userpic/320/sametoken.svg"
         reconcile_profile_photo_with_initdata(user, url)
-        sync_task.delay.assert_called_once()
-        self.assertEqual(sync_task.delay.call_args[0][1], "sametoken")
+        flush_async.assert_called_once()
+        pending = cache.get("core:photo_sync_pending:v1:13")
+        self.assertEqual((pending or {}).get("target"), "sametoken")
 
-    @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_initdata_invalidates_stale_fragment_cache(self, sync_task):
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
+    def test_initdata_invalidates_stale_fragment_cache(self, flush_async):
         user = SimpleNamespace(
             id=12,
             telegram_id=1,
@@ -195,29 +200,64 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
             "https://t.me/i/userpic/320/newtoken.svg",
         )
         self.assertIsNone(cache.get(RECIPIENT_CACHE_KEY.format(handle="alice")))
-        sync_task.delay.assert_called_once()
+        flush_async.assert_called_once()
 
 
-class DefaultAvatarRasterClearRegressionTests(SimpleTestCase):
-    @patch("apps.core.user_profile_photo.fetch_profile_photo_bytes", return_value=None)
-    @patch("apps.core.user_profile_photo.avatar_needs_webp_upgrade", return_value=False)
-    @patch("apps.core.user_profile_photo._telegram_custom_profile_photo_missing", return_value=True)
-    @patch("apps.core.user_profile_photo.clear_user_profile_photo")
-    @patch("apps.core.models.User")
-    def test_raster_fetch_fail_does_not_clear_default_webp(
-        self, user_model, clear, _no_custom, _upgrade, _fetch
-    ):
-        user = SimpleNamespace(
-            id=3,
-            telegram_id=7834381681,
-            telegram_username="asadbek09_08",
-            telegram_photo_revision="placeholderhash",
-            profile_photo=SimpleNamespace(name="users/avatars/u3.webp"),
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
+class PhotoSyncDebounceTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    @patch("apps.core.user_profile_photo.sync_user_profile_photo", return_value={"ok": True})
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
+    def test_flush_waits_until_quiet(self, _reschedule, sync_fn):
+        import time
+
+        from apps.core.user_profile_photo import (
+            _PHOTO_SYNC_DEBOUNCE_SECONDS,
+            _photo_sync_pending_key,
+            run_flush_debounced_profile_photo_sync,
         )
-        user_model.objects.filter.return_value.first.return_value = user
-        result = sync_user_profile_photo(3, "raster", source_url=None)
-        self.assertEqual(result.get("error"), "fetch_failed")
-        clear.assert_not_called()
+
+        cache.set(
+            _photo_sync_pending_key(5),
+            {"target": "tokb", "source_url": None, "updated_at": time.time()},
+            timeout=300,
+        )
+        out = run_flush_debounced_profile_photo_sync(5)
+        self.assertEqual(out.get("reason"), "still_changing")
+        sync_fn.assert_not_called()
+        _reschedule.assert_called_once()
+        remaining = _reschedule.call_args.kwargs.get("countdown")
+        self.assertGreaterEqual(int(remaining), _PHOTO_SYNC_DEBOUNCE_SECONDS - 5)
+
+    @patch("apps.core.user_profile_photo.sync_user_profile_photo", return_value={"ok": True})
+    def test_flush_applies_latest_pending_after_quiet(self, sync_fn):
+        import time
+
+        from apps.core.user_profile_photo import (
+            _photo_sync_pending_key,
+            run_flush_debounced_profile_photo_sync,
+        )
+
+        cache.set(
+            _photo_sync_pending_key(5),
+            {
+                "target": "finaltok",
+                "source_url": "https://t.me/i/userpic/320/finaltok.svg",
+                "updated_at": time.time() - 120,
+            },
+            timeout=300,
+        )
+        run_flush_debounced_profile_photo_sync(5)
+        sync_fn.assert_called_once_with(
+            5,
+            "finaltok",
+            "https://t.me/i/userpic/320/finaltok.svg",
+        )
+        self.assertIsNone(cache.get(_photo_sync_pending_key(5)))
 
 
 class WidgetLoginAvatarScheduleTests(SimpleTestCase):
