@@ -1629,6 +1629,19 @@ def cached_stars_recipient(username: str) -> dict[str, Any] | None:
     return None
 
 
+def invalidate_stars_recipient_cache(username: str) -> None:
+    """Drop cached Fragment recipient row (e.g. initData userpic revision changed)."""
+    from django.core.cache import cache
+
+    handle = normalize_username(username)
+    if not handle:
+        return
+    try:
+        cache.delete(RECIPIENT_CACHE_KEY.format(handle=handle.lower()))
+    except Exception:  # noqa: BLE001
+        logger.debug("invalidate_stars_recipient_cache_failed handle=%s", handle, exc_info=True)
+
+
 def validate_stars_recipient(username: str) -> dict[str, Any]:
     """Resolve a Telegram Stars recipient via Fragment (name + photo).
 

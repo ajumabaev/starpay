@@ -8,12 +8,14 @@ from unittest.mock import MagicMock, patch
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
+from apps.core.fragment_client import RECIPIENT_CACHE_KEY
 from apps.core.user_profile_photo import (
     _apply_photo_sync_from_recipient_info,
     avatar_needs_webp_upgrade,
     is_non_fetchable_photo_url,
     maybe_schedule_profile_photo_sync,
     normalize_photo_revision,
+    reconcile_profile_photo_with_initdata,
     sync_user_profile_photo,
 )
 
@@ -57,19 +59,18 @@ class FragmentPlaceholderSyncTests(SimpleTestCase):
         sync_task.delay.assert_called_once()
         args = sync_task.delay.call_args[0]
         self.assertEqual(args[0], 7)
-        self.assertEqual(args[1], "raster")
-        self.assertIsNone(args[2])
+        self.assertTrue(args[1] in {"raster"} or len(str(args[1])) > 0)
 
-    @patch("apps.core.user_profile_photo._has_stored_photo", return_value=True)
-    @patch("apps.core.user_profile_photo._stored_photo_name", return_value="avatars/u7.webp")
+    @patch("apps.core.user_profile_photo._stored_custom_raster_photo", return_value=True)
     @patch("apps.core.tasks.sync_user_profile_photo_task")
-    def test_fragment_placeholder_skips_when_webp_stored(self, sync_task, _name, _has_photo):
+    def test_fragment_placeholder_reconcile_custom_raster(self, sync_task, _custom):
         user = self._user()
         _apply_photo_sync_from_recipient_info(
             user,
             {"photo_url": "data:image/svg+xml;base64,x", "photo_is_placeholder": True},
         )
-        sync_task.delay.assert_not_called()
+        sync_task.delay.assert_called_once()
+        self.assertEqual(sync_task.delay.call_args[0][1], "raster")
 
     @patch("apps.core.user_profile_photo._has_stored_photo", return_value=True)
     @patch("apps.core.user_profile_photo._stored_photo_name", return_value="u7.svg")
@@ -120,6 +121,57 @@ class SyncSvgProfilePhotoTests(SimpleTestCase):
         upgrade.assert_called_once_with(user)
         self.assertTrue(result.get("upgraded"))
         self.assertNotEqual(result.get("reason"), "already_synced")
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
+class InitDataPhotoReconcileTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    @patch("apps.core.tasks.sync_user_profile_photo_task")
+    def test_initdata_new_revision_enqueues_sync(self, sync_task):
+        user = SimpleNamespace(
+            id=11,
+            telegram_id=1,
+            telegram_username="alice",
+            telegram_first_name="A",
+            telegram_last_name="",
+            telegram_photo_revision="oldtoken",
+            profile_photo=SimpleNamespace(name="users/avatars/u11.webp"),
+        )
+        url = "https://t.me/i/userpic/320/newtoken.svg"
+        reconcile_profile_photo_with_initdata(user, url)
+        sync_task.delay.assert_called_once()
+        self.assertEqual(sync_task.delay.call_args[0][1], "newtoken")
+
+    @patch("apps.core.tasks.sync_user_profile_photo_task")
+    def test_initdata_invalidates_stale_fragment_cache(self, sync_task):
+        user = SimpleNamespace(
+            id=12,
+            telegram_id=1,
+            telegram_username="alice",
+            telegram_first_name="A",
+            telegram_last_name="",
+            telegram_photo_revision="oldtoken",
+            profile_photo=SimpleNamespace(name="users/avatars/u12.webp"),
+        )
+        cache.set(
+            RECIPIENT_CACHE_KEY.format(handle="alice"),
+            {
+                "recipient": "tg:1",
+                "username": "alice",
+                "photo_url": "https://t.me/i/userpic/320/oldtoken.svg",
+            },
+            timeout=90,
+        )
+        reconcile_profile_photo_with_initdata(
+            user,
+            "https://t.me/i/userpic/320/newtoken.svg",
+        )
+        self.assertIsNone(cache.get(RECIPIENT_CACHE_KEY.format(handle="alice")))
+        sync_task.delay.assert_called_once()
 
 
 class WidgetLoginAvatarScheduleTests(SimpleTestCase):

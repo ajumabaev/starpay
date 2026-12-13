@@ -327,10 +327,89 @@ def _stored_photo_is_legacy_placeholder_svg(user) -> bool:
     return bool(stored) and stored.endswith(".svg")
 
 
+def _stored_custom_raster_photo(user) -> bool:
+    """Real uploaded photo on R2 (not Telegram default SVG placeholder)."""
+    if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
+        return False
+    stored = (_stored_photo_name(user) or "").lower()
+    return stored.endswith((".webp", ".jpg", ".jpeg", ".png"))
+
+
+def _revision_from_photo_url(user, photo_url: str | None) -> str:
+    raw = (photo_url or "").strip()
+    if not raw:
+        return ""
+    if is_inline_placeholder_photo_url(raw):
+        return placeholder_photo_revision(user, photo_url=raw)
+    return normalize_photo_revision(raw)
+
+
+def _revision_from_recipient_info(user, info: dict) -> str:
+    photo_url = (info.get("photo_url") or "").strip()
+    placeholder = bool(info.get("photo_is_placeholder")) or is_inline_placeholder_photo_url(photo_url)
+    if placeholder:
+        return placeholder_photo_revision(user, photo_url=photo_url or None)
+    return normalize_photo_revision(photo_url) if photo_url else ""
+
+
+def _invalidate_fragment_recipient_if_stale(
+    user,
+    info: dict,
+    *,
+    expected_revision: str = "",
+) -> bool:
+    """Return True when cached Fragment row disagrees with initData / DB revision."""
+    from .fragment_client import invalidate_stars_recipient_cache
+
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if not handle:
+        return False
+    cached_rev = _revision_from_recipient_info(user, info)
+    current = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    expected = (expected_revision or "").strip()
+    stale = False
+    if expected and cached_rev and cached_rev != expected:
+        stale = True
+    elif expected and not cached_rev and expected != current:
+        stale = True
+    elif not expected and cached_rev and current and cached_rev != current:
+        stale = True
+    photo_url = (info.get("photo_url") or "").strip()
+    placeholder = bool(info.get("photo_is_placeholder")) or is_inline_placeholder_photo_url(photo_url)
+    if placeholder and _stored_custom_raster_photo(user):
+        stale = True
+    if stale:
+        invalidate_stars_recipient_cache(handle)
+    return stale
+
+
+def reconcile_profile_photo_with_initdata(user, photo_url: str | None) -> None:
+    """Compare Mini App initData userpic with DB + Fragment cache; enqueue sync if drift."""
+    init_rev = _revision_from_photo_url(user, photo_url)
+    current = (getattr(user, "telegram_photo_revision", None) or "").strip()
+    if init_rev and init_rev == current and not avatar_needs_webp_upgrade(user):
+        return
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if handle:
+        from .fragment_client import cached_stars_recipient
+
+        cached = cached_stars_recipient(handle)
+        if isinstance(cached, dict):
+            _invalidate_fragment_recipient_if_stale(user, cached, expected_revision=init_rev)
+    if init_rev:
+        _enqueue_profile_photo_sync(user, init_rev, (photo_url or "").strip() or None)
+        return
+    if _stored_custom_raster_photo(user):
+        _enqueue_raster_avatar_sync(user)
+
+
 def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
     photo_url = (info.get("photo_url") or "").strip()
     placeholder = bool(info.get("photo_is_placeholder")) or is_inline_placeholder_photo_url(photo_url)
     if placeholder:
+        if _stored_custom_raster_photo(user):
+            _enqueue_raster_avatar_sync(user)
+            return
         rev = placeholder_photo_revision(user, photo_url=photo_url or None)
         current = (getattr(user, "telegram_photo_revision", None) or "").strip()
         needs = (
@@ -351,6 +430,10 @@ def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
         return
     if fragment_rev and not _has_stored_photo(user):
         _enqueue_profile_photo_sync(user, fragment_rev, photo_url or None)
+        return
+    if not fragment_rev and _stored_custom_raster_photo(user):
+        _enqueue_raster_avatar_sync(user)
+        return
     if not fragment_rev and not _has_stored_photo(user):
         _enqueue_raster_avatar_sync(user)
 
@@ -381,8 +464,9 @@ def refresh_profile_photo_from_fragment_sync(user_id: int) -> None:
 
     info = cached_stars_recipient(handle)
     if info is not None:
-        _apply_photo_sync_from_recipient_info(user, info)
-        return
+        if not _invalidate_fragment_recipient_if_stale(user, info):
+            _apply_photo_sync_from_recipient_info(user, info)
+            return
 
     inflight_key = f"{_FRAGMENT_WARM_INFLIGHT_PREFIX}{handle.lower()}"
     if not cache.add(inflight_key, 1, timeout=_FRAGMENT_WARM_INFLIGHT_TTL):
@@ -421,8 +505,9 @@ def maybe_refresh_profile_photo_from_fragment(user) -> None:
 
     cached = cached_stars_recipient(handle)
     if cached is not None:
-        _apply_photo_sync_from_recipient_info(user, cached)
-        return
+        if not _invalidate_fragment_recipient_if_stale(user, cached):
+            _apply_photo_sync_from_recipient_info(user, cached)
+            return
 
     schedule_key = f"{_FRAGMENT_WARM_SCHEDULE_PREFIX}{_fragment_warm_handle_key(handle)}"
     if not cache.add(schedule_key, 1, timeout=int(RECIPIENT_CACHE_TTL)):
@@ -601,6 +686,31 @@ def _bot_api_json(token: str, method: str, payload: dict[str, Any]) -> Any:
         )
         return None
     return data.get("result")
+
+
+def _telegram_custom_profile_photo_missing(user) -> bool:
+    """True when Bot API reports no profile photos (user removed custom avatar)."""
+    tid = int(getattr(user, "telegram_id", None) or 0)
+    if tid <= 0:
+        return False
+    from .services import get_or_create_app_config
+
+    token = (get_or_create_app_config().bot_token or "").strip()
+    if not token:
+        return False
+    result = _bot_api_json(
+        token,
+        "getUserProfilePhotos",
+        {"user_id": tid, "limit": 1},
+    )
+    if not isinstance(result, dict):
+        return False
+    try:
+        total = int(result.get("total_count") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    photos = result.get("photos")
+    return total <= 0 or not isinstance(photos, list) or not photos
 
 
 def _bot_profile_photo_bytes(token: str, telegram_id: int) -> bytes | None:
@@ -891,11 +1001,6 @@ def sync_user_profile_photo(
     if avatar_needs_webp_upgrade(user):
         return upgrade_user_avatar_webp_from_storage(user)
 
-    if raster_job:
-        stored = (_stored_photo_name(user) or "").lower()
-        if stored.endswith(".webp") and not _stored_photo_is_legacy_placeholder_svg(user):
-            return {"ok": True, "skipped": True, "reason": "already_have_raster"}
-
     current = (user.telegram_photo_revision or "").strip()
     if not raster_job and current == target and user.profile_photo:
         stored = (_stored_photo_name(user) or "").lower()
@@ -908,10 +1013,24 @@ def sync_user_profile_photo(
         source_url=(source_url or "").strip() or None,
     )
     if not payload:
+        if raster_job and _stored_custom_raster_photo(user) and _telegram_custom_profile_photo_missing(user):
+            fields = clear_user_profile_photo(user)
+            if fields:
+                user.save(update_fields=fields)
+            return {"ok": True, "user_id": user.id, "cleared": True}
         return {"ok": False, "error": "fetch_failed"}
 
     data, content_type = payload
     effective_rev = _bytes_fingerprint(data)[:128] if raster_job else target
+    if (
+        raster_job
+        and current
+        and effective_rev == current
+        and _stored_custom_raster_photo(user)
+        and not _stored_photo_is_legacy_placeholder_svg(user)
+    ):
+        return {"ok": True, "skipped": True, "reason": "already_synced"}
+
     persist_profile_photo(user, target_revision=effective_rev, data=data, content_type=content_type)
     stored = user_profile_photo_bytes(user, allow_fetch=False)
     if stored:

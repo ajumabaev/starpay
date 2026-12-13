@@ -127,17 +127,22 @@ def maybe_sync_user_from_init_data(request, user) -> None:
 
     digest = hashlib.sha256(init_data.encode("utf-8")).hexdigest()[:40]
     cache_key = f"{_PROFILE_SYNC_CACHE_PREFIX}{user.id}"
-    if cache.get(cache_key) == digest:
-        from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
-
-        maybe_refresh_profile_photo_from_fragment(user)
-        return
-
     try:
         tg_user = verify_telegram_webapp_init_data(init_data)
     except ClientError:
         return
     if int(tg_user["id"]) != int(user.telegram_id):
+        return
+
+    from .user_profile_photo import (
+        maybe_refresh_profile_photo_from_fragment,
+        reconcile_profile_photo_with_initdata,
+    )
+
+    reconcile_profile_photo_with_initdata(user, tg_user.get("photo_url"))
+
+    if cache.get(cache_key) == digest:
+        maybe_refresh_profile_photo_from_fragment(user)
         return
 
     updated = apply_tg_user_snapshot(user, tg_user)
@@ -150,6 +155,4 @@ def maybe_sync_user_from_init_data(request, user) -> None:
             user.telegram_username or "",
         )
     cache.set(cache_key, digest, _PROFILE_SYNC_TTL_SECONDS)
-    from .user_profile_photo import maybe_refresh_profile_photo_from_fragment
-
     maybe_refresh_profile_photo_from_fragment(user)
