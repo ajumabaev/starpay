@@ -129,6 +129,13 @@ class SyncSvgProfilePhotoTests(SimpleTestCase):
 class InitDataPhotoReconcileTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
+        self._telethon_schedule = patch(
+            "apps.core.user_profile_photo.maybe_schedule_telethon_profile_photo_check",
+        )
+        self._telethon_schedule.start()
+
+    def tearDown(self):
+        self._telethon_schedule.stop()
 
     @patch("apps.core.tasks.sync_user_profile_photo_task")
     def test_initdata_new_revision_enqueues_sync(self, sync_task):

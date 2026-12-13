@@ -388,6 +388,7 @@ def reconcile_profile_photo_with_initdata(user, photo_url: str | None) -> None:
     init_rev = _revision_from_photo_url(user, photo_url)
     current = (getattr(user, "telegram_photo_revision", None) or "").strip()
     if init_rev and init_rev == current and not avatar_needs_webp_upgrade(user):
+        maybe_schedule_telethon_profile_photo_check(user)
         return
     handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
     if handle:
@@ -398,9 +399,11 @@ def reconcile_profile_photo_with_initdata(user, photo_url: str | None) -> None:
             _invalidate_fragment_recipient_if_stale(user, cached, expected_revision=init_rev)
     if init_rev:
         _enqueue_profile_photo_sync(user, init_rev, (photo_url or "").strip() or None)
+        maybe_schedule_telethon_profile_photo_check(user)
         return
     if _stored_custom_raster_photo(user):
         _enqueue_raster_avatar_sync(user)
+    maybe_schedule_telethon_profile_photo_check(user)
 
 
 def _apply_photo_sync_from_recipient_info(user, info: dict) -> None:
@@ -488,11 +491,92 @@ def refresh_profile_photo_from_fragment_sync(user_id: int) -> None:
             return
         if isinstance(info, dict):
             _apply_photo_sync_from_recipient_info(user, info)
+        maybe_schedule_telethon_profile_photo_check(user)
     finally:
         try:
             cache.delete(inflight_key)
         except Exception:  # noqa: BLE001
             pass
+
+
+_TELETHON_PHOTO_FP_PREFIX = "core:telethon_photo_fp:v1:"
+_TELETHON_PHOTO_CHECK_SCHEDULE_PREFIX = "core:telethon_photo_check_scheduled:v1:"
+_TELETHON_PHOTO_CHECK_SCHEDULE_TTL = 15 * 60
+_TELETHON_PHOTO_FP_CACHE_TTL = 30 * 24 * 3600
+
+
+def maybe_schedule_telethon_profile_photo_check(user) -> None:
+    """Throttled background MTProto photo version check (never blocks HTTP)."""
+    tid = int(getattr(user, "telegram_id", None) or 0)
+    if tid <= 0:
+        return
+    uid = int(user.id)
+    schedule_key = f"{_TELETHON_PHOTO_CHECK_SCHEDULE_PREFIX}{uid}"
+    if not cache.add(schedule_key, 1, timeout=_TELETHON_PHOTO_CHECK_SCHEDULE_TTL):
+        return
+    try:
+        from .tasks import telethon_profile_photo_check_task
+
+        telethon_profile_photo_check_task.delay(uid)
+    except Exception:  # noqa: BLE001
+        import threading
+
+        logger.debug("telethon_photo_check_celery_fallback user=%s", uid, exc_info=True)
+        threading.Thread(
+            target=run_telethon_profile_photo_check,
+            args=(uid,),
+            daemon=True,
+        ).start()
+
+
+def run_telethon_profile_photo_check(user_id: int) -> dict[str, Any]:
+    """Compare latest Telethon profile photo id/date vs Redis; enqueue R2 sync on change."""
+    from .models import User
+    from .telethon_gifts import app_user_profile_photo_fingerprint, clear_app_user_profile_photo_cache
+
+    user = (
+        User.objects.filter(pk=int(user_id))
+        .only(
+            "id",
+            "telegram_id",
+            "telegram_username",
+            "telegram_photo_revision",
+            "profile_photo",
+        )
+        .first()
+    )
+    if not user:
+        return {"ok": False, "error": "user_not_found"}
+    tid = int(user.telegram_id or 0)
+    if tid <= 0:
+        return {"ok": True, "skipped": True, "reason": "no_telegram_id"}
+
+    handle = (user.telegram_username or "").strip().lstrip("@")
+    try:
+        fingerprint = app_user_profile_photo_fingerprint(tid, username=handle or None)
+    except Exception:  # noqa: BLE001
+        logger.info("telethon_photo_fingerprint_failed user=%s", user.id, exc_info=True)
+        return {"ok": False, "error": "fingerprint_failed"}
+
+    fp = (fingerprint or "mt:none").strip()[:128]
+    fp_key = f"{_TELETHON_PHOTO_FP_PREFIX}{user.id}"
+    previous = cache.get(fp_key)
+    if previous is None:
+        cache.set(fp_key, fp, timeout=_TELETHON_PHOTO_FP_CACHE_TTL)
+        return {"ok": True, "user_id": user.id, "bootstrapped": True, "fingerprint": fp}
+
+    if previous == fp:
+        return {"ok": True, "skipped": True, "reason": "unchanged", "fingerprint": fp}
+
+    cache.set(fp_key, fp, timeout=_TELETHON_PHOTO_FP_CACHE_TTL)
+    clear_app_user_profile_photo_cache(telegram_id=tid, username=handle or None)
+    if handle:
+        from .fragment_client import invalidate_stars_recipient_cache
+
+        invalidate_stars_recipient_cache(handle)
+
+    _enqueue_raster_avatar_sync(user)
+    return {"ok": True, "user_id": user.id, "changed": True, "fingerprint": fp}
 
 
 def maybe_refresh_profile_photo_from_fragment(user) -> None:
@@ -507,10 +591,12 @@ def maybe_refresh_profile_photo_from_fragment(user) -> None:
     if cached is not None:
         if not _invalidate_fragment_recipient_if_stale(user, cached):
             _apply_photo_sync_from_recipient_info(user, cached)
+            maybe_schedule_telethon_profile_photo_check(user)
             return
 
     schedule_key = f"{_FRAGMENT_WARM_SCHEDULE_PREFIX}{_fragment_warm_handle_key(handle)}"
     if not cache.add(schedule_key, 1, timeout=int(RECIPIENT_CACHE_TTL)):
+        maybe_schedule_telethon_profile_photo_check(user)
         return
 
     from .tasks import warm_fragment_recipient_for_user_task
@@ -526,6 +612,7 @@ def maybe_refresh_profile_photo_from_fragment(user) -> None:
             args=(int(user.id),),
             daemon=True,
         ).start()
+    maybe_schedule_telethon_profile_photo_check(user)
 
 
 def nudge_profile_photo_sync(user) -> None:

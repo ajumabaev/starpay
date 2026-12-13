@@ -58,6 +58,7 @@ export function resolveLeaderboardAvatarFallback(
   },
 ): string | null {
   if (!options.isMe) return null;
+  if (options.meInitDataPhoto) return null;
   const stored = resolveUserPhotoUrl(options.meStoredAvatar);
   const row = resolveUserPhotoUrl(entryPhotoUrl);
   if (options.meInitDataPhoto && stored && stored !== options.meInitDataPhoto) {

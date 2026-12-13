@@ -22,9 +22,10 @@ function resolveDisplayName(user: {
 
 export function ProfileUserCard({ className }: { className?: string }) {
   const { user, photoUrl, photoThumbUrl, initDataPhotoUrl, telegramPhotoUrl } = useAuth();
+  const initDataPrimary = Boolean(initDataPhotoUrl);
   const primaryPhoto = initDataPhotoUrl ?? photoThumbUrl ?? photoUrl;
-  const fallbackPhoto = initDataPhotoUrl
-    ? photoThumbUrl ?? photoUrl ?? telegramPhotoUrl
+  const fallbackPhoto = initDataPrimary
+    ? null
     : telegramPhotoUrl ?? photoThumbUrl ?? photoUrl;
   const { name, username } = resolveDisplayName(user);
 
@@ -33,8 +34,9 @@ export function ProfileUserCard({ className }: { className?: string }) {
       <div className="h-[76px] w-[76px] shrink-0 overflow-hidden rounded-full">
         <UserAvatar
           photoUrl={primaryPhoto}
-          photoThumbUrl={initDataPhotoUrl ? null : photoThumbUrl}
+          photoThumbUrl={initDataPrimary ? null : photoThumbUrl}
           fallbackPhotoUrl={fallbackPhoto}
+          initDataPrimary={initDataPrimary}
           name={name}
           className="h-full w-full"
           sizes="76px"

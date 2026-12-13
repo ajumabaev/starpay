@@ -38,7 +38,6 @@ from .services import (
     fulfill_order,
     get_or_create_app_config,
     list_stars_packages,
-    lookup_premium_recipient,
     lookup_stars_recipient,
     mock_pay_order,
     nft_purchase_available,
@@ -2095,9 +2094,7 @@ def recipients_validate(request, payload: ValidateRecipientIn):
     if isinstance(cached, dict) and cached.get("ok"):
         return cached
 
-    if asset == "PREMIUM":
-        info = lookup_premium_recipient(payload.username, months=months or 3)
-    elif asset in {"GIFTS", "NFT"}:
+    if asset in {"GIFTS", "NFT"}:
         from .telethon_gifts import resolve_gift_recipient
 
         gift_kind = "unique" if asset == "NFT" else "unlimited"
@@ -2107,6 +2104,8 @@ def recipients_validate(request, payload: ValidateRecipientIn):
             gift_kind=gift_kind,
         )
     else:
+        # STARS + PREMIUM blur: same Fragment ``searchStarsRecipient`` (per-@username cache).
+        # Premium eligibility (``searchPremiumGiftRecipient``) runs at order/quote only.
         info = lookup_stars_recipient(payload.username)
     out = {
         "ok": True,

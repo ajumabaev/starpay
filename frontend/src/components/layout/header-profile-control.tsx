@@ -25,8 +25,10 @@ export function HeaderProfileControl({
   label,
   className,
 }: HeaderProfileControlProps) {
-  const { user, photoThumbUrl, telegramPhotoUrl } = useAuth();
-  const avatarFallback = fallbackPhotoUrl ?? telegramPhotoUrl;
+  const { user, photoThumbUrl, initDataPhotoUrl, telegramPhotoUrl } = useAuth();
+  const initDataPrimary = Boolean(initDataPhotoUrl && isTelegramMiniApp());
+  const avatarThumb = initDataPrimary ? null : photoThumbUrl;
+  const avatarFallback = initDataPrimary ? null : fallbackPhotoUrl ?? telegramPhotoUrl;
   const desktopBrowser = useBrowserDesktopShell();
   const useAccountLayer = desktopBrowser && Boolean(user) && !isTelegramMiniApp();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -53,8 +55,9 @@ export function HeaderProfileControl({
         >
           <UserAvatar
             photoUrl={photoUrl}
-            photoThumbUrl={photoThumbUrl}
+            photoThumbUrl={avatarThumb}
             fallbackPhotoUrl={avatarFallback}
+            initDataPrimary={initDataPrimary}
             name={name}
             className="h-full w-full rounded-full"
             sizes="40px"
@@ -82,8 +85,9 @@ export function HeaderProfileControl({
     >
       <UserAvatar
         photoUrl={photoUrl}
-        photoThumbUrl={photoThumbUrl}
+        photoThumbUrl={avatarThumb}
         fallbackPhotoUrl={avatarFallback}
+        initDataPrimary={initDataPrimary}
         name={name}
         className="h-full w-full rounded-full"
         sizes="40px"

@@ -34,6 +34,7 @@ class FragmentWarmOnEntryTests(SimpleTestCase):
         user = _user()
         with (
             patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task,
+            patch("apps.core.tasks.telethon_profile_photo_check_task") as _tg,
             patch("apps.core.services.lookup_stars_recipient") as lookup,
         ):
             maybe_refresh_profile_photo_from_fragment(user)
@@ -42,7 +43,10 @@ class FragmentWarmOnEntryTests(SimpleTestCase):
 
     def test_dedupe_skips_second_enqueue(self):
         user = _user()
-        with patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task:
+        with (
+            patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task,
+            patch("apps.core.tasks.telethon_profile_photo_check_task"),
+        ):
             maybe_refresh_profile_photo_from_fragment(user)
             maybe_refresh_profile_photo_from_fragment(user)
         warm_task.delay.assert_called_once()
@@ -50,7 +54,10 @@ class FragmentWarmOnEntryTests(SimpleTestCase):
     def test_dedupe_by_username_not_user_id(self):
         first = _user(id=1, telegram_username="alice")
         second = _user(id=99, telegram_username="alice")
-        with patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task:
+        with (
+            patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task,
+            patch("apps.core.tasks.telethon_profile_photo_check_task"),
+        ):
             maybe_refresh_profile_photo_from_fragment(first)
             maybe_refresh_profile_photo_from_fragment(second)
         warm_task.delay.assert_called_once()
@@ -62,6 +69,10 @@ class FragmentWarmOnEntryTests(SimpleTestCase):
             {"recipient": "tg:1", "username": "alice", "photo_url": None},
             timeout=90,
         )
-        with patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task:
+        with (
+            patch("apps.core.tasks.warm_fragment_recipient_for_user_task") as warm_task,
+            patch("apps.core.tasks.telethon_profile_photo_check_task"),
+            patch("apps.core.user_profile_photo._enqueue_raster_avatar_sync"),
+        ):
             maybe_refresh_profile_photo_from_fragment(user)
         warm_task.delay.assert_not_called()

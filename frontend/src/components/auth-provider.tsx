@@ -179,10 +179,6 @@ function writeSessionHint(present: boolean): void {
   }
 }
 
-function readTelegramPhotoUrl(): string | null {
-  return getTelegramWebApp()?.initDataUnsafe?.user?.photo_url || null;
-}
-
 async function ensureTelegramReady(timeoutMs = 400): Promise<ReturnType<typeof getTelegramWebApp>> {
   if (typeof window === "undefined" || !telegramLaunchExpected()) return null;
   const immediate = getTelegramWebApp();
@@ -214,8 +210,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [browserAvatarUrl, setBrowserAvatarUrl] = useState<string | null>(null);
+  const [initDataPhotoUrl, setInitDataPhotoUrl] = useState<string | null>(() =>
+    readTelegramInitDataPhotoUrl(),
+  );
+  const syncInitDataPhotoUrl = useCallback(() => {
+    setInitDataPhotoUrl(readTelegramInitDataPhotoUrl());
+  }, []);
   const adoptedUserIdRef = useRef<number | null>(null);
   const initialProbeDoneRef = useRef(false);
 
@@ -257,9 +258,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => {
     const me = await apiFetch<Me>("/me", { skipAuthRefresh: false });
     setUser(adoptMeOnboardingProgress(me));
-    const freshTg = readTelegramPhotoUrl();
-    if (freshTg) setPhotoUrl(freshTg);
-  }, []);
+    syncInitDataPhotoUrl();
+  }, [syncInitDataPhotoUrl]);
+
+  useEffect(() => {
+    syncInitDataPhotoUrl();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncInitDataPhotoUrl();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [syncInitDataPhotoUrl]);
 
   // Profile photo Celery sync finishes seconds after login — pick up avatar_url without reload.
   useEffect(() => {
@@ -362,7 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const tg = await ensureTelegramReady();
         if (cancelled) return;
-        setPhotoUrl(readTelegramPhotoUrl());
+        syncInitDataPhotoUrl();
 
         // Mini App never shows the landing: start the /shop navigation now, behind the
         // splash, so it is already there when the gate opens (no blank frame).
@@ -731,7 +740,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const storedAvatarThumb = (user?.avatar_thumb_url || "").trim() || null;
   const avatarUrl = resolveUserPhotoUrl(storedAvatar, profileDisplayName);
   const avatarThumbUrl = resolveUserPhotoUrl(storedAvatarThumb, profileDisplayName);
-  const initDataPhotoUrl = readTelegramInitDataPhotoUrl();
   const browserResolved = isTelegramMiniApp()
     ? null
     : resolveUserPhotoUrl(browserAvatarUrl, profileDisplayName);

@@ -2,8 +2,10 @@
 
 import type { ReactNode } from "react";
 
+import { useAuth } from "@/components/auth-provider";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { cn } from "@/lib/cn";
+import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 /**
  * Prize / rank chips — mobile elevated on surface rows; desktop list panel uses recessed surface.
@@ -96,6 +98,11 @@ export function LeaderboardMetricRow({
   hideRank = false,
   className,
 }: LeaderboardMetricRowProps) {
+  const { initDataPhotoUrl } = useAuth();
+  const viewerPhotoUrl =
+    isMe && isTelegramMiniApp() && initDataPhotoUrl ? initDataPhotoUrl : photoUrl;
+  const viewerInitDataPrimary = isMe && isTelegramMiniApp() && Boolean(initDataPhotoUrl);
+  const viewerFallback = viewerInitDataPrimary ? null : fallbackPhotoUrl;
   const compact = density === "compact";
   const relaxed = density === "relaxed";
   /** Giveaway detail lists sit on `bg-surface` — use elevated rows on mobile too. */
@@ -156,8 +163,9 @@ export function LeaderboardMetricRow({
           )}
         >
           <UserAvatar
-            photoUrl={photoUrl}
-            fallbackPhotoUrl={fallbackPhotoUrl}
+            photoUrl={viewerPhotoUrl}
+            fallbackPhotoUrl={viewerFallback}
+            initDataPrimary={viewerInitDataPrimary}
             name={name}
             className={cn(
               "size-full rounded-full",

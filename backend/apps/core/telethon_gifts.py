@@ -402,6 +402,74 @@ APP_USER_PROFILE_PHOTO_CACHE_TTL = 6 * 3600
 APP_USER_PROFILE_PHOTO_NEGATIVE_TTL = 180
 
 
+async def _profile_photo_fingerprint_async(
+    account: Account,
+    telegram_id: int,
+    *,
+    username: str | None = None,
+) -> str | None:
+    """Stable ``mt:{photo_id}:{date}`` fingerprint for the current profile photo."""
+    client, session_path = _client_for(account)
+    with exclusive_session_lock_yielding(session_path, timeout=60):
+        client = await _ensure_connected(client, account)
+        try:
+            entity = None
+            handle = (username or "").strip().lstrip("@")
+            if handle:
+                try:
+                    entity = await client.get_entity(handle)
+                except Exception:  # noqa: BLE001
+                    entity = None
+            if entity is None:
+                tid = int(telegram_id or 0)
+                if tid > 0:
+                    entity = await client.get_entity(tid)
+            if entity is None:
+                return None
+            photos = await client.get_profile_photos(entity, limit=1)
+            if not photos:
+                return "mt:none"
+            photo = photos[0]
+            photo_id = int(getattr(photo, "id", 0) or 0)
+            when = getattr(photo, "date", None)
+            ts = int(when.timestamp()) if when is not None else 0
+            return f"mt:{photo_id}:{ts}"[:128]
+        finally:
+            await client.disconnect()
+
+
+def app_user_profile_photo_fingerprint(
+    telegram_id: int,
+    account: Account | None = None,
+    *,
+    username: str | None = None,
+) -> str | None:
+    """MTProto photo version for background R2 reconcile (gift Telethon session)."""
+    tid = int(telegram_id or 0)
+    handle = (username or "").strip().lstrip("@").lower()
+    if tid <= 0 and not handle:
+        return None
+    acc = account or _gift_ops_account()
+    if not acc:
+        return None
+    try:
+        return _run(_profile_photo_fingerprint_async(acc, tid, username=username))
+    except TimeoutError as exc:
+        raise ClientError(
+            "GIFT_ACCOUNT_BUSY",
+            "Profile photo check is busy — try again later",
+            503,
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.info(
+            "app_user_profile_photo_fingerprint_failed id=%s handle=%s: %s",
+            tid,
+            handle or "-",
+            exc,
+        )
+        return None
+
+
 async def _download_profile_photo_async(
     account: Account,
     telegram_id: int,

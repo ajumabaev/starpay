@@ -673,8 +673,15 @@ def warm_fragment_recipient_for_user_task(user_id: int) -> dict:
     """Low-priority: prime Fragment stars-recipient cache + R2 avatar (see rate_limit)."""
     from .user_profile_photo import refresh_profile_photo_from_fragment_sync
 
-    refresh_profile_photo_from_fragment_sync(int(user_id))
-    return {"ok": True, "user_id": int(user_id)}
+    return refresh_profile_photo_from_fragment_sync(int(user_id))
+
+
+@shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="30/m")
+def telethon_profile_photo_check_task(user_id: int) -> dict:
+    """Background: detect profile photo changes via MTProto (R2 sync only)."""
+    from .user_profile_photo import run_telethon_profile_photo_check
+
+    return run_telethon_profile_photo_check(int(user_id))
 
 
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60)
