@@ -25,12 +25,35 @@ STAR_GIFTS_HASH_CACHE_KEY = "telethon_star_gifts_hash"
 # Entry warm — align with Fragment ``RECIPIENT_CACHE_TTL`` (blur validate).
 GIFT_RECIPIENT_RESOLVE_CACHE_KEY = "telethon:gift_recipient_resolve:v1:{handle}"
 GIFT_RECIPIENT_RESOLVE_CACHE_TTL = 90
+GIFT_PRIVACY_OK_CACHE_KEY = "telethon:gift_privacy_ok:v1:{tid}:{kind}:{gid}"
+GIFT_PRIVACY_OK_CACHE_TTL = 90
+_GIFT_VALIDATE_WARM_PREFIX = "core:gift_validate_warm:v1:"
 
 
 def _gift_recipient_resolve_cache_key(handle: str) -> str:
     return GIFT_RECIPIENT_RESOLVE_CACHE_KEY.format(
         handle=(handle or "").strip().lstrip("@").lower(),
     )
+
+
+def _gift_privacy_ok_cache_key(
+    telegram_id: int,
+    gift_id: str | None,
+    gift_kind: str,
+) -> str:
+    kind = (gift_kind or "unlimited").strip().lower()
+    gid = int(gift_id or 0)
+    return GIFT_PRIVACY_OK_CACHE_KEY.format(tid=int(telegram_id or 0), kind=kind, gid=gid)
+
+
+def _gift_validate_warm_dedupe_key(
+    user_id: int,
+    gift_id: str | None,
+    gift_kind: str,
+) -> str:
+    kind = (gift_kind or "unlimited").strip().lower()
+    gid = int(gift_id or 0)
+    return f"{_GIFT_VALIDATE_WARM_PREFIX}{int(user_id)}:{kind}:{gid}"
 
 
 MIN_FRAGMENT_STAR_PURCHASE = 50
@@ -353,13 +376,17 @@ def assert_recipient_accepts_gifts(
     acc = account or _gift_ops_account()
     if not acc:
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
-    if int(telegram_id or 0) <= 0:
+    tid = int(telegram_id or 0)
+    if tid <= 0:
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
+    privacy_key = _gift_privacy_ok_cache_key(tid, gift_id, gift_kind)
+    if cache.get(privacy_key):
+        return
     try:
         _run(
             _assert_recipient_accepts_gifts_async(
                 acc,
-                telegram_id=int(telegram_id),
+                telegram_id=tid,
                 gift_id=gift_id,
                 gift_kind=gift_kind,
             )
@@ -374,6 +401,10 @@ def assert_recipient_accepts_gifts(
             "Could not verify gift privacy — try again in a moment",
             503,
         ) from exc
+    try:
+        cache.set(privacy_key, 1, timeout=GIFT_PRIVACY_OK_CACHE_TTL)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def resolve_gift_recipient(
@@ -389,10 +420,9 @@ def resolve_gift_recipient(
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
     handle = (username or "").strip().lstrip("@")
     info: dict[str, Any] | None = None
-    if not gift_id:
-        cached = cache.get(_gift_recipient_resolve_cache_key(handle))
-        if isinstance(cached, dict) and cached.get("telegram_id"):
-            info = dict(cached)
+    cached = cache.get(_gift_recipient_resolve_cache_key(handle))
+    if isinstance(cached, dict) and cached.get("telegram_id"):
+        info = dict(cached)
     if info is None:
         try:
             info = _run(_resolve_username_async(acc, username))
@@ -401,7 +431,7 @@ def resolve_gift_recipient(
         except Exception as exc:  # noqa: BLE001
             logger.info("gift_recipient_resolve_failed @%s: %s", username, exc)
             raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400) from exc
-        if info and not gift_id and info.get("telegram_id"):
+        if info and info.get("telegram_id"):
             try:
                 cache.set(
                     _gift_recipient_resolve_cache_key(handle),
@@ -420,6 +450,38 @@ def resolve_gift_recipient(
             account=acc,
         )
     return info
+
+
+def run_warm_self_gift_recipient_validate(
+    user_id: int,
+    *,
+    gift_id: str | None,
+    gift_kind: str = "unlimited",
+) -> dict[str, Any]:
+    """Background: full GIFTS validate for the viewer's @ (entity + privacy caches)."""
+    from .models import User
+
+    user = User.objects.filter(pk=int(user_id)).only("id", "telegram_username").first()
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if not user or not handle:
+        return {"ok": True, "skipped": True, "reason": "no_username"}
+    gid = (gift_id or "").strip() or None
+    kind = (gift_kind or "unlimited").strip().lower()
+    dedupe = _gift_validate_warm_dedupe_key(int(user.id), gid, kind)
+    if not cache.add(dedupe, 1, timeout=GIFT_RECIPIENT_RESOLVE_CACHE_TTL):
+        return {"ok": True, "skipped": True, "reason": "deduped"}
+    try:
+        resolve_gift_recipient(handle, gift_id=gid, gift_kind=kind, check_privacy=True)
+    except ClientError as exc:
+        return {
+            "ok": True,
+            "warmed": False,
+            "code": getattr(exc, "code", "") or "",
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("warm_self_gift_validate_failed user=%s: %s", user.id, exc, exc_info=True)
+        return {"ok": False, "error": str(exc)[:200]}
+    return {"ok": True, "warmed": True}
 
 
 RECIPIENT_PHOTO_CACHE_TTL = 6 * 3600

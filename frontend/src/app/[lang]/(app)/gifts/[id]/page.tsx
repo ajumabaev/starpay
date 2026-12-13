@@ -30,6 +30,7 @@ import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders";
 import { showToast } from "@/lib/toast-store";
+import { warmGiftRecipientValidate } from "@/lib/warm-gift-recipient";
 import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
 
 const MESSAGE_MAX = 200;
@@ -80,6 +81,14 @@ export default function GiftDetailPage() {
     warmImageUrl(gift.preview_url || gift.thumb_url);
     if (gift.is_animated) warmLottieUrl(gift.animated_url);
   }, [gift]);
+
+  useEffect(() => {
+    if (!user || !giftId) return;
+    warmGiftRecipientValidate({
+      giftId: gift?.gift_id || giftId,
+      giftKind: "unlimited",
+    });
+  }, [user, giftId, gift?.gift_id]);
 
   useLayoutEffect(() => {
     mediaLockedRef.current = false;

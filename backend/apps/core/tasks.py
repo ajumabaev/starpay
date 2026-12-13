@@ -684,6 +684,22 @@ def telethon_profile_photo_check_task(user_id: int) -> dict:
     return run_telethon_profile_photo_check(int(user_id))
 
 
+@shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="30/m")
+def warm_self_gift_recipient_task(
+    user_id: int,
+    gift_id: str | None = None,
+    gift_kind: str = "unlimited",
+) -> dict:
+    """Prime Telethon entity + privacy caches for the logged-in user on a gift page."""
+    from .telethon_gifts import run_warm_self_gift_recipient_validate
+
+    return run_warm_self_gift_recipient_validate(
+        int(user_id),
+        gift_id=(gift_id or "").strip() or None,
+        gift_kind=(gift_kind or "unlimited"),
+    )
+
+
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60)
 def sync_user_profile_photo_task(
     user_id: int,

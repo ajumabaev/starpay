@@ -34,6 +34,7 @@ import {
   writeQueryCache,
 } from "@/lib/query-cache";
 import { showToast } from "@/lib/toast-store";
+import { warmGiftRecipientValidate } from "@/lib/warm-gift-recipient";
 import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
 
 const MESSAGE_MAX = 200;
@@ -56,7 +57,7 @@ function asTelegramGift(row: InventoryGiftItem): TelegramGift | null {
 export default function InventoryGiftWithdrawPage() {
   const params = useParams<{ id: string }>();
   const giftId = params?.id ? decodeURIComponent(params.id) : "";
-  const { locale } = useAuth();
+  const { locale, user } = useAuth();
   const t = dictionaries[locale];
   const router = useLocalizedRouter();
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
@@ -103,6 +104,11 @@ export default function InventoryGiftWithdrawPage() {
     warmImageUrl(gift.preview_url || gift.thumb_url);
     if (gift.is_animated) warmLottieUrl(gift.animated_url);
   }, [gift]);
+
+  useEffect(() => {
+    if (!user || !gift?.gift_id) return;
+    warmGiftRecipientValidate({ giftId: gift.gift_id, giftKind: "unlimited" });
+  }, [user, gift?.gift_id]);
 
   useLayoutEffect(() => {
     mediaLockedRef.current = false;

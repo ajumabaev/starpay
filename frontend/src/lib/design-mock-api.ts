@@ -907,6 +907,9 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     if (username.length < 5) throw new MockApiError("INVALID_RECIPIENT", "", 400);
     return { ok: true, username, name: "Pavel Durov", photo_url: null } as T;
   }
+  if (pathname === "/recipients/warm-gift" && method === "POST") {
+    return { ok: true } as T;
+  }
   if (pathname === "/orders/quote" && method === "POST") {
     return buildQuote(body) as T;
   }

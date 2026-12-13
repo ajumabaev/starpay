@@ -140,6 +140,11 @@ class ValidateRecipientIn(Schema):
     gift_id: str | None = None
 
 
+class WarmGiftRecipientIn(Schema):
+    gift_id: str | None = None
+    gift_kind: str = "unlimited"
+
+
 class MockPayIn(Schema):
     idempotency_key: str = ""
 
@@ -2078,6 +2083,36 @@ def nfts_detail(request, slug: str):
     out["purchase_available"] = nft_purchase_available(config=cfg)
     _attach_nft_prices([out], user=user)
     return out
+
+
+@router.post("/recipients/warm-gift")
+def recipients_warm_gift(request, payload: WarmGiftRecipientIn):
+    """Fire-and-forget: warm Telethon entity + privacy for the current user's @."""
+    user = _require_user(request)
+    handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
+    if not handle:
+        return {"ok": True, "skipped": True, "reason": "no_username"}
+    gift_id = (payload.gift_id or "").strip() or None
+    gift_kind = (payload.gift_kind or "unlimited").strip().lower() or "unlimited"
+    try:
+        from .tasks import warm_self_gift_recipient_task
+
+        warm_self_gift_recipient_task.delay(int(user.id), gift_id, gift_kind)
+    except Exception:  # noqa: BLE001
+        import threading
+
+        from .telethon_gifts import run_warm_self_gift_recipient_validate
+
+        threading.Thread(
+            target=run_warm_self_gift_recipient_validate,
+            kwargs={
+                "user_id": int(user.id),
+                "gift_id": gift_id,
+                "gift_kind": gift_kind,
+            },
+            daemon=True,
+        ).start()
+    return {"ok": True}
 
 
 @router.post("/recipients/validate")

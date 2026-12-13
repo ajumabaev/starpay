@@ -57,6 +57,7 @@ import { formatDiscountBadge, newIdempotencyKey, type Order } from "@/lib/orders
 import { invalidateQueryCache } from "@/lib/query-cache";
 import { openTelegramContactLink } from "@/lib/telegram-channel";
 import { showToast } from "@/lib/toast-store";
+import { warmGiftRecipientValidate } from "@/lib/warm-gift-recipient";
 import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
 
 /** Prefer color-first; don't block media forever if thumb is slow. */
@@ -154,6 +155,12 @@ export default function NftDetailPage() {
     warmImageUrl(previewUrl);
     warmLottieUrl(animatedUrl);
   }, [animatedUrl, colorSampleUrl, previewUrl, proxyThumb]);
+
+  useEffect(() => {
+    if (!user || nft?.is_owner) return;
+    if (publicConfig?.nft_inventory_enabled || nft?.list_price_stars) return;
+    warmGiftRecipientValidate({ giftKind: "unique" });
+  }, [user, nft?.is_owner, nft?.list_price_stars, publicConfig?.nft_inventory_enabled]);
 
   useLayoutEffect(() => {
     const el = heroRef.current;

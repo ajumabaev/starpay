@@ -259,6 +259,7 @@ CELERY_TASK_ROUTES = {
     # Entry warm — optional isolated consumer: ``-Q celery,background,broadcasts``
     "apps.core.tasks.warm_fragment_recipient_for_user_task": {"queue": "background"},
     "apps.core.tasks.telethon_profile_photo_check_task": {"queue": "background"},
+    "apps.core.tasks.warm_self_gift_recipient_task": {"queue": "background"},
     "apps.core.tasks.sync_user_profile_photo_task": {"queue": "background"},
     "apps.core.tasks.upgrade_user_avatar_webp_task": {"queue": "background"},
 }
