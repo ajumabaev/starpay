@@ -122,6 +122,21 @@ class GiveawayServiceTests(TestCase):
         self.assertFalse(detail["entry_open"])
         self.assertTrue(detail["drawing_pending"])
 
+    def test_draw_stops_when_ticket_pool_empty_before_all_prizes(self):
+        self._fund(self.user_a, 5)
+        spend_tickets_for_entry(self.user_a, self.giveaway, 1)
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
+        result = draw_giveaway(str(self.giveaway.id), force=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["winners"], 1)
+        self.giveaway.refresh_from_db()
+        self.assertEqual(self.giveaway.status, Giveaway.STATUS_COMPLETED)
+        self.assertEqual(GiveawayWinner.objects.filter(giveaway=self.giveaway).count(), 1)
+        self.assertEqual(
+            GiveawayWinner.objects.filter(giveaway=self.giveaway).get().place,
+            1,
+        )
+
     def test_draw_without_participants(self):
         self.giveaway.ends_at = timezone.now() - timedelta(minutes=1)
         self.giveaway.save(update_fields=["ends_at", "updated_at"])

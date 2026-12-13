@@ -564,6 +564,7 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
             notify_ids = {int(p.user_id) for p in parts}
 
             for place, prize in enumerate(prizes, start=1):
+                # No tickets left → stop spins; remaining prizes stay unassigned, then finalize.
                 if not pool:
                     break
                 winner_uid = pick_random_ticket_from_pool(pool, rng=rng)
