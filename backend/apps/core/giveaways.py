@@ -230,6 +230,7 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
         "top_participants": [
             {
                 "rank": row["rank"],
+                "user_id": row["user_id"],
                 "name": row["name"],
                 "photo_url": row.get("photo_url"),
                 "tickets": row["tickets"],
@@ -241,15 +242,23 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
     }
 
     if gw.status == Giveaway.STATUS_COMPLETED:
-        winner_rows = list(gw.winners.all())
+        # Fixed at draw time (place = prize trigger #). Never reshuffle per request/user.
+        winner_rows = list(
+            GiveawayWinner.objects.filter(giveaway=gw).order_by("place", "pk")
+        )
         winners_out: list[dict[str, Any]] = []
         for win in winner_rows:
+            prize_row = _serialize_prize_row(win.giveaway_prize, locale=locale)
             winners_out.append(
                 {
                     "id": str(win.id),
+                    "place": int(win.place),
+                    "user_id": int(win.user_id),
                     "name": _display_name(win.user),
                     "photo_url": None,
-                    "prize_title": win.giveaway_prize.telegram_gift.resolve_title(locale),
+                    "prize_title": prize_row["title"],
+                    "prize_preview_url": prize_row.get("preview_url"),
+                    "prize_thumb_url": prize_row.get("thumb_url"),
                 }
             )
         if winners_out:
@@ -408,9 +417,9 @@ def pick_weighted_winner(
     return rng.choices(users, weights=weights, k=1)[0]
 
 
-def _credit_giveaway_prize(winner: GiveawayWinner, *, locale: str = "en") -> None:
+def _credit_giveaway_prize(winner: GiveawayWinner, *, locale: str = "en") -> UserGift | None:
     if winner.user_gift_id:
-        return
+        return UserGift.objects.filter(pk=winner.user_gift_id).first()
     gift = winner.giveaway_prize.telegram_gift
     user_gift = UserGift.objects.create(
         user=winner.user,
@@ -438,20 +447,14 @@ def _credit_giveaway_prize(winner: GiveawayWinner, *, locale: str = "en") -> Non
         )
     except Exception:  # noqa: BLE001
         logger.exception("giveaway_gift_event_failed winner=%s", winner.pk)
-    try:
-        publish_user_event(
-            int(winner.user_id),
-            INVENTORY_CHANGED,
-            data={"user_gift_id": str(user_gift.id), "status": UserGift.STATUS_IN_INVENTORY},
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("giveaway_inventory_event_failed winner=%s", winner.pk)
+    return user_gift
 
 
 def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
-    """Weighted draw: one winner per prize slot, each user wins at most once."""
+    """Weighted draw: one independent winner per prize (ticket-weighted pool each time)."""
     now = timezone.now()
     notify_ids: set[int] = set()
+    inventory_notify: list[tuple[int, str]] = []
     winners_created = 0
     pool_size = 0
     result: dict[str, Any] = {"ok": True, "winners": 0}
@@ -492,15 +495,17 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
                 .select_related("user")
                 .order_by("first_entered_at")
             )
-            pool: list[tuple[int, int]] = [(int(p.user_id), int(p.tickets_total)) for p in parts]
+            pool: list[tuple[int, int]] = [
+                (int(p.user_id), int(p.tickets_total)) for p in parts if int(p.tickets_total) > 0
+            ]
             pool_size = len(pool)
             rng = secrets.SystemRandom()
-            won_user_ids: set[int] = set()
             notify_ids = {int(p.user_id) for p in parts}
 
             for place, prize in enumerate(prizes, start=1):
-                eligible = [(uid, w) for uid, w in pool if uid not in won_user_ids and w > 0]
-                winner_uid = pick_weighted_winner(eligible, rng=rng)
+                if not pool:
+                    break
+                winner_uid = pick_weighted_winner(pool, rng=rng)
                 if winner_uid is None:
                     continue
                 user = next(p.user for p in parts if int(p.user_id) == winner_uid)
@@ -510,14 +515,32 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
                     giveaway_prize=prize,
                     place=place,
                 )
-                won_user_ids.add(winner_uid)
                 winners_created += 1
-                _credit_giveaway_prize(winner)
+                credited = _credit_giveaway_prize(winner)
+                if credited is not None:
+                    inventory_notify.append((int(winner.user_id), str(credited.id)))
 
             _finalize_draw()
             result["winners"] = winners_created
 
     def _broadcast() -> None:
+        for uid, user_gift_id in inventory_notify:
+            try:
+                publish_user_event(
+                    uid,
+                    INVENTORY_CHANGED,
+                    data={
+                        "user_gift_id": user_gift_id,
+                        "status": UserGift.STATUS_IN_INVENTORY,
+                        "source": UserGift.SOURCE_GIVEAWAY,
+                    },
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "giveaway_inventory_event_failed user=%s gift=%s",
+                    uid,
+                    user_gift_id,
+                )
         payload = {"giveaway_id": str(giveaway_id)}
         for uid in notify_ids:
             publish_user_event(uid, GIVEAWAY_COMPLETED, data=payload)
@@ -533,7 +556,16 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
 
 
 def draw_due_giveaways() -> dict[str, Any]:
+    from .giveaway_draw_schedule import schedule_giveaway_draw_eta
+
     now = timezone.now()
+    for gw in Giveaway.objects.filter(
+        status=Giveaway.STATUS_ACTIVE,
+        drawn_at__isnull=True,
+        ends_at__gt=now,
+    ).only("id", "status", "ends_at", "drawn_at")[:100]:
+        schedule_giveaway_draw_eta(gw)
+
     ids = list(
         Giveaway.objects.filter(
             status=Giveaway.STATUS_ACTIVE,

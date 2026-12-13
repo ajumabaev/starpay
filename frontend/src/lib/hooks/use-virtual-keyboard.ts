@@ -20,6 +20,12 @@ let baselineHeight = 0;
 let focusOutTimer: number | null = null;
 const listeners = new Set<() => void>();
 
+/** Inputs inside this subtree should not hide bottom chrome on focus (giveaway ticket qty, etc.). */
+function isKeepChromeField(el: EventTarget | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  return Boolean(el.closest("[data-starpay-keyboard-keep-chrome]"));
+}
+
 function isTextField(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
   const tag = el.tagName;
@@ -75,7 +81,8 @@ function baselineKeyboardOpen(): boolean {
 
 function readOpen(): boolean {
   if (typeof window === "undefined") return false;
-  if (isTextField(document.activeElement)) return true;
+  const active = document.activeElement;
+  if (isTextField(active) && !isKeepChromeField(active)) return true;
   if (telegramKeyboardOpen()) return true;
   if (baselineKeyboardOpen()) return true;
   return false;

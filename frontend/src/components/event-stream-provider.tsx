@@ -188,6 +188,24 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
 
       if (evt.event === GIVEAWAY_COMPLETED) {
         markQueryCacheStale("giveaways:");
+        markQueryCacheStale("inventory:");
+        const giveawayId =
+          evt.data && typeof evt.data === "object" && "giveaway_id" in evt.data
+            ? String((evt.data as { giveaway_id?: unknown }).giveaway_id || "").trim()
+            : "";
+        if (giveawayId) {
+          markQueryCacheStale(`giveaways:detail:${giveawayId}`);
+        }
+        const toastMsg = dictionaries[localeRef.current].giveawaysDrawResultsToast;
+        if (toastMsg) {
+          showToast(
+            toastMsg,
+            "success",
+            3600,
+            `giveaway-completed:${giveawayId || "x"}`,
+            false,
+          );
+        }
         return;
       }
 

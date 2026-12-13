@@ -27,7 +27,6 @@ import { isQueryCacheFresh } from "@/lib/query-cache";
 import { getCurrencyShortLabel } from "@/lib/currency-labels";
 import { convertUzsToDisplay, formatUzsAsDisplay, type FxDisplayRates } from "@/lib/fx-display";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
-import { useBrowserDesktopShell } from "@/lib/hooks/use-browser-desktop-shell";
 import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries, type Locale } from "@/lib/i18n";
@@ -396,7 +395,6 @@ export function HomeLeaderboardCard({
     initDataPhotoUrl: meInitDataPhotoUrl,
   } = useAuth();
   const { currencyId } = useAppCurrency();
-  const browserDesktop = useBrowserDesktopShell();
   const t = dictionaries[locale];
   const [period, setPeriod] = useState<LeaderboardPeriod>("daily");
   const [visibleCount, setVisibleCount] = useState(REVEAL_PAGE);
@@ -520,15 +518,6 @@ export function HomeLeaderboardCard({
     warmBoardAvatars(entries);
   }, [entries, warmBoardAvatars]);
 
-  const myStanding = useMemo(() => {
-    if (!user) return null;
-    const index = entries.findIndex((entry) => Number(entry.user_id) === Number(user.id));
-    if (index < 0) return null;
-    return { entry: entries[index], index };
-  }, [entries, user]);
-
-  const showMeFloat = myStanding != null && !busy;
-
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el || !hasMore) return;
@@ -551,15 +540,7 @@ export function HomeLeaderboardCard({
   };
 
   return (
-    <section
-      className={cn(
-        "flex min-h-0 flex-1 flex-col gap-4",
-        /* Desktop: clear space under the list so the fixed “me” card does not cover rows. */
-        showMeFloat &&
-          browserDesktop &&
-          "pb-[calc(4.75rem+var(--space-page-y))]",
-      )}
-    >
+    <section className="flex min-h-0 flex-1 flex-col gap-4">
       {prizeMode ? (
         <div className="shrink-0 rounded-[16px] bg-surface p-4 shadow-none">
           <div className="flex items-start justify-between gap-3">
@@ -666,13 +647,7 @@ export function HomeLeaderboardCard({
         </>
       )}
 
-      <div
-        className={cn(
-          "relative flex min-h-0 flex-1 flex-col gap-1.5 lg:rounded-[16px] lg:bg-surface lg:p-3",
-          /* Mobile: float sits above bottom nav — pad inside the list. */
-          showMeFloat && !browserDesktop && "pb-[4.75rem]",
-        )}
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col gap-1.5 lg:rounded-[16px] lg:bg-surface lg:p-3">
         {prizeMode && !busy ? (
           <div
             className={cn(LEADERBOARD_ROW_GRID_PRIZE, "border-b border-border-subtle py-3 pl-3 pr-4")}
@@ -763,42 +738,6 @@ export function HomeLeaderboardCard({
           </>
         )}
       </div>
-
-      {showMeFloat && myStanding ? (
-        <div
-          className={cn(
-            "starpay-fixed-frame pointer-events-none fixed z-[35]",
-            browserDesktop
-              ? "px-[var(--space-page-x)]"
-              : "left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
-          )}
-          style={{
-            bottom: browserDesktop
-              ? "var(--space-page-y)"
-              : "calc(var(--mobile-bottom-nav-offset) + var(--mobile-bottom-nav-height) + 0.5rem + env(safe-area-inset-bottom, 0px) + var(--tg-safe-bottom, 0px) + var(--tg-content-safe-bottom, 0px))",
-          }}
-        >
-          <div
-            className={cn(
-              "pointer-events-auto rounded-full shadow-[var(--nav-float-shadow)]",
-              browserDesktop && "mx-auto w-full max-w-[600px]",
-            )}
-          >
-            <PrizeLeaderboardRow
-              entry={myStanding.entry}
-              index={myStanding.index}
-              isMe
-              locale={locale}
-              currencyId={currencyId}
-              publicConfig={publicConfig}
-              boardKind={kind}
-              showPrize={showPrizeColumn}
-              meStoredAvatar={meAvatarThumbUrl || meAvatarUrl}
-              meInitDataPhoto={meInitDataPhotoUrl}
-            />
-          </div>
-        </div>
-      ) : null}
 
       <LeaderboardHelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} kind={kind} />
     </section>

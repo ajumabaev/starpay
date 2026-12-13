@@ -118,6 +118,7 @@ def user_nft_event_to_api_dict(event: UserNftEvent) -> dict[str, Any]:
         status = "failed" if event.kind == UserNftEvent.KIND_MISSING else "completed"
     return {
         "id": str(event.id),
+        "number": int(event.number or 0) or None,
         "slug": slug,
         "kind": event.kind,
         "status": status,
@@ -181,7 +182,10 @@ def record_nft_event(
 ) -> UserNftEvent | None:
     if user is None:
         return None
-    return UserNftEvent.objects.create(
+    from .inventory_tracking import create_inventory_history_event
+
+    return create_inventory_history_event(
+        UserNftEvent,
         user=user,
         asset=asset,
         slug=(slug or "").strip(),
@@ -1192,6 +1196,7 @@ def fulfill_inventory_nft_transfer(*, order: BuyOrder) -> dict[str, Any]:
                 "net_stars": net_stars,
                 "buyer_id": order.user_id,
                 "order_id": str(order.id),
+                "order_number": int(order.number or 0) or None,
             },
         )
         _publish_inventory(seller_id, slug=slug, status="sold")
@@ -1200,7 +1205,12 @@ def fulfill_inventory_nft_transfer(*, order: BuyOrder) -> dict[str, Any]:
         slug=slug,
         kind=UserNftEvent.KIND_BOUGHT,
         asset=row.asset,
-        payload={"price_stars": price_stars, "seller_id": seller_id, "order_id": str(order.id)},
+        payload={
+            "price_stars": price_stars,
+            "seller_id": seller_id,
+            "order_id": str(order.id),
+            "order_number": int(order.number or 0) or None,
+        },
     )
     _publish_inventory(order.user_id, slug=slug, status=row.status)
     return {"ok": True, "slug": slug, "mode": "inventory"}

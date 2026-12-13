@@ -63,7 +63,9 @@ export type LeaderboardMetricRowProps = {
   photoUrl?: string | null;
   fallbackPhotoUrl?: string | null;
   isMe?: boolean;
-  chipValue: string;
+  chipValue?: string;
+  /** Replaces the trailing metric chip (e.g. giveaway won-prize image). */
+  chipSlot?: ReactNode;
   /** Shown under the value in the metric chip (rating currency label). */
   chipLabel?: string;
   /** Replaces ``chipLabel`` when set (e.g. ticket icon in giveaways). */
@@ -84,7 +86,8 @@ export function LeaderboardMetricRow({
   photoUrl,
   fallbackPhotoUrl,
   isMe = false,
-  chipValue,
+  chipValue = "",
+  chipSlot,
   chipLabel,
   chipIcon,
   chipTitle,
@@ -173,6 +176,11 @@ export function LeaderboardMetricRow({
         </span>
       </div>
       {middle ? <div className="flex w-full items-center justify-center">{middle}</div> : null}
+      {chipSlot ? (
+        <div className="flex shrink-0 items-center justify-end" title={chipTitleResolved}>
+          {chipSlot}
+        </div>
+      ) : (
       <span
         className={cn(
           "inline-flex shrink-0 items-center justify-center rounded-full leading-none text-primary",
@@ -217,6 +225,7 @@ export function LeaderboardMetricRow({
           </>
         )}
       </span>
+      )}
     </div>
   );
 }

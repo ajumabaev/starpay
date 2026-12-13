@@ -25,6 +25,8 @@ export type InventoryHistoryOpStatus = "completed" | "pending" | "failed";
 
 export type InventoryHistoryEvent = {
   id: string;
+  /** Public operation number (same idea as reward ledger entry id). */
+  number?: number | null;
   slug: string;
   kind: string;
   item_type?: InventoryHistoryItemType;
@@ -64,6 +66,15 @@ const KIND_OPERATION_LABEL: Record<string, string> = {
 
 export function inventoryHistoryOperationLabelKey(kind: string): string {
   return KIND_OPERATION_LABEL[kind] || `inventoryHistoryKind_${kind}`;
+}
+
+/** Value shown as «ID операции» — numeric public number, not the internal UUID. */
+export function inventoryHistoryOperationDisplayId(
+  event: Pick<InventoryHistoryEvent, "id" | "number">,
+): string {
+  const n = Number(event.number);
+  if (Number.isFinite(n) && n > 0) return String(Math.trunc(n));
+  return event.id;
 }
 
 /** @deprecated Prefer inventoryHistoryOperationLabelKey */
@@ -150,7 +161,11 @@ export function inventoryHistoryDetailRows(event: InventoryHistoryEvent): Invent
     rows.push({ labelKey, value: text, ...(copyable ? { copyable: true } : {}) });
   };
 
-  push("orderId", payload.order_id, true);
+  const orderRef =
+    payload.order_number != null && String(payload.order_number).trim() !== ""
+      ? payload.order_number
+      : payload.order_id;
+  push("orderId", orderRef, true);
   push("balanceOpDetail_item", event.name || event.title || event.slug);
   if (event.item_type === "premium") {
     const months = Number(event.payload?.premium_months);

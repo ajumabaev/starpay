@@ -1643,6 +1643,8 @@ class UserNftEvent(models.Model):
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Public sequential number (global across gift / premium / NFT events); UUID stays the PK.
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="nft_events")
     asset = models.ForeignKey(
         NftAsset,
@@ -3808,6 +3810,7 @@ class UserGiftEvent(models.Model):
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="gift_events")
     user_gift = models.ForeignKey(
         UserGift,
@@ -3896,6 +3899,7 @@ class UserPremiumEvent(models.Model):
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    number = models.PositiveBigIntegerField(unique=True, db_index=True, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="premium_events")
     grant = models.ForeignKey(
         UserPremiumGrant,

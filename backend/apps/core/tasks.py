@@ -636,6 +636,14 @@ def draw_due_giveaways_task() -> dict:
     return draw_due_giveaways()
 
 
+@shared_task(acks_late=True, soft_time_limit=120, time_limit=180)
+def draw_giveaway_task(giveaway_id: str) -> dict:
+    """Run draw for one giveaway (ETA at ends_at or immediate backstop)."""
+    from .giveaways import draw_giveaway
+
+    return draw_giveaway(giveaway_id)
+
+
 @shared_task(acks_late=True, soft_time_limit=45, time_limit=60, rate_limit="30/m")
 def warm_fragment_recipient_for_user_task(user_id: int) -> dict:
     """Low-priority: prime Fragment stars-recipient cache + R2 avatar (see rate_limit)."""

@@ -29,6 +29,7 @@ import { UnderlineTabNav } from "@/components/ui/underline-tab-nav";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
+import { ensureHttpsMediaUrl } from "@/lib/gift-assets";
 import { INVENTORY_DOMAIN_EVENTS } from "@/lib/domain-sync";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
@@ -533,51 +534,72 @@ function OwnedGifts({
   return (
     <>
       {loading && items.length === 0 ? (
-        <InventoryGridSkeleton />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="aspect-[5/6] w-full rounded-[14px]" />
+          ))}
+        </div>
       ) : items.length === 0 ? (
         <InventoryEmpty icon={<Gift size={34} weight="duotone" />} copy={emptyLabel} />
       ) : (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
           {items.map((item) => (
-            <LocalizedLink
-              key={item.id}
-              href={`/inventory/gifts/${encodeURIComponent(item.id)}`}
-              prefetch
-              onPointerEnter={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
-              onFocus={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
-              className={cn(
-                "flex flex-col overflow-hidden rounded-[14px] bg-surface transition hover:bg-surface-hover",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              )}
-            >
-              <div className="relative aspect-square bg-surface-elevated">
-                <CatalogMediaImage
-                  src={item.preview_url || item.thumb_url || ""}
-                  variant="gift"
-                  fit="contain"
-                  className="h-full w-full"
-                  imgClassName="p-4"
-                  loading="lazy"
-                />
-              </div>
-              <div className="flex flex-col gap-0.5 px-3 py-2.5">
-                <p className="truncate text-sm font-semibold text-foreground">{item.title}</p>
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  {item.star_count} ★
-                </p>
-              </div>
-            </LocalizedLink>
+            <InventoryGiftCard key={item.id} item={item} />
           ))}
           {loadingMore ? (
             <>
-              <Skeleton className="aspect-square rounded-[14px]" />
-              <Skeleton className="aspect-square rounded-[14px]" />
+              <Skeleton className="aspect-[5/6] w-full rounded-[14px]" />
+              <Skeleton className="aspect-[5/6] w-full rounded-[14px]" />
             </>
           ) : null}
           <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
         </div>
       )}
     </>
+  );
+}
+
+/** Same chrome as catalog `/gifts` — inventory shows stars instead of fiat price. */
+function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
+  const thumb = ensureHttpsMediaUrl(item.thumb_url) || ensureHttpsMediaUrl(item.preview_url) || "";
+  const preview = ensureHttpsMediaUrl(item.preview_url) || thumb;
+  const imageSrcSet =
+    thumb && preview && thumb !== preview ? `${thumb} 128w, ${preview} 512w` : undefined;
+
+  return (
+    <LocalizedLink
+      href={`/inventory/gifts/${encodeURIComponent(item.id)}`}
+      prefetch
+      onPointerEnter={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
+      onFocus={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
+      className={cn(
+        "flex aspect-[5/6] flex-col items-center justify-center gap-2 rounded-[14px] bg-surface p-3 lg:gap-3 lg:p-4",
+        "transition hover:bg-surface-hover",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      )}
+    >
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+        <CatalogMediaImage
+          src={preview}
+          fallbackSrc={thumb}
+          srcSet={imageSrcSet}
+          sizes="(min-width: 1024px) 170px, 34vw"
+          variant="gift"
+          fit="contain"
+          surface={false}
+          className="aspect-square h-auto w-[68%] rounded-lg bg-transparent"
+          loading="lazy"
+        />
+      </div>
+      <div className="flex w-full flex-col items-center gap-0.5 text-center lg:gap-1">
+        <span className="w-full truncate text-xs font-medium text-muted-foreground lg:text-sm">
+          {item.title}
+        </span>
+        <span className="text-sm font-semibold tabular-nums text-foreground lg:text-base">
+          {item.star_count} ★
+        </span>
+      </div>
+    </LocalizedLink>
   );
 }
 

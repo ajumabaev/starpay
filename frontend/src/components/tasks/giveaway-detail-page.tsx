@@ -10,6 +10,7 @@ import { GiveawayEntryBottomDock } from "@/components/tasks/giveaway-entry-botto
 import { GiveawayEntryPanel } from "@/components/tasks/giveaway-entry-panel";
 import { GiveawayPrizesSectionHeader } from "@/components/tasks/giveaway-prizes-section-header";
 import { GiveawayPrizeTile } from "@/components/tasks/giveaway-prize-tile";
+import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
@@ -19,6 +20,8 @@ import {
   formatGiveawayTimeLeft,
   GIVEAWAY_TOP_PARTICIPANTS_MAX,
   resolveGiveawayTopParticipantsCount,
+  sortGiveawayWinnersByDrawOrder,
+  type GiveawayWinner,
 } from "@/lib/giveaways";
 import { useGiveawayEnter } from "@/lib/hooks/use-giveaway-enter";
 import { useGiveawayDetail } from "@/lib/hooks/use-giveaway-detail";
@@ -28,6 +31,43 @@ import { formatInteger } from "@/lib/numbers";
 
 const PRIZE_PREVIEW_COUNT = 9;
 const PARTICIPANT_PREVIEW_COUNT = 10;
+
+function GiveawayWinnerPrizeThumb({ winner }: { winner: GiveawayWinner }) {
+  const preview = winner.prize_preview_url || winner.prize_thumb_url;
+  const thumb =
+    winner.prize_thumb_url && winner.prize_thumb_url !== preview ? winner.prize_thumb_url : undefined;
+
+  return (
+    <div
+      className={cn(
+        "relative size-[46.4px] shrink-0 overflow-hidden rounded-[10px]",
+        "border border-border/55 bg-surface",
+      )}
+      aria-hidden
+    >
+      {preview ? (
+        <CatalogMediaImage
+          src={preview}
+          fallbackSrc={thumb}
+          alt=""
+          variant="gift"
+          fit="contain"
+          className="absolute inset-0 h-full w-full p-1"
+          imgClassName="h-full w-full object-contain"
+          sizes="46px"
+          loading="lazy"
+          reveal={false}
+          surface={false}
+          fallback={<Gift size={18} weight="fill" className="text-muted-foreground" aria-hidden />}
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center p-1">
+          <Gift size={18} weight="fill" className="text-muted-foreground" aria-hidden />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function StatColumn({
   icon,
@@ -86,13 +126,13 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
   const availableTickets = ticketsQuery.data?.available ?? 0;
   const cannotAffordMin = availableTickets < minTickets;
   const insufficient = cannotAffordMin || ticketCount > availableTickets;
-  const incrementDisabled = cannotAffordMin || ticketCount >= availableTickets;
 
   const yourTicketsInGiveaway = detail?.your_tickets ?? 0;
 
   const entryLabels = useMemo(
     () => ({
       giveawaysYourBalance: t.giveawaysYourBalance,
+      giveawaysTicketQuantity: t.quantity,
       giveawaysEnter: t.giveawaysEnter,
       giveawaysOneTicketOneChance: t.giveawaysOneTicketOneChance,
       giveawaysTicketsInGiveaway: t.giveawaysTicketsInGiveaway,
@@ -155,6 +195,12 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
     return list.slice(0, limit);
   }, [detail, showAllParticipants, topParticipantsCount]);
 
+  const winnersByDrawOrder = useMemo(() => {
+    const rows = detail?.winners;
+    if (!rows?.length) return [];
+    return sortGiveawayWinnersByDrawOrder(rows);
+  }, [detail?.winners]);
+
   if (detailQuery.loading && !detail) {
     return (
       <PageContainer className="flex flex-col gap-3">
@@ -191,13 +237,13 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
           value={formatInteger(detail.participant_count)}
           label={t.giveawaysDetailParticipants}
         />
-        <div className="w-px shrink-0 self-stretch bg-border/60" aria-hidden />
+        <div className="my-3 w-px shrink-0 self-stretch bg-border/60" aria-hidden />
         <StatColumn
           icon={<Gift size={20} weight="regular" className="text-primary" aria-hidden />}
           value={formatInteger(detail.prize_count)}
           label={t.giveawaysDetailPrizes}
         />
-        <div className="w-px shrink-0 self-stretch bg-border/60" aria-hidden />
+        <div className="my-3 w-px shrink-0 self-stretch bg-border/60" aria-hidden />
         <StatColumn
           icon={<Clock size={20} weight="regular" className="text-amber-400" aria-hidden />}
           value={
@@ -239,7 +285,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         </div>
       </div>
 
-      {completed && detail.prize_count > 0 && detail.winners && detail.winners.length > 0 ? (
+      {completed && detail.prize_count > 0 && winnersByDrawOrder.length > 0 ? (
         <div className="rounded-[16px] bg-surface p-4">
           <div className="mb-3 flex min-w-0 items-center gap-2">
             <Trophy size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
@@ -256,7 +302,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
-            {detail.winners.map((winner, index) => (
+            {winnersByDrawOrder.map((winner, index) => (
               <LeaderboardMetricRow
                 key={winner.id}
                 index={index}
@@ -264,8 +310,9 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
                 density="relaxed"
                 name={winner.name}
                 photoUrl={winner.photo_url}
-                chipValue={winner.prize_title}
+                isMe={user != null && winner.user_id != null && Number(winner.user_id) === Number(user.id)}
                 chipTitle={winner.prize_title}
+                chipSlot={<GiveawayWinnerPrizeThumb winner={winner} />}
               />
             ))}
           </div>
@@ -280,10 +327,8 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
             ticketCount={ticketCount}
             minTickets={minTickets}
             insufficient={insufficient}
-            incrementDisabled={incrementDisabled}
             ticketsInGiveaway={yourTicketsInGiveaway}
-            onDecrement={() => setTicketCount((n) => Math.max(minTickets, n - 1))}
-            onIncrement={() => setTicketCount((n) => n + 1)}
+            onTicketCountChange={setTicketCount}
             onEnter={handleEnter}
             entering={submitting}
           />
@@ -338,6 +383,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
                 density="compact"
                 name={row.name}
                 photoUrl={row.photo_url}
+                isMe={user != null && row.user_id != null && Number(row.user_id) === Number(user.id)}
                 chipValue={formatGiveawayCompactCount(row.tickets)}
                 chipTitle={formatInteger(row.tickets)}
                 chipIcon={
@@ -364,10 +410,8 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         ticketCount={ticketCount}
         minTickets={minTickets}
         insufficient={insufficient}
-        incrementDisabled={incrementDisabled}
-        ticketsInGiveaway={yourTicketsInGiveaway}
-        onDecrement={() => setTicketCount((n) => Math.max(minTickets, n - 1))}
-        onIncrement={() => setTicketCount((n) => n + 1)}
+            ticketsInGiveaway={yourTicketsInGiveaway}
+        onTicketCountChange={setTicketCount}
         onEnter={handleEnter}
         entering={submitting}
       />

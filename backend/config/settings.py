@@ -248,9 +248,9 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.prize_leaderboard_notifications_task",
         "schedule": 300.0,
     },
-    "draw-due-giveaways-every-minute": {
+    "draw-due-giveaways-every-30-sec": {
         "task": "apps.core.tasks.draw_due_giveaways_task",
-        "schedule": 60.0,
+        "schedule": 30.0,
     },
 }
 CELERY_TASK_ROUTES = {

@@ -30,6 +30,7 @@ import {
   inventoryHistoryAmountTone,
   inventoryHistoryDetailRows,
   inventoryHistoryIsFailed,
+  inventoryHistoryOperationDisplayId,
   inventoryHistoryOperationLabelKey,
   inventoryHistoryOpStatus,
   inventoryHistoryPriceStars,
@@ -296,6 +297,7 @@ export function InventoryHistoryDetailSheet({
   const detailRows = inventoryHistoryDetailRows(event);
   const status = inventoryHistoryOpStatus(event);
   const statusLabel = t[inventoryHistoryStatusLabelKey(status)] || status;
+  const operationId = inventoryHistoryOperationDisplayId(event);
 
   return (
     <ActionSheet open={open} onClose={onClose} title={operationTitle} headerless>
@@ -307,7 +309,7 @@ export function InventoryHistoryDetailSheet({
         <div className="divide-y divide-border-subtle">
           <DetailRow
             label={t.balanceOpOperationId}
-            value={<CopyableIdValue value={event.id} ariaLabel={t.balanceOpOperationId} t={t} />}
+            value={<CopyableIdValue value={operationId} ariaLabel={t.balanceOpOperationId} t={t} />}
           />
           <DetailRow
             label={t.balanceOpDate}

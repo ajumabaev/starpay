@@ -4,7 +4,6 @@ import { useLayoutEffect, useRef } from "react";
 import { useSyncExternalStore } from "react";
 
 import { GiveawayEntryPanel, type GiveawayEntryPanelLabels } from "@/components/tasks/giveaway-entry-panel";
-import { useVirtualKeyboardOpen } from "@/lib/hooks/use-virtual-keyboard";
 import { getActiveOverlayHidesNav, subscribeOverlay } from "@/lib/overlay-store";
 import {
   setGiveawayEntryDockActive,
@@ -19,22 +18,18 @@ type Props = {
   ticketCount: number;
   minTickets: number;
   insufficient: boolean;
-  incrementDisabled?: boolean;
   ticketsInGiveaway?: number;
-  onDecrement: () => void;
-  onIncrement: () => void;
+  onTicketCountChange: (count: number) => void;
   onEnter?: () => void;
   entering?: boolean;
 };
 
-function useDockChromeHidden() {
-  const overlay = useSyncExternalStore(
+function useDockOverlayHidden() {
+  return useSyncExternalStore(
     subscribeOverlay,
     () => getActiveOverlayHidesNav(),
     () => false,
   );
-  const keyboard = useVirtualKeyboardOpen();
-  return overlay || keyboard;
 }
 
 export function GiveawayEntryBottomDock({
@@ -44,15 +39,13 @@ export function GiveawayEntryBottomDock({
   ticketCount,
   minTickets,
   insufficient,
-  incrementDisabled,
   ticketsInGiveaway,
-  onDecrement,
-  onIncrement,
+  onTicketCountChange,
   onEnter,
   entering,
 }: Props) {
   const frameRef = useRef<HTMLElement>(null);
-  const hidden = useDockChromeHidden();
+  const hidden = useDockOverlayHidden();
 
   useLayoutEffect(() => {
     setGiveawayEntryDockActive(active && !hidden);
@@ -88,8 +81,9 @@ export function GiveawayEntryBottomDock({
   return (
     <nav
       ref={frameRef}
+      data-starpay-keyboard-keep-chrome
       className={cn(
-        "starpay-fixed-frame starpay-keyboard-hide fixed z-40 shrink-0 lg:hidden",
+        "starpay-fixed-frame fixed z-40 shrink-0 lg:hidden",
         "bottom-[var(--mobile-bottom-nav-offset)] left-[calc(2*var(--space-page-x))] right-[calc(2*var(--space-page-x))]",
         "rounded-[20px] border border-border/55 bg-surface p-4 shadow-[var(--nav-float-shadow)]",
       )}
@@ -102,10 +96,8 @@ export function GiveawayEntryBottomDock({
         ticketCount={ticketCount}
         minTickets={minTickets}
         insufficient={insufficient}
-        incrementDisabled={incrementDisabled}
         ticketsInGiveaway={ticketsInGiveaway}
-        onDecrement={onDecrement}
-        onIncrement={onIncrement}
+        onTicketCountChange={onTicketCountChange}
         onEnter={onEnter}
         entering={entering}
       />

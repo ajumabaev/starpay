@@ -37,6 +37,7 @@ export const GIVEAWAY_TOP_PARTICIPANTS_MAX = 100;
 
 export type GiveawayParticipant = {
   rank: number;
+  user_id?: number;
   name: string;
   photo_url?: string;
   tickets: number;
@@ -44,9 +45,14 @@ export type GiveawayParticipant = {
 
 export type GiveawayWinner = {
   id: string;
+  /** Persisted prize draw order from the backend (1 = first trigger, 2 = second, …). */
+  place: number;
+  user_id?: number;
   name: string;
   photo_url?: string;
   prize_title: string;
+  prize_preview_url?: string | null;
+  prize_thumb_url?: string | null;
 };
 
 export type GiveawayDetail = GiveawayListItem & {
@@ -73,6 +79,15 @@ export function resolveGiveawayTopParticipantsCount(
 export type GiveawaysListResponse = {
   items: GiveawayListItem[];
 };
+
+/** Server-stored draw sequence only — not a client-side shuffle. */
+export function sortGiveawayWinnersByDrawOrder(winners: GiveawayWinner[]): GiveawayWinner[] {
+  return [...winners].sort((a, b) => {
+    const byPlace = (a.place ?? 0) - (b.place ?? 0);
+    if (byPlace !== 0) return byPlace;
+    return a.id.localeCompare(b.id);
+  });
+}
 
 export type GiveawayScopeFilter = "all" | "mine";
 export type GiveawaySortFilter = "date" | "pool";

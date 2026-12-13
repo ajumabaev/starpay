@@ -1,13 +1,16 @@
 "use client";
 
 import { Minus, Plus, Ticket } from "@phosphor-icons/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/cn";
-import { formatInteger } from "@/lib/numbers";
+import { applyIntegerInput, formatInteger, stripGrouping } from "@/lib/numbers";
 
 export type GiveawayEntryPanelLabels = {
   giveawaysYourBalance: string;
+  /** Accessible name for the ticket quantity field. */
+  giveawaysTicketQuantity?: string;
   giveawaysEnter: string;
   giveawaysOneTicketOneChance: string;
   /** `{count}` replaced with ticket count in this giveaway. */
@@ -20,15 +23,16 @@ type Props = {
   ticketCount: number;
   minTickets: number;
   insufficient: boolean;
-  onDecrement: () => void;
-  onIncrement: () => void;
+  onTicketCountChange: (count: number) => void;
   onEnter?: () => void;
   entering?: boolean;
-  /** Disable + when count reaches available ticket balance. */
-  incrementDisabled?: boolean;
   ticketsInGiveaway?: number;
   className?: string;
 };
+
+function clampTicketQty(n: number, min: number, max: number): number {
+  return Math.min(Math.max(Math.floor(n), min), max);
+}
 
 export function GiveawayEntryPanel({
   labels,
@@ -36,19 +40,107 @@ export function GiveawayEntryPanel({
   ticketCount,
   minTickets,
   insufficient,
-  onDecrement,
-  onIncrement,
+  onTicketCountChange,
   onEnter,
   entering = false,
-  incrementDisabled = false,
   ticketsInGiveaway = 0,
   className,
 }: Props) {
   const stepperLocked = availableTickets < minTickets;
   const quantityUnavailable = stepperLocked || entering;
+  const maxTickets = stepperLocked ? minTickets : Math.max(minTickets, availableTickets);
   const displayCount = stepperLocked ? minTickets : ticketCount;
-  const minusDisabled = quantityUnavailable || ticketCount <= minTickets;
-  const plusDisabled = quantityUnavailable || incrementDisabled;
+
+  const [qtyEditing, setQtyEditing] = useState(false);
+  const [qtyDraft, setQtyDraft] = useState("");
+  const qtyAnchorRef = useRef(displayCount);
+
+  const draftDigits = qtyEditing ? stripGrouping(qtyDraft) : "";
+  const draftEmpty = qtyEditing && draftDigits.length === 0;
+
+  let stepBase = displayCount;
+  if (qtyEditing) {
+    if (!draftEmpty) {
+      const n = Number(draftDigits);
+      if (Number.isFinite(n) && n >= minTickets && n <= maxTickets) {
+        stepBase = Math.floor(n);
+      } else {
+        stepBase = qtyAnchorRef.current;
+      }
+    } else {
+      stepBase = qtyAnchorRef.current;
+    }
+  }
+
+  const minusDisabled =
+    quantityUnavailable || draftEmpty || stepBase <= minTickets;
+  const plusDisabled =
+    quantityUnavailable || draftEmpty || stepBase >= maxTickets;
+
+  useEffect(() => {
+    if (qtyEditing) return;
+    qtyAnchorRef.current = displayCount;
+    setQtyDraft("");
+  }, [qtyEditing, displayCount]);
+
+  const pushTicketCount = useCallback(
+    (next: number) => {
+      const clamped = clampTicketQty(next, minTickets, maxTickets);
+      qtyAnchorRef.current = clamped;
+      if (clamped !== ticketCount) {
+        onTicketCountChange(clamped);
+      }
+      return clamped;
+    },
+    [minTickets, maxTickets, onTicketCountChange, ticketCount],
+  );
+
+  const stepTicketCount = useCallback(
+    (delta: number) => {
+      const next = pushTicketCount(stepBase + delta);
+      if (qtyEditing) {
+        setQtyDraft(formatInteger(next));
+      }
+    },
+    [pushTicketCount, qtyEditing, stepBase],
+  );
+
+  const commitQtyDraft = useCallback(() => {
+    const trimmed = stripGrouping(qtyDraft).trim();
+    if (!trimmed) {
+      pushTicketCount(minTickets);
+    } else {
+      const parsed = Number(trimmed);
+      pushTicketCount(Number.isFinite(parsed) ? parsed : minTickets);
+    }
+    setQtyEditing(false);
+    setQtyDraft("");
+  }, [minTickets, pushTicketCount, qtyDraft]);
+
+  const onQtyFocus = useCallback(() => {
+    if (quantityUnavailable) return;
+    const start = displayCount;
+    qtyAnchorRef.current = start;
+    setQtyDraft(formatInteger(start));
+    setQtyEditing(true);
+  }, [displayCount, quantityUnavailable]);
+
+  const onQtyChange = useCallback(
+    (raw: string) => {
+      const next = coerceTicketQtyDraft(raw, minTickets, maxTickets);
+      if (next === null) return;
+      setQtyDraft(next);
+      const digits = stripGrouping(next);
+      if (!digits) return;
+      const n = Number(digits);
+      if (Number.isFinite(n) && n >= minTickets && n <= maxTickets) {
+        pushTicketCount(n);
+      }
+    },
+    [maxTickets, minTickets, pushTicketCount],
+  );
+
+  const qtyInputValue = qtyEditing ? qtyDraft : formatInteger(displayCount);
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>
@@ -75,7 +167,7 @@ export function GiveawayEntryPanel({
       <div className="flex w-full items-center gap-2">
         <div
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 transition-opacity",
+            "flex min-w-0 flex-1 items-center gap-2",
             quantityUnavailable && "pointer-events-none",
             entering && "opacity-60",
             stepperLocked && !entering && "opacity-40",
@@ -85,7 +177,7 @@ export function GiveawayEntryPanel({
             type="button"
             aria-label="-"
             disabled={minusDisabled}
-            onClick={onDecrement}
+            onClick={() => stepTicketCount(-1)}
             className={cn(
               "flex h-11 w-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-foreground transition",
               "disabled:opacity-40",
@@ -100,13 +192,37 @@ export function GiveawayEntryPanel({
               "shadow-[0_0_0_1px_color-mix(in_srgb,var(--border)_50%,transparent)]",
             )}
           >
-            <p className="text-xl font-semibold tabular-nums text-foreground">{displayCount}</p>
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              aria-label={labels.giveawaysTicketQuantity || labels.giveawaysEnter}
+              disabled={quantityUnavailable}
+              value={qtyInputValue}
+              onFocus={onQtyFocus}
+              onChange={(e) => onQtyChange(e.target.value)}
+              onBlur={() => {
+                if (qtyEditing) commitQtyDraft();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitQtyDraft();
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              className={cn(
+                "w-full min-w-0 bg-transparent p-0 text-center text-xl font-semibold tabular-nums text-foreground",
+                "outline-none ring-0 focus:outline-none focus:ring-0",
+                quantityUnavailable && "cursor-not-allowed",
+              )}
+            />
           </div>
           <button
             type="button"
             aria-label="+"
             disabled={plusDisabled}
-            onClick={onIncrement}
+            onClick={() => stepTicketCount(1)}
             className={cn(
               "flex h-11 w-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-foreground transition",
               "disabled:opacity-40",
@@ -140,4 +256,33 @@ export function GiveawayEntryPanel({
       </div>
     </div>
   );
+}
+
+/**
+ * Integer qty field: allow empty while editing; block values &gt; max and values below min
+ * (unless digits are still a prefix of something in [min, max]). Returns null = reject keystroke.
+ */
+function coerceTicketQtyDraft(raw: string, min: number, max: number): string | null {
+  const formatted = applyIntegerInput(raw);
+  const digits = stripGrouping(formatted);
+  if (!digits) return "";
+  const n = Number(digits);
+  if (!Number.isFinite(n)) return null;
+  if (min >= 1 && n === 0) return null;
+  if (n > max) return null;
+  if (n >= min) return formatted;
+  if (ticketQtyPrefixMayReachRange(digits, min, max)) return formatted;
+  return null;
+}
+
+function ticketQtyPrefixMayReachRange(digits: string, min: number, max: number): boolean {
+  const maxLen = String(max).length;
+  const padEnd = maxLen - digits.length;
+  if (padEnd < 0) return false;
+  for (let pad = 0; pad <= padEnd; pad += 1) {
+    const lo = Number(digits + "0".repeat(pad));
+    const hi = Number(digits + "9".repeat(pad));
+    if (hi >= min && lo <= max) return true;
+  }
+  return false;
 }

@@ -1032,7 +1032,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
 
   if (pathname === "/giveaway/tickets" && method === "GET") {
     return {
-      available: 12,
+      available: 0,
       lifetime_earned: 24,
       spend_remainder_uzs: "1200.00",
       threshold_uzs: "5000.00",
@@ -1120,19 +1120,29 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
 
   if (pathname.startsWith("/giveaways/") && method === "GET") {
     const id = decodeURIComponent(pathname.replace(/^\/giveaways\//, ""));
+    const mockMeParticipantName =
+      `${MOCK_ME.telegram_first_name} ${MOCK_ME.telegram_last_name}`.trim() ||
+      MOCK_ME.telegram_username;
     const mockTopParticipants = (total: number) => {
       const cap = Math.max(0, Math.min(total, 100));
       const base = [
-        { rank: 1, name: "Lunar Sphinx", tickets: 13_700, photo_url: MOCK_ME.avatar_url },
-        { rank: 2, name: "Opal Nomad 346", tickets: 8_300, photo_url: MOCK_ME.avatar_url },
-        { rank: 3, name: "Fancy Badger", tickets: 6_700, photo_url: "" },
-        { rank: 4, name: "ik***v6", tickets: 5_200, photo_url: "" },
-        { rank: 5, name: "ph***sd", tickets: 4_900, photo_url: "" },
-        { rank: 6, name: "Nova Rider", tickets: 4_400, photo_url: "" },
-        { rank: 7, name: "Mint Cloud", tickets: 3_900, photo_url: "" },
-        { rank: 8, name: "tg***88", tickets: 3_500, photo_url: "" },
-        { rank: 9, name: "Star Hopper", tickets: 3_100, photo_url: "" },
-        { rank: 10, name: "Zen Fox", tickets: 2_800, photo_url: "" },
+        {
+          rank: 1,
+          user_id: MOCK_ME.id,
+          name: mockMeParticipantName,
+          tickets: 15_400,
+          photo_url: MOCK_ME.avatar_url,
+        },
+        { rank: 2, name: "Lunar Sphinx", tickets: 13_700, photo_url: "" },
+        { rank: 3, name: "Opal Nomad 346", tickets: 8_300, photo_url: "" },
+        { rank: 4, name: "Fancy Badger", tickets: 6_700, photo_url: "" },
+        { rank: 5, name: "ik***v6", tickets: 5_200, photo_url: "" },
+        { rank: 6, name: "ph***sd", tickets: 4_900, photo_url: "" },
+        { rank: 7, name: "Nova Rider", tickets: 4_400, photo_url: "" },
+        { rank: 8, name: "Mint Cloud", tickets: 3_900, photo_url: "" },
+        { rank: 9, name: "tg***88", tickets: 3_500, photo_url: "" },
+        { rank: 10, name: "Star Hopper", tickets: 3_100, photo_url: "" },
+        { rank: 11, name: "Zen Fox", tickets: 2_800, photo_url: "" },
       ];
       if (cap <= base.length) return base.slice(0, cap);
       const out = [...base];
@@ -1147,7 +1157,12 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       return out;
     };
     const prizeCatalog = [
-      { id: "p1", title: "Pool Float", pattern_color: "#E8953D" },
+      {
+        id: "p1",
+        title: "Pool Float",
+        pattern_color: "#E8953D",
+        thumb_url: "/api/nfts/demo-owned-star/preview-image",
+      },
       { id: "p2", title: "Lunar Snake", pattern_color: "#7EC8E8" },
       { id: "p3", title: "Pool Float", pattern_color: "#B8845E" },
       { id: "p4", title: "Lunar Snake", pattern_color: "#6B9AC4" },
@@ -1192,21 +1207,33 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       winners: [
         {
           id: "w1",
-          name: "Lunar Sphinx",
+          place: 1,
+          user_id: MOCK_ME.id,
+          name: mockMeParticipantName,
           photo_url: MOCK_ME.avatar_url,
           prize_title: "Pool Float",
+          prize_thumb_url: prizeCatalog[0].thumb_url,
+          prize_preview_url: prizeCatalog[0].thumb_url,
         },
         {
           id: "w2",
+          place: 2,
+          user_id: 90210,
           name: "Opal Nomad 346",
-          photo_url: MOCK_ME.avatar_url,
+          photo_url: "",
           prize_title: "Lunar Snake",
+          prize_thumb_url: prizeCatalog[1].thumb_url ?? null,
+          prize_preview_url: prizeCatalog[1].thumb_url ?? null,
         },
         {
           id: "w3",
-          name: "Fancy Badger",
+          place: 3,
+          user_id: 77102,
+          name: "Lunar Sphinx",
           photo_url: "",
           prize_title: "Jelly Bunny",
+          prize_thumb_url: prizeCatalog[6].thumb_url ?? null,
+          prize_preview_url: prizeCatalog[6].thumb_url ?? null,
         },
       ],
     };
@@ -1995,6 +2022,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     const events = [
       {
         id: "evt-1",
+        number: 10_401,
         slug: owned.slug,
         kind: "deposited",
         status: "completed",
@@ -2006,6 +2034,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       {
         id: "evt-2",
+        number: 10_402,
         slug: owned.slug,
         kind: "listed",
         status: "completed",
@@ -2017,10 +2046,11 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       {
         id: "evt-3",
+        number: 10_403,
         slug: owned.slug,
         kind: "sold",
         status: "completed",
-        payload: { price_stars: 12_500, order_id: "ord-demo-1" },
+        payload: { price_stars: 12_500, order_id: "ord-demo-1", order_number: 88_201 },
         created_at: iso(-86_400_000),
         title: owned.title,
         name: owned.name,
@@ -2028,10 +2058,11 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       {
         id: "evt-4",
+        number: 10_404,
         slug: "demo-catalog-star",
         kind: "bought",
         status: "completed",
-        payload: { price_stars: 9800, order_id: "ord-demo-2" },
+        payload: { price_stars: 9800, order_id: "ord-demo-2", order_number: 88_202 },
         created_at: iso(-43_200_000),
         title: "Demo Star",
         name: "Demo Star #1",
@@ -2039,6 +2070,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       {
         id: "evt-5",
+        number: 10_405,
         slug: owned.slug,
         kind: "sold",
         status: "failed",
@@ -2050,6 +2082,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
       },
       {
         id: "evt-6",
+        number: 10_406,
         slug: owned.slug,
         kind: "missing",
         status: "failed",

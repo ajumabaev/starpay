@@ -15,6 +15,30 @@ from .models import (
     UserPremiumEvent,
     UserPremiumGrant,
 )
+from .numbering import LOCK_INVENTORY_HISTORY_EVENT, create_with_unique_number
+
+
+def next_inventory_history_event_number() -> int:
+    """Next global inventory-history operation number (NFT + gift + premium)."""
+    from .numbering import advisory_xact_lock
+
+    advisory_xact_lock(LOCK_INVENTORY_HISTORY_EVENT)
+    peak = 0
+    for model in (UserNftEvent, UserGiftEvent, UserPremiumEvent):
+        last = model.objects.order_by("-number").values_list("number", flat=True).first()
+        if last and int(last) > peak:
+            peak = int(last)
+    return peak + 1
+
+
+def create_inventory_history_event(model, **fields):
+    """Create a timeline row with a unique public operation number."""
+    return create_with_unique_number(
+        lock_key=LOCK_INVENTORY_HISTORY_EVENT,
+        allocate=next_inventory_history_event_number,
+        create=lambda num: model.objects.create(number=num, **fields),
+        label=model.__name__,
+    )
 
 
 def _gift_title(row: UserGift, *, locale: str = "en") -> str:
@@ -47,7 +71,8 @@ def record_gift_event(
         else:
             status = "completed"
         base["status"] = status
-    return UserGiftEvent.objects.create(
+    return create_inventory_history_event(
+        UserGiftEvent,
         user=user,
         user_gift=user_gift,
         gift_row_id=user_gift.id,
@@ -113,7 +138,8 @@ def record_premium_event(
         else:
             status = "completed"
         base["status"] = status
-    return UserPremiumEvent.objects.create(
+    return create_inventory_history_event(
+        UserPremiumEvent,
         user=user,
         grant=grant,
         grant_row_id=grant.id,
@@ -145,6 +171,7 @@ def gift_event_to_api_dict(event: UserGiftEvent, *, locale: str = "en") -> dict[
         name = _gift_title(row, locale=locale)
     return {
         "id": str(event.id),
+        "number": int(event.number or 0) or None,
         "item_type": "gift",
         "ref_id": str(event.gift_row_id),
         "slug": (event.catalog_gift_id or name or str(event.gift_row_id))[:128],
@@ -169,6 +196,7 @@ def premium_event_to_api_dict(event: UserPremiumEvent) -> dict[str, Any]:
     label = f"{months}m"
     return {
         "id": str(event.id),
+        "number": int(event.number or 0) or None,
         "item_type": "premium",
         "ref_id": str(event.grant_row_id),
         "slug": label,
