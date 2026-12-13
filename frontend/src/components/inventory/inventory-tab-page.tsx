@@ -477,9 +477,7 @@ function OwnedPremium({
       {items.map((item) => (
         <PremiumGrantCard
           key={item.id}
-          item={item}
           label={premiumPeriodLabel(t, item.premium_months)}
-          sourceLabel={item.source === "prize" ? t.productPremium : item.source}
         />
       ))}
       {loadingMore ? <Skeleton className="aspect-[4/3] rounded-[14px]" /> : null}
@@ -488,30 +486,18 @@ function OwnedPremium({
   );
 }
 
-function PremiumGrantCard({
-  item,
-  label,
-  sourceLabel,
-}: {
-  item: InventoryPremiumGrant;
-  label: string;
-  sourceLabel: string;
-}) {
+function PremiumGrantCard({ label }: { label: string }) {
   return (
-    <article
-      className={cn(
-        "flex flex-col overflow-hidden rounded-[14px] bg-surface p-4",
-        item.status === "redeeming" && "opacity-80",
-      )}
-    >
+    <article className="flex items-center gap-3 overflow-hidden rounded-[14px] bg-surface p-4">
       <span
-        className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-surface-elevated text-primary"
+        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
         aria-hidden
       >
         <Crown size={26} weight="fill" />
       </span>
-      <p className="truncate text-sm font-semibold text-foreground">{label}</p>
-      <p className="mt-1 text-[11px] font-medium text-muted-foreground">{sourceLabel}</p>
+      <p className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-foreground">
+        {label}
+      </p>
     </article>
   );
 }
@@ -559,7 +545,7 @@ function OwnedGifts({
   );
 }
 
-/** Same chrome as catalog `/gifts` — inventory shows stars instead of fiat price. */
+/** Same chrome as catalog `/gifts` — title only under preview (no price). */
 function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
   const thumb = ensureHttpsMediaUrl(item.thumb_url) || ensureHttpsMediaUrl(item.preview_url) || "";
   const preview = ensureHttpsMediaUrl(item.preview_url) || thumb;
@@ -573,7 +559,7 @@ function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
       onPointerEnter={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
       onFocus={() => writeQueryCache(`inventory:gift:${item.id}`, item)}
       className={cn(
-        "flex aspect-[5/6] flex-col items-center justify-center gap-2 rounded-[14px] bg-surface p-3 lg:gap-3 lg:p-4",
+        "flex aspect-[5/6] flex-col items-center justify-between gap-2 rounded-[14px] bg-surface p-3 lg:gap-3 lg:p-4",
         "transition hover:bg-surface-hover",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       )}
@@ -591,14 +577,9 @@ function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
           loading="lazy"
         />
       </div>
-      <div className="flex w-full flex-col items-center gap-0.5 text-center lg:gap-1">
-        <span className="w-full truncate text-xs font-medium text-muted-foreground lg:text-sm">
-          {item.title}
-        </span>
-        <span className="text-sm font-semibold tabular-nums text-foreground lg:text-base">
-          {item.star_count} ★
-        </span>
-      </div>
+      <span className="w-full truncate text-center text-xs font-medium text-muted-foreground lg:text-sm">
+        {item.title}
+      </span>
     </LocalizedLink>
   );
 }

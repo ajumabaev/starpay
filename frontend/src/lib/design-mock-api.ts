@@ -47,7 +47,7 @@ const MOCK_ME = {
   privacy_show_purchases_nft: true,
   referral_code: "STARDEMO",
   reward_stars: "125",
-  inventory_premium_unlocked: false,
+  inventory_premium_unlocked: true,
   avatar_url: "/api/users/1/avatar?v=demo",
   onboarding_pages_visited: [] as string[],
   onboarding_elements_seen: [] as string[],
@@ -496,6 +496,173 @@ function mockLandingStarsRow(quantity: number) {
     amount_fiat: String(sale),
     amount_fiat_before_discount: String(retail),
     ...(pct > 0 ? { volume_discount_percent: String(pct) } : {}),
+  };
+}
+
+/** User inventory → Gifts tab (design / dev mock). */
+const MOCK_INVENTORY_GIFTS = [
+  {
+    id: "inv-gift-1",
+    gift_id: "DeliciousCake-12345",
+    title: "Delicious Cake",
+    star_count: 50,
+    source: "giveaway",
+    status: "in_inventory",
+    is_animated: true,
+    thumb_url: "/api/gifts/5170233102089322756/thumb",
+    preview_url: "/api/nfts/demo-jelly-bunny/preview-image",
+    created_at: iso(-2_592_000_000),
+  },
+  {
+    id: "inv-gift-2",
+    gift_id: "GreenStar-12345",
+    title: "Green Star",
+    star_count: 100,
+    source: "spend_gift",
+    status: "in_inventory",
+    is_animated: false,
+    thumb_url: "/api/gifts/5170233102089322756/thumb",
+    preview_url: "/api/nfts/demo-owned-star/preview-image",
+    created_at: iso(-1_728_000_000),
+  },
+  {
+    id: "inv-gift-3",
+    gift_id: "BlueBerry-12345",
+    title: "Blueberry",
+    star_count: 150,
+    source: "giveaway",
+    status: "in_inventory",
+    is_animated: true,
+    thumb_url: "/api/nfts/demo-crystal-ball/preview-image",
+    preview_url: "/api/nfts/demo-crystal-ball/preview-image",
+    created_at: iso(-864_000_000),
+  },
+  {
+    id: "inv-gift-4",
+    gift_id: "Rocket-12345",
+    title: "Rocket",
+    star_count: 200,
+    source: "admin",
+    status: "in_inventory",
+    is_animated: true,
+    thumb_url: "/api/nfts/demo-jelly-bunny/preview-image",
+    preview_url: "/api/nfts/demo-jelly-bunny/preview-image",
+    created_at: iso(-432_000_000),
+  },
+  {
+    id: "inv-gift-5",
+    gift_id: "LunarSnake-mock",
+    title: "Lunar Snake",
+    star_count: 80,
+    source: "giveaway",
+    status: "in_inventory",
+    is_animated: false,
+    preview_url: "/api/nfts/demo-owned-star/preview-image",
+    created_at: iso(-172_800_000),
+  },
+  {
+    id: "inv-gift-6",
+    gift_id: "PoolFloat-mock",
+    title: "Pool Float",
+    star_count: 120,
+    source: "purchase",
+    status: "in_inventory",
+    is_animated: false,
+    preview_url: "/api/nfts/demo-crystal-ball/preview-image",
+    created_at: iso(-86_400_000),
+  },
+] as const;
+
+function mockInventoryGiftsPage(page: number, pageSize: number) {
+  const total = MOCK_INVENTORY_GIFTS.length;
+  const start = Math.max(0, (page - 1) * pageSize);
+  const items = MOCK_INVENTORY_GIFTS.slice(start, start + pageSize);
+  return {
+    page,
+    page_size: pageSize,
+    total,
+    items: [...items],
+    has_more: start + items.length < total,
+  };
+}
+
+function findMockInventoryGift(id: string) {
+  return MOCK_INVENTORY_GIFTS.find((row) => row.id === id) ?? null;
+}
+
+/** User inventory → Premium tab (design / dev mock). */
+const MOCK_INVENTORY_PREMIUM = [
+  {
+    id: "inv-prem-1",
+    premium_months: 12,
+    source: "prize",
+    status: "in_inventory",
+    metadata: { board: "weekly", rank: 1 },
+    created_at: iso(-2_592_000_000),
+    updated_at: iso(-2_592_000_000),
+  },
+  {
+    id: "inv-prem-2",
+    premium_months: 6,
+    source: "prize",
+    status: "in_inventory",
+    metadata: { board: "referral", rank: 3 },
+    created_at: iso(-1_728_000_000),
+    updated_at: iso(-1_728_000_000),
+  },
+  {
+    id: "inv-prem-3",
+    premium_months: 3,
+    source: "admin",
+    status: "in_inventory",
+    metadata: { note: "Support compensation" },
+    created_at: iso(-864_000_000),
+    updated_at: iso(-864_000_000),
+  },
+  {
+    id: "inv-prem-4",
+    premium_months: 12,
+    source: "prize",
+    status: "redeeming",
+    metadata: {},
+    created_at: iso(-432_000_000),
+    updated_at: iso(-3_600_000),
+  },
+  {
+    id: "inv-prem-5",
+    premium_months: 6,
+    source: "admin",
+    status: "in_inventory",
+    metadata: {},
+    created_at: iso(-172_800_000),
+    updated_at: iso(-172_800_000),
+  },
+  {
+    id: "inv-prem-6",
+    premium_months: 3,
+    source: "prize",
+    status: "in_inventory",
+    metadata: { board: "weekly", rank: 10 },
+    created_at: iso(-86_400_000),
+    updated_at: iso(-86_400_000),
+  },
+] as const;
+
+const MOCK_INVENTORY_PREMIUM_LIST = MOCK_INVENTORY_PREMIUM.filter(
+  (row) => row.status === "in_inventory",
+);
+
+function mockInventoryPremiumPage(page: number, pageSize: number) {
+  const total = MOCK_INVENTORY_PREMIUM_LIST.length;
+  const start = Math.max(0, (page - 1) * pageSize);
+  const items = MOCK_INVENTORY_PREMIUM_LIST.slice(start, start + pageSize);
+  return {
+    page,
+    page_size: pageSize,
+    total,
+    items: [...items],
+    has_more: start + items.length < total,
+    unlocked: MOCK_ME.inventory_premium_unlocked,
   };
 }
 
@@ -1796,6 +1963,38 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     } as T;
   }
 
+  if (pathname === "/inventory/gifts" && method === "GET") {
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 24);
+    return mockInventoryGiftsPage(page, pageSize) as T;
+  }
+
+  const inventoryGiftMatch = pathname.match(/^\/inventory\/gifts\/([^/]+)$/);
+  if (inventoryGiftMatch && method === "GET") {
+    const giftId = decodeURIComponent(inventoryGiftMatch[1]);
+    const row = findMockInventoryGift(giftId);
+    if (!row) {
+      throw new MockApiError("NOT_FOUND", "Gift not found", 404);
+    }
+    return { ...row } as T;
+  }
+
+  const inventoryGiftWithdrawMatch = pathname.match(/^\/inventory\/gifts\/([^/]+)\/withdraw$/);
+  if (inventoryGiftWithdrawMatch && method === "POST") {
+    const giftId = decodeURIComponent(inventoryGiftWithdrawMatch[1]);
+    const row = findMockInventoryGift(giftId);
+    if (!row) {
+      throw new MockApiError("NOT_FOUND", "Gift not found", 404);
+    }
+    return {
+      ...row,
+      status: "withdraw_pending",
+      recipient: String(body.recipient || "").replace(/^@/, ""),
+      anonymous: Boolean(body.anonymous),
+      message: String(body.message || ""),
+    } as T;
+  }
+
   if (pathname === "/spend-gifts" && method === "GET") {
     const baseGift = {
       star_count: 50,
@@ -2005,14 +2204,9 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   }
 
   if (pathname === "/inventory/premium" && method === "GET") {
-    return {
-      items: [],
-      page: 1,
-      page_size: 24,
-      total: 0,
-      has_more: false,
-      unlocked: MOCK_ME.inventory_premium_unlocked,
-    } as T;
+    const page = Number(query.get("page") || 1);
+    const pageSize = Number(query.get("page_size") || 24);
+    return mockInventoryPremiumPage(page, pageSize) as T;
   }
 
   if (pathname === "/inventory/history" && method === "GET") {

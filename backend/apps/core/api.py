@@ -1610,10 +1610,7 @@ def inventory_premium_list(request, page: int = 1, page_size: int = 24):
     qs = (
         UserPremiumGrant.objects.filter(
             user=user,
-            status__in=(
-                UserPremiumGrant.STATUS_IN_INVENTORY,
-                UserPremiumGrant.STATUS_REDEEMING,
-            ),
+            status=UserPremiumGrant.STATUS_IN_INVENTORY,
         )
         .order_by("-created_at", "-id")
     )
