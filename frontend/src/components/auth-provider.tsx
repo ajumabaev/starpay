@@ -212,10 +212,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [browserAvatarUrl, setBrowserAvatarUrl] = useState<string | null>(null);
   const [initDataPhotoUrl, setInitDataPhotoUrl] = useState<string | null>(() =>
-    readTelegramInitDataPhotoUrl({ bust: true }),
+    readTelegramInitDataPhotoUrl(),
   );
-  const syncInitDataPhotoUrl = useCallback(() => {
-    setInitDataPhotoUrl(readTelegramInitDataPhotoUrl({ bust: true }));
+  const syncInitDataPhotoUrl = useCallback((opts?: { bumpSvgCache?: boolean }) => {
+    setInitDataPhotoUrl(
+      readTelegramInitDataPhotoUrl(
+        opts?.bumpSvgCache ? { bust: true } : undefined,
+      ),
+    );
   }, []);
   const adoptedUserIdRef = useRef<number | null>(null);
   const initialProbeDoneRef = useRef(false);
@@ -264,7 +268,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     syncInitDataPhotoUrl();
     const onVisible = () => {
-      if (document.visibilityState === "visible") syncInitDataPhotoUrl();
+      if (document.visibilityState === "visible") syncInitDataPhotoUrl({ bumpSvgCache: true });
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);

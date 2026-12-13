@@ -14,6 +14,8 @@ import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { useGiveawayTickets } from "@/lib/hooks/use-giveaway-tickets";
 import { useGiveawaysList } from "@/lib/hooks/use-giveaways-list";
+import { fetchQueryCache, peekQueryCache } from "@/lib/query-cache";
+import type { GiveawayStatus, GiveawaysListResponse } from "@/lib/giveaways";
 import { useAllTasksSections } from "@/lib/hooks/use-tasks";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
@@ -142,6 +144,15 @@ function GiveawaysListSkeleton() {
   );
 }
 
+function prefetchGiveawaysList(status: GiveawayStatus) {
+  const key = `giveaways:list:${status}:all:date`;
+  if (peekQueryCache<GiveawaysListResponse>(key) !== undefined) return;
+  const params = new URLSearchParams({ status, scope: "all", sort: "date" });
+  void fetchQueryCache(key, () =>
+    apiFetch<GiveawaysListResponse>(`/giveaways?${params.toString()}`),
+  ).catch(() => undefined);
+}
+
 function GiveawaysPanel({ t }: { t: Record<string, string> }) {
   const { user } = useAuth();
   const ticketsQuery = useGiveawayTickets(Boolean(user));
@@ -153,6 +164,12 @@ function GiveawaysPanel({ t }: { t: Record<string, string> }) {
   const listQuery = useGiveawaysList(innerTab, "all", "date", giveawaysListEnabled);
   const items = listQuery.data?.items ?? [];
   const listLoading = listQuery.loading && listQuery.data == null;
+
+  useEffect(() => {
+    if (!giveawaysListEnabled) return;
+    prefetchGiveawaysList("active");
+    prefetchGiveawaysList("completed");
+  }, [giveawaysListEnabled]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

@@ -38,13 +38,21 @@ export function useCachedQuery<T>(
 
   dataRef.current = data;
 
-  // When `enabled` flips on (e.g. feature flag / config arrives), hydrate from cache before paint.
+  // Sync in-memory state to the current cache key before paint (tab switches, feature flags).
   useLayoutEffect(() => {
-    if (!key || !enabled) return;
+    if (!key || !enabled) {
+      setData(undefined);
+      setLoading(false);
+      return;
+    }
     const hit = peekQueryCache<T>(key);
-    if (hit === undefined) return;
-    setData((prev) => (Object.is(prev, hit) ? prev : hit));
-    setLoading(false);
+    if (hit !== undefined) {
+      setData((prev) => (Object.is(prev, hit) ? prev : hit));
+      setLoading(false);
+    } else {
+      setData(undefined);
+      setLoading(true);
+    }
   }, [enabled, key]);
 
   const reload = useCallback(
@@ -90,16 +98,7 @@ export function useCachedQuery<T>(
       return;
     }
 
-    // Keep previous data across key-stable remounts only when we have none.
-    if (dataRef.current === undefined) {
-      setData(undefined);
-      void reload({ silent: false }).catch(() => {
-        /* surfaced via error state */
-      });
-      return;
-    }
-
-    void reload({ silent: true }).catch(() => {
+    void reload({ silent: false }).catch(() => {
       /* surfaced via error state */
     });
   }, [enabled, key, reload, staleMs]);
