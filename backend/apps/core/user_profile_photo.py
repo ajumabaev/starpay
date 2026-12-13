@@ -220,6 +220,20 @@ def _cache_set_avatar_bytes(user_id: int, data: bytes, content_type: str) -> Non
         logger.debug("user_avatar_bytes_cache_set_failed user=%s", user_id, exc_info=True)
 
 
+def _clear_avatar_source_caches(user) -> None:
+    """Drop Telethon/Redis avatar bytes before a real sync (stale cache caused revision/bytes drift)."""
+    from .telethon_gifts import clear_app_user_profile_photo_cache
+
+    clear_app_user_profile_photo_cache(
+        telegram_id=getattr(user, "telegram_id", None),
+        username=getattr(user, "telegram_username", None),
+    )
+    try:
+        cache.delete(_bytes_cache_key(int(user.id)))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _delete_avatar_sidecar_files(user_id: int) -> None:
     from django.core.files.storage import default_storage
 
@@ -1238,6 +1252,7 @@ def sync_user_profile_photo(
         if stored.endswith(".webp"):
             return {"ok": True, "skipped": True, "reason": "already_synced"}
 
+    _clear_avatar_source_caches(user)
     payload = fetch_profile_photo_bytes(
         telegram_id=user.telegram_id,
         telegram_username=user.telegram_username,

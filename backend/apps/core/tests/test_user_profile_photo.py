@@ -206,6 +206,45 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
 @override_settings(
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
 )
+class SyncClearsTelethonCacheTests(SimpleTestCase):
+    def _user(self):
+        return SimpleNamespace(
+            id=44,
+            telegram_id=1,
+            telegram_username="alice",
+            telegram_photo_revision="toka",
+            profile_photo=SimpleNamespace(name="users/avatars/u44.webp"),
+        )
+
+    @patch("apps.core.models.User.objects.filter")
+    @patch("apps.core.user_profile_photo.fetch_profile_photo_bytes", return_value=(b"jpeg", "image/jpeg"))
+    @patch("apps.core.user_profile_photo.persist_profile_photo")
+    @patch("apps.core.user_profile_photo._clear_avatar_source_caches")
+    @patch("apps.core.user_profile_photo.avatar_needs_webp_upgrade", return_value=False)
+    def test_sync_clears_caches_before_fetch(
+        self, _upgrade, clear_caches, _persist, _fetch, user_filter
+    ):
+        user_filter.return_value.first.return_value = self._user()
+        sync_user_profile_photo(44, "tokb", source_url="https://example.com/a.jpg")
+        clear_caches.assert_called_once()
+        _fetch.assert_called_once()
+
+    @patch("apps.core.models.User.objects.filter")
+    @patch("apps.core.user_profile_photo.fetch_profile_photo_bytes")
+    @patch("apps.core.user_profile_photo._clear_avatar_source_caches")
+    @patch("apps.core.user_profile_photo.avatar_needs_webp_upgrade", return_value=False)
+    def test_sync_already_synced_skips_cache_clear(
+        self, _upgrade, clear_caches, fetch_fn, user_filter
+    ):
+        user = self._user()
+        user.telegram_photo_revision = "same"
+        user_filter.return_value.first.return_value = user
+        out = sync_user_profile_photo(44, "same", source_url="https://example.com/a.jpg")
+        self.assertEqual(out.get("reason"), "already_synced")
+        clear_caches.assert_not_called()
+        fetch_fn.assert_not_called()
+
+
 class PhotoSyncDebounceTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
