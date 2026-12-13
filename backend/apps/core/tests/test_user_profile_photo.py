@@ -232,9 +232,10 @@ class SyncClearsTelethonCacheTests(SimpleTestCase):
     @patch("apps.core.models.User.objects.filter")
     @patch("apps.core.user_profile_photo.fetch_profile_photo_bytes")
     @patch("apps.core.user_profile_photo._clear_avatar_source_caches")
+    @patch("apps.core.user_profile_photo._avatar_stored_and_servable", return_value=True)
     @patch("apps.core.user_profile_photo.avatar_needs_webp_upgrade", return_value=False)
     def test_sync_already_synced_skips_cache_clear(
-        self, _upgrade, clear_caches, fetch_fn, user_filter
+        self, _upgrade, _servable, clear_caches, fetch_fn, user_filter
     ):
         user = self._user()
         user.telegram_photo_revision = "same"
@@ -245,6 +246,9 @@ class SyncClearsTelethonCacheTests(SimpleTestCase):
         fetch_fn.assert_not_called()
 
 
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
 class PhotoSyncDebounceTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
@@ -272,6 +276,49 @@ class PhotoSyncDebounceTests(SimpleTestCase):
         remaining = _reschedule.call_args.kwargs.get("countdown")
         self.assertGreaterEqual(int(remaining), _PHOTO_SYNC_DEBOUNCE_SECONDS - 5)
 
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
+    def test_touch_same_target_preserves_quiet_clock(self, apply_async):
+        import time
+
+        from apps.core.user_profile_photo import (
+            _photo_sync_pending_key,
+            _touch_debounced_profile_photo_sync,
+        )
+
+        user = SimpleNamespace(id=7)
+        t0 = time.time() - 120
+        cache.set(
+            _photo_sync_pending_key(7),
+            {"target": "raster", "source_url": None, "updated_at": t0},
+            timeout=300,
+        )
+        _touch_debounced_profile_photo_sync(user, "raster", None)
+        pending = cache.get(_photo_sync_pending_key(7))
+        self.assertAlmostEqual(float(pending["updated_at"]), t0, places=3)
+        apply_async.assert_called_once()
+
+    @patch("apps.core.tasks.flush_debounced_profile_photo_sync_task.apply_async")
+    @patch(
+        "apps.core.user_profile_photo.sync_user_profile_photo",
+        return_value={"ok": False, "error": "fetch_failed"},
+    )
+    def test_flush_keeps_pending_on_fetch_failed(self, _sync, retry_async):
+        import time
+
+        from apps.core.user_profile_photo import (
+            _photo_sync_pending_key,
+            run_flush_debounced_profile_photo_sync,
+        )
+
+        cache.set(
+            _photo_sync_pending_key(8),
+            {"target": "raster", "source_url": None, "updated_at": time.time() - 120},
+            timeout=300,
+        )
+        run_flush_debounced_profile_photo_sync(8)
+        self.assertIsNotNone(cache.get(_photo_sync_pending_key(8)))
+        retry_async.assert_called_once()
+
     @patch("apps.core.user_profile_photo.sync_user_profile_photo", return_value={"ok": True})
     def test_flush_applies_latest_pending_after_quiet(self, sync_fn):
         import time
@@ -297,6 +344,16 @@ class PhotoSyncDebounceTests(SimpleTestCase):
             "https://t.me/i/userpic/320/finaltok.svg",
         )
         self.assertIsNone(cache.get(_photo_sync_pending_key(5)))
+
+
+class FragmentRecipientPhotoUrlTests(SimpleTestCase):
+    @patch("apps.core.services.lookup_stars_recipient", return_value={"photo_url": "data:image/svg+xml;base64,x"})
+    @patch("apps.core.fragment_client.cached_stars_recipient", return_value=None)
+    def test_fragment_recipient_url_uses_services_lookup(self, _cached, _lookup):
+        from apps.core.user_profile_photo import _fragment_recipient_photo_url_raw
+
+        self.assertEqual(_fragment_recipient_photo_url_raw("alice"), "data:image/svg+xml;base64,x")
+        _lookup.assert_called_once_with("alice")
 
 
 class WidgetLoginAvatarScheduleTests(SimpleTestCase):

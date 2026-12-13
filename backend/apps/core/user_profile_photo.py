@@ -286,12 +286,25 @@ def _touch_debounced_profile_photo_sync(
     if not revision:
         return
     uid = int(user.id)
+    src_norm = (source_url or "").strip() or None
+    key = _photo_sync_pending_key(uid)
+    now = time.time()
+    existing = cache.get(key)
+    if (
+        isinstance(existing, dict)
+        and str(existing.get("target") or "").strip()[:128] == revision
+        and (existing.get("source_url") or None) == src_norm
+    ):
+        # Repeated /me reconcile must not reset the quiet-period clock.
+        updated_at = float(existing.get("updated_at") or now)
+    else:
+        updated_at = now
     cache.set(
-        _photo_sync_pending_key(uid),
+        key,
         {
             "target": revision,
-            "source_url": (source_url or "").strip() or None,
-            "updated_at": time.time(),
+            "source_url": src_norm,
+            "updated_at": updated_at,
         },
         timeout=_PHOTO_SYNC_PENDING_TTL,
     )
@@ -358,6 +371,11 @@ def run_flush_debounced_profile_photo_sync(user_id: int) -> dict[str, Any]:
             countdown=_PHOTO_SYNC_DEBOUNCE_SECONDS,
         )
         return {**result, "rescheduled": True}
+    if not result.get("ok"):
+        from .tasks import flush_debounced_profile_photo_sync_task
+
+        flush_debounced_profile_photo_sync_task.apply_async(args=[uid], countdown=60)
+        return result
     try:
         cache.delete(key)
     except Exception:  # noqa: BLE001
@@ -992,9 +1010,12 @@ def _fragment_recipient_photo_url_raw(username: str) -> str | None:
     if not handle:
         return None
     try:
-        from .fragment_client import cached_stars_recipient, lookup_stars_recipient
+        from .fragment_client import cached_stars_recipient
+        from .services import lookup_stars_recipient
 
-        info = cached_stars_recipient(handle) or lookup_stars_recipient(handle)
+        info = cached_stars_recipient(handle)
+        if not isinstance(info, dict):
+            info = lookup_stars_recipient(handle)
         if not isinstance(info, dict):
             return None
         raw = (info.get("photo_url") or "").strip()
@@ -1249,7 +1270,7 @@ def sync_user_profile_photo(
     current = (user.telegram_photo_revision or "").strip()
     if not raster_job and current == target and user.profile_photo:
         stored = (_stored_photo_name(user) or "").lower()
-        if stored.endswith(".webp"):
+        if stored.endswith(".webp") and _avatar_stored_and_servable(user):
             return {"ok": True, "skipped": True, "reason": "already_synced"}
 
     _clear_avatar_source_caches(user)
@@ -1267,13 +1288,34 @@ def sync_user_profile_photo(
         return {"ok": False, "error": "fetch_failed"}
 
     data, content_type = payload
-    effective_rev = _bytes_fingerprint(data)[:128] if raster_job else target
+    src = (source_url or "").strip() or None
+    ct = (content_type or "").lower()
+    is_svg = "svg" in ct or _guess_content_type("", data) == "image/svg+xml"
+    placeholder = bool(src and is_inline_placeholder_photo_url(src)) or is_svg
+    if raster_job:
+        if placeholder:
+            effective_rev = (
+                placeholder_photo_revision(user, photo_url=src, svg_data=data if is_svg else None)
+                or _bytes_fingerprint(data)[:128]
+            )
+        else:
+            effective_rev = _bytes_fingerprint(data)[:128]
+    else:
+        effective_rev = target
     if (
         raster_job
         and current
         and effective_rev == current
         and _stored_custom_raster_photo(user)
         and not _stored_photo_is_legacy_placeholder_svg(user)
+    ):
+        return {"ok": True, "skipped": True, "reason": "already_synced"}
+    if (
+        not raster_job
+        and placeholder
+        and current
+        and effective_rev == current
+        and _avatar_stored_and_servable(user)
     ):
         return {"ok": True, "skipped": True, "reason": "already_synced"}
 
