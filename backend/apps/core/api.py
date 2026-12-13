@@ -1628,6 +1628,35 @@ def inventory_premium_list(request, page: int = 1, page_size: int = 24):
     }
 
 
+class InventoryPremiumRedeemIn(Schema):
+    premium_months: int
+    quantity: int = 1
+    recipient: str = ""
+
+
+@router.post("/inventory/premium/redeem")
+def inventory_premium_redeem(request, payload: InventoryPremiumRedeemIn):
+    """Activate Premium months from inventory (Fragment) — queued async like gift withdraw."""
+    user = _require_user(request)
+    from .inventory_tracking import serialize_premium_grant
+    from .premium_redeem import start_premium_redeem
+    from .tasks import execute_user_premium_redeem_task
+
+    grants = start_premium_redeem(
+        user=user,
+        premium_months=int(payload.premium_months or 0),
+        recipient=payload.recipient or "",
+        quantity=int(payload.quantity or 1),
+    )
+    for grant in grants:
+        execute_user_premium_redeem_task.delay(str(grant.id))
+    return {
+        "ok": True,
+        "quantity": len(grants),
+        "items": [serialize_premium_grant(g) for g in grants],
+    }
+
+
 @router.get("/inventory/history")
 def inventory_history(request, page: int = 1, page_size: int = 20):
     user = _require_user(request)

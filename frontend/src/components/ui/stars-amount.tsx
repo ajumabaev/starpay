@@ -1,12 +1,37 @@
 import { StarsMark } from "@/components/icons/stars-mark";
 import { cn } from "@/lib/cn";
+import { formatCrypto } from "@/lib/format";
 import { formatInteger } from "@/lib/numbers";
+
+export type StarsAmountPrefix = "" | "+" | "−";
 
 type StarsAmountProps = {
   amount: number;
   iconClassName?: string;
   className?: string;
 };
+
+/** Formatted Stars amount (crypto-style grouping) with icon on the right. */
+export function StarsCryptoAmount({
+  amount,
+  prefix = "",
+  iconClassName = "h-4 w-4",
+  className,
+}: {
+  amount: string | number;
+  prefix?: StarsAmountPrefix;
+  iconClassName?: string;
+  className?: string;
+}) {
+  const value = typeof amount === "number" ? formatCrypto(String(amount)) : amount;
+  const signed = prefix ? `${prefix}${value}` : value;
+  return (
+    <span className={cn("inline-flex items-center gap-1 tabular-nums", className)}>
+      <span>{signed}</span>
+      <StarsMark className={cn("shrink-0", iconClassName)} aria-hidden />
+    </span>
+  );
+}
 
 /** Formatted Stars integer with icon on the right (detail rows). */
 export function StarsAmount({

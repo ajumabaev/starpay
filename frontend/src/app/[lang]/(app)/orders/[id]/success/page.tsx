@@ -7,6 +7,7 @@ import { useCallback, useEffect, type ReactNode } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
 import { SuccessPageSkeleton } from "@/components/ui/skeleton";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
@@ -151,7 +152,12 @@ export default function OrderSuccessPage() {
                     ? t.nftQuantityOne
                     : order.asset?.toUpperCase() === "PREMIUM" || order.product_type === "premium"
                       ? premiumPeriodLabel(t, Number(orderQuantity(order)))
-                      : `${formatCrypto(orderQuantity(order))} ${t.starsUnit}`
+                      : (
+                          <StarsCryptoAmount
+                            amount={orderQuantity(order)}
+                            className="text-xs font-semibold text-foreground"
+                          />
+                        )
               }
             />
             <DetailRow label={t.total} value={totalDisplay} />

@@ -399,8 +399,8 @@ function NftCard({
         <span className="truncate text-sm font-medium text-foreground">{nft.name}</span>
         {price ? (
           <span className="mt-0.5 flex items-center gap-1 text-sm font-semibold tabular-nums text-foreground">
-            <StarsMark className="h-4 w-4 shrink-0" />
             {price}
+            <StarsMark className="h-4 w-4 shrink-0" />
           </span>
         ) : (
           <Skeleton className="mt-0.5 h-4 w-16" />

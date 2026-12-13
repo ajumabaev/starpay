@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { StarsMark } from "@/components/icons/stars-mark";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { cancelBalanceTopup, type BalanceTopupOperation } from "@/lib/balance";
@@ -119,9 +120,11 @@ export function PendingBalanceTopupCard({
         <article className="rounded-[12px] bg-surface px-3 py-3.5">
           <p className="text-sm font-semibold text-foreground">{t.balanceTopUpPendingTitle}</p>
           <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span>
-              {formatCrypto(String(topup.quantity || topup.amount))} {t.starsUnit}
-            </span>
+            <StarsCryptoAmount
+              amount={topup.quantity || topup.amount}
+              iconClassName="h-3.5 w-3.5"
+              className="text-xs text-muted-foreground"
+            />
             <span aria-hidden>·</span>
             <span>
               {formatFiat(amountToPay, currency)} {getFiatShortLabel(locale, currency)}

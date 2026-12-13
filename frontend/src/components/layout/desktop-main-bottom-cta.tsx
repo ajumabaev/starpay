@@ -28,6 +28,7 @@ export function DesktopMainBottomCta() {
     pathname === "/balance/topup" ||
     pathname === "/profile/promocode" ||
     pathname === "/rewards/withdraw" ||
+    /^\/inventory\/premium\/(3|6|12)$/.test(pathname) ||
     (pathname.startsWith("/orders/") && pathname.endsWith("/success"));
 
   return (

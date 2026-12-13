@@ -9,7 +9,7 @@ import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { SlideToConfirm } from "@/components/ui/slide-to-confirm";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StarsAmount } from "@/components/ui/stars-amount";
+import { StarsAmount, StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { cn } from "@/lib/cn";
 import { copyWithFeedback } from "@/lib/copy";
 import { formatCrypto, shortUsername } from "@/lib/format";
@@ -140,7 +140,7 @@ export function NftWithdrawConfirmSheet({
                 {t.withdrawBalanceLabel}
               </span>
               <span className="truncate tabular-nums leading-tight">
-                {`${formatCrypto(available)} ${t.starsUnit}`}
+                <StarsCryptoAmount amount={available} className="text-xs font-medium" />
               </span>
             </span>
             <PlusCircle size={22} weight="regular" className="shrink-0 text-primary" aria-hidden />

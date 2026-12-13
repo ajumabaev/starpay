@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth-provider";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { ActionSheet } from "@/components/ui/action-sheet";
 import { SlideToConfirm } from "@/components/ui/slide-to-confirm";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { apiFetch } from "@/lib/api";
 import { showApiErrorToast } from "@/lib/api-errors";
 import { cn } from "@/lib/cn";
@@ -165,12 +166,12 @@ export function WithdrawConfirmSheet({
           />
           <DetailRow
             label={t.withdrawAmount}
-            value={`${formatCrypto(amount)} ${t.starsUnit}`}
+            value={<StarsCryptoAmount amount={amount} className="text-xs font-medium" />}
           />
         </div>
 
         <SlideToConfirm
-          label={t.confirm}
+          label={t.slideToConfirm}
           confirmedLabel={t.confirmed}
           onConfirm={onSubmit}
           loading={submitting}

@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { apiFetch } from "@/lib/api";
@@ -283,13 +284,18 @@ export function OrderListItem({
   };
 
   const quantityLabel = premium ? t.period : t.quantity;
-  const quantityValue = premium
+  const quantityValue: ReactNode = premium
     ? premiumPeriodLabel(t, Number(orderQuantity(order)))
     : gift
       ? t.giftQuantityOne
       : nft
         ? t.nftQuantityOne
-        : `${formatCrypto(orderQuantity(order))} ${t.starsUnit}`;
+        : (
+            <StarsCryptoAmount
+              amount={orderQuantity(order)}
+              className="text-xs font-medium text-foreground"
+            />
+          );
 
   return (
     <>

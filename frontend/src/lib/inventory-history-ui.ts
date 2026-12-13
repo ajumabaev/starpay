@@ -1,4 +1,5 @@
 import { formatCrypto } from "@/lib/format";
+import { formatInteger } from "@/lib/numbers";
 
 export type InventoryHistoryKind =
   | "deposited"
@@ -130,20 +131,16 @@ export function inventoryHistoryPriceStars(event: Pick<InventoryHistoryEvent, "k
   return read("price_stars") ?? read("new_price_stars");
 }
 
-export function formatInventoryHistoryAmountText(
-  amount: number,
-  tone: InventoryHistoryAmountTone,
-  starsUnit: string,
-): string {
-  const value = formatCrypto(String(amount));
-  const withUnit = `${value} ${starsUnit}`.trim();
-  if (tone === "credit") return `+${withUnit}`;
-  if (tone === "debit") return `−${withUnit}`;
-  return withUnit;
+export function formatInventoryHistorySheetAmount(amount: number): string {
+  return formatCrypto(String(amount));
 }
 
-export function formatInventoryHistorySheetAmount(amount: number, starsUnit: string): string {
-  return `${formatCrypto(String(amount))} ${starsUnit}`.trim();
+export function inventoryHistoryStarsPrefix(
+  tone: InventoryHistoryAmountTone | null,
+): "" | "+" | "−" {
+  if (tone === "credit") return "+";
+  if (tone === "debit") return "−";
+  return "";
 }
 
 export function inventoryHistoryAmountClassName(tone: InventoryHistoryAmountTone): string {
@@ -161,11 +158,12 @@ export function inventoryHistoryDetailRows(event: InventoryHistoryEvent): Invent
     rows.push({ labelKey, value: text, ...(copyable ? { copyable: true } : {}) });
   };
 
-  const orderRef =
-    payload.order_number != null && String(payload.order_number).trim() !== ""
-      ? payload.order_number
-      : payload.order_id;
-  push("orderId", orderRef, true);
+  if (event.kind === "sold" || event.kind === "bought") {
+    const orderNumber = Number(payload.order_number);
+    if (Number.isFinite(orderNumber) && orderNumber > 0) {
+      push("orderId", formatInteger(orderNumber), true);
+    }
+  }
   push("balanceOpDetail_item", event.name || event.title || event.slug);
   if (event.item_type === "premium") {
     const months = Number(event.payload?.premium_months);

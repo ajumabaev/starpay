@@ -18,8 +18,12 @@ import {
 } from "@/components/inventory/inventory-history-card";
 import type { InventoryDepositInfo } from "@/lib/inventory-deposit";
 import type { InventoryGiftItem, InventoryGiftsPage } from "@/lib/inventory-gifts";
+import {
+  groupInventoryPremiumGrants,
+  PremiumInventoryCard,
+  premiumInventoryCardSkeletonClass,
+} from "@/components/premium/premium-inventory-card";
 import type { InventoryPremiumGrant, InventoryPremiumPage } from "@/lib/inventory-premium";
-import { premiumPeriodLabel } from "@/lib/i18n";
 import type { InventoryHistoryEvent } from "@/lib/inventory-history-ui";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { InfiniteScrollAnchor } from "@/components/ui/infinite-scroll-anchor";
@@ -458,12 +462,13 @@ function OwnedPremium({
 }) {
   const { locale } = useAuth();
   const t = dictionaries[locale];
+  const stacks = useMemo(() => groupInventoryPremiumGrants(items), [items]);
 
   if (loading && items.length === 0) {
     return (
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="aspect-[4/3] rounded-[14px]" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className={premiumInventoryCardSkeletonClass()} />
         ))}
       </div>
     );
@@ -473,32 +478,19 @@ function OwnedPremium({
   }
 
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-      {items.map((item) => (
-        <PremiumGrantCard
-          key={item.id}
-          label={premiumPeriodLabel(t, item.premium_months)}
-        />
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {stacks.map((stack) => (
+        <LocalizedLink
+          key={stack.months}
+          href={`/inventory/premium/${stack.months}`}
+          className="block rounded-[14px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <PremiumInventoryCard months={stack.months} count={stack.count} t={t} />
+        </LocalizedLink>
       ))}
-      {loadingMore ? <Skeleton className="aspect-[4/3] rounded-[14px]" /> : null}
+      {loadingMore ? <Skeleton className={premiumInventoryCardSkeletonClass()} /> : null}
       <InfiniteScrollAnchor ref={sentinelRef} active={hasMore} />
     </div>
-  );
-}
-
-function PremiumGrantCard({ label }: { label: string }) {
-  return (
-    <article className="flex items-center gap-3 overflow-hidden rounded-[14px] bg-surface p-4">
-      <span
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-primary"
-        aria-hidden
-      >
-        <Crown size={26} weight="fill" />
-      </span>
-      <p className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-foreground">
-        {label}
-      </p>
-    </article>
   );
 }
 

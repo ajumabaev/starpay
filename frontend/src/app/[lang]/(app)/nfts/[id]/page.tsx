@@ -555,8 +555,8 @@ export default function NftDetailPage() {
                 "text-[18px] font-semibold tabular-nums leading-none",
               )}
             >
-              <StarsMark className="mr-1 inline-block h-5 w-5 align-[-2px]" />
               {price}
+              <StarsMark className="ml-1 inline-block h-5 w-5 align-[-2px]" />
             </span>
           ) : !nft && loading ? (
             <Skeleton className="h-8 w-28 rounded-full bg-black/45" />

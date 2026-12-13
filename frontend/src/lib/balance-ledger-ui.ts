@@ -50,6 +50,12 @@ export function formatLedgerAmountText(amount: string, tone: LedgerAmountTone): 
   return amount;
 }
 
+export function ledgerStarsPrefix(tone: LedgerAmountTone): "" | "+" | "−" {
+  if (tone === "credit") return "+";
+  if (tone === "debit") return "−";
+  return "";
+}
+
 export function ledgerAmountClassName(tone: LedgerAmountTone): string {
   if (tone === "credit") return "text-emerald-500";
   if (tone === "debit") return "text-destructive";
@@ -234,10 +240,10 @@ function sortLedgerDetailRows(rows: LedgerDetailRow[]): LedgerDetailRow[] {
   );
 }
 
-export function formatLedgerSheetAmount(entry: Pick<RewardLedgerEntry, "amount" | "asset_symbol">, starsUnit: string): string {
+export function formatLedgerSheetAmount(entry: Pick<RewardLedgerEntry, "amount" | "asset_symbol">): string {
   const amount = formatCrypto(entry.amount);
   const symbol = (entry.asset_symbol || "STARS").toUpperCase();
-  if (symbol === "STARS") return `${amount} ${starsUnit}`;
+  if (symbol === "STARS") return amount;
   return `${amount} ${symbol}`;
 }
 

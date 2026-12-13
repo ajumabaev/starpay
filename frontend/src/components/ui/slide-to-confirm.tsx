@@ -16,6 +16,8 @@ import { cn } from "@/lib/cn";
 
 const THUMB = 42;
 const PAD = 4;
+/** Matches `px-14` on the label row — gradient stops align with track fill from the left. */
+const LABEL_PAD_PX = 56;
 const COMPLETE_RATIO = 0.88;
 
 type SlideToConfirmProps = {
@@ -47,6 +49,7 @@ export function SlideToConfirm({
   const firedRef = useRef(false);
   const animRef = useRef<AnimationPlaybackControls | null>(null);
   const [maxX, setMaxX] = useState(0);
+  const [trackWidth, setTrackWidth] = useState(0);
   const [done, setDone] = useState(false);
   const [progress, setProgress] = useState(0);
   const x = useMotionValue(0);
@@ -73,7 +76,9 @@ export function SlideToConfirm({
     const el = trackRef.current;
     if (!el) return;
     const measure = () => {
-      setMaxX(Math.max(0, el.clientWidth - THUMB - PAD * 2));
+      const width = el.clientWidth;
+      setTrackWidth(width);
+      setMaxX(Math.max(0, width - THUMB - PAD * 2));
     };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
@@ -93,7 +98,13 @@ export function SlideToConfirm({
     setProgress(Math.min(1, Math.max(0, value / maxX)));
   });
 
-  const fillWidth = useTransform(x, (value) => Math.max(THUMB + PAD * 2, value + THUMB + PAD));
+  /** Thumb sits at `left-1` (PAD); fill reaches thumb’s right edge → full track at max drag. */
+  const fillWidth = useTransform(x, (value) => value + THUMB + PAD * 2);
+
+  const labelBackground = useTransform(fillWidth, (w) => {
+    const stop = Math.max(0, w - LABEL_PAD_PX);
+    return `linear-gradient(to right, var(--primary-foreground) 0px, var(--primary-foreground) ${stop}px, var(--primary) ${stop}px)`;
+  });
 
   const finish = () => {
     if (firedRef.current || disabled || loading) return;
@@ -114,6 +125,7 @@ export function SlideToConfirm({
 
   const locked = disabled || loading || done;
   const showConfirmed = done || progress >= COMPLETE_RATIO;
+  const displayLabel = showConfirmed ? confirmedLabel : label;
 
   return (
     <div
@@ -137,15 +149,26 @@ export function SlideToConfirm({
         aria-hidden
       />
 
-      <span
-        className={cn(
-          "pointer-events-none absolute inset-0 z-[1] flex items-center justify-center px-14",
-          "text-xs font-semibold transition-colors",
-          showConfirmed || progress > 0.55 ? "text-primary-foreground" : "text-primary",
+      <div className="pointer-events-none absolute inset-0 z-[1] flex items-center px-14" aria-hidden>
+        {trackWidth > 0 ? (
+          <motion.span
+            className="w-full whitespace-nowrap text-center text-xs font-semibold"
+            style={{
+              backgroundImage: labelBackground,
+              backgroundClip: "text",
+              WebkitBackgroundClip: "text",
+              color: "transparent",
+              WebkitTextFillColor: "transparent",
+            }}
+          >
+            {displayLabel}
+          </motion.span>
+        ) : (
+          <span className="w-full whitespace-nowrap text-center text-xs font-semibold text-primary">
+            {displayLabel}
+          </span>
         )}
-      >
-        {showConfirmed ? confirmedLabel : label}
-      </span>
+      </div>
 
       <motion.div
         drag={locked ? false : "x"}

@@ -590,6 +590,10 @@ function findMockInventoryGift(id: string) {
   return MOCK_INVENTORY_GIFTS.find((row) => row.id === id) ?? null;
 }
 
+let mockInventoryExtraHistorySeq = 10_500;
+/** Premium / other events appended at runtime (design redeem flow). */
+const MOCK_INVENTORY_EXTRA_HISTORY: Array<Record<string, unknown>> = [];
+
 /** User inventory → Premium tab (design / dev mock). */
 const MOCK_INVENTORY_PREMIUM = [
   {
@@ -2209,6 +2213,53 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     return mockInventoryPremiumPage(page, pageSize) as T;
   }
 
+  if (pathname === "/inventory/premium/redeem" && method === "POST") {
+    const body = (init?.body ? JSON.parse(String(init.body)) : {}) as {
+      premium_months?: number;
+      quantity?: number;
+      recipient?: string;
+    };
+    const months = Number(body.premium_months);
+    const qty = Math.max(1, Math.floor(Number(body.quantity) || 1));
+    if (![3, 6, 12].includes(months)) {
+      throw new MockApiError("INVALID_AMOUNT", "Unsupported premium period", 400);
+    }
+    if (!(body.recipient || "").trim()) {
+      throw new MockApiError("INVALID_RECIPIENT", "Recipient is required", 400);
+    }
+    let left = qty;
+    for (const row of MOCK_INVENTORY_PREMIUM) {
+      if (left <= 0) break;
+      if (row.premium_months === months && row.status === "in_inventory") {
+        (row as { status: string }).status = "redeeming";
+        left -= 1;
+      }
+    }
+    if (left > 0) {
+      throw new MockApiError("INSUFFICIENT_INVENTORY", "Not enough Premium in inventory", 400);
+    }
+    const recipient = String(body.recipient || "").trim();
+    MOCK_INVENTORY_EXTRA_HISTORY.unshift({
+      id: `evt-premium-${Date.now()}`,
+      number: mockInventoryExtraHistorySeq++,
+      item_type: "premium",
+      ref_id: "inv-prem-1",
+      slug: `${months}m`,
+      kind: "redeem_started",
+      status: "pending",
+      payload: {
+        status: "pending",
+        premium_months: months,
+        recipient,
+      },
+      created_at: new Date().toISOString(),
+      title: `${months}m`,
+      name: `${months}m`,
+      preview_url: "",
+    });
+    return { ok: true, quantity: qty } as T;
+  }
+
   if (pathname === "/inventory/history" && method === "GET") {
     const page = Number(query.get("page") || 1);
     const pageSize = Number(query.get("page_size") || 20);
@@ -2268,7 +2319,12 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         slug: owned.slug,
         kind: "sold",
         status: "failed",
-        payload: { status: "failed", price_stars: 12_500, order_id: "ord-demo-fail" },
+        payload: {
+          status: "failed",
+          price_stars: 12_500,
+          order_id: "ord-demo-fail",
+          order_number: 88_299,
+        },
         created_at: iso(-21_600_000),
         title: owned.title,
         name: owned.name,
@@ -2287,7 +2343,12 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         preview_url: `/api/nfts/${owned.slug}/preview-image`,
       },
     ];
-    return paginate(events, page, pageSize) as T;
+    const merged = [...MOCK_INVENTORY_EXTRA_HISTORY, ...events].sort(
+      (a, b) =>
+        new Date(String(b.created_at || 0)).getTime() -
+        new Date(String(a.created_at || 0)).getTime(),
+    );
+    return paginate(merged, page, pageSize) as T;
   }
 
   if (pathname === "/inventory" && method === "GET") {

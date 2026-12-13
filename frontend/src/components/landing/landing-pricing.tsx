@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { LandingStarsCalculator } from "@/components/landing/landing-stars-calculator";
-import { StarIcon } from "@/components/icons/star-icon";
+import { StarsMark } from "@/components/icons/stars-mark";
 import {
   buildLandingTiers,
   defaultUzsPerStar,
@@ -396,13 +396,15 @@ function PriceCard({
     >
       {isStars ? (
         <div className="mb-0 flex w-full flex-row items-center justify-center gap-2 lg:gap-2.5">
-          <StarIcon className="h-5 w-5 shrink-0 text-primary lg:h-7 lg:w-7" color="currentColor" />
           {catalogLoading ? (
             <Skeleton className="h-4 w-12 rounded-full lg:h-6 lg:w-16" />
           ) : (
-            <span className="text-sm font-semibold tabular-nums text-foreground lg:text-xl">
-              {formatCrypto(tier.quantity)}
-            </span>
+            <>
+              <span className="text-sm font-semibold tabular-nums text-foreground lg:text-xl">
+                {formatCrypto(tier.quantity)}
+              </span>
+              <StarsMark className="h-5 w-5 shrink-0 lg:h-7 lg:w-7" />
+            </>
           )}
         </div>
       ) : (

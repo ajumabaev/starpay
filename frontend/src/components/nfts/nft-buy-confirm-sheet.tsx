@@ -6,6 +6,7 @@ import { ActionSheet } from "@/components/ui/action-sheet";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
 import { SlideToConfirm } from "@/components/ui/slide-to-confirm";
 import { StarsMark } from "@/components/icons/stars-mark";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { useAuth } from "@/components/auth-provider";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -94,7 +95,7 @@ export function NftBuyConfirmSheet({
                 {t.withdrawBalanceLabel}
               </span>
               <span className="truncate tabular-nums leading-tight">
-                {`${formatCrypto(available)} ${t.starsUnit}`}
+                <StarsCryptoAmount amount={available} className="text-xs font-medium" />
               </span>
             </span>
             <PlusCircle size={22} weight="regular" className="shrink-0 text-primary" aria-hidden />

@@ -24,9 +24,11 @@ import { cn } from "@/lib/cn";
 import { formatDateTimeNoSeconds } from "@/lib/datetime";
 import { formatCrypto } from "@/lib/format";
 import type { Locale } from "@/lib/i18n";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import {
   formatInventoryHistorySheetAmount,
   inventoryHistoryAmountClassName,
+  inventoryHistoryStarsPrefix,
   inventoryHistoryAmountTone,
   inventoryHistoryDetailRows,
   inventoryHistoryIsFailed,
@@ -292,8 +294,17 @@ export function InventoryHistoryDetailSheet({
   const priceStars = inventoryHistoryPriceStars(event);
   const amountTone =
     inventoryHistoryAmountTone(event.kind) ?? (priceStars != null ? "neutral" : null);
-  const amountValue =
-    priceStars != null ? formatInventoryHistorySheetAmount(priceStars, t.starsUnit) : "";
+  const amountNode =
+    priceStars != null ? (
+      <StarsCryptoAmount
+        amount={formatInventoryHistorySheetAmount(priceStars)}
+        prefix={inventoryHistoryStarsPrefix(amountTone)}
+        className={cn(
+          "text-xs font-semibold",
+          amountTone ? inventoryHistoryAmountClassName(amountTone) : undefined,
+        )}
+      />
+    ) : null;
   const detailRows = inventoryHistoryDetailRows(event);
   const status = inventoryHistoryOpStatus(event);
   const statusLabel = t[inventoryHistoryStatusLabelKey(status)] || status;
@@ -335,13 +346,10 @@ export function InventoryHistoryDetailSheet({
               />
             );
           })}
-          {amountValue ? (
+          {amountNode ? (
             <DetailRow
               label={t.balanceOpAmount}
-              value={amountValue}
-              valueClassName={
-                amountTone ? inventoryHistoryAmountClassName(amountTone) : undefined
-              }
+              value={amountNode}
             />
           ) : null}
         </div>

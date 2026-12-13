@@ -1,7 +1,7 @@
 "use client";
 
 import { PlusCircle } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { WithdrawConfirmSheet } from "@/components/balance/withdraw-confirm-sheet";
@@ -14,6 +14,7 @@ import {
 } from "@/components/shared/recipient-username-field";
 import { LocalizedLink } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { cn } from "@/lib/cn";
 import { formatCrypto } from "@/lib/format";
 import { useBottomCta } from "@/lib/hooks/use-bottom-cta";
@@ -75,14 +76,25 @@ export default function WithdrawFormPage() {
     (minWithdraw <= 0 || amountNum >= minWithdraw);
 
   // Empty / still-typing never show errors (buy-stars pattern).
-  const amountError = useMemo(() => {
+  const amountError = useMemo((): ReactNode | null => {
     if (amountPending || !committedAmount.trim()) return null;
     if (!Number.isFinite(amountNum) || amountNum <= 0) return t.invalidAmount;
     if (minWithdraw > 0 && amountNum < minWithdraw) {
-      return t.withdrawMinHint.replace("{min}", formatCrypto(minWithdraw));
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1">
+          {t.withdrawMinHint}{" "}
+          <StarsCryptoAmount amount={minWithdraw} iconClassName="h-3.5 w-3.5" />
+        </span>
+      );
     }
     if (maxWithdraw > 0 && amountNum > maxWithdraw) {
-      return t.withdrawMaxHint.replace("{max}", formatCrypto(maxWithdraw));
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1">
+          {t.withdrawMaxHintPrefix}{" "}
+          <StarsCryptoAmount amount={maxWithdraw} iconClassName="h-3.5 w-3.5" />
+          <span>{t.withdrawMaxHintSuffix}</span>
+        </span>
+      );
     }
     if (amountNum > available) return t.withdrawInsufficient;
     return null;
@@ -183,9 +195,11 @@ export default function WithdrawFormPage() {
                 <span className="shrink-0 leading-tight underline decoration-dotted underline-offset-4">
                   {t.withdrawBalanceLabel}
                 </span>
-                <span className="truncate tabular-nums leading-tight">
-                  {`${formatCrypto(availableRaw)} ${t.starsUnit}`}
-                </span>
+                <StarsCryptoAmount
+                  amount={availableRaw}
+                  iconClassName="h-3.5 w-3.5"
+                  className="truncate text-[11.5px] font-medium leading-tight"
+                />
               </span>
               <PlusCircle size={22} weight="regular" className="shrink-0 text-primary" aria-hidden />
             </LocalizedLink>

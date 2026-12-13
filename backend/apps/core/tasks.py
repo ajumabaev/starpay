@@ -394,6 +394,30 @@ def execute_user_gift_withdraw_task(self, user_gift_id: str) -> dict:
     return result
 
 
+@shared_task(acks_late=True, bind=True, max_retries=8, default_retry_delay=45)
+def execute_user_premium_redeem_task(self, premium_grant_id: str) -> dict:
+    from .exceptions import ClientError
+    from .premium_redeem import execute_premium_redeem
+
+    try:
+        result = execute_premium_redeem(premium_grant_id)
+    except ClientError as exc:
+        logger.warning(
+            "premium_redeem_task_client_error id=%s code=%s msg=%s",
+            premium_grant_id,
+            exc.code,
+            exc.client_message,
+        )
+        return {"ok": False, "error": exc.code, "message": exc.client_message}
+    except Exception:  # noqa: BLE001
+        logger.exception("premium_redeem_task_crashed id=%s", premium_grant_id)
+        return {"ok": False, "error": "internal"}
+
+    if result.get("retry"):
+        raise self.retry()
+    return result
+
+
 @shared_task
 def expire_subscriptions_task() -> dict:
     from .subscriptions import expire_pending_subscription_orders, expire_subscriptions

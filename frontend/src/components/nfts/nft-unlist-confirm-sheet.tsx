@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { ActionSheet } from "@/components/ui/action-sheet";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { SlideToConfirm } from "@/components/ui/slide-to-confirm";
 import { useSheetOnboarding } from "@/lib/hooks/use-sheet-onboarding";
 import { dictionaries } from "@/lib/i18n";
@@ -86,7 +87,7 @@ export function NftUnlistConfirmSheet({
           {priceLabel ? (
             <DetailRow
               label={t.inventoryEditPrice}
-              value={`${priceLabel} ${t.starsUnit}`}
+              value={<StarsCryptoAmount amount={priceLabel} className="text-xs font-medium" />}
             />
           ) : null}
         </div>

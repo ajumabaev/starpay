@@ -79,8 +79,7 @@ export default function InventoryGiftWithdrawSuccessPage() {
         <div className="flex flex-col gap-6 pb-4">
           <div className="flex flex-col items-center gap-3">
             <span
-              className="relative inline-flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full"
-              style={{ backgroundColor: "color-mix(in srgb, var(--primary) 18%, transparent)" }}
+              className="inline-flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-surface-elevated"
               aria-hidden
             >
               {thumb.trim() ? (
@@ -93,19 +92,16 @@ export default function InventoryGiftWithdrawSuccessPage() {
                   loading="lazy"
                   surface={false}
                   fallback={
-                    <Gift size={34} weight="fill" className="text-primary" aria-hidden />
+                    <Gift size={34} weight="fill" className="text-muted-foreground" aria-hidden />
                   }
                 />
               ) : (
-                <Gift size={34} weight="fill" className="text-primary" aria-hidden />
+                <Gift size={34} weight="fill" className="text-muted-foreground" aria-hidden />
               )}
             </span>
             <h1 className="text-xl font-bold tracking-tight text-foreground">
               {t.spendGiftSuccessTitle}
             </h1>
-            <p className="max-w-sm text-center text-sm text-muted-foreground">
-              {t.spendGiftSuccessHint}
-            </p>
           </div>
 
           <div className="rounded-[12px] bg-surface px-3 divide-y divide-border-subtle">

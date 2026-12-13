@@ -14,6 +14,7 @@ import {
 
 import { useAuth, type PublicConfig } from "@/components/auth-provider";
 import { StarsMark } from "@/components/icons/stars-mark";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { ActionSheet } from "@/components/ui/action-sheet";
 import { useSheetOnboarding } from "@/lib/hooks/use-sheet-onboarding";
 import type { RewardLedgerEntry } from "@/lib/balance";
@@ -22,6 +23,7 @@ import {
   formatLedgerSheetAmount,
   ledgerAmountClassName,
   ledgerAmountTone,
+  ledgerStarsPrefix,
   ledgerCategory,
   ledgerCategoryLabelKey,
   ledgerDetailRows,
@@ -285,7 +287,18 @@ export function BalanceLedgerDetailSheet({
   const detailRows = ledgerDetailRows(entry, locale);
   const operationTypeKey = ledgerOperationTypeLabelKey(entry);
   const operationId = String(entry.id);
-  const amountValue = formatLedgerSheetAmount(entry, t.starsUnit);
+  const symbol = (entry.asset_symbol || "STARS").toUpperCase();
+  const amountTone = ledgerAmountTone(entry);
+  const sheetAmount =
+    symbol === "STARS" ? (
+      <StarsCryptoAmount
+        amount={formatLedgerSheetAmount(entry)}
+        prefix={ledgerStarsPrefix(amountTone)}
+        className={cn("text-xs font-semibold", ledgerAmountClassName(amountTone))}
+      />
+    ) : (
+      formatLedgerSheetAmount(entry)
+    );
   const recipientRow = detailRows.find((row) => row.labelKey === "recipient");
   const otherDetailRows = detailRows.filter((row) => row.labelKey !== "recipient");
 
@@ -330,7 +343,7 @@ export function BalanceLedgerDetailSheet({
               />
             );
           })}
-          <DetailRow label={t.balanceOpAmount} value={amountValue} />
+          <DetailRow label={t.balanceOpAmount} value={sheetAmount} />
         </div>
       </div>
     </ActionSheet>

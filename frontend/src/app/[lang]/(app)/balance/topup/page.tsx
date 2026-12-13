@@ -10,6 +10,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { apiFetch } from "@/lib/api";
 import {
   cancelBalanceTopup,
@@ -426,7 +427,7 @@ export default function BalanceTopupPage() {
             <div className="rounded-[12px] bg-surface px-3 divide-y divide-border-subtle">
               <DetailRow
                 label={t.youReceive}
-                value={`${formatCrypto(String(quantity))} ${t.starsUnit}`}
+                value={<StarsCryptoAmount amount={quantity} className="text-xs font-medium" />}
               />
               <DetailRow
                 label={t.youPay}
