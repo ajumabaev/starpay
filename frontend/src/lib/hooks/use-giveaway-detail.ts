@@ -17,6 +17,7 @@ export function useGiveawayDetail(id: string, enabled = true) {
   });
   useDomainEventReload(GIVEAWAYS_DOMAIN_EVENTS, query.reload, {
     enabled: enabled && Boolean(id),
+    debounceMs: 0,
     invalidatePrefix: `giveaways:detail:${id}`,
   });
   return query;

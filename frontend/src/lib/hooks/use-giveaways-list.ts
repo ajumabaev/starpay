@@ -43,6 +43,7 @@ export function useGiveawaysList(
   });
   useDomainEventReload(GIVEAWAYS_DOMAIN_EVENTS, query.reload, {
     enabled,
+    debounceMs: 0,
     invalidatePrefix: "giveaways:list:",
   });
   return query;

@@ -32,8 +32,10 @@ def schedule_giveaway_draw_eta(giveaway: Giveaway) -> None:
     giveaway_id = str(giveaway.pk)
     now = timezone.now()
     if giveaway.ends_at <= now:
-        draw_giveaway_task.delay(giveaway_id)
-        logger.info("giveaway_draw_enqueued_immediate id=%s", giveaway_id)
+        from .giveaways import run_giveaway_draw_if_due
+
+        if run_giveaway_draw_if_due(giveaway_id):
+            logger.info("giveaway_draw_sync_immediate id=%s", giveaway_id)
         return
 
     draw_giveaway_task.apply_async(args=[giveaway_id], eta=giveaway.ends_at)

@@ -12,7 +12,7 @@ from apps.core.giveaways import (
     draw_due_giveaways,
     draw_giveaway,
     get_giveaway_detail,
-    pick_weighted_winner,
+    pick_random_ticket_from_pool,
     spend_tickets_for_entry,
 )
 from apps.core.giveaway_tickets import get_or_create_ticket_balance
@@ -25,6 +25,12 @@ from apps.core.models import (
     User,
     UserGift,
 )
+
+
+def _set_giveaway_ended_without_draw_signal(giveaway: Giveaway) -> None:
+    """Past ends_at without post_save (avoids immediate sync draw in tests)."""
+    Giveaway.objects.filter(pk=giveaway.pk).update(ends_at=timezone.now() - timedelta(seconds=1))
+    giveaway.refresh_from_db()
 
 
 class GiveawayServiceTests(TestCase):
@@ -110,9 +116,9 @@ class GiveawayServiceTests(TestCase):
         self.assertEqual(ctx.exception.code, "IDEMPOTENCY_CONFLICT")
 
     def test_drawing_pending_flags(self):
-        self.giveaway.ends_at = timezone.now() - timedelta(minutes=5)
-        self.giveaway.save(update_fields=["ends_at", "updated_at"])
-        detail = get_giveaway_detail(str(self.giveaway.id), self.user_a, locale="en")
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
+        with patch("apps.core.giveaways.run_giveaway_draw_if_due", return_value=False):
+            detail = get_giveaway_detail(str(self.giveaway.id), self.user_a, locale="en")
         self.assertFalse(detail["entry_open"])
         self.assertTrue(detail["drawing_pending"])
 
@@ -125,15 +131,41 @@ class GiveawayServiceTests(TestCase):
         self.assertEqual(self.giveaway.status, Giveaway.STATUS_COMPLETED)
         self.assertEqual(GiveawayWinner.objects.filter(giveaway=self.giveaway).count(), 0)
 
-    def test_pick_weighted_winner_respects_weights(self):
+    def test_pick_random_ticket_respects_pool_ratio(self):
         import random
 
         rng = random.Random(42)
         counts = {1: 0, 2: 0}
         for _ in range(500):
-            uid = pick_weighted_winner([(1, 1), (2, 99)], rng=rng)
+            uid = pick_random_ticket_from_pool([(1, 1), (2, 99)], rng=rng)
             counts[uid] += 1
         self.assertGreater(counts[2], counts[1] * 5)
+
+    def test_draw_burns_all_participation_tickets_after_complete(self):
+        self._fund(self.user_a, 5)
+        self._fund(self.user_b, 5)
+        spend_tickets_for_entry(self.user_a, self.giveaway, 2)
+        spend_tickets_for_entry(self.user_b, self.giveaway, 3)
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
+        draw_giveaway(str(self.giveaway.id), force=True)
+        self.assertEqual(
+            GiveawayParticipation.objects.filter(giveaway=self.giveaway, tickets_total__gt=0).count(),
+            0,
+        )
+        detail = get_giveaway_detail(str(self.giveaway.id), self.user_a, locale="en")
+        self.assertEqual(detail["your_tickets"], 2)
+
+    def test_pick_random_ticket_consumes_ticket(self):
+        import random
+
+        rng = random.Random(7)
+        solo = [(99, 1)]
+        self.assertEqual(pick_random_ticket_from_pool(solo, rng=rng), 99)
+        self.assertEqual(solo, [])
+
+        pool = [(10, 1), (20, 2)]
+        pick_random_ticket_from_pool(pool, rng=random.Random(0))
+        self.assertEqual(sum(count for _, count in pool), 2)
 
     def test_draw_two_prizes_two_participants(self):
         self._fund(self.user_a, 50)
@@ -161,7 +193,7 @@ class GiveawayServiceTests(TestCase):
         self.giveaway.save(update_fields=["ends_at", "updated_at"])
 
         with patch(
-            "apps.core.giveaways.pick_weighted_winner",
+            "apps.core.giveaways.pick_random_ticket_from_pool",
             side_effect=[self.user_a.id, self.user_a.id],
         ):
             result = draw_giveaway(str(self.giveaway.id), force=True)
@@ -183,7 +215,7 @@ class GiveawayServiceTests(TestCase):
         self.giveaway.save(update_fields=["ends_at", "updated_at"])
 
         with patch(
-            "apps.core.giveaways.pick_weighted_winner",
+            "apps.core.giveaways.pick_random_ticket_from_pool",
             side_effect=[self.user_a.id, self.user_b.id],
         ):
             draw_giveaway(str(self.giveaway.id), force=True)
@@ -301,11 +333,10 @@ class GiveawayDevSimulationTests(TestCase):
         self.assertEqual(self.giveaway.ticket_pool_total, 100)
         self.assertEqual(self.giveaway.participant_count, 3)
 
-        self.giveaway.ends_at = timezone.now() - timedelta(seconds=1)
-        self.giveaway.save(update_fields=["ends_at", "updated_at"])
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
 
         with patch(
-            "apps.core.giveaways.pick_weighted_winner",
+            "apps.core.giveaways.pick_random_ticket_from_pool",
             side_effect=[self.user_c.id, self.user_b.id],
         ):
             pipeline = draw_due_giveaways()
@@ -330,11 +361,10 @@ class GiveawayDevSimulationTests(TestCase):
         spend_tickets_for_entry(self.user_a, self.giveaway, 5)
         spend_tickets_for_entry(self.user_b, self.giveaway, 15)
         spend_tickets_for_entry(self.user_c, self.giveaway, 25)
-        self.giveaway.ends_at = timezone.now() - timedelta(seconds=1)
-        self.giveaway.save(update_fields=["ends_at", "updated_at"])
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
 
         with patch(
-            "apps.core.giveaways.pick_weighted_winner",
+            "apps.core.giveaways.pick_random_ticket_from_pool",
             side_effect=[self.user_a.id, self.user_c.id],
         ):
             draw_due_giveaways()
@@ -361,23 +391,33 @@ class GiveawayDevSimulationTests(TestCase):
         self.assertIn("user_id", body["winners"][0])
         self.assertIn("prize_title", body["winners"][0])
 
-    def test_schedule_enqueues_immediate_draw_when_already_ended(self):
+    def test_schedule_runs_sync_draw_when_already_ended(self):
         spend_tickets_for_entry(self.user_a, self.giveaway, 3)
-        with patch("apps.core.tasks.draw_giveaway_task.delay") as delay_mock:
+        with patch("apps.core.giveaways.run_giveaway_draw_if_due") as draw_mock:
+            draw_mock.return_value = True
             self.giveaway.ends_at = timezone.now() - timedelta(seconds=5)
             self.giveaway.save(update_fields=["ends_at", "updated_at"])
-            delay_mock.assert_called_once_with(str(self.giveaway.id))
+            draw_mock.assert_called_once_with(str(self.giveaway.id))
+
+    def test_detail_triggers_sync_draw_when_due(self):
+        spend_tickets_for_entry(self.user_a, self.giveaway, 4)
+        spend_tickets_for_entry(self.user_b, self.giveaway, 6)
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
+
+        detail = get_giveaway_detail(str(self.giveaway.id), self.user_a, locale="en")
+        self.assertEqual(detail["status"], "completed")
+        self.assertFalse(detail["drawing_pending"])
+        self.assertGreaterEqual(len(detail["winners"]), 1)
 
     @patch("apps.core.giveaways.publish_user_event")
     def test_draw_emits_inventory_and_completed_events(self, publish_mock):
         spend_tickets_for_entry(self.user_a, self.giveaway, 7)
         spend_tickets_for_entry(self.user_b, self.giveaway, 3)
-        self.giveaway.ends_at = timezone.now() - timedelta(seconds=1)
-        self.giveaway.save(update_fields=["ends_at", "updated_at"])
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
 
         with self.captureOnCommitCallbacks(execute=True):
             with patch(
-                "apps.core.giveaways.pick_weighted_winner",
+                "apps.core.giveaways.pick_random_ticket_from_pool",
                 side_effect=[self.user_a.id, self.user_b.id],
             ):
                 draw_giveaway(str(self.giveaway.id), force=True)

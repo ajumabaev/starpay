@@ -1,4 +1,4 @@
-"""Giveaway entry, weighted draw, and inventory payout."""
+"""Giveaway entry, ticket-pool draw, and inventory payout."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import secrets
 from typing import Any
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Prefetch
+from django.db.models import F, Prefetch, Sum
 from django.utils import timezone
 
 from .domain_events import GIVEAWAY_COMPLETED, GIVEAWAY_TICKETS_SPENT, INVENTORY_CHANGED
@@ -78,6 +78,32 @@ def _public_status(giveaway: Giveaway) -> str:
     return "active"
 
 
+def _user_entry_ticket_total(giveaway_id, user_id: int) -> int:
+    total = (
+        GiveawayEntry.objects.filter(giveaway_id=giveaway_id, user_id=user_id).aggregate(
+            t=Sum("tickets")
+        )["t"]
+        or 0
+    )
+    return int(total)
+
+
+def _entry_tickets_by_giveaway(user: User) -> dict[str, int]:
+    if not user or not user.is_authenticated:
+        return {}
+    return {
+        str(row["giveaway_id"]): int(row["total"] or 0)
+        for row in GiveawayEntry.objects.filter(user=user)
+        .values("giveaway_id")
+        .annotate(total=Sum("tickets"))
+    }
+
+
+def _burn_giveaway_pool_tickets(giveaway: Giveaway) -> None:
+    """All tickets for this giveaway are consumed after the draw (pool entries cleared)."""
+    GiveawayParticipation.objects.filter(giveaway=giveaway).update(tickets_total=0)
+
+
 def normalize_locale(language_code: str | None) -> str:
     raw = (language_code or "").strip().lower().replace("_", "-")
     primary = raw.split("-", 1)[0] if raw else "en"
@@ -105,20 +131,12 @@ def list_giveaways_for_user(
     else:
         qs = qs.filter(status=Giveaway.STATUS_ACTIVE)
 
-    joined_ids: set[str] = set()
-    tickets_by_giveaway: dict[str, int] = {}
-    if user and user.is_authenticated:
-        tickets_by_giveaway = {
-            str(row["giveaway_id"]): int(row["tickets_total"] or 0)
-            for row in GiveawayParticipation.objects.filter(user=user, tickets_total__gt=0).values(
-                "giveaway_id", "tickets_total"
-            )
-        }
-        joined_ids = set(tickets_by_giveaway.keys())
-        if scope == "mine":
-            if not joined_ids:
-                return []
-            qs = qs.filter(id__in=joined_ids)
+    tickets_by_giveaway = _entry_tickets_by_giveaway(user)
+    joined_ids = {gid for gid, total in tickets_by_giveaway.items() if total > 0}
+    if scope == "mine":
+        if not joined_ids:
+            return []
+        qs = qs.filter(id__in=joined_ids)
 
     qs = qs.prefetch_related(
         Prefetch(
@@ -135,6 +153,9 @@ def list_giveaways_for_user(
     now = timezone.now()
     items: list[dict[str, Any]] = []
     for gw in qs:
+        if _giveaway_flags(gw, now=now)["drawing_pending"]:
+            if run_giveaway_draw_if_due(str(gw.id)):
+                gw.refresh_from_db()
         prizes = list(gw.prizes.all())
         preview = [_serialize_prize_row(p, locale=locale) for p in prizes[:PREVIEW_PRIZE_COUNT]]
         flags = _giveaway_flags(gw, now=now)
@@ -155,62 +176,91 @@ def list_giveaways_for_user(
     return items
 
 
+def _giveaway_detail_queryset():
+    return Giveaway.objects.filter(
+        status__in=(Giveaway.STATUS_ACTIVE, Giveaway.STATUS_COMPLETED),
+    ).prefetch_related(
+        Prefetch(
+            "prizes",
+            queryset=GiveawayPrize.objects.select_related("telegram_gift").order_by(
+                "sort_order", "created_at"
+            ),
+        ),
+        Prefetch(
+            "winners",
+            queryset=GiveawayWinner.objects.select_related(
+                "user", "giveaway_prize__telegram_gift"
+            ).order_by("place"),
+        ),
+    )
+
+
+def run_giveaway_draw_if_due(giveaway_id: str) -> bool:
+    """Synchronously draw when ends_at passed (idempotent). Returns True if draw ran."""
+    now = timezone.now()
+    row = (
+        Giveaway.objects.filter(pk=giveaway_id)
+        .only("id", "status", "ends_at", "drawn_at")
+        .first()
+    )
+    if row is None or row.drawn_at is not None:
+        return False
+    if row.status != Giveaway.STATUS_ACTIVE or row.ends_at > now:
+        return False
+    result = draw_giveaway(giveaway_id)
+    return bool(result.get("ok")) and not result.get("skipped")
+
+
 def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[str, Any]:
+    run_giveaway_draw_if_due(giveaway_id)
     try:
-        gw = (
-            Giveaway.objects.filter(
-                status__in=(Giveaway.STATUS_ACTIVE, Giveaway.STATUS_COMPLETED),
-            )
-            .prefetch_related(
-                Prefetch(
-                    "prizes",
-                    queryset=GiveawayPrize.objects.select_related("telegram_gift").order_by(
-                        "sort_order", "created_at"
-                    ),
-                ),
-                Prefetch(
-                    "winners",
-                    queryset=GiveawayWinner.objects.select_related(
-                        "user", "giveaway_prize__telegram_gift"
-                    ).order_by("place"),
-                ),
-            )
-            .get(pk=giveaway_id)
-        )
+        gw = _giveaway_detail_queryset().get(pk=giveaway_id)
     except Giveaway.DoesNotExist as exc:
         raise ClientError("NOT_FOUND", "Giveaway not found", 404) from exc
 
     prizes = list(gw.prizes.all())
-    joined = False
-    your_tickets = 0
-    if user and user.is_authenticated:
-        part = (
-            GiveawayParticipation.objects.filter(giveaway=gw, user=user, tickets_total__gt=0)
-            .only("tickets_total")
-            .first()
-        )
-        if part:
-            your_tickets = int(part.tickets_total or 0)
-            joined = your_tickets > 0
-
-    participations = (
-        GiveawayParticipation.objects.filter(giveaway=gw, tickets_total__gt=0)
-        .select_related("user")
-        .order_by("-tickets_total", "first_entered_at")[:TOP_PARTICIPANTS_LIMIT]
-    )
-    participant_count = GiveawayParticipation.objects.filter(giveaway=gw, tickets_total__gt=0).count()
-    top_total = min(TOP_PARTICIPANTS_LIMIT, participant_count)
+    your_tickets = _user_entry_ticket_total(gw.id, user.id) if user and user.is_authenticated else 0
+    joined = your_tickets > 0
 
     top_rows: list[dict[str, Any]] = []
-    for rank, part in enumerate(participations, start=1):
-        top_rows.append(
-            {
-                "user_id": int(part.user_id),
-                "rank": rank,
-                "name": _display_name(part.user),
-                "tickets": int(part.tickets_total),
-            }
+    if gw.status == Giveaway.STATUS_COMPLETED:
+        entry_top = list(
+            GiveawayEntry.objects.filter(giveaway=gw)
+            .values("user_id")
+            .annotate(tickets=Sum("tickets"))
+            .order_by("-tickets", "user_id")[:TOP_PARTICIPANTS_LIMIT]
         )
+        participant_count = (
+            GiveawayEntry.objects.filter(giveaway=gw).values("user_id").distinct().count()
+        )
+        users = User.objects.in_bulk([int(row["user_id"]) for row in entry_top])
+        for rank, row in enumerate(entry_top, start=1):
+            uid = int(row["user_id"])
+            top_rows.append(
+                {
+                    "user_id": uid,
+                    "rank": rank,
+                    "name": _display_name(users[uid]),
+                    "tickets": int(row["tickets"] or 0),
+                }
+            )
+    else:
+        participations = list(
+            GiveawayParticipation.objects.filter(giveaway=gw, tickets_total__gt=0)
+            .select_related("user")
+            .order_by("-tickets_total", "first_entered_at")[:TOP_PARTICIPANTS_LIMIT]
+        )
+        participant_count = GiveawayParticipation.objects.filter(giveaway=gw, tickets_total__gt=0).count()
+        for rank, part in enumerate(participations, start=1):
+            top_rows.append(
+                {
+                    "user_id": int(part.user_id),
+                    "rank": rank,
+                    "name": _display_name(part.user),
+                    "tickets": int(part.tickets_total),
+                }
+            )
+    top_total = min(TOP_PARTICIPANTS_LIMIT, participant_count)
     top_rows = _attach_avatar_urls(top_rows)
 
     flags = _giveaway_flags(gw)
@@ -401,20 +451,30 @@ def spend_tickets_for_entry(
     }
 
 
-def pick_weighted_winner(
+def pick_random_ticket_from_pool(
     pool: list[tuple[int, int]],
     *,
     rng: secrets.SystemRandom | None = None,
 ) -> int | None:
-    """Return user_id from (user_id, weight) pairs."""
+    """Pick one ticket uniformly from the shared pool; consumed ticket is removed for the next spin."""
     if not pool:
         return None
     rng = rng or secrets.SystemRandom()
-    users = [p[0] for p in pool]
-    weights = [p[1] for p in pool]
-    if sum(weights) <= 0:
+    total = sum(int(count) for _, count in pool)
+    if total <= 0:
         return None
-    return rng.choices(users, weights=weights, k=1)[0]
+    ticket_index = rng.randrange(total)
+    running = 0
+    for idx, (user_id, count) in enumerate(pool):
+        running += int(count)
+        if ticket_index < running:
+            remaining = int(count) - 1
+            if remaining <= 0:
+                pool.pop(idx)
+            else:
+                pool[idx] = (int(user_id), remaining)
+            return int(user_id)
+    return None
 
 
 def _credit_giveaway_prize(winner: GiveawayWinner, *, locale: str = "en") -> UserGift | None:
@@ -451,7 +511,7 @@ def _credit_giveaway_prize(winner: GiveawayWinner, *, locale: str = "en") -> Use
 
 
 def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
-    """Weighted draw: one independent winner per prize (ticket-weighted pool each time)."""
+    """One random ticket spin per prize from the shared pool; each ticket wins at most once."""
     now = timezone.now()
     notify_ids: set[int] = set()
     inventory_notify: list[tuple[int, str]] = []
@@ -485,6 +545,7 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
             gw.drawn_at = now
             gw.completed_at = now
             gw.save(update_fields=["status", "drawn_at", "completed_at", "updated_at"])
+            _burn_giveaway_pool_tickets(gw)
 
         if not prizes:
             _finalize_draw()
@@ -498,14 +559,14 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
             pool: list[tuple[int, int]] = [
                 (int(p.user_id), int(p.tickets_total)) for p in parts if int(p.tickets_total) > 0
             ]
-            pool_size = len(pool)
+            pool_size = sum(count for _, count in pool)
             rng = secrets.SystemRandom()
             notify_ids = {int(p.user_id) for p in parts}
 
             for place, prize in enumerate(prizes, start=1):
                 if not pool:
                     break
-                winner_uid = pick_weighted_winner(pool, rng=rng)
+                winner_uid = pick_random_ticket_from_pool(pool, rng=rng)
                 if winner_uid is None:
                     continue
                 user = next(p.user for p in parts if int(p.user_id) == winner_uid)
