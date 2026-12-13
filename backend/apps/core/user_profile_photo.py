@@ -328,11 +328,16 @@ def _stored_photo_is_legacy_placeholder_svg(user) -> bool:
 
 
 def _stored_custom_raster_photo(user) -> bool:
-    """Real uploaded photo on R2 (not Telegram default SVG placeholder)."""
+    """Real user-uploaded photo on R2 — not Telegram default (colored initials) rasterized to WebP."""
     if not _has_stored_photo(user) or _stored_photo_is_legacy_placeholder_svg(user):
         return False
     stored = (_stored_photo_name(user) or "").lower()
-    return stored.endswith((".webp", ".jpg", ".jpeg", ".png"))
+    if not stored.endswith((".webp", ".jpg", ".jpeg", ".png")):
+        return False
+    # Bot API ``total_count=0`` with a WebP on disk is our default avatar, not a custom upload.
+    if _telegram_custom_profile_photo_missing(user):
+        return False
+    return True
 
 
 def _revision_from_photo_url(user, photo_url: str | None) -> str:
@@ -1156,11 +1161,6 @@ def sync_user_profile_photo(
         source_url=(source_url or "").strip() or None,
     )
     if not payload:
-        if raster_job and _stored_custom_raster_photo(user) and _telegram_custom_profile_photo_missing(user):
-            fields = clear_user_profile_photo(user)
-            if fields:
-                user.save(update_fields=fields)
-            return {"ok": True, "user_id": user.id, "cleared": True}
         return {"ok": False, "error": "fetch_failed"}
 
     data, content_type = payload

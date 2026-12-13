@@ -198,6 +198,28 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
         sync_task.delay.assert_called_once()
 
 
+class DefaultAvatarRasterClearRegressionTests(SimpleTestCase):
+    @patch("apps.core.user_profile_photo.fetch_profile_photo_bytes", return_value=None)
+    @patch("apps.core.user_profile_photo.avatar_needs_webp_upgrade", return_value=False)
+    @patch("apps.core.user_profile_photo._telegram_custom_profile_photo_missing", return_value=True)
+    @patch("apps.core.user_profile_photo.clear_user_profile_photo")
+    @patch("apps.core.models.User")
+    def test_raster_fetch_fail_does_not_clear_default_webp(
+        self, user_model, clear, _no_custom, _upgrade, _fetch
+    ):
+        user = SimpleNamespace(
+            id=3,
+            telegram_id=7834381681,
+            telegram_username="asadbek09_08",
+            telegram_photo_revision="placeholderhash",
+            profile_photo=SimpleNamespace(name="users/avatars/u3.webp"),
+        )
+        user_model.objects.filter.return_value.first.return_value = user
+        result = sync_user_profile_photo(3, "raster", source_url=None)
+        self.assertEqual(result.get("error"), "fetch_failed")
+        clear.assert_not_called()
+
+
 class WidgetLoginAvatarScheduleTests(SimpleTestCase):
     @patch("apps.core.user_profile_photo.clear_user_profile_photo")
     @patch("apps.core.user_profile_photo._enqueue_raster_avatar_sync")
