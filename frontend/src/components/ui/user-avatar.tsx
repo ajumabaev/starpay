@@ -8,6 +8,8 @@ import {
 } from "@/lib/avatar-fallback-url";
 import { cn } from "@/lib/cn";
 import { resolveAvatarImgUrl } from "@/lib/design-avatar";
+import { bustTelegramUserpicDisplayUrl } from "@/lib/telegram-init-data-photo";
+import { isTelegramUserpicCdnUrl } from "@/lib/user-avatar-url";
 
 interface UserAvatarProps {
   photoUrl?: string | null;
@@ -40,7 +42,15 @@ export function UserAvatar({
   name,
   sizes = "80px",
 }: UserAvatarProps) {
-  const primary = resolveAvatarImgUrl(photoUrl, name);
+  let primary = resolveAvatarImgUrl(photoUrl, name);
+  if (
+    initDataPrimary &&
+    primary &&
+    isTelegramUserpicCdnUrl(primary) &&
+    !/[?&]_tg=/i.test(primary)
+  ) {
+    primary = bustTelegramUserpicDisplayUrl(primary, Date.now());
+  }
   const thumb = resolveAvatarImgUrl(photoThumbUrl, name);
   const fallbackRaw = initDataPrimary
     ? null
@@ -91,7 +101,8 @@ export function UserAvatar({
         alt={name || "User"}
         className={cn("object-cover bg-[var(--avatar-bg)]", className)}
         decoding="async"
-        loading="lazy"
+        loading={initDataPrimary ? "eager" : "lazy"}
+        fetchPriority={initDataPrimary ? "high" : undefined}
         onError={() => {
           if (primarySrc && (src === primarySrc || src === primary)) {
             if (srcSet && !noSrcSet && !initDataPrimary) {

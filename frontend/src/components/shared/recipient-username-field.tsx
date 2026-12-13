@@ -142,7 +142,7 @@ export const RecipientUsernameField = forwardRef<
   },
   ref,
 ) {
-  const { locale, user } = useAuth();
+  const { locale, user, initDataPhotoUrl } = useAuth();
   const t = dictionaries[locale];
   const upper = asset.toUpperCase();
   const productAsset =
@@ -199,10 +199,10 @@ export const RecipientUsernameField = forwardRef<
         username: handle,
         firstName,
         lastName,
-        photoUrl: selfTelegramPhoto(),
+        photoUrl: initDataPhotoUrl || selfTelegramPhoto(),
       };
     },
-    [user?.telegram_first_name, user?.telegram_last_name],
+    [initDataPhotoUrl, user?.telegram_first_name, user?.telegram_last_name],
   );
 
   const applyValidateResult = useCallback(
@@ -219,7 +219,7 @@ export const RecipientUsernameField = forwardRef<
         const fromTg = selfTelegramNames();
         firstName = fromTg.firstName || user?.telegram_first_name || fromApi.firstName;
         lastName = fromTg.lastName || user?.telegram_last_name || fromApi.lastName;
-        photoUrl = selfTelegramPhoto() || photoUrl;
+        photoUrl = initDataPhotoUrl || selfTelegramPhoto() || photoUrl;
       } else {
         firstName = fromApi.firstName;
         lastName = fromApi.lastName;
@@ -234,7 +234,7 @@ export const RecipientUsernameField = forwardRef<
       lastValidatedHandle.current = confirmed;
       setRecipientState("valid");
     },
-    [user?.telegram_username, user?.telegram_first_name, user?.telegram_last_name],
+    [initDataPhotoUrl, user?.telegram_username, user?.telegram_first_name, user?.telegram_last_name],
   );
 
   const validateRecipient = useCallback(

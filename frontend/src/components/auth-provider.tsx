@@ -212,10 +212,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
   const [browserAvatarUrl, setBrowserAvatarUrl] = useState<string | null>(null);
   const [initDataPhotoUrl, setInitDataPhotoUrl] = useState<string | null>(() =>
-    readTelegramInitDataPhotoUrl(),
+    readTelegramInitDataPhotoUrl({ bust: true }),
   );
   const syncInitDataPhotoUrl = useCallback(() => {
-    setInitDataPhotoUrl(readTelegramInitDataPhotoUrl());
+    setInitDataPhotoUrl(readTelegramInitDataPhotoUrl({ bust: true }));
   }, []);
   const adoptedUserIdRef = useRef<number | null>(null);
   const initialProbeDoneRef = useRef(false);
