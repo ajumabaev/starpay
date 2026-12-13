@@ -530,9 +530,14 @@ def maybe_schedule_telethon_profile_photo_check(user) -> None:
 
 
 def run_telethon_profile_photo_check(user_id: int) -> dict[str, Any]:
-    """Compare latest Telethon profile photo id/date vs Redis; enqueue R2 sync on change."""
+    """MTProto entry warm: gift @ resolve + profile photo fingerprint (R2 sync on change)."""
     from .models import User
-    from .telethon_gifts import app_user_profile_photo_fingerprint, clear_app_user_profile_photo_cache
+    from .telethon_gifts import (
+        _gift_recipient_resolve_cache_key,
+        clear_app_user_profile_photo_cache,
+        entry_self_telethon_warm,
+        GIFT_RECIPIENT_RESOLVE_CACHE_TTL,
+    )
 
     user = (
         User.objects.filter(pk=int(user_id))
@@ -552,10 +557,23 @@ def run_telethon_profile_photo_check(user_id: int) -> dict[str, Any]:
         return {"ok": True, "skipped": True, "reason": "no_telegram_id"}
 
     handle = (user.telegram_username or "").strip().lstrip("@")
+    gift_warmed = False
     try:
-        fingerprint = app_user_profile_photo_fingerprint(tid, username=handle or None)
+        gift_info, fingerprint = entry_self_telethon_warm(tid, username=handle or None)
     except Exception:  # noqa: BLE001
-        logger.info("telethon_photo_fingerprint_failed user=%s", user.id, exc_info=True)
+        logger.info("telethon_entry_warm_failed user=%s", user.id, exc_info=True)
+        return {"ok": False, "error": "fingerprint_failed"}
+    if handle and isinstance(gift_info, dict) and gift_info.get("telegram_id"):
+        gift_warmed = True
+        try:
+            cache.set(
+                _gift_recipient_resolve_cache_key(handle),
+                gift_info,
+                timeout=GIFT_RECIPIENT_RESOLVE_CACHE_TTL,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    if fingerprint is None:
         return {"ok": False, "error": "fingerprint_failed"}
 
     fp = (fingerprint or "mt:none").strip()[:128]
@@ -563,10 +581,22 @@ def run_telethon_profile_photo_check(user_id: int) -> dict[str, Any]:
     previous = cache.get(fp_key)
     if previous is None:
         cache.set(fp_key, fp, timeout=_TELETHON_PHOTO_FP_CACHE_TTL)
-        return {"ok": True, "user_id": user.id, "bootstrapped": True, "fingerprint": fp}
+        return {
+            "ok": True,
+            "user_id": user.id,
+            "bootstrapped": True,
+            "fingerprint": fp,
+            "gift_recipient_warmed": gift_warmed,
+        }
 
     if previous == fp:
-        return {"ok": True, "skipped": True, "reason": "unchanged", "fingerprint": fp}
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "unchanged",
+            "fingerprint": fp,
+            "gift_recipient_warmed": gift_warmed,
+        }
 
     cache.set(fp_key, fp, timeout=_TELETHON_PHOTO_FP_CACHE_TTL)
     clear_app_user_profile_photo_cache(telegram_id=tid, username=handle or None)
@@ -576,7 +606,13 @@ def run_telethon_profile_photo_check(user_id: int) -> dict[str, Any]:
         invalidate_stars_recipient_cache(handle)
 
     _enqueue_raster_avatar_sync(user)
-    return {"ok": True, "user_id": user.id, "changed": True, "fingerprint": fp}
+    return {
+        "ok": True,
+        "user_id": user.id,
+        "changed": True,
+        "fingerprint": fp,
+        "gift_recipient_warmed": gift_warmed,
+    }
 
 
 def maybe_refresh_profile_photo_from_fragment(user) -> None:

@@ -22,6 +22,17 @@ def _gift_ops_account() -> Account | None:
     return get_gift_ops_account()
 
 STAR_GIFTS_HASH_CACHE_KEY = "telethon_star_gifts_hash"
+# Entry warm — align with Fragment ``RECIPIENT_CACHE_TTL`` (blur validate).
+GIFT_RECIPIENT_RESOLVE_CACHE_KEY = "telethon:gift_recipient_resolve:v1:{handle}"
+GIFT_RECIPIENT_RESOLVE_CACHE_TTL = 90
+
+
+def _gift_recipient_resolve_cache_key(handle: str) -> str:
+    return GIFT_RECIPIENT_RESOLVE_CACHE_KEY.format(
+        handle=(handle or "").strip().lstrip("@").lower(),
+    )
+
+
 MIN_FRAGMENT_STAR_PURCHASE = 50
 MAX_FRAGMENT_TOPUP_ATTEMPTS = 5
 STAR_BALANCE_POLL_ATTEMPTS = 8
@@ -376,13 +387,29 @@ def resolve_gift_recipient(
     acc = account or _gift_ops_account()
     if not acc:
         raise ClientError("GIFT_ACCOUNT_NOT_READY", "Gift Telethon account is not configured", 503)
-    try:
-        info = _run(_resolve_username_async(acc, username))
-    except ClientError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        logger.info("gift_recipient_resolve_failed @%s: %s", username, exc)
-        raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400) from exc
+    handle = (username or "").strip().lstrip("@")
+    info: dict[str, Any] | None = None
+    if not gift_id:
+        cached = cache.get(_gift_recipient_resolve_cache_key(handle))
+        if isinstance(cached, dict) and cached.get("telegram_id"):
+            info = dict(cached)
+    if info is None:
+        try:
+            info = _run(_resolve_username_async(acc, username))
+        except ClientError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.info("gift_recipient_resolve_failed @%s: %s", username, exc)
+            raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400) from exc
+        if info and not gift_id and info.get("telegram_id"):
+            try:
+                cache.set(
+                    _gift_recipient_resolve_cache_key(handle),
+                    info,
+                    timeout=GIFT_RECIPIENT_RESOLVE_CACHE_TTL,
+                )
+            except Exception:  # noqa: BLE001
+                pass
     if not info or not info.get("telegram_id"):
         raise ClientError("INVALID_RECIPIENT", "Telegram user not found", 400)
     if check_privacy:
@@ -402,13 +429,25 @@ APP_USER_PROFILE_PHOTO_CACHE_TTL = 6 * 3600
 APP_USER_PROFILE_PHOTO_NEGATIVE_TTL = 180
 
 
-async def _profile_photo_fingerprint_async(
+def _gift_resolve_info_from_entity(entity: Any, handle: str) -> dict[str, Any]:
+    telegram_id = int(getattr(entity, "id", 0) or 0)
+    return {
+        "username": getattr(entity, "username", None) or handle,
+        "telegram_id": telegram_id,
+        "name": (
+            f"{getattr(entity, 'first_name', '') or ''} {getattr(entity, 'last_name', '') or ''}"
+        ).strip(),
+        "photo_url": f"/api/recipients/photo/{telegram_id}" if telegram_id else None,
+    }
+
+
+async def _entry_self_telethon_warm_async(
     account: Account,
     telegram_id: int,
     *,
     username: str | None = None,
-) -> str | None:
-    """Stable ``mt:{photo_id}:{date}`` fingerprint for the current profile photo."""
+) -> tuple[dict[str, Any] | None, str | None]:
+    """One connect: gift @resolve cache + profile photo fingerprint (entry warm)."""
     client, session_path = _client_for(account)
     with exclusive_session_lock_yielding(session_path, timeout=60):
         client = await _ensure_connected(client, account)
@@ -425,17 +464,85 @@ async def _profile_photo_fingerprint_async(
                 if tid > 0:
                     entity = await client.get_entity(tid)
             if entity is None:
-                return None
+                return None, None
+            info = _gift_resolve_info_from_entity(entity, handle or str(getattr(entity, "id", "")))
             photos = await client.get_profile_photos(entity, limit=1)
             if not photos:
-                return "mt:none"
-            photo = photos[0]
-            photo_id = int(getattr(photo, "id", 0) or 0)
-            when = getattr(photo, "date", None)
-            ts = int(when.timestamp()) if when is not None else 0
-            return f"mt:{photo_id}:{ts}"[:128]
+                fingerprint = "mt:none"
+            else:
+                photo = photos[0]
+                photo_id = int(getattr(photo, "id", 0) or 0)
+                when = getattr(photo, "date", None)
+                ts = int(when.timestamp()) if when is not None else 0
+                fingerprint = f"mt:{photo_id}:{ts}"[:128]
+            return info, fingerprint
         finally:
             await client.disconnect()
+
+
+def entry_self_telethon_warm(
+    telegram_id: int,
+    account: Account | None = None,
+    *,
+    username: str | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    tid = int(telegram_id or 0)
+    handle = (username or "").strip().lstrip("@")
+    if tid <= 0 and not handle:
+        return None, None
+    acc = account or _gift_ops_account()
+    if not acc:
+        return None, None
+    try:
+        return _run(_entry_self_telethon_warm_async(acc, tid, username=username))
+    except TimeoutError as exc:
+        raise ClientError(
+            "GIFT_ACCOUNT_BUSY",
+            "Profile photo check is busy — try again later",
+            503,
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.info(
+            "entry_self_telethon_warm_failed id=%s handle=%s: %s",
+            tid,
+            handle or "-",
+            exc,
+        )
+        return None, None
+
+
+def warm_gift_recipient_resolve_for_username(username: str | None) -> dict[str, Any] | None:
+    """Background: prime GIFTS blur ``get_entity`` cache for the viewer's @ (no privacy yet)."""
+    handle = (username or "").strip().lstrip("@")
+    if not handle:
+        return None
+    cache_key = _gift_recipient_resolve_cache_key(handle)
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("telegram_id"):
+        return cached
+    info, _fp = entry_self_telethon_warm(0, username=handle)
+    if isinstance(info, dict) and info.get("telegram_id"):
+        try:
+            cache.set(cache_key, info, timeout=GIFT_RECIPIENT_RESOLVE_CACHE_TTL)
+        except Exception:  # noqa: BLE001
+            pass
+        return info
+    return None
+
+
+async def _profile_photo_fingerprint_async(
+    account: Account,
+    telegram_id: int,
+    *,
+    username: str | None = None,
+) -> str | None:
+    """Stable ``mt:{photo_id}:{date}`` fingerprint for the current profile photo."""
+    _info, fingerprint = await _entry_self_telethon_warm_async(
+        account,
+        telegram_id,
+        username=username,
+    )
+    return fingerprint
 
 
 def app_user_profile_photo_fingerprint(

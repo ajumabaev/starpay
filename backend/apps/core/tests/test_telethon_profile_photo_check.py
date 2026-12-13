@@ -41,10 +41,13 @@ class TelethonProfilePhotoCheckTests(SimpleTestCase):
         maybe_schedule_telethon_profile_photo_check(user)
         task.delay.assert_called_once_with(42)
 
+    @patch(
+        "apps.core.telethon_gifts.entry_self_telethon_warm",
+        return_value=({"telegram_id": 1001, "username": "alice"}, "mt:9:100"),
+    )
     @patch("apps.core.user_profile_photo._enqueue_raster_avatar_sync")
-    @patch("apps.core.telethon_gifts.app_user_profile_photo_fingerprint", return_value="mt:9:100")
     @patch("apps.core.models.User")
-    def test_bootstrap_does_not_enqueue_sync(self, user_model, _fp, raster):
+    def test_bootstrap_does_not_enqueue_sync(self, user_model, raster, _entry):
         user = _user()
         qs = MagicMock()
         qs.only.return_value.first.return_value = user
@@ -53,11 +56,15 @@ class TelethonProfilePhotoCheckTests(SimpleTestCase):
         self.assertTrue(out.get("bootstrapped"))
         raster.assert_not_called()
         self.assertEqual(cache.get(f"{_TELETHON_PHOTO_FP_PREFIX}42"), "mt:9:100")
+        _entry.assert_called_once()
 
+    @patch(
+        "apps.core.telethon_gifts.entry_self_telethon_warm",
+        return_value=({"telegram_id": 1001, "username": "alice"}, "mt:10:200"),
+    )
     @patch("apps.core.user_profile_photo._enqueue_raster_avatar_sync")
-    @patch("apps.core.telethon_gifts.app_user_profile_photo_fingerprint", return_value="mt:10:200")
     @patch("apps.core.models.User")
-    def test_change_enqueues_raster_sync(self, user_model, _fp, raster):
+    def test_change_enqueues_raster_sync(self, user_model, raster, _entry):
         user = _user()
         qs = MagicMock()
         qs.only.return_value.first.return_value = user

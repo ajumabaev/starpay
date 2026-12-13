@@ -189,6 +189,22 @@ export const RecipientUsernameField = forwardRef<
     });
   }, [username, usernameNormalized, recipientOk, recipientChecking, onStateChange]);
 
+  const buildSelfRecipientInfo = useCallback(
+    (handle: string): RecipientInfo | null => {
+      const fromTg = selfTelegramNames();
+      const firstName = (fromTg.firstName || user?.telegram_first_name || "").trim();
+      const lastName = (fromTg.lastName || user?.telegram_last_name || "").trim();
+      if (!firstName && !lastName && !handle) return null;
+      return {
+        username: handle,
+        firstName,
+        lastName,
+        photoUrl: selfTelegramPhoto(),
+      };
+    },
+    [user?.telegram_first_name, user?.telegram_last_name],
+  );
+
   const applyValidateResult = useCallback(
     (res: ValidateApiResult, requestedHandle: string) => {
       const confirmed = normalizeTelegramUsername(res.username || requestedHandle);
@@ -222,7 +238,8 @@ export const RecipientUsernameField = forwardRef<
   );
 
   const validateRecipient = useCallback(
-    async (raw: string) => {
+    async (raw: string, opts?: { soft?: boolean }) => {
+      const soft = opts?.soft === true;
       const handle = normalizeTelegramUsername(raw);
       if (!handle) {
         setRecipientState("idle");
@@ -252,7 +269,14 @@ export const RecipientUsernameField = forwardRef<
       }
 
       const seq = ++validateSeq.current;
-      setRecipientState("checking");
+      const keepValidUi =
+        soft &&
+        lastValidatedHandle.current === handle &&
+        recipientStateRef.current === "valid" &&
+        Boolean(recipientInfoRef.current);
+      if (!keepValidUi) {
+        setRecipientState("checking");
+      }
       try {
         const body: { username: string; asset: string; months?: number; gift_id?: string } = {
           username: handle,
@@ -280,7 +304,7 @@ export const RecipientUsernameField = forwardRef<
         showApiErrorToast(err, locale);
       }
     },
-    [applyValidateResult, locale, productAsset, premiumMonths, giftId],
+    [applyValidateResult, locale, premiumMonths, productAsset, giftId],
   );
 
   // Product switch (Stars ↔ Premium): full re-check.
@@ -323,9 +347,17 @@ export const RecipientUsernameField = forwardRef<
       showToast(t.usernameMissingSelf, "error", 3500);
       return;
     }
-    setUsername(mine);
-    void validateRecipient(mine);
-  }, [user?.telegram_username, validateRecipient, t.usernameMissingSelf]);
+    const optimistic = buildSelfRecipientInfo(mine);
+    if (optimistic) {
+      setUsername(mine);
+      setRecipientInfo(optimistic);
+      lastValidatedHandle.current = mine;
+      setRecipientState("valid");
+    } else {
+      setUsername(mine);
+    }
+    void validateRecipient(mine, { soft: true });
+  }, [buildSelfRecipientInfo, user?.telegram_username, validateRecipient, t.usernameMissingSelf]);
 
   const clearUsername = () => {
     if (recipientStateRef.current === "checking") return;
