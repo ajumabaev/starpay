@@ -1,3 +1,13 @@
+/** Grants in activation (`redeeming`) are omitted from the inventory list API. */
+export const INVENTORY_PREMIUM_IN_STOCK_STATUS = "in_inventory";
+
+export function isInventoryPremiumGrantInStock(
+  grant: Pick<InventoryPremiumGrant, "status">,
+): boolean {
+  const status = (grant.status || "").trim();
+  return !status || status === INVENTORY_PREMIUM_IN_STOCK_STATUS;
+}
+
 export type InventoryPremiumGrant = {
   id: string;
   premium_months: number;

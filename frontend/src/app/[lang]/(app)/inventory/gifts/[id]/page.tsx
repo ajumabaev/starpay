@@ -28,7 +28,12 @@ import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
 import { dictionaries } from "@/lib/i18n";
 import type { InventoryGiftItem } from "@/lib/inventory-gifts";
-import { invalidateQueryCache, writeQueryCache } from "@/lib/query-cache";
+import {
+  markQueryCacheStale,
+  removePagedQueryItem,
+  writeQueryCache,
+} from "@/lib/query-cache";
+import { showToast } from "@/lib/toast-store";
 import { warmImageUrl, warmLottieUrl } from "@/lib/warm-media";
 
 const MESSAGE_MAX = 200;
@@ -134,7 +139,7 @@ export default function InventoryGiftWithdrawPage() {
   useEffect(() => {
     if (!row) return;
     if (row.status === "withdrawn" || row.status === "withdrawing") {
-      router.replace(`/inventory/gifts/${encodeURIComponent(row.id)}/success`);
+      router.replace("/inventory/gifts");
     }
   }, [row, router]);
 
@@ -170,10 +175,19 @@ export default function InventoryGiftWithdrawPage() {
         },
       );
       writeQueryCache(`inventory:gift:${giftId}`, updated);
-      invalidateQueryCache("inventory:gifts");
+      removePagedQueryItem<InventoryGiftItem>("inventory:gifts", (row) => row.id === updated.id);
+      markQueryCacheStale("inventory:gifts");
+      markQueryCacheStale("inventory:history");
       noteLocalDomainMutation(["inventory"]);
+      showToast(
+        t.withdrawToast_submitted,
+        "success",
+        3200,
+        `gift-withdraw-submitted:${updated.id}`,
+        false,
+      );
       setConfirmOpen(false);
-      router.push(`/inventory/gifts/${encodeURIComponent(updated.id)}/success`);
+      router.replace("/inventory/gifts");
       return true;
     } catch (err) {
       showApiErrorToast(err, locale);
@@ -191,6 +205,7 @@ export default function InventoryGiftWithdrawPage() {
     reload,
     router,
     submitting,
+    t.withdrawToast_submitted,
   ]);
 
   useBottomCta({

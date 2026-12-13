@@ -22,9 +22,9 @@ export function resolveAppHeaderTitle(
   ) {
     return t.inventoryTitle;
   }
-  if (/^\/inventory\/gifts\/[^/]+\/success$/.test(path)) return t.spendGiftSuccessHeader;
+  if (/^\/inventory\/gifts\/[^/]+\/success$/.test(path)) return t.inventoryTitle;
   if (/^\/inventory\/gifts\/[^/]+$/.test(path)) return t.inventoryWithdraw;
-  if (/^\/inventory\/premium\/(3|6|12)\/success$/.test(path)) return t.inventoryPremiumSuccessHeader;
+  if (/^\/inventory\/premium\/(3|6|12)\/success$/.test(path)) return t.inventoryTitle;
   if (/^\/inventory\/premium\/(3|6|12)$/.test(path)) return t.inventoryPremiumActivate;
   if (path === "/inventory/premium") return t.inventoryTitle;
   if (/^\/inventory\/[^/]+\/withdraw$/.test(path)) return t.inventoryWithdraw;

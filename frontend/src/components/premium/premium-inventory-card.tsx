@@ -1,7 +1,10 @@
 "use client";
 
 import { PREMIUM_MONTHS } from "@/components/home/buy-premium-form";
-import type { InventoryPremiumGrant } from "@/lib/inventory-premium";
+import {
+  isInventoryPremiumGrantInStock,
+  type InventoryPremiumGrant,
+} from "@/lib/inventory-premium";
 import { premiumPeriodLabel } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 
@@ -17,6 +20,7 @@ export function groupInventoryPremiumGrants(
 ): { months: number; count: number }[] {
   const counts = new Map<number, number>();
   for (const item of items) {
+    if (!isInventoryPremiumGrantInStock(item)) continue;
     const months = item.premium_months;
     counts.set(months, (counts.get(months) ?? 0) + 1);
   }

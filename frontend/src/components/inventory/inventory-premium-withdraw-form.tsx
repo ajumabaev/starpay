@@ -21,9 +21,18 @@ import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import { usePageHeaderTitle } from "@/lib/hooks/use-page-header-title";
-import type { InventoryPremiumPage } from "@/lib/inventory-premium";
-import { setInventoryPremiumSuccessSnapshot } from "@/lib/inventory-premium-success-store";
-import { invalidateQueryCache } from "@/lib/query-cache";
+import {
+  isInventoryPremiumGrantInStock,
+  type InventoryPremiumGrant,
+  type InventoryPremiumPage,
+} from "@/lib/inventory-premium";
+import {
+  markQueryCacheStale,
+  peekQueryCache,
+  removePagedQueryItem,
+  writeQueryCache,
+} from "@/lib/query-cache";
+import { showToast } from "@/lib/toast-store";
 import { PREMIUM_MONTHS } from "@/components/home/buy-premium-form";
 
 const VALID_MONTHS = new Set<number>(PREMIUM_MONTHS);
@@ -55,9 +64,7 @@ export function InventoryPremiumWithdrawForm({ months }: { months: number }) {
     if (!monthsValid) return 0;
     const items = stockQuery.data?.items ?? [];
     return items.filter(
-      (row) =>
-        row.premium_months === months &&
-        (!row.status || row.status === "in_inventory"),
+      (row) => row.premium_months === months && isInventoryPremiumGrantInStock(row),
     ).length;
   }, [months, monthsValid, stockQuery.data?.items]);
 
@@ -90,24 +97,66 @@ export function InventoryPremiumWithdrawForm({ months }: { months: number }) {
     if (!canOpenConfirm || submitting) return false;
     setSubmitting(true);
     try {
-      await apiFetch<{ ok?: boolean }>("/inventory/premium/redeem", {
-        method: "POST",
-        body: JSON.stringify({
-          premium_months: months,
-          quantity: 1,
-          recipient: recipient.normalized,
-        }),
-      });
-      invalidateQueryCache("inventory:premium");
-      invalidateQueryCache("inventory:history");
+      const res = await apiFetch<{ ok?: boolean; items?: { id: string }[] }>(
+        "/inventory/premium/redeem",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            premium_months: months,
+            quantity: 1,
+            recipient: recipient.normalized,
+          }),
+        },
+      );
+      const redeemedIds = new Set((res.items ?? []).map((row) => row.id).filter(Boolean));
+      const makeDropPredicate = () => {
+        let fallbackDrops = redeemedIds.size === 0 ? 1 : 0;
+        return (row: InventoryPremiumGrant) => {
+          if (redeemedIds.has(row.id)) return true;
+          if (
+            fallbackDrops > 0 &&
+            row.premium_months === months &&
+            isInventoryPremiumGrantInStock(row)
+          ) {
+            fallbackDrops -= 1;
+            return true;
+          }
+          return false;
+        };
+      };
+      removePagedQueryItem<InventoryPremiumGrant>("inventory:premium", makeDropPredicate());
+      const stock = peekQueryCache<InventoryPremiumPage>("inventory:premium:stock");
+      if (stock?.items) {
+        const dropFromStock = makeDropPredicate();
+        let removed = 0;
+        const nextItems = stock.items.filter((row) => {
+          if (dropFromStock(row)) {
+            removed += 1;
+            return false;
+          }
+          return true;
+        });
+        if (removed > 0) {
+          writeQueryCache("inventory:premium:stock", {
+            ...stock,
+            items: nextItems,
+            total: Math.max(0, (stock.total ?? nextItems.length) - removed),
+          });
+        }
+      }
+      markQueryCacheStale("inventory:premium");
+      markQueryCacheStale("inventory:history");
       noteLocalDomainMutation(["inventory"]);
+      const grantId = [...redeemedIds][0];
+      showToast(
+        t.withdrawToast_submitted,
+        "success",
+        3200,
+        `premium-redeem-submitted:${grantId || months}`,
+        false,
+      );
       setConfirmOpen(false);
-      setInventoryPremiumSuccessSnapshot({
-        premium_months: months,
-        recipient: recipient.normalized,
-        completed_at: new Date().toISOString(),
-      });
-      router.push(`/inventory/premium/${months}/success`);
+      router.replace("/inventory/premium");
       return true;
     } catch (err) {
       showApiErrorToast(err, locale);
@@ -122,6 +171,7 @@ export function InventoryPremiumWithdrawForm({ months }: { months: number }) {
     router,
     months,
     submitting,
+    t.withdrawToast_submitted,
   ]);
 
   const showForm = monthsValid && !loading && available > 0;

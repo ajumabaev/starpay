@@ -1,5 +1,12 @@
 import type { TelegramGift } from "@/lib/gifts";
 
+export const INVENTORY_GIFT_IN_STOCK_STATUS = "in_inventory";
+
+export function isInventoryGiftInStock(item: Pick<InventoryGiftItem, "status">): boolean {
+  const status = (item.status || "").trim();
+  return !status || status === INVENTORY_GIFT_IN_STOCK_STATUS;
+}
+
 /** Ordinary Telegram gift row in user inventory (prize / spend / admin). */
 export type InventoryGiftItem = {
   id: string;

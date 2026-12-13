@@ -12,7 +12,7 @@ import {
   type RecipientUsernameFieldHandle,
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
-import { LocalizedLink } from "@/components/ui/localized-link";
+import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StarsCryptoAmount } from "@/components/ui/stars-amount";
 import { cn } from "@/lib/cn";
@@ -28,6 +28,7 @@ const AMOUNT_DEBOUNCE_MS = 400;
 export default function WithdrawFormPage() {
   const { locale, publicConfig } = useAuth();
   const t = dictionaries[locale];
+  const router = useLocalizedRouter();
   const { data: rewards, loading } = useRewardsBalance();
   const recipientRef = useRef<RecipientUsernameFieldHandle>(null);
   const [recipient, setRecipient] = useState<RecipientUsernameState>({
@@ -146,10 +147,8 @@ export default function WithdrawFormPage() {
   }, [amountNum, canContinue, recipient.normalized, recipient.valid]);
 
   const onSubmitted = useCallback(() => {
-    setAmount("");
-    setCommittedAmount("");
-    setContinueAttempted(false);
-  }, []);
+    router.replace("/balance");
+  }, [router]);
 
   useBottomCta({
     label: t.withdrawContinue,
