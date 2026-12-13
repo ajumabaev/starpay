@@ -383,11 +383,21 @@ def _invalidate_fragment_recipient_if_stale(
     return stale
 
 
+def _avatar_stored_and_servable(user) -> bool:
+    """True when preview bytes exist in storage (revision alone is not enough)."""
+    return user_avatar_public_url(user) is not None
+
+
 def reconcile_profile_photo_with_initdata(user, photo_url: str | None) -> None:
     """Compare Mini App initData userpic with DB + Fragment cache; enqueue sync if drift."""
     init_rev = _revision_from_photo_url(user, photo_url)
     current = (getattr(user, "telegram_photo_revision", None) or "").strip()
-    if init_rev and init_rev == current and not avatar_needs_webp_upgrade(user):
+    if (
+        init_rev
+        and init_rev == current
+        and not avatar_needs_webp_upgrade(user)
+        and _avatar_stored_and_servable(user)
+    ):
         maybe_schedule_telethon_profile_photo_check(user)
         return
     handle = (getattr(user, "telegram_username", None) or "").strip().lstrip("@")
@@ -402,6 +412,11 @@ def reconcile_profile_photo_with_initdata(user, photo_url: str | None) -> None:
         maybe_schedule_telethon_profile_photo_check(user)
         return
     if _stored_custom_raster_photo(user):
+        _enqueue_raster_avatar_sync(user)
+    elif not _avatar_stored_and_servable(user) and (
+        getattr(user, "telegram_username", None) or ""
+    ).strip():
+        # Default Telegram userpic (Fragment / t.me SVG) — no custom upload, empty initData URL.
         _enqueue_raster_avatar_sync(user)
     maybe_schedule_telethon_profile_photo_check(user)
 
@@ -978,12 +993,17 @@ def fetch_profile_photo_bytes(
     if inline:
         return inline
 
-    if not _http_photo_source_url(raw_src):
-        frag_raw = _fragment_recipient_photo_url_raw(telegram_username or "")
-        if frag_raw and is_inline_placeholder_photo_url(frag_raw):
+    frag_raw = _fragment_recipient_photo_url_raw(telegram_username or "")
+    if frag_raw:
+        if is_inline_placeholder_photo_url(frag_raw):
             frag_inline = decode_inline_photo_data_url(frag_raw)
             if frag_inline:
                 return frag_inline
+        frag_http = _http_photo_source_url(frag_raw)
+        if frag_http:
+            data = _download_url(frag_http)
+            if data:
+                return data, _guess_content_type(frag_http, data)
 
     return None
 

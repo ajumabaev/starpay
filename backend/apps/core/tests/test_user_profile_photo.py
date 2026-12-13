@@ -153,6 +153,23 @@ class InitDataPhotoReconcileTests(SimpleTestCase):
         sync_task.delay.assert_called_once()
         self.assertEqual(sync_task.delay.call_args[0][1], "newtoken")
 
+    @patch("apps.core.user_profile_photo.user_avatar_public_url", return_value=None)
+    @patch("apps.core.tasks.sync_user_profile_photo_task")
+    def test_initdata_matching_revision_without_r2_enqueues_sync(self, sync_task, _no_url):
+        user = SimpleNamespace(
+            id=13,
+            telegram_id=1,
+            telegram_username="alice",
+            telegram_first_name="A",
+            telegram_last_name="",
+            telegram_photo_revision="sametoken",
+            profile_photo=None,
+        )
+        url = "https://t.me/i/userpic/320/sametoken.svg"
+        reconcile_profile_photo_with_initdata(user, url)
+        sync_task.delay.assert_called_once()
+        self.assertEqual(sync_task.delay.call_args[0][1], "sametoken")
+
     @patch("apps.core.tasks.sync_user_profile_photo_task")
     def test_initdata_invalidates_stale_fragment_cache(self, sync_task):
         user = SimpleNamespace(
