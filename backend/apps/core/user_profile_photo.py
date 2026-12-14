@@ -527,8 +527,14 @@ def reconcile_profile_photo_with_initdata(user, photo_url: str | None) -> None:
         cached = cached_stars_recipient(handle)
         if isinstance(cached, dict):
             _invalidate_fragment_recipient_if_stale(user, cached, expected_revision=init_rev)
+    raw_photo = (photo_url or "").strip()
     if init_rev:
-        _enqueue_profile_photo_sync(user, init_rev, (photo_url or "").strip() or None)
+        _enqueue_profile_photo_sync(user, init_rev, raw_photo or None)
+        maybe_schedule_telethon_profile_photo_check(user)
+        return
+    if raw_photo and not _avatar_stored_and_servable(user):
+        # initData userpic present but revision decode failed — still sync with source URL.
+        _enqueue_profile_photo_sync(user, _RASTER_SYNC_REVISION, raw_photo)
         maybe_schedule_telethon_profile_photo_check(user)
         return
     if _stored_custom_raster_photo(user):

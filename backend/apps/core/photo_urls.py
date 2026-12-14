@@ -39,8 +39,15 @@ def decode_inline_photo_data_url(photo_url: str | None) -> tuple[bytes, str] | N
         return None
     media = header[5:].split(";", 1)[0].strip().lower()
     if ";base64" in header.lower():
+        # Fragment mixes ``;base64`` with percent-encoded payload (``%2B`` → ``+``).
+        from urllib.parse import unquote
+
+        payload_clean = unquote(payload)
+        pad = (-len(payload_clean)) % 4
+        if pad:
+            payload_clean = payload_clean + ("=" * pad)
         try:
-            data = base64.b64decode(payload, validate=False)
+            data = base64.b64decode(payload_clean, validate=False)
         except Exception:  # noqa: BLE001
             return None
     else:

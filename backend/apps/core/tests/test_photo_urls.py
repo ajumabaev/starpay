@@ -14,6 +14,15 @@ def test_decode_inline_svg_base64():
     assert b"circle" in data
 
 
+def test_decode_fragment_style_percent_encoded_base64():
+    svg = b'<svg><text>A</text></svg>'
+    b64 = base64.b64encode(svg).decode().replace("+", "%2B")
+    url = "data:image/svg+xml;base64," + b64
+    decoded = decode_inline_photo_data_url(url)
+    assert decoded is not None
+    assert b"</svg>" in decoded[0].lower()
+
+
 def test_svg_fingerprint_changes_with_fill():
     a = b'<svg><circle fill="#111"/></svg>'
     b = b'<svg><circle fill="#222"/></svg>'
