@@ -451,6 +451,14 @@ class BroadcastSendTests(TestCase):
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
     DEBUG=True,
 )
+class BroadcastMessageSystemKeyTests(TestCase):
+    def test_many_campaign_messages_without_system_key(self):
+        a = BroadcastMessage.objects.create(name="campaign-a", text_en="A")
+        b = BroadcastMessage.objects.create(name="campaign-b", text_en="B")
+        self.assertIsNone(a.system_key)
+        self.assertIsNone(b.system_key)
+
+
 class BroadcastMessageButtonTests(TestCase):
     def test_build_markup_open_starpay_localized(self):
         from apps.core.broadcast_send import build_message_reply_markup

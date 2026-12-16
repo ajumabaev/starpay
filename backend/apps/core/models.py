@@ -3122,7 +3122,7 @@ class BroadcastMessage(models.Model):
     system_key = models.CharField(
         max_length=64,
         blank=True,
-        default="",
+        default=None,
         null=True,
         unique=True,
         db_index=True,
@@ -3181,6 +3181,11 @@ class BroadcastMessage(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not (self.system_key or "").strip():
+            self.system_key = None
+        super().save(*args, **kwargs)
 
     @property
     def is_system_message(self) -> bool:

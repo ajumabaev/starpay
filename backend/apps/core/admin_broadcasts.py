@@ -335,6 +335,10 @@ class BroadcastMessageAdmin(UnfoldModelAdmin):
                 _("System messages are read-only. Run deploy to refresh texts from code."),
             )
             return
+        if not change:
+            obj.message_kind = BroadcastMessage.KIND_CAMPAIGN
+            obj.system_key = None
+            obj.system_group = ""
         super().save_model(request, obj, form, change)
 
     @admin.display(description=_("Buttons"))
