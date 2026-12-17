@@ -114,6 +114,27 @@ def fulfill_buy_order(order_id: str) -> dict:
     return fulfill_order(order_id)
 
 
+def schedule_fulfill_buy_order(order_id: str, *, countdown: int | None = None) -> None:
+    """Enqueue fulfill; kombu 5.7+ needs redis-py 6.1+ for the Redis broker transport."""
+    oid = str(order_id)
+    try:
+        if countdown is None:
+            fulfill_buy_order.delay(oid)
+        else:
+            fulfill_buy_order.apply_async(args=[oid], countdown=countdown)
+    except Exception as exc:
+        msg = str(exc)
+        if "Redis transport requires redis-py" in msg:
+            logger.error("fulfill_enqueue_redis_py_outdated order=%s err=%s", oid, msg[:200])
+            raise ClientError(
+                "CELERY_REDIS_PY_OUTDATED",
+                "Не удалось поставить заказ в очередь: в образе backend нужен redis-py 6.1.0+ "
+                f"(kombu 5.7 / Celery Redis). Пересоберите и задеплойте backend. ({msg[:120]})",
+                503,
+            ) from exc
+        raise
+
+
 VERIFY_AMBIGUOUS_BATCH = 20
 VERIFY_AMBIGUOUS_MAX_AGE = timedelta(days=3)
 
@@ -220,7 +241,7 @@ def retry_stale_fulfillments() -> dict:
     )
     ids = [str(oid) for oid in qs]
     for oid in ids:
-        fulfill_buy_order.delay(oid)
+        schedule_fulfill_buy_order(oid)
 
     # Orders with payout hash but not COMPLETED are skipped above — alert ops once.
     try:

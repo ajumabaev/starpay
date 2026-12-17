@@ -316,9 +316,9 @@ def after_buy_order_paid(
             "manual": True,
         }
     if meta.get("risk_admin_approved"):
-        from ..tasks import fulfill_buy_order
+        from ..tasks import schedule_fulfill_buy_order
 
-        fulfill_buy_order.delay(str(order.id))
+        schedule_fulfill_buy_order(str(order.id))
         return {"queued": True, "frozen": False, "reason": "admin_approved"}
 
     # Force-hold while account money ops are frozen (admin flag or risk hold).
@@ -354,9 +354,9 @@ def after_buy_order_paid(
         }
 
     if not getattr(cfg, "risk_engine_enabled", True):
-        from ..tasks import fulfill_buy_order
+        from ..tasks import schedule_fulfill_buy_order
 
-        fulfill_buy_order.delay(str(order.id))
+        schedule_fulfill_buy_order(str(order.id))
         return {"queued": True, "frozen": False, "reason": "risk_engine_disabled"}
 
     amount_uzs = Decimal(order.amount_fiat or 0)
@@ -404,9 +404,9 @@ def after_buy_order_paid(
             order.metadata = meta
             order.save(update_fields=["metadata", "updated_at"])
             _maybe_alert_limit_stage(user, decision)
-            from ..tasks import fulfill_buy_order
+            from ..tasks import schedule_fulfill_buy_order
 
-            fulfill_buy_order.delay(str(order.id))
+            schedule_fulfill_buy_order(str(order.id))
             return {
                 "queued": True,
                 "frozen": False,
@@ -449,9 +449,9 @@ def after_buy_order_paid(
             "limit_stage": getattr(decision, "limit_stage", "") or "",
         }
 
-    from ..tasks import fulfill_buy_order
+    from ..tasks import schedule_fulfill_buy_order
 
-    fulfill_buy_order.delay(str(order.id))
+    schedule_fulfill_buy_order(str(order.id))
     return {
         "queued": True,
         "frozen": False,

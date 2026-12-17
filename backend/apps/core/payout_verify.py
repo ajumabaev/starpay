@@ -250,7 +250,6 @@ def resolve_ambiguous_payout(
         _complete_order_from_transfers,
         _release_empty_payout_claim_for_retry,
     )
-    from .tasks import fulfill_buy_order
     from .locks import try_named_lock
 
     order_id = str(order_id)
@@ -335,7 +334,9 @@ def resolve_ambiguous_payout(
             order_status = order.status
 
     if requeue:
-        fulfill_buy_order.delay(order_id)
+        from .tasks import schedule_fulfill_buy_order
+
+        schedule_fulfill_buy_order(order_id)
     outcome["requeued"] = requeue
 
     if verdict.verdict == VERDICT_SENT and outcome["applied"]:

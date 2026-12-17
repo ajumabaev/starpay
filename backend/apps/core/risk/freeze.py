@@ -961,9 +961,9 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
     from ..services import _admin_preflight_treasury
 
     _admin_preflight_treasury(order)
-    from ..tasks import fulfill_buy_order
+    from ..tasks import schedule_fulfill_buy_order
 
-    fulfill_buy_order.delay(str(order.id))
+    schedule_fulfill_buy_order(str(order.id))
     return {"ok": True, "status": order.status, "queued": True}
 
 

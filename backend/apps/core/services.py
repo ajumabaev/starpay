@@ -2607,8 +2607,6 @@ def _defer_safe_fragment_fulfill(order: BuyOrder, *, exc: ClientError) -> dict[s
 
     Returns None when the defer budget is spent; caller then freezes for manual review.
     """
-    from .tasks import fulfill_buy_order
-
     if not _fragment_auto_retry_allowed(order):
         logger.info(
             "fulfill_defer_fragment_skipped order=%s code=%s status=%s",
@@ -2660,10 +2658,12 @@ def _defer_safe_fragment_fulfill(order: BuyOrder, *, exc: ClientError) -> dict[s
     def _schedule_retry(oid: str = order_id) -> None:
         from django.core.cache import cache as defer_cache
 
+        from .tasks import schedule_fulfill_buy_order
+
         if not defer_cache.add(dedupe_key, 1, timeout=dedupe_ttl):
             logger.info("fulfill_defer_fragment_deduped order=%s", oid)
             return
-        fulfill_buy_order.apply_async(args=[oid], countdown=FRAGMENT_FULFILL_DEFER_SEC)
+        schedule_fulfill_buy_order(oid, countdown=FRAGMENT_FULFILL_DEFER_SEC)
 
     transaction.on_commit(_schedule_retry)
     logger.warning(
@@ -2682,7 +2682,7 @@ def _defer_on_unknown_balance(order: BuyOrder, *, exc: ClientError) -> dict[str,
 
     Returns None once the defer budget is spent; the caller then freezes as usual.
     """
-    from .tasks import fulfill_buy_order
+    from .tasks import schedule_fulfill_buy_order
 
     meta = dict(order.metadata or {})
     defers = int(meta.get("balance_unknown_defers") or 0)
@@ -2697,7 +2697,9 @@ def _defer_on_unknown_balance(order: BuyOrder, *, exc: ClientError) -> dict[str,
         _release_empty_payout_claim_for_retry(order, reason=f"client_error:{exc.code}")
     order_id = str(order.id)
     transaction.on_commit(
-        lambda: fulfill_buy_order.apply_async(args=[order_id], countdown=BALANCE_UNKNOWN_DEFER_SEC)
+        lambda oid=order_id: schedule_fulfill_buy_order(
+            oid, countdown=BALANCE_UNKNOWN_DEFER_SEC
+        )
     )
     logger.warning(
         "fulfill_deferred_balance_unknown order=%s defer=%s/%s",
@@ -2838,7 +2840,6 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
     """
     from .models import OnChainTransfer
     from .risk.freeze import FREEZE_SOURCE_SYSTEM
-    from .tasks import fulfill_buy_order
 
     ambiguous_ids = set()
     for oid, meta in OnChainTransfer.objects.filter(
@@ -2892,7 +2893,9 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
                 "updated_at",
             ]
         )
-        fulfill_buy_order.delay(str(order.id))
+        from .tasks import schedule_fulfill_buy_order
+
+        schedule_fulfill_buy_order(str(order.id))
         queued += 1
         logger.info("retry_safe_treasury_frozen order=%s number=%s", order.id, order.number)
     return {"ok": True, "queued": queued}
@@ -3186,9 +3189,9 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
     # Avoid Unfreeze→Process→re-freeze loop when Fragment is still empty.
     _admin_preflight_treasury(order)
 
-    from .tasks import fulfill_buy_order
+    from .tasks import schedule_fulfill_buy_order
 
-    fulfill_buy_order.delay(str(order.id))
+    schedule_fulfill_buy_order(str(order.id))
     return {"ok": True, "status": order.status, "queued": True}
 
 
