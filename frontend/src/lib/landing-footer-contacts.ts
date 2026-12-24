@@ -1,3 +1,4 @@
+import { STARPAY_LEGAL } from "@/content/legal/operator";
 import { normalizeExternalUrl } from "@/lib/navigation/external-links";
 import { telegramBotUrl } from "@/lib/telegram-bot-link";
 
@@ -36,14 +37,17 @@ export function resolveLandingFooterContacts({
     normalizeExternalUrl(communityUrl) ??
     (support && isTelegramUrl(support) ? support : null) ??
     normalizeExternalUrl(telegramBotUrl(botUsername));
-  const instagram = normalizeExternalUrl(process.env.NEXT_PUBLIC_LANDING_INSTAGRAM_URL);
+  const instagram =
+    normalizeExternalUrl(process.env.NEXT_PUBLIC_LANDING_INSTAGRAM_URL) ??
+    STARPAY_LEGAL.instagramUrl;
   const emailFromEnv = (() => {
     const raw = process.env.NEXT_PUBLIC_LANDING_EMAIL?.trim();
     if (!raw) return null;
     return raw.toLowerCase().startsWith("mailto:") ? raw : `mailto:${raw}`;
   })();
 
-  const email = resolveEmail(supportUrl) ?? emailFromEnv;
+  const email =
+    resolveEmail(supportUrl) ?? emailFromEnv ?? `mailto:${STARPAY_LEGAL.supportEmail}`;
 
   return { telegram, instagram, email };
 }

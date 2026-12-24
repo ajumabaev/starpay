@@ -50,7 +50,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     default: defaultCopy.title,
-    template: `%s — ${SITE_NAME}`,
+    template: `%s, ${SITE_NAME}`,
   },
   description: defaultCopy.description,
   applicationName: SITE_NAME,

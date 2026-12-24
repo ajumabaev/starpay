@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/",
     name: SITE_NAME,
     short_name: SITE_NAME,
-    description: "Buy Telegram Stars, Premium, gifts and NFTs in Uzbekistani so'm.",
+    description: "Buy Telegram Stars, Premium and gifts in Uzbekistani so'm.",
     lang: "en",
     start_url: "/",
     scope: "/",

@@ -436,14 +436,14 @@ export default function BalanceTopupPage() {
                     lockedQuoteFiat ? (
                       formatFiatWithShortLabel(locale, lockedQuoteFiat, lockedCurrency)
                     ) : (
-                      "—"
+                      "-"
                     )
                   ) : payLabelLoading ? (
                     <Skeleton className="ml-auto h-3.5 w-24 rounded-full" />
                   ) : estimatedFiat ? (
                     formatFiatWithShortLabel(locale, estimatedFiat, "UZS")
                   ) : (
-                    "—"
+                    "-"
                   )
                 }
               />

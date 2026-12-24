@@ -795,7 +795,7 @@ export function BuyTonForm({ assets }: { assets: Asset[] }) {
           ) : rateLoading ? (
             <Skeleton className="ml-auto inline-block h-3.5 w-36 rounded-full align-middle" />
           ) : (
-            "—"
+            "-"
           )}
         </span>
       </div>

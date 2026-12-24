@@ -17,6 +17,7 @@ const LEGAL_LINKS = [
   { key: "landingFooterTerms" as const, href: "/legal/terms" },
   { key: "landingFooterPrivacy" as const, href: "/legal/privacy" },
   { key: "landingFooterCookies" as const, href: "/legal/cookies" },
+  { key: "landingFooterRefunds" as const, href: "/legal/refunds" },
 ] as const;
 
 const CONTACT_ICONS = [
@@ -76,24 +77,24 @@ export function LandingFooter({
 
       <div className={landingContainerClass}>
         <div className="flex flex-col gap-4 border-t border-white/[0.06] pt-8 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-6 sm:pt-10">
-          <p className="text-xs text-muted-foreground">
-            {t.landingFooterCopyright.replace("{year}", String(year))}
-          </p>
-          <nav
-            className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5 sm:gap-y-2"
-            aria-label={t.landingFooterLegalAria}
-          >
-            {LEGAL_LINKS.map(({ key, href }) => (
-              <LocalizedLink
-                key={key}
-                href={href}
-                prefetch
-                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-              >
-                {t[key]}
-              </LocalizedLink>
-            ))}
-          </nav>
+            <p className="text-xs text-muted-foreground">
+              {t.landingFooterCopyright.replace("{year}", String(year))}
+            </p>
+            <nav
+              className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5 sm:gap-y-2"
+              aria-label={t.landingFooterLegalAria}
+            >
+              {LEGAL_LINKS.map(({ key, href }) => (
+                <LocalizedLink
+                  key={key}
+                  href={href}
+                  prefetch
+                  className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                >
+                  {t[key]}
+                </LocalizedLink>
+              ))}
+            </nav>
         </div>
       </div>
     </footer>

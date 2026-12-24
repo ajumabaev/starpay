@@ -120,7 +120,7 @@ export default function SpendGiftClaimSuccessPage() {
             <DetailRow
               label={t.spendGiftSentAt}
               value={
-                sentAt ? formatDateTimeNoSeconds(sentAt, locale, user?.timezone) : "—"
+                sentAt ? formatDateTimeNoSeconds(sentAt, locale, user?.timezone) : "-"
               }
             />
             <DetailRow

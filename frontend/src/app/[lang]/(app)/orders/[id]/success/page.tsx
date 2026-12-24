@@ -80,7 +80,7 @@ export default function OrderSuccessPage() {
   const totalDisplay =
     totalAmount != null && String(totalAmount).length > 0
       ? formatUzsAsDisplay(totalAmount, currencyId, publicConfig, locale)
-      : "—";
+      : "-";
   const recipientFull = String(order?.recipient || order?.destination_address || "").replace(
     /^@/,
     "",

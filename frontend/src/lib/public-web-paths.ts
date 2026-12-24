@@ -9,7 +9,12 @@ export function isMarketingHomePath(pathname: string): boolean {
 /** Legal docs reachable without a session (bare layout, no auth gate). */
 export function isLegalPublicPath(pathname: string): boolean {
   const path = stripLocale(pathname || "/");
-  return path === "/legal/terms" || path === "/legal/privacy" || path === "/legal/cookies";
+  return (
+    path === "/legal/terms" ||
+    path === "/legal/privacy" ||
+    path === "/legal/cookies" ||
+    path === "/legal/refunds"
+  );
 }
 
 /**

@@ -122,7 +122,7 @@ export function formatTimeLeftUntil(
   nowMs = Date.now(),
 ): string {
   const end = new Date(endsAtIso).getTime();
-  if (!Number.isFinite(end)) return "—";
+  if (!Number.isFinite(end)) return "-";
   const diff = Math.max(0, end - nowMs);
   const template = dictionaries[locale].leaderboardCountdown;
   return formatCountdownMs(diff, template);

@@ -1,6 +1,6 @@
 import type { Locale } from "@/lib/i18n/locale";
 
-export const LEGAL_SLUGS = ["terms", "privacy", "cookies"] as const;
+export const LEGAL_SLUGS = ["terms", "privacy", "cookies", "refunds"] as const
 
 export type LegalSlug = (typeof LEGAL_SLUGS)[number];
 

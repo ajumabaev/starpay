@@ -7,7 +7,7 @@ import { landingPremiumTierMonths, landingStarsTierQuantities } from "@/lib/land
 import { LEGAL_PATHS, localizedUrl, SITE_NAME, SITE_URL } from "@/lib/seo";
 import { getLandingDefinition, getLandingSeoCopy } from "@/lib/seo-copy";
 
-const LEGAL_DOCS = ["terms", "privacy", "cookies"] as const;
+const LEGAL_DOCS = ["terms", "privacy", "cookies", "refunds"] as const;
 
 function overview(): string[] {
   return [
@@ -15,13 +15,12 @@ function overview(): string[] {
     "",
     `> ${getLandingDefinition("en")}`,
     "",
-    `${SITE_NAME} serves customers in Uzbekistan. Prices are in Uzbekistani so'm (UZS). The site and the Telegram Mini App are available in Uzbek, Russian and English. Payment methods: Click and Payme. Purchases are delivered to the Telegram account the customer specifies, usually within a few minutes.`,
+    `${SITE_NAME} is an independent store. It is not Telegram and not an official Telegram partner. ${SITE_NAME} serves customers in Uzbekistan. Prices are in Uzbekistani so'm (UZS). The site and the Telegram Mini App are available in Uzbek, Russian and English. Payment is by card in UZS. Purchases are delivered to the Telegram account the customer specifies, usually within a few minutes.`,
     "",
     "## What you can buy",
-    "- Telegram Stars — top up any @username or send Stars as a gift",
-    "- Telegram Premium — 3/6/12 months, for yourself or as a gift",
-    "- Telegram gifts — unlimited gifts and collectible NFT gifts, delivered to Telegram",
-    "- NFT marketplace — browse, buy and manage NFT gifts",
+    "- Telegram Stars: top up any @username or send Stars as a gift",
+    "- Telegram Premium: 3/6/12 months, for yourself or as a gift",
+    "- Telegram gifts: delivered to Telegram",
     "- Volume discounts on Stars and Premium (bigger order, cheaper per unit)",
     "",
     "## Bonuses and referral",
@@ -30,7 +29,7 @@ function overview(): string[] {
     "- Bonus Stars can be spent in the shop or used to top up Telegram",
     "",
     "## Main pages",
-    ...APP_LANGUAGES.map(({ id, label }) => `- [${SITE_NAME} — ${label}](${localizedUrl(id, "/")}): ${getLandingSeoCopy(id).description}`),
+    ...APP_LANGUAGES.map(({ id, label }) => `- [${SITE_NAME}, ${label}](${localizedUrl(id, "/")}): ${getLandingSeoCopy(id).description}`),
     "",
     "## Legal",
     ...LEGAL_DOCS.flatMap((doc, index) =>
@@ -42,6 +41,8 @@ function overview(): string[] {
     "",
     "## Contact",
     `- Telegram support: ${STARPAY_LEGAL.supportTelegram}`,
+    `- Email: ${STARPAY_LEGAL.supportEmail}`,
+    `- Instagram: ${STARPAY_LEGAL.instagramUrl}`,
     "",
     "## Optional",
     `- [Sitemap](${SITE_URL}/sitemap.xml)`,

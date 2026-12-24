@@ -206,7 +206,7 @@ function formatLeaderboardChipAmount(
 ): { value: string; currencyLabel: string } {
   const currencyLabel = getCurrencyShortLabel(locale, currency);
   const n = convertUzsToDisplay(amountUzs, currency, rates);
-  if (!Number.isFinite(n)) return { value: "—", currencyLabel };
+  if (!Number.isFinite(n)) return { value: "-", currencyLabel };
   const abs = Math.abs(n);
   /** Truncate toward zero to 1 decimal (21.78 → "21.7"), then drop trailing ".0". */
   const compact1 = (scaled: number) => {
@@ -235,7 +235,7 @@ function useAuthoritativeCountdown(
   const expiredRef = useRef(false);
   const baseRef = useRef<{ remaining: number; at: number } | null>(null);
   const onExpiredRef = useRef(onExpired);
-  const [label, setLabel] = useState("—");
+  const [label, setLabel] = useState("-");
 
   useEffect(() => {
     onExpiredRef.current = onExpired;
@@ -245,7 +245,7 @@ function useAuthoritativeCountdown(
     expiredRef.current = false;
     if (remainingMs == null || !Number.isFinite(remainingMs) || receivedAt <= 0) {
       baseRef.current = null;
-      setLabel("—");
+      setLabel("-");
       return;
     }
     const aged = Math.max(0, Math.floor(remainingMs) - (Date.now() - receivedAt));
@@ -254,7 +254,7 @@ function useAuthoritativeCountdown(
     const tick = () => {
       const base = baseRef.current;
       if (!base) {
-        setLabel("—");
+        setLabel("-");
         return;
       }
       const left = Math.max(0, base.remaining - (Date.now() - base.at));
@@ -584,13 +584,13 @@ export function HomeLeaderboardCard({
               >
                 <Clock size={14} weight="bold" className="shrink-0 text-primary" aria-hidden />
                 <span className="truncate text-sm font-semibold tabular-nums text-primary">
-                  {busy ? "—" : countdown}
+                  {busy ? "-" : countdown}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <UsersThree size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />
                 <span className="text-sm font-semibold tabular-nums text-foreground">
-                  {busy ? "—" : formatInteger(entries.length)}
+                  {busy ? "-" : formatInteger(entries.length)}
                 </span>
               </div>
             </div>

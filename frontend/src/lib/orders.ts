@@ -208,7 +208,7 @@ export function newIdempotencyKey(): string {
 /** Human-readable order label, e.g. `№391`. */
 export function formatOrderNumber(order: Pick<Order, "number"> | { number?: number | null }): string {
   const n = order.number;
-  if (n == null || Number.isNaN(Number(n))) return "№—";
+  if (n == null || Number.isNaN(Number(n))) return "№-";
   return `№${n}`;
 }
 

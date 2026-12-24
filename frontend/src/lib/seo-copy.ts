@@ -13,20 +13,19 @@ type LandingSeoCopy = {
 
 const COPY: Record<Locale, LandingSeoCopy> = {
   en: {
-    title: "Buy Telegram Stars & Premium in Uzbekistan (UZS) — StarPay",
+    title: "Buy Telegram Stars & Premium in Uzbekistan (UZS), StarPay",
     description:
-      "Buy Telegram Stars, Premium and gifts in Uzbekistani so'm. Pay with Click or Payme; delivery to Telegram usually takes a few minutes.",
+      "Buy Telegram Stars, Premium and gifts in Uzbekistani so'm. Pay by card; delivery to Telegram usually takes a few minutes.",
     keywords: [
       "buy Telegram Stars Uzbekistan",
       "Telegram Premium Uzbekistan",
       "Telegram Stars UZS",
       "Telegram gifts",
-      "Telegram NFT",
       "StarPay",
     ],
-    ogAlt: "StarPay — Telegram Stars, Premium and gifts in UZS",
+    ogAlt: "StarPay: Telegram Stars, Premium and gifts in UZS",
     definition:
-      "StarPay is a Telegram store for buying Stars, Premium, gifts, and NFTs in Uzbekistani so'm. Pay with Click or Payme — your purchase arrives in Telegram.",
+      "StarPay is an independent store for buying Telegram Stars, Premium and gifts in Uzbekistani so'm. StarPay is not Telegram and not an official Telegram partner. Pay by card. Your purchase arrives in Telegram.",
     heroPhoneAlts: [
       "StarPay store home screen in Telegram with Stars, Premium and gifts",
       "StarPay Telegram Stars purchase screen with prices in UZS",
@@ -34,44 +33,42 @@ const COPY: Record<Locale, LandingSeoCopy> = {
     ],
   },
   ru: {
-    title: "Купить Telegram Stars и Premium в Узбекистане за сумы — StarPay",
+    title: "Купить Телеграм звезды и Premium в Узбекистане за сумы, StarPay",
     description:
-      "Покупка Telegram Stars, Premium и подарков за узбекские сумы. Оплата через Click и Payme, доставка в Telegram обычно за несколько минут.",
+      "Покупка Телеграм звезд, Premium и подарков за узбекские сумы. Оплата картой, доставка в Телеграм обычно за несколько минут.",
     keywords: [
-      "купить Telegram Stars Узбекистан",
-      "Telegram Premium Узбекистан",
-      "звезды Telegram за сумы",
-      "подарки Telegram",
-      "NFT Telegram",
+      "купить Телеграм звезды Узбекистан",
+      "Телеграм Premium Узбекистан",
+      "звезды Телеграм за сумы",
+      "подарки Телеграм",
       "StarPay",
     ],
-    ogAlt: "StarPay — Telegram Stars, Premium и подарки за сумы",
+    ogAlt: "StarPay: Телеграм звезды, Premium и подарки за сумы",
     definition:
-      "StarPay — магазин в Telegram для покупки Stars, Premium, подарков и NFT за узбекские сумы. Оплата через Click или Payme, покупка приходит в Telegram. Бонусы за задания и реферальная программа — Stars на баланс.",
+      "StarPay, независимый магазин для покупки звезд, Premium и подарков за узбекские сумы. StarPay не Телеграм и не официальный партнёр Телеграм. Оплата картой, покупка приходит в Телеграм. Бонусы за задания и реферальная программа дают звезды на баланс.",
     heroPhoneAlts: [
-      "Главный экран магазина StarPay в Telegram со Stars, Premium и подарками",
-      "Экран покупки Telegram Stars в StarPay с ценами в сумах",
-      "Каталог подарков StarPay в мини-приложении Telegram",
+      "Главный экран магазина StarPay в Телеграм со звездами, Premium и подарками",
+      "Экран покупки Телеграм звезд в StarPay с ценами в сумах",
+      "Каталог подарков StarPay в мини-приложении Телеграм",
     ],
   },
   uz: {
-    title: "Telegram Stars va Premium so‘mda sotib olish — StarPay",
+    title: "Telegram yulduzlari va Premium so‘mda sotib olish, StarPay",
     description:
-      "Telegram Stars, Premium va sovg‘alarni so‘mda xarid qiling. Click va Payme orqali to‘lov, Telegramga odatda bir necha daqiqada yetkaziladi.",
+      "Telegram yulduzlari, Premium va sovg‘alarni so‘mda xarid qiling. Kartadan to‘lov, Telegramga odatda bir necha daqiqada yetkaziladi.",
     keywords: [
-      "Telegram Stars sotib olish",
+      "Telegram yulduzlari sotib olish",
       "Telegram Premium O‘zbekiston",
-      "Telegram Stars so‘mda",
+      "Telegram yulduzlari so‘mda",
       "Telegram sovg‘alari",
-      "Telegram NFT",
       "StarPay",
     ],
-    ogAlt: "StarPay — Telegram Stars, Premium va sovg‘alar so‘mda",
+    ogAlt: "StarPay: Telegram yulduzlari, Premium va sovg‘alar so‘mda",
     definition:
-      "StarPay — Stars, Premium, sovg‘alar va NFTlarni so‘mda xarid qilish uchun Telegram do‘koni. Click yoki Payme orqali to‘lang — xarid Telegramga yetkaziladi.",
+      "StarPay, yulduzlar, Premium va sovg‘alarni so‘mda xarid qilish uchun mustaqil do‘kon. StarPay Telegram emas va Telegramning rasmiy hamkori emas. Kartadan to‘lang, xarid Telegramga yetkaziladi.",
     heroPhoneAlts: [
-      "StarPay do‘konining Telegramdagi bosh ekrani: Stars, Premium va sovg‘alar",
-      "StarPay’da Telegram Stars xarid qilish ekrani, narxlar so‘mda",
+      "StarPay do‘konining Telegramdagi bosh ekrani: yulduzlar, Premium va sovg‘alar",
+      "StarPay’da Telegram yulduzlari xarid qilish ekrani, narxlar so‘mda",
       "StarPay sovg‘alar katalogi Telegram mini ilovasida",
     ],
   },

@@ -2,6 +2,7 @@ import { STARPAY_LEGAL, starpayContactLines } from "@/content/legal/operator";
 import type { LegalBundle } from "@/types/legal";
 
 const tg = STARPAY_LEGAL.supportTelegram;
+const email = STARPAY_LEGAL.supportEmail;
 
 export const legalEn: LegalBundle = {
   ui: {
@@ -13,7 +14,7 @@ export const legalEn: LegalBundle = {
       title: "Terms of use",
       intro:
         "How StarPay works and what you agree to when you buy from us.",
-      updated: STARPAY_LEGAL.legalUpdated,
+      updated: "25.12.2026",
       sections: [
         {
           heading: "Who we are",
@@ -28,7 +29,7 @@ export const legalEn: LegalBundle = {
         {
           heading: "What we sell",
           paragraphs: [
-            "Telegram Stars and Premium for you or as a gift, Telegram gifts to a username, NFTs and marketplace features when they are on in the app.",
+            "Telegram Stars and Premium for you or as a gift, Telegram gifts to a username.",
           ],
         },
         {
@@ -48,8 +49,7 @@ export const legalEn: LegalBundle = {
         {
           heading: "Refunds",
           paragraphs: [
-            "After Stars, Premium, a gift or NFT is credited, refunds are usually not possible.",
-            "Paid twice, wrong amount, or money taken without delivery? Contact support right away with proof of payment.",
+            "Full rules are in the refund policy. If something goes wrong with an order, payment or delivery, contact support and include the order number.",
           ],
         },
         {
@@ -153,6 +153,66 @@ export const legalEn: LegalBundle = {
           paragraphs: [
             "Clear site data in the browser or log out in the app and open it again from the bot.",
             `Questions? Telegram ${tg}.`,
+          ],
+        },
+      ],
+    },
+    refunds: {
+      slug: "refunds",
+      title: "Refund policy",
+      intro:
+        "When an order can be cancelled, when payment is usually not returned, and where to write if something goes wrong.",
+      updated: "25.12.2026",
+      sections: [
+        {
+          heading: "If the order is not paid yet",
+          paragraphs: [
+            "An order that is still waiting for payment can be cancelled in the app. If no money was taken, there is nothing to refund.",
+          ],
+        },
+        {
+          heading: "If the product is already delivered",
+          paragraphs: [
+            "After Stars, Premium or a gift is credited in Telegram, the payment usually cannot be returned.",
+            "If the username was wrong and the product already reached that recipient, we cannot take it back.",
+          ],
+        },
+        {
+          heading: "If a gift was not delivered",
+          paragraphs: [
+            "If a paid gift could not be sent, the order may be cancelled and the gift price may be credited as Stars to the StarPay balance. This is not a refund to the card.",
+            "If the balance was not credited, or you do not understand the order status, contact support.",
+          ],
+        },
+        {
+          heading: "If something is wrong with the payment",
+          paragraphs: [
+            "If you paid twice, sent the wrong amount, money left your account but the order was not marked paid, or the product did not arrive, contact support.",
+            "There is no automatic refund to the card. We review these cases by hand using proof of payment.",
+          ],
+        },
+        {
+          heading: "Any other error",
+          paragraphs: [
+            "If there is an error with the order, payment or delivery, contact support. If money has already left your account, do not create a new order until you get a reply.",
+          ],
+        },
+        {
+          heading: "What to include",
+          paragraphs: [
+            "The order number, amount, payment time, and a receipt or screenshot of the transfer.",
+          ],
+        },
+        {
+          heading: "Where to write",
+          paragraphs: [
+            `Telegram ${tg} or email ${email}. You can also open Support in the app.`,
+          ],
+        },
+        {
+          heading: "How we review a request",
+          paragraphs: [
+            "We review requests by hand. Timing depends on the payment and the bank. We do not promise an instant refund.",
           ],
         },
       ],

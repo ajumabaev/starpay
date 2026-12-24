@@ -2,6 +2,7 @@ import { STARPAY_LEGAL, starpayContactLines } from "@/content/legal/operator";
 import type { LegalBundle } from "@/types/legal";
 
 const tg = STARPAY_LEGAL.supportTelegram;
+const email = STARPAY_LEGAL.supportEmail;
 
 export const legalUz: LegalBundle = {
   ui: {
@@ -13,7 +14,7 @@ export const legalUz: LegalBundle = {
       title: "Foydalanish shartlari",
       intro:
         "StarPay qanday ishlaydi va xarid qilganda nimalarga rozilik bildirasiz.",
-      updated: STARPAY_LEGAL.legalUpdated,
+      updated: "25.12.2026",
       sections: [
         {
           heading: "Kim biz",
@@ -28,14 +29,14 @@ export const legalUz: LegalBundle = {
         {
           heading: "Nimalar bor",
           paragraphs: [
-            "Stars va Premium o‘zingizga yoki sovg‘a, Telegram sovg‘alari username bo‘yicha, NFT va bozor funksiyalari ilovada yoqilgan bo‘lsa.",
+            "Yulduzlar va Premium o‘zingizga yoki sovg‘a, Telegram sovg‘alari username bo‘yicha.",
           ],
         },
         {
           heading: "Narx va to‘lov",
           paragraphs: [
             "Yakuniy summa buyurtma berilganda ko‘rinadi. Ilovada ko‘rsatilgan usul bilan vaqtida to‘lang.",
-            "Katta hajmda Stars va Premium uchun chegirma bo‘lishi mumkin. Narxlarda o‘zgarish bo‘lishi mumkin.",
+            "Katta hajmda yulduzlar va Premium uchun chegirma bo‘lishi mumkin. Narxlarda o‘zgarish bo‘lishi mumkin.",
           ],
         },
         {
@@ -48,8 +49,7 @@ export const legalUz: LegalBundle = {
         {
           heading: "Qaytarish",
           paragraphs: [
-            "Stars, Premium, sovg‘a yoki NFT hisobga o‘tgach, pulni qaytarish odatda mumkin emas.",
-            "Ikki marta to‘lagan bo‘lsangiz, summa noto‘g‘ri bo‘lsa yoki pul ketib mahsulot kelmasa, darhol to‘lov cheki bilan yozing.",
+            "To‘liq qoidalar qaytarish siyosatida. Buyurtma, to‘lov yoki yetkazishda xato bo‘lsa, qo‘llab-quvvatlashga yozing va buyurtma raqamini ko‘rsating.",
           ],
         },
         {
@@ -153,6 +153,66 @@ export const legalUz: LegalBundle = {
           paragraphs: [
             "Brauzerda sayt ma’lumotlarini tozalang yoki ilovadan chiqib, bot orqali qayta kiring.",
             `Savollar: Telegram ${tg}.`,
+          ],
+        },
+      ],
+    },
+    refunds: {
+      slug: "refunds",
+      title: "Qaytarish siyosati",
+      intro:
+        "Buyurtmani qachon bekor qilish mumkin, pul odatda qachon qaytarilmaydi va xato bo‘lsa qayerga yozish kerak.",
+      updated: "25.12.2026",
+      sections: [
+        {
+          heading: "Buyurtma hali to‘lanmagan bo‘lsa",
+          paragraphs: [
+            "To‘lovni kutayotgan buyurtmani ilovada bekor qilish mumkin. Pul yechilmagan bo‘lsa, qaytaradigan narsa yo‘q.",
+          ],
+        },
+        {
+          heading: "Mahsulot allaqachon yetkazilgan bo‘lsa",
+          paragraphs: [
+            "Yulduzlar, Premium yoki sovg‘a Telegramga o‘tgach, to‘lovni qaytarish odatda mumkin emas.",
+            "Username noto‘g‘ri ko‘rsatilgan va mahsulot shu qabul qiluvchiga yetgan bo‘lsa, uni qaytarib ololmaymiz.",
+          ],
+        },
+        {
+          heading: "Sovg‘a yetkazilmagan bo‘lsa",
+          paragraphs: [
+            "To‘langan sovg‘ani yuborib bo‘lmasa, buyurtma bekor qilinishi va sovg‘a narxi StarPay balansiga yulduzlar bo‘lib qaytishi mumkin. Bu kartaga pul qaytarish emas.",
+            "Balans to‘ldirilmasa yoki buyurtma holati tushunarsiz bo‘lsa, qo‘llab-quvvatlashga yozing.",
+          ],
+        },
+        {
+          heading: "To‘lovda muammo bo‘lsa",
+          paragraphs: [
+            "Ikki marta to‘lagan bo‘lsangiz, summa noto‘g‘ri bo‘lsa, pul ketib buyurtma to‘langan deb belgilanmasa yoki mahsulot kelmasa, qo‘llab-quvvatlashga yozing.",
+            "Kartaga avtomatik qaytarish yo‘q. Bunday holatlarni to‘lov tasdig‘i bo‘yicha qo‘lda ko‘rib chiqamiz.",
+          ],
+        },
+        {
+          heading: "Boshqa har qanday xato",
+          paragraphs: [
+            "Buyurtma, to‘lov yoki yetkazishda xato bo‘lsa, qo‘llab-quvvatlashga yozing. Pul allaqachon ketgan bo‘lsa, javob olmaguncha yangi buyurtma yaratmang.",
+          ],
+        },
+        {
+          heading: "Murojaatda nima ko‘rsatish kerak",
+          paragraphs: [
+            "Buyurtma raqami, summa, to‘lov vaqti va chek yoki o‘tkazma skrinshoti.",
+          ],
+        },
+        {
+          heading: "Qayerga yozish",
+          paragraphs: [
+            `Telegram ${tg} yoki email ${email}. Ilovadagi qo‘llab-quvvatlashni ham ochish mumkin.`,
+          ],
+        },
+        {
+          heading: "Murojaat qanday ko‘rib chiqiladi",
+          paragraphs: [
+            "Murojaatlarni qo‘lda ko‘rib chiqamiz. Muddat to‘lov va bankka bog‘liq. Darhol qaytarishni va’da qilmaymiz.",
           ],
         },
       ],

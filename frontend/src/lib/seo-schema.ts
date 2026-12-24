@@ -51,7 +51,6 @@ function organizationNode(data: LandingServerData): JsonLdNode {
       "Telegram Stars",
       "Telegram Premium",
       "Telegram gifts",
-      "Telegram NFT gifts",
       "Telegram referral program",
       "Telegram tasks and bonuses",
       "Buy Stars Uzbekistan",
@@ -93,7 +92,7 @@ function offerNodes(locale: Locale, data: LandingServerData, url: string): JsonL
   const premiumMonths = new Set(landingPremiumTierMonths(premiumRows));
   for (const row of premiumRows) {
     if (!premiumMonths.has(row.quantity)) continue;
-    const node = offerNode(`Telegram Premium — ${premiumPeriodLabel(t, row.quantity)}`, row, url);
+    const node = offerNode(`Telegram Premium, ${premiumPeriodLabel(t, row.quantity)}`, row, url);
     if (node) offers.push(node);
   }
 
@@ -102,7 +101,7 @@ function offerNodes(locale: Locale, data: LandingServerData, url: string): JsonL
     if (!Number.isFinite(price) || price <= 0) continue;
     offers.push({
       "@type": "Offer",
-      name: `Telegram gift — ${gift.title ?? gift.gift_id}`,
+      name: `Telegram gift: ${gift.title ?? gift.gift_id}`,
       price,
       priceCurrency: "UZS",
       availability: "https://schema.org/InStock",
@@ -145,13 +144,13 @@ export function buildLandingJsonLd(locale: Locale, data: LandingServerData): Jso
     {
       "@type": "Service",
       "@id": `${url}#service`,
-      name: `${SITE_NAME} — Telegram Stars, Premium, gifts, NFT`,
-      serviceType: "Telegram Stars, Telegram Premium, gifts and NFT reseller",
+      name: `${SITE_NAME}: Telegram Stars, Premium, gifts`,
+      serviceType: "Telegram Stars, Telegram Premium and gifts reseller",
       description: getLandingDefinition(locale),
       provider: { "@id": ORG_ID },
       areaServed: COUNTRY_UZ,
       inLanguage: locale,
-      paymentAccepted: ["Click", "Payme", "Card (UZS)"],
+      paymentAccepted: ["Card (UZS)"],
       currenciesAccepted: "UZS",
       audience: { "@type": "Audience", geographicArea: COUNTRY_UZ },
       ...(offers.length
