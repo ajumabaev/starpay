@@ -6,6 +6,12 @@ export function isMarketingHomePath(pathname: string): boolean {
   return path === "/" || path === "" || path === "/marketing";
 }
 
+/** Taplink offer page — public, indexable, no shop auth gate. */
+export function isOfferPublicPath(pathname: string): boolean {
+  const path = stripLocale(pathname || "/").replace(/\/$/, "") || "/";
+  return path === "/offer";
+}
+
 /** Legal docs reachable without a session (bare layout, no auth gate). */
 export function isLegalPublicPath(pathname: string): boolean {
   const path = stripLocale(pathname || "/");
@@ -21,7 +27,7 @@ export function isLegalPublicPath(pathname: string): boolean {
  * Public marketing surface (locale landing + legal docs) — not the authenticated shop.
  */
 export function isLandingPublicPath(pathname: string): boolean {
-  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname);
+  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname) || isOfferPublicPath(pathname);
 }
 
 /** Fast guest boot — no Mini App auth required. */

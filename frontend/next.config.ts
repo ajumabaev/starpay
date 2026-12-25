@@ -77,6 +77,7 @@ const nextConfig: NextConfig = {
     const cache = "public, max-age=86400, stale-while-revalidate=604800";
     return [
       { source: "/landing/:path*", headers: [{ key: "Cache-Control", value: cache }] },
+      { source: "/offer/:path*", headers: [{ key: "Cache-Control", value: cache }] },
       { source: "/og/:path*", headers: [{ key: "Cache-Control", value: cache }] },
       { source: "/images/:path*", headers: [{ key: "Cache-Control", value: cache }] },
     ];

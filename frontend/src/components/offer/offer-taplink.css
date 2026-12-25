@@ -1,0 +1,293 @@
+@keyframes offer-cta-shine {
+  0% {
+    transform: translateX(-150%) skewX(-20deg);
+  }
+  80%,
+  100% {
+    transform: translateX(250%) skewX(-20deg);
+  }
+}
+
+@keyframes offer-cta-sparkle {
+  0%,
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.landing-shell .offer-cta-shine {
+  animation: 2s cubic-bezier(0.1, 1, 0.4, 1) infinite offer-cta-shine !important;
+}
+
+.landing-shell .offer-cta-sparkle {
+  animation: 1.6s infinite offer-cta-sparkle !important;
+}
+
+.landing-shell .offer-cta-sparkle-delay-1 {
+  animation: 1.5s 0.4s infinite offer-cta-sparkle !important;
+}
+
+.landing-shell .offer-cta-sparkle-delay-2 {
+  animation: 1.8s 0.9s infinite offer-cta-sparkle !important;
+}
+
+.landing-shell .offer-cta-sparkle-delay-3 {
+  animation: 1.4s 1.2s infinite offer-cta-sparkle !important;
+}
+
+@keyframes offer-fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes offer-scale-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.offer-shell {
+  background: linear-gradient(#eaf4fb, #f4f9fc 45%, #ffffff);
+}
+
+html.dark .offer-shell {
+  background: linear-gradient(#0d1a26, #10161c 45%, #080808);
+}
+
+.offer-shell-wash {
+  background: radial-gradient(ellipse 80% 70% at 50% 0%, rgb(42 171 238 / 0.16), transparent 70%);
+}
+
+html.dark .offer-shell-wash {
+  background: radial-gradient(ellipse 80% 70% at 50% 0%, rgb(42 171 238 / 0.22), transparent 70%);
+}
+
+.offer-shell-grid {
+  background-image:
+    linear-gradient(90deg, rgb(42 171 238 / 0.06) 1px, transparent 1px),
+    linear-gradient(rgb(42 171 238 / 0.06) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(80% 60% at 50% 35%, #000 0%, transparent 75%);
+}
+
+.landing-shell .offer-enter-fade {
+  opacity: 0;
+  animation: 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards offer-fade-up !important;
+}
+
+.landing-shell .offer-enter-scale {
+  opacity: 0;
+  animation: 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards offer-scale-in !important;
+}
+
+.landing-shell .offer-enter-delay-160 {
+  animation-delay: 160ms !important;
+}
+
+.landing-shell .offer-enter-delay-180 {
+  animation-delay: 180ms !important;
+}
+
+.landing-shell .offer-enter-delay-260 {
+  animation-delay: 260ms !important;
+}
+
+.landing-shell .offer-enter-delay-340 {
+  animation-delay: 340ms !important;
+}
+
+.landing-shell .offer-enter-delay-400 {
+  animation-delay: 400ms !important;
+}
+
+.landing-shell .offer-enter-delay-460 {
+  animation-delay: 460ms !important;
+}
+
+.offer-frame {
+  min-height: 100dvh;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (min-width: 640px) {
+  .offer-frame {
+    min-height: 0;
+    background: var(--surface);
+    border-radius: 1rem;
+    box-shadow: var(--float-panel-shadow);
+  }
+}
+
+.offer-card-premium {
+  container-type: inline-size;
+  border: 1px solid rgb(42 171 238 / 0.25);
+  background-image: linear-gradient(to bottom right, #dceefb, #eaf4fb, #ffffff);
+  box-shadow: 0 8px 30px -12px rgba(42, 171, 238, 0.4);
+}
+
+.offer-card-stars {
+  border: 1px solid rgb(232 180 0 / 0.3);
+  background-image: linear-gradient(to bottom right, #fff8dd, #fffcef, #ffffff);
+  box-shadow: 0 6px 20px -12px rgba(232, 180, 0, 0.4);
+}
+
+.offer-card-gifts {
+  border: 1px solid rgb(255 143 177 / 0.3);
+  background-image: linear-gradient(to bottom right, #ffe8f0, #fff4f8, #ffffff);
+  box-shadow: 0 6px 20px -12px rgba(255, 143, 177, 0.4);
+}
+
+.offer-pay-logo {
+  border: 1px solid rgb(0 0 0 / 0.04);
+}
+
+html.dark .offer-pay-logo {
+  border-color: rgb(255 255 255 / 0.08);
+}
+
+.offer-card-title-premium {
+  color: #2aabee;
+}
+
+.offer-card-title-stars {
+  color: #b8860b;
+}
+
+.offer-card-title-gifts {
+  color: #e64380;
+}
+
+.offer-premium-line {
+  --offer-line-em: 9.55;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: min(20px, calc(100cqi / var(--offer-line-em)));
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: #0f1b2a;
+}
+
+.offer-premium-line-ru {
+  --offer-line-em: 13.95;
+}
+
+.offer-premium-line-uz {
+  --offer-line-em: 9.85;
+}
+
+html.dark .offer-card-premium {
+  background-image: linear-gradient(to bottom right, #1a3344, #1c2a36, #2a2a2c);
+  box-shadow: 0 8px 30px -12px rgba(42, 171, 238, 0.28);
+}
+
+html.dark .offer-card-stars {
+  background-image: linear-gradient(to bottom right, #3a3218, #2e2a1c, #2a2a2c);
+  box-shadow: 0 6px 20px -12px rgba(232, 180, 0, 0.22);
+}
+
+html.dark .offer-card-gifts {
+  background-image: linear-gradient(to bottom right, #3a2230, #2e2428, #2a2a2c);
+  box-shadow: 0 6px 20px -12px rgba(255, 143, 177, 0.22);
+}
+
+html.dark .offer-card-title-premium {
+  color: #7ec8f0;
+}
+
+html.dark .offer-card-title-stars {
+  color: #e0b84a;
+}
+
+html.dark .offer-card-title-gifts {
+  color: #f07aa8;
+}
+
+html.dark .offer-premium-line {
+  color: #f4f7fa;
+}
+
+.landing-shell .offer-product-art {
+  transition: transform 300ms ease !important;
+}
+
+.landing-shell .offer-product-art-premium {
+  transition: transform 500ms ease !important;
+}
+
+.landing-shell .offer-product-card {
+  transition: transform 300ms ease !important;
+}
+
+.landing-shell .offer-cta {
+  transition:
+    background-color 200ms ease,
+    transform 200ms ease !important;
+}
+
+@media (hover: hover) {
+  .landing-shell .offer-product-card:hover {
+    transform: translateY(-0.125rem) !important;
+  }
+}
+
+.landing-shell a.offer-product-card:active {
+  transform: scale(0.985) !important;
+}
+
+.landing-shell a.offer-cta:active {
+  transform: scale(0.98) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-shell .offer-enter-fade,
+  .landing-shell .offer-enter-scale,
+  .landing-shell .offer-product-card,
+  .landing-shell .offer-cta,
+  .landing-shell .offer-product-card:hover,
+  .landing-shell a.offer-product-card:active,
+  .landing-shell a.offer-cta:active {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-shell .offer-cta-shine,
+  .landing-shell .offer-cta-sparkle,
+  .landing-shell .offer-cta-sparkle-delay-1,
+  .landing-shell .offer-cta-sparkle-delay-2,
+  .landing-shell .offer-cta-sparkle-delay-3 {
+    animation: none !important;
+  }
+
+  .offer-cta-sparkle,
+  .offer-cta-sparkle-delay-1,
+  .offer-cta-sparkle-delay-2,
+  .offer-cta-sparkle-delay-3 {
+    opacity: 0;
+  }
+}

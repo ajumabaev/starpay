@@ -16,7 +16,7 @@ import { isDesignMode } from "@/lib/design-mode";
 import { isLandingDev } from "@/lib/landing-dev";
 import type { Locale } from "@/lib/i18n";
 import { isKnownLanguage, stripLocale } from "@/lib/i18n/locale";
-import { isPublicGuestBootPath, isMarketingHomePath } from "@/lib/public-web-paths";
+import { isPublicGuestBootPath, isMarketingHomePath, isOfferPublicPath } from "@/lib/public-web-paths";
 import { useLocaleContext } from "@/components/locale-provider";
 import { configureTelegramCompactViewport, getTelegramWebApp, isTelegramMiniApp, telegramLaunchExpected } from "@/lib/telegram-webapp";
 import { showToast } from "@/lib/toast-store";
@@ -363,7 +363,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           typeof window !== "undefined" ? window.location.pathname : pathname,
         );
 
-        if (isLandingDev() && isMarketingHomePath(bootPath)) {
+        if (isLandingDev() && (isMarketingHomePath(bootPath) || isOfferPublicPath(bootPath))) {
           try {
             const config = await apiFetch<PublicConfig>("/public/config", { skipAuthRefresh: true });
             if (!cancelled) setPublicConfig(config);
@@ -385,7 +385,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Mini App never shows the landing: start the /shop navigation now, behind the
         // splash, so it is already there when the gate opens (no blank frame).
-        const miniAppOnLanding = isTelegramMiniApp(tg) && isMarketingHomePath(bootPath);
+        const miniAppOnLanding =
+          isTelegramMiniApp(tg) && (isMarketingHomePath(bootPath) || isOfferPublicPath(bootPath));
         if (miniAppOnLanding) router.replace("/shop");
 
         if (isPublicGuestBootPath(bootPath) && !miniAppOnLanding) {

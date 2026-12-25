@@ -78,6 +78,37 @@ export function getLandingSeoCopy(locale: Locale): LandingSeoCopy {
   return COPY[locale];
 }
 
+type OfferSeoCopy = {
+  title: string;
+  description: string;
+  keywords: string[];
+};
+
+const OFFER_COPY: Record<Locale, OfferSeoCopy> = {
+  en: {
+    title: "StarPay - Telegram Premium, Stars and gifts",
+    description:
+      "Buy Telegram Premium, Stars and gifts for Uzbek sums. Pay with Click or Payme, delivery is automatic after payment.",
+    keywords: ["Telegram Premium", "Telegram Stars", "Telegram gifts", "UZS", "StarPay"],
+  },
+  ru: {
+    title: "StarPay - Телеграм Premium, Stars и подарки",
+    description:
+      "Покупайте Телеграм Premium, Stars и подарки в узбекских сумах. Оплата через Click или Payme, доставка автоматически после оплаты.",
+    keywords: ["Телеграм Premium", "Телеграм звезды", "подарки Телеграм", "сумы", "StarPay"],
+  },
+  uz: {
+    title: "StarPay - Telegram Premium, Stars va sovg'alar",
+    description:
+      "Telegram Premium, Stars va sovg'alarni o'zbek so'mida xarid qiling. Click yoki Payme orqali to'lov, yetkazish to'lovdan keyin avtomatik.",
+    keywords: ["Telegram Premium", "Telegram Stars", "Telegram sovg'alari", "so'm", "StarPay"],
+  },
+};
+
+export function getOfferSeoCopy(locale: Locale): OfferSeoCopy {
+  return OFFER_COPY[locale];
+}
+
 /** Localized 1200×630 share card (static PNG in /public/og). */
 export function getSocialImage(locale: Locale) {
   return {

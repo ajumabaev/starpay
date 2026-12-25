@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
 import { applyDocumentTheme, isKnownThemeMode, type AppThemeMode } from "@/lib/app-theme";
-import { isLandingPublicPath } from "@/lib/public-web-paths";
+import { isLandingPublicPath, isOfferPublicPath } from "@/lib/public-web-paths";
 import {
   adoptThemePreference,
   resolveThemePreference,
@@ -18,12 +18,13 @@ export function AppThemeProvider() {
   const { user } = useAuth();
   const pathname = usePathname();
   const guestLanding = !user && isLandingPublicPath(pathname);
+  const offerPage = isOfferPublicPath(pathname);
 
   const preference = useSyncExternalStore(
     subscribeThemePreference,
     () =>
       resolveThemePreference(user?.theme_mode, {
-        forceSystem: guestLanding,
+        forceSystem: guestLanding || offerPage,
       }),
     () => "system" as AppThemeMode,
   );

@@ -30,6 +30,7 @@ function overview(): string[] {
     "",
     "## Main pages",
     ...APP_LANGUAGES.map(({ id, label }) => `- [${SITE_NAME}, ${label}](${localizedUrl(id, "/")}): ${getLandingSeoCopy(id).description}`),
+    ...APP_LANGUAGES.map(({ id, label }) => `- [${SITE_NAME} offer, ${label}](${localizedUrl(id, "/offer")}): taplink to buy Stars, Premium and gifts in Telegram.`),
     "",
     "## Legal",
     ...LEGAL_DOCS.flatMap((doc, index) =>

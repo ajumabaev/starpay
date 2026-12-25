@@ -4,11 +4,11 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { useLocalizedRouter } from "@/components/ui/localized-link";
-import { isMarketingHomePath } from "@/lib/public-web-paths";
+import { isMarketingHomePath, isOfferPublicPath } from "@/lib/public-web-paths";
 import { isTelegramMiniApp } from "@/lib/telegram-webapp";
 
 function landingBlocked(pathname: string): boolean {
-  return isTelegramMiniApp() && isMarketingHomePath(pathname);
+  return isTelegramMiniApp() && (isMarketingHomePath(pathname) || isOfferPublicPath(pathname));
 }
 
 /** Mini App must not see the marketing site — send every landing URL to /shop. */

@@ -62,8 +62,8 @@ class OrderNotifyFormatTests(SimpleTestCase):
         self.assertIn("Заказ №415 🆔", text)
         self.assertIn("Покупатель: Ali Karimov", text)
         self.assertIn("Время: 02-07-2026 09:47:20", text)
-        self.assertIn("Тип: Звёзды ⭐", text)
-        self.assertIn("Количество: 50 звёзд", text)
+        self.assertIn("Тип: Звезды ⭐", text)
+        self.assertIn("Количество: 50 звезд", text)
         self.assertIn("Способ оплаты: Карта 💳", text)
         self.assertIn("Итого: 11 550 сум 🏷️", text)
 

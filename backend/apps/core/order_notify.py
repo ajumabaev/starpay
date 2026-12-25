@@ -310,8 +310,8 @@ def _product_lines(order: BuyOrder) -> tuple[str, str, str]:
     if product == "nft":
         return "NFT", "Количество", "1 подарок"
 
-    stars_word = _ru_plural(qty, "звезда", "звезды", "звёзд")
-    return "Звёзды ⭐", "Количество", f"{qty} {stars_word}"
+    stars_word = _ru_plural(qty, "звезда", "звезды", "звезд")
+    return "Звезды ⭐", "Количество", f"{qty} {stars_word}"
 
 
 def _fiat_currency_display(currency: str | None) -> str:

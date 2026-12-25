@@ -46,6 +46,20 @@ async function fetchPublicJson<T>(path: string): Promise<T | null> {
   }
 }
 
+/** Taplink only needs bot/support config — skip landing price payloads. */
+export type OfferServerData = {
+  updatedAt: string;
+  config: LandingServerConfig | null;
+};
+
+export async function getOfferServerData(): Promise<OfferServerData> {
+  const config = await fetchPublicJson<LandingServerConfig>("/public/config");
+  return {
+    updatedAt: new Date().toISOString().slice(0, 10),
+    config,
+  };
+}
+
 /** Public data for the landing page. Any failed call degrades to `null` (client fallback). */
 export async function getLandingServerData(locale: Locale): Promise<LandingServerData> {
   const [config, stars, premium, gifts] = await Promise.all([

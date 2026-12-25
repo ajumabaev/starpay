@@ -49,7 +49,8 @@ export function pageAlternates(locale: Locale, path: string) {
 
 /** Paths (without locale) that must be crawlable and indexed. */
 export const LEGAL_PATHS = ["/legal/terms", "/legal/privacy", "/legal/cookies", "/legal/refunds"] as const;
-export const INDEXABLE_PATHS = ["/", ...LEGAL_PATHS] as const;
+export const OFFER_PATH = "/offer";
+export const INDEXABLE_PATHS = ["/", OFFER_PATH, ...LEGAL_PATHS] as const;
 
 /** Everything except the landing and legal docs sits behind the auth gate. */
 export function isPrivateAppPath(pathname: string): boolean {
