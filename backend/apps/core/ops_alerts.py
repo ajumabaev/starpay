@@ -112,8 +112,96 @@ def resolve_ops_alert_chat_id(cfg: AppConfigSingleton) -> int | None:
     return chat_id
 
 
+def _console_notify_ready() -> None:
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS console_order_notify (
+                id smallint PRIMARY KEY,
+                username varchar(64) NOT NULL DEFAULT '',
+                telegram_id bigint NULL,
+                resolved_for varchar(64) NOT NULL DEFAULT ''
+            )
+            """
+        )
+        cursor.execute(
+            "INSERT INTO console_order_notify (id) VALUES (1) ON CONFLICT (id) DO NOTHING"
+        )
+
+
+def console_notify_get() -> dict[str, Any]:
+    _console_notify_ready()
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT username, telegram_id, resolved_for FROM console_order_notify WHERE id = 1"
+        )
+        row = cursor.fetchone()
+    if row and (row[0] or "").strip():
+        return {"username": row[0] or "", "telegram_id": row[1], "resolved_for": row[2] or ""}
+    cfg = get_or_create_app_config()
+    username = normalize_ops_alert_username(getattr(cfg, "ops_alert_telegram_username", ""))
+    resolved = normalize_ops_alert_username(getattr(cfg, "ops_alert_resolved_for", ""))
+    telegram_id = getattr(cfg, "ops_alert_telegram_id", None)
+    if username and telegram_id and resolved == username:
+        console_notify_set(username=username, telegram_id=int(telegram_id), resolved_for=username)
+        return {"username": username, "telegram_id": int(telegram_id), "resolved_for": username}
+    return {"username": "", "telegram_id": None, "resolved_for": ""}
+
+
+def console_notify_set(*, username: str, telegram_id: int | None, resolved_for: str) -> None:
+    """Completed-order recipient for the console. Does not touch StarPay/Bitz ops alerts."""
+    _console_notify_ready()
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE console_order_notify
+            SET username = %s, telegram_id = %s, resolved_for = %s
+            WHERE id = 1
+            """,
+            (username[:64], telegram_id, resolved_for[:64]),
+        )
+
+
+def deliver_completed_to_ops(text: str) -> dict[str, Any]:
+    """DM the console recipient from this project's bot."""
+    message = (text or "").strip()
+    if not message:
+        return {"sent": False, "reason": "empty"}
+    cfg = get_or_create_app_config()
+    stored = console_notify_get()
+    username = normalize_ops_alert_username(stored["username"])
+    if not username or not stored["telegram_id"]:
+        return {"sent": False, "reason": "no_recipient"}
+    if normalize_ops_alert_username(stored["resolved_for"]) != username:
+        return {"sent": False, "reason": "unresolved"}
+    token = (getattr(cfg, "bot_token", "") or "").strip()
+    if not token:
+        return {"sent": False, "reason": "no_bot_token"}
+    chat_id = int(stored["telegram_id"])
+    try:
+        _tg_api(
+            token,
+            "sendMessage",
+            {"chat_id": chat_id, "text": message[:4000], "disable_web_page_preview": True},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Completed-order notify failed (@%s): %s", username, exc)
+        return {"sent": False, "reason": "send_failed"}
+    return {"sent": True, "username": username, "chat_id": chat_id}
+
+
 def send_ops_alert(text: str) -> dict[str, Any]:
-    """Deliver text to the *current* ops alert username only (never a previous one)."""
+    """Failure and risk alerts are not sent to the console recipient."""
+    return {"sent": False, "reason": "completed_only"}
+
+
+def _send_ops_alert_unused(text: str) -> dict[str, Any]:
     message = (text or "").strip()
     if not message:
         return {"sent": False, "reason": "empty"}

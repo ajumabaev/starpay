@@ -33,8 +33,9 @@ class ShopAnnouncementFrameForm(forms.ModelForm):
 
     class Meta:
         model = ShopAnnouncementFrame
-        fields = ("href", "same_image_all_locales", "same_image_all_themes")
+        fields = ("href", "is_active", "same_image_all_locales", "same_image_all_themes")
         widgets = {
+            "is_active": UnfoldBooleanSwitchWidget,
             "same_image_all_locales": UnfoldBooleanSwitchWidget,
             "same_image_all_themes": UnfoldBooleanSwitchWidget,
         }
@@ -121,11 +122,12 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
     list_display = (
         "preview_display",
         "href_display",
+        "is_active",
         "same_image_all_locales",
         "same_image_all_themes",
     )
     list_display_links = ("href_display",)
-    list_filter = ("same_image_all_locales", "same_image_all_themes")
+    list_filter = ("is_active", "same_image_all_locales", "same_image_all_themes")
     ordering = ("sort_order", "pk")
     search_fields = ("href", "media__title")
     list_select_related = ("media",)
@@ -138,6 +140,7 @@ class ShopAnnouncementFrameAdmin(UnfoldModelAdmin):
     def get_fields(self, request, obj=None):
         fields: list[str] = [
             "href",
+            "is_active",
             "same_image_all_locales",
             "same_image_all_themes",
             *shop_announcement_all_upload_field_names(),

@@ -2811,6 +2811,18 @@ def _mark_order_failed(order: BuyOrder, *, code: str, reason: str) -> None:
         except Exception:  # noqa: BLE001
             logger.exception("nft_release_ops_alert_failed order=%s", order.id)
         raise
+    if (code or "").strip() in {"TREASURY_NOT_FUNDED", "INSUFFICIENT_TREASURY"}:
+        balance_order_id = str(order.id)
+
+        def _notify_low_balance(oid: str = balance_order_id) -> None:
+            try:
+                from .order_notify import send_order_balance_notify
+
+                send_order_balance_notify(oid)
+            except Exception:  # noqa: BLE001
+                logger.exception("balance_notify_failed order=%s", oid)
+
+        transaction.on_commit(_notify_low_balance)
     if (code or "").strip() == "TREASURY_NOT_FUNDED":
         try:
             from .binance_topup import enqueue_binance_usdt_topup

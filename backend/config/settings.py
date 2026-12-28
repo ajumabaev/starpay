@@ -287,6 +287,8 @@ BOT_DOCKER_IMAGE = envcfg.env("STARPAY_BOT_IMAGE", default="starpay-bot:local")
 BOT_DOCKER_NETWORK = envcfg.env("BOT_DOCKER_NETWORK", default="")
 TELETHON_SESSION_DIR = envcfg.env("TELETHON_SESSION_DIR", default="/app/sessions")
 INTERNAL_SERVICE_TOKEN = envcfg.env("INTERNAL_SERVICE_TOKEN")
+# Console ops panel only. Separate from the bot token.
+OPS_INTERNAL_TOKEN = envcfg.env("OPS_INTERNAL_TOKEN")
 
 # Ticket must outlive a full stream plus the browser's native retry delay, so a
 # fallback reconnect never lands on an expired ticket.

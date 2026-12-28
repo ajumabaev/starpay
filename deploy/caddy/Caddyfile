@@ -46,6 +46,12 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	}
 
+	# Console ops routes stay on the Docker network. Bots use /api/internal/bot-*.
+	@ops path /api/internal/ops /api/internal/ops/*
+	handle @ops {
+		respond 403
+	}
+
 	# API + admin UI assets + obfuscated admin path + uploaded media → backend (WhiteNoise serves /static).
 	@backend path /api* /{$DJANGO_ADMIN_URL_PATH:admin}* /static* /media*
 	# API, admin and static assets must never be indexed. /media stays indexable

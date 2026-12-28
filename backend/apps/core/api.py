@@ -16,6 +16,7 @@ from . import fragment_client
 from .access import enforce_client_access
 from .analytics import enqueue_analytics_events
 from .crypto import issue_sse_ticket, sse_signing_secret, verify_internal_token, verify_sse_ticket
+from .ops_api import router as ops_router
 from .exceptions import ClientError
 from .jwt_auth import (
     REFRESH_COOKIE,
@@ -3222,6 +3223,7 @@ def sse_stream(request, ticket: str = ""):
 
 
 api.add_router("", router)
+api.add_router("/internal/ops", ops_router)
 
 
 @api.exception_handler(ClientError)

@@ -86,6 +86,7 @@ MODEL_FIELD_LABELS: dict[str, dict[str, str]] = {
         "same_image_all_locales": "Same image for all languages",
         "same_image_all_themes": "Same image for light and dark theme",
         "href": "Ссылка",
+        "is_active": "Активно",
     },
 }
 

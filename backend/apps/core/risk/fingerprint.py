@@ -6,6 +6,7 @@ import hashlib
 import logging
 import re
 from typing import Any
+from urllib.parse import unquote
 
 from django.utils import timezone
 
@@ -138,6 +139,18 @@ def relationship_counts(*, device_id: str = "", client_ip: str = "") -> dict[str
     return out
 
 
+def _cloudflare_location(request) -> str:
+    """Same source as StoreBox: Cloudflare CF-IPCity and CF-IPCountry."""
+    meta = getattr(request, "META", None) or {}
+    city = unquote(str(meta.get("HTTP_CF_IPCITY") or "")).replace("+", " ").strip()
+    country = str(meta.get("HTTP_CF_IPCOUNTRY") or "").strip().upper()
+    if country in {"XX", "T1"}:
+        country = ""
+    if city and country:
+        return f"{city}, {country}"[:128]
+    return (country or city)[:128]
+
+
 def capture_from_request(request, *, user=None, kind: str = "", extra: dict | None = None) -> dict:
     """Build a safe fingerprint dict from a live Django request."""
     ip = ""
@@ -153,6 +166,7 @@ def capture_from_request(request, *, user=None, kind: str = "", extra: dict | No
     tg_version = _header(request, "HTTP_X_TG_VERSION")[:32]
     ua = _header(request, "HTTP_USER_AGENT")[:512]
     accept_language = _header(request, "HTTP_ACCEPT_LANGUAGE")[:128]
+    location = _cloudflare_location(request)
 
     snap: dict[str, Any] = {
         "kind": kind or "",
@@ -163,6 +177,7 @@ def capture_from_request(request, *, user=None, kind: str = "", extra: dict | No
         "session_id": session_id,
         "tg_platform": tg_platform,
         "tg_version": tg_version,
+        "location": location,
         "captured_at": timezone.now().isoformat(),
         "source": SOURCE_API,
     }
@@ -195,6 +210,7 @@ def capture_from_stored(meta_or_snapshot: dict | None) -> dict:
         "session_id": str(nested.get("session_id") or "")[:64],
         "tg_platform": str(nested.get("tg_platform") or "")[:32],
         "tg_version": str(nested.get("tg_version") or "")[:32],
+        "location": str(nested.get("location") or "")[:128],
         "telegram_id": nested.get("telegram_id"),
         "user_id": nested.get("user_id"),
         "captured_at": nested.get("captured_at") or timezone.now().isoformat(),

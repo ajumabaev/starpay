@@ -765,6 +765,10 @@ class ShopAnnouncementFrame(models.Model):
         max_length=512,
         help_text="https://… for external links, or in-app path like /shop or /tasks.",
     )
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Inactive slides stay in the list and are hidden in the shop.",
+    )
     sort_order = models.PositiveIntegerField(default=0, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -838,6 +842,10 @@ class Account(models.Model):
     monitor_enabled = models.BooleanField(
         default=False,
         help_text="Start HUMO payment listener (Telethon). Turn on after Auth.",
+    )
+    ops_payment = models.BooleanField(
+        default=False,
+        help_text="Console payment-monitor account. Stays set when the listener is stopped.",
     )
     gift_ops = models.BooleanField(
         default=False,

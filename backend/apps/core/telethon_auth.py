@@ -37,6 +37,33 @@ def _cache_key(account_id: int) -> str:
     return f"telethon_auth_hash_{account_id}"
 
 
+def _phone_cache_key(phone: str) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    return f"telethon_auth_hash_phone_{digits}"
+
+
+def _store_login(account_id: int, phone: str, phone_code_hash: str) -> None:
+    payload = {"hash": str(phone_code_hash), "phone": phone}
+    cache.set(_cache_key(account_id), payload, 600)
+    if _phone_cache_key(phone).endswith("_"):
+        return
+    cache.set(_phone_cache_key(phone), payload, 600)
+
+
+def _load_login(account_id: int, phone: str) -> tuple[str, str] | None:
+    stored = cache.get(_cache_key(account_id)) or cache.get(_phone_cache_key(phone))
+    if isinstance(stored, str) and stored:
+        return stored, phone
+    if isinstance(stored, dict) and stored.get("hash"):
+        return str(stored["hash"]), str(stored.get("phone") or phone)
+    return None
+
+
+def _clear_login(account_id: int, phone: str) -> None:
+    cache.delete(_cache_key(account_id))
+    cache.delete(_phone_cache_key(phone))
+
+
 def _run(coro):
     return asyncio.run(coro)
 
@@ -197,34 +224,54 @@ async def _client(api_id: int, api_hash: str, session_path: str, *, account_id: 
     return client
 
 
-def send_login_code(*, account_id: int, phone: str, api_id: str, api_hash: str, session_path: str) -> None:
+def _wipe_session(session_path: str) -> None:
+    base = session_path[:-8] if session_path.endswith(".session") else session_path
+    for suffix in ("", ".session", ".session-journal", ".session-wal", ".session-shm"):
+        try:
+            os.remove(base + suffix)
+        except OSError:
+            pass
+
+
+def send_login_code(*, account_id: int, phone: str, api_id: str, api_hash: str, session_path: str) -> bool:
+    """Send a login code. Returns True when this phone is already signed in."""
     from telethon.errors import AuthRestartError
 
     phone = (phone or "").strip()
     api_id_int = int(str(api_id).strip())
     api_hash = (api_hash or "").strip()
 
-    async def _send():
+    async def _send() -> bool:
+        client = await _client(api_id_int, api_hash, session_path, account_id=account_id)
+        try:
+            if await client.is_user_authorized():
+                return True
+        finally:
+            await client.disconnect()
+        # A half-written auth key makes Telegram reject the right digits.
+        _wipe_session(session_path)
         client = await _client(api_id_int, api_hash, session_path, account_id=account_id)
         try:
             last_exc: Exception | None = None
             for attempt in range(3):
                 try:
                     sent = await client.send_code_request(phone)
-                    cache.set(_cache_key(account_id), sent.phone_code_hash, 600)
-                    return
+                    client.session.save()
+                    _store_login(account_id, phone, sent.phone_code_hash)
+                    return False
                 except AuthRestartError as exc:
                     last_exc = exc
                     logger.warning("telethon AuthRestartError on send_code (attempt %s)", attempt + 1)
                     await asyncio.sleep(1.5 * (attempt + 1))
             if last_exc:
                 raise last_exc
+            return False
         finally:
             await client.disconnect()
 
     # Yield-request so humo_monitor / catalog sync release the same session file.
     with exclusive_session_lock_yielding(session_path, timeout=90.0):
-        _run(_send())
+        return bool(_run(_send()))
 
 
 def confirm_login_code(
@@ -236,9 +283,10 @@ def confirm_login_code(
     session_path: str,
     code: str,
 ) -> None:
-    phone_code_hash = cache.get(_cache_key(account_id))
-    if not phone_code_hash:
-        raise RuntimeError("Login code expired — request Auth again")
+    loaded = _load_login(account_id, phone)
+    phone_code_hash = ""
+    if loaded:
+        phone_code_hash, phone = loaded
     phone = (phone or "").strip()
     api_id_int = int(str(api_id).strip())
     api_hash = (api_hash or "").strip()
@@ -247,13 +295,18 @@ def confirm_login_code(
     async def _sign():
         client = await _client(api_id_int, api_hash, session_path, account_id=account_id)
         try:
+            if await client.is_user_authorized():
+                return
+            if not phone_code_hash:
+                raise RuntimeError("Login code expired — request Auth again")
             await client.sign_in(phone, code, phone_code_hash=phone_code_hash)
+            client.session.save()
         finally:
             await client.disconnect()
 
     with exclusive_session_lock_yielding(session_path, timeout=90.0):
         _run(_sign())
-    cache.delete(_cache_key(account_id))
+    _clear_login(account_id, phone)
 
 
 def confirm_login_password(
@@ -326,7 +379,8 @@ def logout_session(
     api_hash: str,
     session_path: str,
     account_id: int | None = None,
-) -> None:
+    timeout: float = 6.0,
+) -> bool:
     async def _logout():
         client = await _client(
             int(str(api_id).strip()),
@@ -340,15 +394,19 @@ def logout_session(
         finally:
             await client.disconnect()
 
+    request_session_yield(session_path, ttl=30)
+    signed_out = False
     try:
-        with exclusive_session_lock(session_path, timeout=15.0):
+        with exclusive_session_lock(session_path, timeout=timeout):
             _run(_logout())
-    except TimeoutError as exc:
-        raise RuntimeError(
-            "HUMO monitor is using this session — Stop monitor, wait ~15s, then Logout"
-        ) from exc
+        signed_out = True
+    except TimeoutError:
+        logger.warning("telegram logout skipped; monitor still holds the session")
     except Exception:  # noqa: BLE001
-        logger.exception("telethon logout API failed; removing session files")
+        logger.exception("telethon logout API failed")
+    if not signed_out:
+        clear_session_yield(session_path)
+        return False
 
     for candidate in (
         session_path,
@@ -362,3 +420,5 @@ def logout_session(
                 os.remove(candidate)
         except OSError:
             logger.warning("failed to remove session file %s", candidate)
+    clear_session_yield(session_path)
+    return True

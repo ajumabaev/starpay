@@ -40,6 +40,7 @@ services:
       SECRET_KEY: ${SECRET_KEY}
       FERNET_KEY: ${FERNET_KEY}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      OPS_INTERNAL_TOKEN: ${OPS_INTERNAL_TOKEN:-}
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -103,6 +104,11 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+    networks:
+      default: {}
+      admin_net:
+        aliases:
+          - starpay-api
     restart: unless-stopped
 
   celery_worker:
@@ -221,6 +227,10 @@ services:
     networks:
       - default
     restart: unless-stopped
+
+networks:
+  admin_net:
+    external: true
 
 volumes:
   postgres_data:

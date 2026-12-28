@@ -563,6 +563,8 @@ def shop_announcement_api_items(
         .order_by("sort_order", "pk")
     )
     for frame in frames:
+        if not frame.is_active:
+            continue
         media = resolve_frame_media(frame, loc, app)
         if not media or _media_file_missing(media):
             continue

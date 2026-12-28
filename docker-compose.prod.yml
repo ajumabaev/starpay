@@ -1,7 +1,8 @@
 # Production overlay — `npm run up` (standalone / local tunnel with host :80).
 # Behind central caddy-proxy on VPS: also merge docker-compose.proxy.yml
 #   (`npm run up:proxy` or deploy workflow).
-# Memory budget ~2.0G for StarPay stack (shared 3.3G VPS; bitz + OS + caddy-proxy + runner).
+# Memory budget for the StarPay stack on a 3.3G VPS. Bitz is stopped.
+# Backend and the worker have headroom for a cold burst; other services stay small.
 
 x-logging: &default-logging
   driver: json-file
@@ -53,7 +54,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 40s
-    mem_limit: 480m
+    mem_limit: 700m
     cpus: 0.75
     logging: *default-logging
 
@@ -63,7 +64,7 @@ services:
     restart: always
     pull_policy: missing
     command: celery -A config worker -l INFO --concurrency=2 -Ofair -Q celery,background,broadcasts
-    mem_limit: 320m
+    mem_limit: 480m
     cpus: 0.50
     logging: *default-logging
 

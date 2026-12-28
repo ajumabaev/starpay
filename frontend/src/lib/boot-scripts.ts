@@ -5,15 +5,16 @@
  * a persisted session, a Telegram WebView bridge, an iframe host or a Telegram UA). Plain
  * browser visits and crawlers skip the render-blocking third-party script entirely.
  * `window.__starpayTg` records the decision so boot code does not wait for a script that is absent.
+ * The script is appended, not injected with document.write: a parser-blocking cross-site
+ * document.write is what Chrome drops on a weak connection.
  */
-export const STARPay_TG_LOADER = `(function(){var U="https://telegram.org/js/telegram-web-app.js";function add(){var s=document.createElement("script");s.src=U;document.head.appendChild(s)}try{var need=(location.hash||"").indexOf("tgWebApp")>-1;if(!need){try{need=!!sessionStorage.getItem("__telegram__initParams")}catch(e){}}if(!need)need=!!(window.TelegramWebviewProxy||window.TelegramWebview||window.TelegramGameProxy);if(!need)need=/Telegram/i.test(navigator.userAgent||"");if(!need){try{need=window.parent!==window}catch(e){need=true}}window.__starpayTg=need;if(need){document.write('<script src="'+U+'"><\\/script>');document.addEventListener("DOMContentLoaded",function(){if(!window.Telegram)add()})}}catch(e){window.__starpayTg=true;add()}})();`;
+export const STARPay_TG_LOADER = `(function(){var U="https://telegram.org/js/telegram-web-app.js";function add(){if(document.querySelector("script[data-starpay-tg]"))return;var s=document.createElement("script");s.src=U;s.async=true;s.setAttribute("data-starpay-tg","1");s.onload=s.onerror=function(){try{s.remove()}catch(e){}};document.head.appendChild(s)}try{var need=(location.hash||"").indexOf("tgWebApp")>-1;if(!need){try{need=!!sessionStorage.getItem("__telegram__initParams")}catch(e){}}if(!need)need=!!(window.TelegramWebviewProxy||window.TelegramWebview||window.TelegramGameProxy);if(!need)need=/Telegram/i.test(navigator.userAgent||"");if(!need){try{need=window.parent!==window}catch(e){need=true}}window.__starpayTg=need;if(need)add()}catch(e){window.__starpayTg=true;add()}})();`;
 
 /**
- * Runs right after STARPay_TG_LOADER. `document.write` leaves a parser-inserted <script src> in
- * <head> that the server markup does not contain, which breaks hydration of the head children.
- * The Telegram script has already executed by now (parser-blocking), so the node is dropped.
+ * Drops a parser-inserted Telegram tag left by an older document.write loader.
+ * The current loader marks its own tag and removes it after load, so leave that one alone.
  */
-export const STARPay_TG_LOADER_CLEANUP = `(function(){try{var l=document.querySelectorAll('script[src^="https://telegram.org/js/telegram-web-app.js"]');for(var i=0;i<l.length;i++)l[i].parentNode.removeChild(l[i])}catch(e){}})();`;
+export const STARPay_TG_LOADER_CLEANUP = `(function(){try{var l=document.querySelectorAll('script[src^="https://telegram.org/js/telegram-web-app.js"]');for(var i=0;i<l.length;i++){if(l[i].getAttribute("data-starpay-tg"))continue;l[i].parentNode.removeChild(l[i])}}catch(e){}})();`;
 
 /**
  * Mini App must never paint the landing: the React redirect below runs after SSR HTML is
@@ -32,7 +33,7 @@ export const STARPay_THEME_BOOT = `(function(){try{var K={system:1,light:1,dark:
 /** Lock viewport zoom only inside a real Telegram Mini App session (initData). */
 export const STARPay_VIEWPORT_BOOT = `(function(){function tg(){try{return window.Telegram&&window.Telegram.WebApp}catch(e){return null}}function active(t){return t&&String(t.initData||"").trim().length>0}function lock(){try{var t=tg();if(!active(t))return;var m=document.querySelector('meta[name="viewport"]');if(m)m.setAttribute("content","width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover")}catch(e){}}lock();setTimeout(lock,0);setTimeout(lock,250);setTimeout(lock,1000);})();`;
 
-export const STARPay_TG_SHELL = `(function(){var compactDone=false;function atLeast(t,v){try{return t.isVersionAtLeast&&t.isVersionAtLeast(v)}catch(e){return false}}function active(t){return t&&String(t.initData||"").trim().length>0}function m(){try{var t=window.Telegram&&window.Telegram.WebApp;if(!active(t))return;document.documentElement.classList.add("tg-webapp");t.ready&&t.ready();if(!compactDone){if(atLeast(t,"7.7")&&t.disableVerticalSwipes)t.disableVerticalSwipes();if(atLeast(t,"8.0")&&t.isFullscreen&&t.exitFullscreen)t.exitFullscreen();compactDone=true}}catch(e){}}m();setTimeout(m,0);setTimeout(m,250);})();`;
+export const STARPay_TG_SHELL = `(function(){var compactDone=false;function atLeast(t,v){try{return t.isVersionAtLeast&&t.isVersionAtLeast(v)}catch(e){return false}}function active(t){return t&&String(t.initData||"").trim().length>0}function m(){try{var t=window.Telegram&&window.Telegram.WebApp;if(!active(t))return;document.documentElement.classList.add("tg-webapp");t.ready&&t.ready();if(!compactDone){if(atLeast(t,"7.7")&&t.disableVerticalSwipes)t.disableVerticalSwipes();if(atLeast(t,"8.0")&&t.isFullscreen&&t.exitFullscreen)t.exitFullscreen();compactDone=true}}catch(e){}}m();setTimeout(m,0);setTimeout(m,250);setTimeout(m,1000);})();`;
 
 /** Desktop browser shell — sidebar offset before React hydrates (skipped in Telegram Mini App). */
 export const STARPay_SIDEBAR_BOOT = `(function(){try{function active(){try{var t=window.Telegram&&window.Telegram.WebApp;return t&&String(t.initData||"").trim().length>0}catch(e){return false}}if(active())return;var d=document.documentElement;var kw='starpay-app-sidebar-width';var ko='starpay-app-sidebar-open';var raw=null;try{raw=localStorage.getItem(kw)}catch(e){}var w=240;if(raw){var n=Number(raw);if(Number.isFinite(n))w=Math.min(280,Math.max(56,Math.round(n)))}var openRaw=null;try{openRaw=localStorage.getItem(ko)}catch(e){}var preferOpen=openRaw==null||openRaw==='1'||openRaw==='true';var desktop=false;try{desktop=window.matchMedia('(min-width: 1024px)').matches}catch(e){}var offsetPx='0px';if(desktop){offsetPx=(preferOpen?w:56)+'px'}d.style.setProperty('--sidebar-boot-offset',offsetPx)}catch(e){}})();`;
