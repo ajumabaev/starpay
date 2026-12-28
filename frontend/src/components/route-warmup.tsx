@@ -20,8 +20,27 @@ const DATA_ROUTES = [
   "/inventory/owned",
 ] as const;
 
+const EXTRA_PREFETCH = [
+  "/orders/completed",
+  "/orders/cancelled",
+  "/tasks/giveaways",
+  "/profile",
+  "/profile/promocode",
+  "/rewards/withdraw",
+  "/inventory/history",
+  "/balance/incoming",
+  "/balance/outgoing",
+] as const;
+
+/** Let the open page take the connection, then two routes at a time. */
+const WAVE_SIZE = 2;
+const WAVE_GAP_MS = 400;
+const START_MS = 800;
+
 /**
- * After boot, prefetch primary SPA routes (JS) + warm API payloads for tab swaps.
+ * Same boot prefetch as before (JS routes + API payloads for tab swaps).
+ * A single burst of these requests drops the browser HTTP/3 connection,
+ * so they run in short waves instead of all at once.
  */
 export function RouteWarmup() {
   const router = useLocalizedRouter();
@@ -29,38 +48,44 @@ export function RouteWarmup() {
   const nftInventoryEnabled = Boolean(publicConfig?.nft_inventory_enabled);
 
   useEffect(() => {
-    for (const href of DATA_ROUTES) {
-      router.prefetch(href);
-    }
-    router.prefetch("/orders/completed");
-    router.prefetch("/orders/cancelled");
-    router.prefetch("/tasks/giveaways");
-    router.prefetch("/profile");
-    router.prefetch("/profile/promocode");
-    router.prefetch("/rewards/withdraw");
-    router.prefetch("/inventory/history");
-    router.prefetch("/balance/incoming");
-    router.prefetch("/balance/outgoing");
+    const timers: number[] = [];
+    const queue: Array<() => void> = [];
 
-    const warm = () => {
-      for (const href of DATA_ROUTES) {
-        if (href === "/inventory/owned" && !nftInventoryEnabled) continue;
+    for (const href of DATA_ROUTES) {
+      queue.push(() => {
+        router.prefetch(href);
+      });
+    }
+    for (const href of EXTRA_PREFETCH) {
+      queue.push(() => {
+        router.prefetch(href);
+      });
+    }
+    for (const href of DATA_ROUTES) {
+      queue.push(() => {
+        if (href === "/inventory/owned" && !nftInventoryEnabled) return;
         warmRouteData(href, {
           locale,
           userId: user?.id,
           nftInventoryEnabled,
         });
-      }
-    };
-
-    const ric = window.requestIdleCallback?.bind(window);
-    if (ric) {
-      const id = ric(warm, { timeout: 2500 });
-      return () => window.cancelIdleCallback?.(id);
+      });
     }
-    const t = window.setTimeout(warm, 400);
-    return () => window.clearTimeout(t);
-  }, [locale, router, user?.id]);
+
+    for (let index = 0; index < queue.length; index += WAVE_SIZE) {
+      const batch = queue.slice(index, index + WAVE_SIZE);
+      const delay = START_MS + (index / WAVE_SIZE) * WAVE_GAP_MS;
+      timers.push(
+        window.setTimeout(() => {
+          for (const run of batch) run();
+        }, delay),
+      );
+    }
+
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+    };
+  }, [locale, nftInventoryEnabled, router, user?.id]);
 
   return null;
 }

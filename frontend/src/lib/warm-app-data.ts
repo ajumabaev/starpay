@@ -99,18 +99,29 @@ function warmShopAnnouncementsForLocale(locale: string): Promise<unknown> {
   });
 }
 
-function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
-  const configVersion = opts.configVersion;
+/** First screen only: banners, star packages, and the two home cards. */
+function warmHomeFirst(opts: WarmAppDataOpts = {}): void {
   const authed = opts.userId != null;
   void warmShopAnnouncementsForLocale(getCurrentLocale()).catch(() => undefined);
-  const packagesPromise = fetchQueryCache("home:packages", () =>
-    apiFetch<PackagesPayload>("/packages"),
-  ).catch(() => undefined);
-
+  void fetchQueryCache("home:packages", () => apiFetch<PackagesPayload>("/packages")).catch(
+    () => undefined,
+  );
   void fetchQueryCache("home:assets", () => apiFetch<AssetsPayload>("/assets")).catch(
     () => undefined,
   );
-  void packagesPromise;
+  if (!authed) return;
+  void fetchQueryCache("referral:summary", () => apiFetch<ReferralSummary>("/referral")).catch(
+    () => undefined,
+  );
+  void fetchQueryCache("spend-gifts:list", () => apiFetch<SpendGiftsResponse>("/spend-gifts")).catch(
+    () => undefined,
+  );
+}
+
+/** Quotes and account totals. After the shop has painted. */
+function warmHomeSoon(opts: WarmAppDataOpts = {}): void {
+  const configVersion = opts.configVersion;
+  const authed = opts.userId != null;
   if (authed) {
     void fetchQueryCache("subscriptions:me", () =>
       apiFetch<SubscriptionsMe>("/subscriptions/me"),
@@ -120,24 +131,26 @@ function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
     );
   }
 
-  for (const months of PREMIUM_QUOTE_MONTHS) {
-    void fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
-      apiFetch<Quote>("/orders/quote", {
-        method: "POST",
-        body: JSON.stringify({
-          asset: "PREMIUM",
-          fiat_currency: "UZS",
-          quantity: months,
+  void (async () => {
+    for (const months of PREMIUM_QUOTE_MONTHS) {
+      await fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
+        apiFetch<Quote>("/orders/quote", {
+          method: "POST",
+          body: JSON.stringify({
+            asset: "PREMIUM",
+            fiat_currency: "UZS",
+            quantity: months,
+          }),
         }),
-      }),
-    ).catch(() => undefined);
-  }
+      ).catch(() => undefined);
+    }
+  })();
 
-  void packagesPromise.then(async (packagesPayload) => {
-    if (!packagesPayload?.items?.length) return;
-    const def = packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
-    const qty = Number(def?.quantity) || 50;
-    try {
+  void fetchQueryCache("home:packages", () => apiFetch<PackagesPayload>("/packages"))
+    .then(async (packagesPayload) => {
+      if (!packagesPayload?.items?.length) return;
+      const def = packagesPayload.items.find((p) => p.is_default) || packagesPayload.items[0];
+      const qty = Number(def?.quantity) || 50;
       await fetchQueryCache(starsQuoteCacheKey(qty, configVersion), () =>
         apiFetch<Quote>("/orders/quote", {
           method: "POST",
@@ -148,10 +161,31 @@ function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
           }),
         }),
       );
-    } catch {
-      /* ignore */
-    }
-  });
+    })
+    .catch(() => undefined);
+}
+
+function scheduleAfterFirstPaint(task: () => void): void {
+  if (typeof window === "undefined") {
+    task();
+    return;
+  }
+  const idle = window.requestIdleCallback;
+  if (typeof idle === "function") {
+    idle(() => task(), { timeout: 1800 });
+    return;
+  }
+  window.setTimeout(task, 1500);
+}
+
+async function runInWaves(jobs: Array<() => Promise<unknown>>): Promise<void> {
+  const size = 2;
+  for (let index = 0; index < jobs.length; index += size) {
+    await Promise.all(
+      jobs.slice(index, index + size).map((job) => job().catch(() => undefined)),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
 }
 
 /**
@@ -159,85 +193,82 @@ function warmHomeCritical(opts: WarmAppDataOpts = {}): void {
  */
 export async function warmAppData(opts: WarmAppDataOpts = {}): Promise<void> {
   const locale = (opts.locale || "en").slice(0, 2);
-  warmHomeCritical(opts);
-  warmAppDataBackground({ locale, userId: opts.userId });
+  warmHomeFirst(opts);
+  scheduleAfterFirstPaint(() => {
+    warmHomeSoon(opts);
+    warmAppDataBackground({ ...opts, locale, userId: opts.userId });
+  });
 }
 
-/** Background warm after splash — safe to fail / take long. */
+/** Background warm after the first screen — safe to fail / take long. */
 export function warmAppDataBackground(opts: WarmAppDataOpts = {}): void {
   const locale = (opts.locale || "en").slice(0, 2);
   const userKey = opts.userId != null ? opts.userId : null;
   const authed = userKey != null;
 
-  void Promise.all([
-    authed
-      ? fetchQueryCache("orders:list:all", async () => {
-          const data = await apiFetch<OrdersPage>("/orders?page=1&page_size=20");
-          return { items: data.items as Order[], total: data.total };
-        }).catch(() => undefined)
-      : Promise.resolve(),
-    fetchQueryCache("subscriptions:plans", () =>
-      apiFetch<SubscriptionPlansResponse>("/subscriptions/plans"),
-    ).catch(() => undefined),
-    authed
-      ? Promise.all(
-          (["special", "referrals", "buys"] as const).map((tab) =>
-            fetchQueryCache(`tasks:section:${tab}`, async () => {
-              const data = await apiFetch<TasksPage>(
-                `/tasks?tab=${tab}&page=1&page_size=50`,
-              );
-              return data.items ?? [];
-            }).catch(() => undefined),
-          ),
-        )
-      : Promise.resolve(),
-    fetchQueryCache(giftsListCacheKey(locale, userKey), async () => {
-      const data = await apiFetch<{ items: TelegramGift[]; total: number }>(
-        `/gifts?locale=${encodeURIComponent(locale)}&page=1&page_size=12`,
+  const jobs: Array<() => Promise<unknown>> = [
+    () =>
+      authed
+        ? fetchQueryCache("orders:list:all", async () => {
+            const data = await apiFetch<OrdersPage>("/orders?page=1&page_size=20");
+            return { items: data.items as Order[], total: data.total };
+          })
+        : Promise.resolve(),
+    () =>
+      fetchQueryCache("subscriptions:plans", () =>
+        apiFetch<SubscriptionPlansResponse>("/subscriptions/plans"),
+      ),
+    () => fetchQueryCache("home:leaderboards", () => apiFetch<LeaderboardsPayload>("/leaderboards")),
+    () =>
+      fetchQueryCache(giftsListCacheKey(locale, userKey), async () => {
+        const data = await apiFetch<{ items: TelegramGift[]; total: number }>(
+          `/gifts?locale=${encodeURIComponent(locale)}&page=1&page_size=12`,
+        );
+        return {
+          items: data.items ?? [],
+          total: Number(data.total) || 0,
+          page: 1,
+        };
+      }),
+    () => warmNftsListIfEmpty(userKey),
+    () =>
+      fetchQueryCache(NFT_FACETS_CACHE_KEY, async () => {
+        const payload = await apiFetch<NftFacetsPayload>("/nfts/facets");
+        return mapNftFacetsPayload(payload);
+      }),
+    () =>
+      authed
+        ? fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
+            const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
+            return { items: res.items as RewardLedgerEntry[], total: res.total, page: 1 };
+          })
+        : Promise.resolve(),
+  ];
+  if (authed) {
+    for (const tab of ["special", "referrals", "buys"] as const) {
+      jobs.push(() =>
+        fetchQueryCache(`tasks:section:${tab}`, async () => {
+          const data = await apiFetch<TasksPage>(`/tasks?tab=${tab}&page=1&page_size=50`);
+          return data.items ?? [];
+        }),
       );
-      return {
-        items: data.items ?? [],
-        total: Number(data.total) || 0,
-        page: 1,
-      };
-    }).catch(() => undefined),
-    warmNftsListIfEmpty(userKey).catch(() => undefined),
-    fetchQueryCache(NFT_FACETS_CACHE_KEY, async () => {
-      const payload = await apiFetch<NftFacetsPayload>("/nfts/facets");
-      return mapNftFacetsPayload(payload);
-    }).catch(() => undefined),
-    authed
-      ? fetchQueryCache("referral:summary", () => apiFetch<ReferralSummary>("/referral")).catch(
-          () => undefined,
-        )
-      : Promise.resolve(),
-    authed
-      ? fetchQueryCache("spend-gifts:list", () =>
-          apiFetch<SpendGiftsResponse>("/spend-gifts"),
-        ).catch(() => undefined)
-      : Promise.resolve(),
-    fetchQueryCache("home:leaderboards", () =>
-      apiFetch<LeaderboardsPayload>("/leaderboards"),
-    ).catch(() => undefined),
-    authed
-      ? fetchQueryCache(BALANCE_LEDGER_ALL_KEY, async () => {
-          const res = await fetchRewardLedger({ page: 1, pageSize: 20 });
-          return { items: res.items as RewardLedgerEntry[], total: res.total, page: 1 };
-        }).catch(() => undefined)
-      : Promise.resolve(),
-    inventoryWarmEnabled(opts)
-      ? fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
-          const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
-          return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
-        }).catch(() => undefined)
-      : Promise.resolve(),
-    inventoryWarmEnabled(opts)
-      ? fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
-          const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
-          return mapNftFacetsPayload(payload);
-        }).catch(() => undefined)
-      : Promise.resolve(),
-  ]);
+    }
+  }
+  if (inventoryWarmEnabled(opts)) {
+    jobs.push(() =>
+      fetchQueryCache(INVENTORY_OWNED_LIST_KEY, async () => {
+        const data = await apiFetch<NftsPage>("/inventory?page=1&page_size=12&sort=mix");
+        return { items: data.items ?? [], total: Number(data.total) || 0, page: 1 };
+      }),
+    );
+    jobs.push(() =>
+      fetchQueryCache(INVENTORY_FACETS_KEY, async () => {
+        const payload = await apiFetch<NftFacetsPayload>("/inventory/facets");
+        return mapNftFacetsPayload(payload);
+      }),
+    );
+  }
+  void runInWaves(jobs);
 }
 
 /** Idle/hover prefetch for a primary app route (API payloads, not just JS). */

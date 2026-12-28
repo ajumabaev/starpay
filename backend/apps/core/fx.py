@@ -183,22 +183,9 @@ def refresh_all_fx_rates(*, force: bool = True) -> dict[str, str | None]:
     }
 
 
-def get_usd_uzs_rate(fallback: Decimal | None = None) -> Decimal:
-    """Cached CBU USD→UZS; fetch on miss; fall back to DB/default."""
-    cached = cache.get(CACHE_KEY_USD_UZS)
-    if cached is not None:
-        try:
-            return Decimal(str(cached))
-        except (InvalidOperation, TypeError, ValueError):
-            pass
-
-    rate = refresh_usd_uzs_rate(force=True)
-    if rate is not None:
-        return rate
-
+def _stored_usd_uzs(fallback: Decimal | None = None) -> Decimal:
     if fallback is not None and Decimal(fallback) > 0:
         return Decimal(fallback)
-
     from .models import AppConfigSingleton
 
     cfg = AppConfigSingleton.objects.filter(singleton_key="default").first()
@@ -207,18 +194,25 @@ def get_usd_uzs_rate(fallback: Decimal | None = None) -> Decimal:
     return Decimal("12500")
 
 
+def get_usd_uzs_rate(fallback: Decimal | None = None) -> Decimal:
+    """Redis value from Celery. A request never calls the bank."""
+    cached = cache.get(CACHE_KEY_USD_UZS)
+    if cached is not None:
+        try:
+            return Decimal(str(cached))
+        except (InvalidOperation, TypeError, ValueError):
+            pass
+    return _stored_usd_uzs(fallback)
+
+
 def get_usd_rub_rate(fallback: Decimal | None = None) -> Decimal:
-    """Cached CBR USD→RUB; fetch on miss; fall back to DB/default."""
+    """Redis value from Celery. A request never calls the bank."""
     cached = cache.get(CACHE_KEY_USD_RUB)
     if cached is not None:
         try:
             return Decimal(str(cached))
         except (InvalidOperation, TypeError, ValueError):
             pass
-
-    rate = refresh_usd_rub_rate(force=True)
-    if rate is not None:
-        return rate
 
     if fallback is not None and Decimal(fallback) > 0:
         return Decimal(fallback)
