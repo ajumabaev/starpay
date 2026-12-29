@@ -32,28 +32,70 @@ MAX_DISCOUNT_PERCENT = Decimal("50")
 def get_active_subscription(user: User) -> UserSubscription | None:
     now = timezone.now()
     return (
-        UserSubscription.objects.select_related("plan")
+        UserSubscription.objects.select_related("plan", "subscription_order")
         .filter(user=user, status=UserSubscription.STATUS_ACTIVE, ends_at__gt=now)
         .order_by("-ends_at")
         .first()
     )
 
 
+def effective_subscription_snapshot(sub: UserSubscription) -> dict[str, Any]:
+    """Read immutable terms captured at purchase/activation time (never live plan edits)."""
+    order = sub.subscription_order if getattr(sub, "subscription_order_id", None) else None
+    plan = sub.plan if getattr(sub, "plan_id", None) else None
+
+    code = (sub.plan_code or "").strip() or (plan.code if plan else "")
+    title = (sub.plan_title or "").strip() or (plan.title if plan else "")
+
+    if sub.discount_percent is not None:
+        discount_percent = Decimal(sub.discount_percent)
+    elif order is not None and order.discount_percent is not None:
+        discount_percent = Decimal(order.discount_percent)
+    elif plan is not None and plan.discount_percent is not None:
+        discount_percent = Decimal(plan.discount_percent)
+    else:
+        discount_percent = Decimal("0")
+
+    if sub.price_uzs is not None:
+        price_uzs = Decimal(sub.price_uzs)
+    elif order is not None and order.amount_fiat is not None:
+        price_uzs = Decimal(order.amount_fiat)
+    elif plan is not None and plan.price_uzs is not None:
+        price_uzs = Decimal(plan.price_uzs)
+    else:
+        price_uzs = Decimal("0")
+
+    if sub.duration_days is not None:
+        duration_days = int(sub.duration_days)
+    elif order is not None and order.duration_days is not None:
+        duration_days = int(order.duration_days)
+    elif plan is not None and plan.duration_days is not None:
+        duration_days = int(plan.duration_days)
+    else:
+        duration_days = 30
+
+    return {
+        "code": code,
+        "title": title,
+        "discount_percent": discount_percent,
+        "price_uzs": price_uzs,
+        "duration_days": duration_days,
+    }
+
+
 def subscription_discount_for_user(user: User | None) -> tuple[Decimal, SubscriptionPlan | None]:
     if user is None:
         return Decimal("0"), None
     active = get_active_subscription(user)
-    if not active or not active.plan_id:
+    if not active:
         return Decimal("0"), None
-    plan = active.plan
-    if not plan.is_enabled:
-        return Decimal("0"), None
-    pct = Decimal(plan.discount_percent or 0)
+    snap = effective_subscription_snapshot(active)
+    pct = Decimal(snap["discount_percent"] or 0)
     if pct < 0:
         pct = Decimal("0")
     if pct > MAX_DISCOUNT_PERCENT:
         pct = MAX_DISCOUNT_PERCENT
-    return pct.quantize(Decimal("0.01")), plan
+    return pct.quantize(Decimal("0.01")), active.plan if active.plan_id else None
 
 
 def apply_subscription_discount(
@@ -92,6 +134,20 @@ def serialize_subscription_plan(plan: SubscriptionPlan) -> dict[str, Any]:
         "discount_percent": str(plan.discount_percent),
         "price_uzs": str(plan.price_uzs),
         "duration_days": plan.duration_days,
+    }
+
+
+def serialize_active_subscription_plan(active: UserSubscription) -> dict[str, Any]:
+    """Serialize the user's active subscription using its frozen snapshot terms."""
+    snap = effective_subscription_snapshot(active)
+    plan = active.plan if active.plan_id else None
+    return {
+        "code": snap["code"],
+        "title": snap["title"],
+        "description": (plan.description or "") if plan else "",
+        "discount_percent": str(snap["discount_percent"]),
+        "price_uzs": str(snap["price_uzs"]),
+        "duration_days": snap["duration_days"],
     }
 
 
@@ -275,11 +331,18 @@ def activate_subscription_from_order(order: SubscriptionOrder) -> UserSubscripti
         ends_at__gt=now,
     ).update(status=UserSubscription.STATUS_CANCELLED, updated_at=now)
 
-    ends = now + timedelta(days=int(order.duration_days or 30))
+    duration_days = int(order.duration_days or 30)
+    ends = now + timedelta(days=duration_days)
+    plan = order.plan if order.plan_id else None
     return UserSubscription.objects.create(
         user=order.user,
         plan=order.plan,
         subscription_order=order,
+        plan_code=plan.code if plan else "",
+        plan_title=plan.title if plan else "",
+        discount_percent=order.discount_percent,
+        price_uzs=order.amount_fiat,
+        duration_days=duration_days,
         status=UserSubscription.STATUS_ACTIVE,
         starts_at=now,
         ends_at=ends,
@@ -300,10 +363,16 @@ def _mark_subscription_paid(
         if payment.status == Payment.STATUS_SUCCEEDED:
             # Idempotent re-entry after already paid.
             existing = (
-                UserSubscription.objects.filter(user_id=order.user_id, plan_id=order.plan_id)
+                UserSubscription.objects.filter(subscription_order=order)
                 .order_by("-ends_at")
                 .first()
             )
+            if not existing:
+                existing = (
+                    UserSubscription.objects.filter(user_id=order.user_id, plan_id=order.plan_id)
+                    .order_by("-ends_at")
+                    .first()
+                )
             if existing:
                 return existing
         raise ClientError("ORDER_NOT_PAYABLE", "Subscription order is no longer awaiting payment", 400)
@@ -694,11 +763,17 @@ def admin_grant_subscription(
     _cancel_pending_subscription_orders(user)
 
     now = timezone.now()
-    ends = now + timedelta(days=int(plan.duration_days or 30))
+    duration_days = int(plan.duration_days or 30)
+    ends = now + timedelta(days=duration_days)
     sub = UserSubscription.objects.create(
         user=user,
         plan=plan,
         subscription_order=None,
+        plan_code=plan.code,
+        plan_title=plan.title,
+        discount_percent=plan.discount_percent,
+        price_uzs=plan.price_uzs,
+        duration_days=duration_days,
         status=UserSubscription.STATUS_ACTIVE,
         starts_at=now,
         ends_at=ends,

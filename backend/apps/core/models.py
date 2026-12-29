@@ -3038,6 +3038,13 @@ class UserSubscription(models.Model):
         on_delete=models.SET_NULL,
         related_name="activations",
     )
+    # Immutable snapshot of plan terms at activation time — edits to SubscriptionPlan
+    # must never change an already-active subscription.
+    plan_code = models.CharField(max_length=32, blank=True, default="")
+    plan_title = models.CharField(max_length=64, blank=True, default="")
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    price_uzs = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    duration_days = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE, db_index=True)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(db_index=True)

@@ -1908,13 +1908,15 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         from .subscriptions import (
             admin_grant_subscription,
             admin_revoke_subscription,
+            effective_subscription_snapshot,
             get_active_subscription,
         )
 
         active = get_active_subscription(obj)
-        if active and active.plan_id:
+        if active:
+            snap = effective_subscription_snapshot(active)
             current_label = (
-                f"{active.plan.title} (−{active.plan.discount_percent}%) "
+                f"{snap['title']} (−{snap['discount_percent']}%) "
                 f"· until {active.ends_at:%Y-%m-%d %H:%M %Z}"
             )
         else:
@@ -6244,7 +6246,17 @@ class SubscriptionPlanAdmin(UnfoldModelAdmin):
 
 @admin.register(SubscriptionOrder, site=admin_site)
 class SubscriptionOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
-    list_display = ("number", "user", "plan", "status", "amount_fiat", "paid_at", "created_at")
+    list_display = (
+        "number",
+        "user",
+        "plan",
+        "discount_percent",
+        "duration_days",
+        "status",
+        "amount_fiat",
+        "paid_at",
+        "created_at",
+    )
     list_filter = ("status",)
     search_fields = ("id", "number", "user__telegram_id", "idempotency_key")
     actions_detail = ["activate_held_subscription"]
@@ -6269,22 +6281,44 @@ class SubscriptionOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
 
 @admin.register(UserSubscription, site=admin_site)
 class UserSubscriptionAdmin(UnfoldModelAdmin):
-    list_display = ("user", "plan", "status", "starts_at", "ends_at", "created_at")
+    list_display = (
+        "user",
+        "plan_title",
+        "discount_percent",
+        "price_uzs",
+        "status",
+        "starts_at",
+        "ends_at",
+        "created_at",
+    )
     list_editable = ("status",)
     list_filter = ("status",)
-    search_fields = ("user__telegram_id", "plan__code")
+    search_fields = ("user__telegram_id", "plan__code", "plan_code", "plan_title")
     autocomplete_fields = ("user", "plan")
     fields = (
         "user",
         "plan",
         "subscription_order",
+        "plan_code",
+        "plan_title",
+        "discount_percent",
+        "price_uzs",
+        "duration_days",
         "status",
         "starts_at",
         "ends_at",
         "created_at",
         "updated_at",
     )
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = (
+        "plan_code",
+        "plan_title",
+        "discount_percent",
+        "price_uzs",
+        "duration_days",
+        "created_at",
+        "updated_at",
+    )
 
 
 class TaskDefinitionForm(forms.ModelForm):

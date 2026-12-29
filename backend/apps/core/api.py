@@ -2773,8 +2773,8 @@ def subscriptions_me(request):
     from .models import SubscriptionOrder
     from .subscriptions import (
         get_active_subscription,
+        serialize_active_subscription_plan,
         serialize_subscription_order,
-        serialize_subscription_plan,
     )
 
     active = get_active_subscription(user)
@@ -2789,7 +2789,7 @@ def subscriptions_me(request):
             None
             if not active
             else {
-                "plan": serialize_subscription_plan(active.plan),
+                "plan": serialize_active_subscription_plan(active),
                 "starts_at": active.starts_at.isoformat(),
                 "ends_at": active.ends_at.isoformat(),
                 "status": active.status,
