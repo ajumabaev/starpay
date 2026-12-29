@@ -1652,6 +1652,17 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         super().save_model(request, obj, form, change)
         if previous_flags:
             record_user_flag_changes(obj, previous_flags)
+        previous_blocked = bool(previous_flags.get("is_blocked")) if previous_flags else False
+        if change and (
+            bool(obj.is_blocked) != previous_blocked
+            or bool(obj.money_ops_frozen) != previous_frozen
+        ):
+            try:
+                from .event_bus import schedule_ops_customer_changed
+
+                schedule_ops_customer_changed(obj.pk)
+            except Exception:
+                logger.exception("ops_customer_changed_admin_failed user=%s", obj.pk)
         # Soft freeze newly armed: pin in-flight money subjects so beat cannot fulfill.
         if bool(obj.money_ops_frozen) and not previous_frozen:
             try:

@@ -397,6 +397,11 @@ def _issue_telegram_login(
         request.starpay_user = user
         raise ClientError("USER_BLOCKED", "User is blocked", 403)
 
+    if created:
+        from .event_bus import schedule_ops_customer_changed
+
+        schedule_ops_customer_changed(user.id)
+
     updated = apply_tg_user_snapshot(user, tg_user, timezone_name=timezone_name)
     if updated:
         user.save(update_fields=updated)
@@ -579,13 +584,19 @@ def internal_bot_user_touch(request, payload: BotUserTouchIn):
     now = dj_timezone.now()
     touch_fields = ["last_bot_interaction_at"]
     user.last_bot_interaction_at = now
+    unblocked = False
     if user.bot_blocked:
         user.bot_blocked = False
         user.bot_blocked_at = None
         touch_fields.extend(["bot_blocked", "bot_blocked_at"])
+        unblocked = True
     if updated:
         touch_fields = list(dict.fromkeys([*updated, *touch_fields]))
     user.save(update_fields=touch_fields)
+    if created or updated or unblocked:
+        from .event_bus import schedule_ops_customer_changed
+
+        schedule_ops_customer_changed(user.id)
 
     start_result = apply_telegram_start_payload(
         user,

@@ -187,6 +187,9 @@ def cancel_gift_order_with_star_refund(
         ORDER_STATUS_CHANGED,
         data={"order_id": str(order.id), "status": order.status},
     )
+    from .event_bus import schedule_ops_order_changed
+
+    schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
     logger.warning(
         "gift_order_refunded order=%s number=%s stars=%s code=%s",
         order.id,

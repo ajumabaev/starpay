@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 
 from django.conf import settings
-from django.http import HttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from ninja import Router, Schema
 
 from .exceptions import ClientError
@@ -20,6 +20,7 @@ from .ops_internal import (
     run_order_action,
 )
 from . import ops_settings
+from .sse import acquire_ops_sse_slot, iter_ops_event_stream, release_ops_sse_slot
 
 router = Router()
 
@@ -63,6 +64,34 @@ def bot_photo(request):
 def stats(request):
     require_ops_token(request)
     return ops_stats()
+
+
+@router.get("/events")
+def events(request):
+    require_ops_token(request)
+    if not acquire_ops_sse_slot():
+        raise ClientError("OPS_EVENTS_BUSY", "Too many ops event streams", 503)
+
+    class _OpsSseStream:
+        def __init__(self):
+            self._released = False
+
+        def __iter__(self):
+            try:
+                yield from iter_ops_event_stream()
+            finally:
+                self.close()
+
+        def close(self):
+            if self._released:
+                return
+            self._released = True
+            release_ops_sse_slot()
+
+    response = StreamingHttpResponse(_OpsSseStream(), content_type="text/event-stream")
+    response["Cache-Control"] = "no-store"
+    response["X-Accel-Buffering"] = "no"
+    return response
 
 
 @router.get("/orders")

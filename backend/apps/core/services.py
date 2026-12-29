@@ -10,7 +10,7 @@ from django.db.models import F, Sum
 from django.utils import timezone
 
 from .domain_events import ORDER_STATUS_CHANGED, WALLET_BALANCE_CHANGED
-from .event_bus import publish_user_event
+from .event_bus import publish_user_event, schedule_ops_order_changed
 from .exceptions import ClientError
 from .fx import get_usd_uzs_rate
 from django.conf import settings
@@ -1415,6 +1415,7 @@ def _cancel_pending_order_locked(order: BuyOrder) -> None:
     if reason:
         data["reason"] = reason
     publish_user_event(order.user_id, ORDER_STATUS_CHANGED, data=data)
+    schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
     if live_inpay:
         order_id = str(order.id)
         order_number = order.number
@@ -1697,6 +1698,7 @@ def create_buy_order(
                     arm_account_hold=False if admin_frozen else None,
                 )
                 order.refresh_from_db()
+                schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
                 return order
 
             from .nft_inventory import settle_inventory_nft_stars_purchase
@@ -1713,6 +1715,7 @@ def create_buy_order(
                 payout_tx=tx_id,
             )
             order.refresh_from_db()
+            schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
         else:
             _create_pending_payment(order=order, config=config, idempotency_key=f"pay:{key}")
             publish_user_event(
@@ -1720,6 +1723,7 @@ def create_buy_order(
                 ORDER_STATUS_CHANGED,
                 data={"order_id": str(order.id), "status": order.status},
             )
+            schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
         return order
 
 
@@ -2107,6 +2111,7 @@ def _mark_order_paid(
     publish_user_event(
         order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
     )
+    schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
     try:
         from .binance_topup import enqueue_binance_usdt_topup
 
@@ -2638,6 +2643,7 @@ def _defer_safe_fragment_fulfill(order: BuyOrder, *, exc: ClientError) -> dict[s
     meta["fragment_fulfill_last_at"] = timezone.now().isoformat()
     order.metadata = meta
     update_fields = ["metadata", "updated_at"]
+    became_fulfilling = False
     if order.status not in {
         BuyOrder.STATUS_PAID,
         BuyOrder.STATUS_FULFILLING,
@@ -2646,7 +2652,10 @@ def _defer_safe_fragment_fulfill(order: BuyOrder, *, exc: ClientError) -> dict[s
     }:
         order.status = BuyOrder.STATUS_FULFILLING
         update_fields.append("status")
+        became_fulfilling = True
     order.save(update_fields=update_fields)
+    if became_fulfilling:
+        schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
 
     if claim is not None:
         _release_empty_payout_claim_for_retry(order, reason=f"client_error:{exc.code}")
@@ -2908,6 +2917,7 @@ def retry_safe_treasury_frozen_orders(*, limit: int = 25) -> dict[str, Any]:
         from .tasks import schedule_fulfill_buy_order
 
         schedule_fulfill_buy_order(str(order.id))
+        schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
         queued += 1
         logger.info("retry_safe_treasury_frozen order=%s number=%s", order.id, order.number)
     return {"ok": True, "queued": queued}
@@ -2968,6 +2978,11 @@ def _complete_order_from_transfers(
         order.user_id,
         ORDER_STATUS_CHANGED,
         data={"order_id": str(order.id), "status": order.status, "dry_run": order.dry_run},
+    )
+    schedule_ops_order_changed(
+        order.id,
+        order.status,
+        customer_id=None if dry_run else order.user_id,
     )
     from .rewards import schedule_referral_accrual
 
@@ -3149,6 +3164,7 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         publish_user_event(
             order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
         )
+        schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
         try:
             from .binance_topup import enqueue_binance_usdt_topup
 
@@ -3274,6 +3290,7 @@ def admin_cancel_order(*, order_id: str) -> dict[str, Any]:
             ORDER_STATUS_CHANGED,
             data={"order_id": str(order.id), "status": order.status},
         )
+        schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
         return {"ok": True, "status": order.status}
     raise ClientError(
         "ORDER_NOT_CANCELLABLE",
@@ -3964,6 +3981,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         publish_user_event(
             order.user_id, ORDER_STATUS_CHANGED, data={"order_id": str(order.id), "status": order.status}
         )
+        schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
 
         try:
             meta = order.metadata if isinstance(order.metadata, dict) else {}

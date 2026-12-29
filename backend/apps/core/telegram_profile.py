@@ -116,6 +116,10 @@ def apply_tg_user_snapshot(
     from .user_profile_photo import maybe_schedule_profile_photo_sync
 
     maybe_schedule_profile_photo_sync(user, tg_user)
+    if any(field in updated for field in ("telegram_first_name", "telegram_last_name", "telegram_username")):
+        from .event_bus import schedule_ops_customer_changed
+
+        schedule_ops_customer_changed(user.id)
     return updated
 
 

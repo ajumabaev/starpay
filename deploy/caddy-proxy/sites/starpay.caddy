@@ -2,7 +2,6 @@
 # Origin: tls internal (Caddy). Cloudflare SSL/TLS must be Full (NOT Full strict), same as ds-store.uz.
 market.jumabaev.com, www.market.jumabaev.com {
 	tls internal
-	encode zstd gzip
 
 	header {
 		-Server
@@ -11,6 +10,7 @@ market.jumabaev.com, www.market.jumabaev.com {
 	}
 
 	reverse_proxy starpay-caddy:80 {
+		flush_interval -1
 		header_up Host {host}
 		header_up X-Real-IP {http.request.header.CF-Connecting-IP}
 		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}

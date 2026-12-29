@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..domain_events import CRYPTO_OPERATION_STATUS_CHANGED, ORDER_STATUS_CHANGED
-from ..event_bus import publish_user_event
+from ..event_bus import publish_user_event, schedule_ops_order_changed
 from ..exceptions import ClientError
 from ..models import BuyOrder, CryptoOperation, Payment
 
@@ -589,6 +589,7 @@ def mark_order_frozen(
         if should_arm or source == FREEZE_SOURCE_RISK:
             data["risk_review"] = True
         publish_user_event(order.user_id, ORDER_STATUS_CHANGED, data=data)
+        schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
     if alert:
         try:
             from ..ops_alerts import enqueue_order_frozen_alert
@@ -889,6 +890,7 @@ def admin_unfreeze_order(*, order_id: str) -> dict[str, Any]:
         ORDER_STATUS_CHANGED,
         data={"order_id": str(order.id), "status": order.status},
     )
+    schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
     return {"ok": True, "status": order.status, "queued": False}
 
 
@@ -958,6 +960,7 @@ def admin_unfreeze_order_and_process(*, order_id: str) -> dict[str, Any]:
         ORDER_STATUS_CHANGED,
         data={"order_id": str(order.id), "status": order.status},
     )
+    schedule_ops_order_changed(order.id, order.status, customer_id=order.user_id)
     from ..services import _admin_preflight_treasury
 
     _admin_preflight_treasury(order)

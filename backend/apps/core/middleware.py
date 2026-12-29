@@ -100,6 +100,7 @@ class ApiRateLimitMiddleware:
         "/api/health",
         "/api/ready",
         "/api/sse/stream",
+        "/api/internal/ops/events",
         "/api/webhooks/",
     )
 
