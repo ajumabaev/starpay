@@ -73,7 +73,7 @@ services:
       ENVIRONMENT: production
     restart: always
     pull_policy: missing
-    mem_limit: 96m
+    mem_limit: 160m
     cpus: 0.15
     logging: *default-logging
 
@@ -93,7 +93,7 @@ services:
       ENVIRONMENT: production
     restart: on-failure
     pull_policy: missing
-    mem_limit: 96m
+    mem_limit: 160m
     cpus: 0.20
     logging: *default-logging
 

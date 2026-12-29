@@ -20,7 +20,12 @@ from .ops_internal import (
     run_order_action,
 )
 from . import ops_settings
-from .sse import acquire_ops_sse_slot, iter_ops_event_stream, release_ops_sse_slot
+from .sse import (
+    acquire_ops_sse_slot,
+    iter_ops_event_stream,
+    refresh_ops_sse_slot,
+    release_ops_sse_slot,
+)
 
 router = Router()
 
@@ -69,7 +74,8 @@ def stats(request):
 @router.get("/events")
 def events(request):
     require_ops_token(request)
-    if not acquire_ops_sse_slot():
+    lease = acquire_ops_sse_slot()
+    if not lease:
         raise ClientError("OPS_EVENTS_BUSY", "Too many ops event streams", 503)
 
     class _OpsSseStream:
@@ -78,7 +84,9 @@ def events(request):
 
         def __iter__(self):
             try:
-                yield from iter_ops_event_stream()
+                yield from iter_ops_event_stream(
+                    on_heartbeat=lambda: refresh_ops_sse_slot(lease),
+                )
             finally:
                 self.close()
 
@@ -86,7 +94,7 @@ def events(request):
             if self._released:
                 return
             self._released = True
-            release_ops_sse_slot()
+            release_ops_sse_slot(lease)
 
     response = StreamingHttpResponse(_OpsSseStream(), content_type="text/event-stream")
     response["Cache-Control"] = "no-store"

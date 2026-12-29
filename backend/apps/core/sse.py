@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from django.conf import settings
 
@@ -84,39 +85,82 @@ def iter_user_event_stream(user_id: int, *, heartbeat_seconds: float = HEARTBEAT
 
 OPS_SSE_SLOT_KEY = "starpay:ops:sse"
 OPS_SSE_MAX_STREAMS = 2
+OPS_SSE_LEASE_TTL_SECONDS = 60
+
+_RELEASE_LEASE_LUA = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+end
+return 0
+"""
+
+_REFRESH_LEASE_LUA = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("expire", KEYS[1], ARGV[2])
+end
+return 0
+"""
 
 
-def _ops_sse_ttl_seconds() -> int:
-    return max(120, int(sse_max_duration()) + 30)
+def _ops_sse_slot_key(index: int) -> str:
+    return f"{OPS_SSE_SLOT_KEY}:slot:{index}"
 
 
-def acquire_ops_sse_slot() -> bool:
-    """Reserve one of two concurrent ops SSE slots. Never raises."""
+def _parse_ops_sse_lease(lease: object) -> tuple[str, str] | None:
+    if not isinstance(lease, str) or "|" not in lease:
+        return None
+    key, token = lease.rsplit("|", 1)
+    if not key.startswith(f"{OPS_SSE_SLOT_KEY}:slot:") or not token:
+        return None
+    return key, token
+
+
+def acquire_ops_sse_slot() -> str | bool:
+    """Reserve one of OPS_SSE_MAX_STREAMS lease slots. Never extends dead slots."""
+    token = secrets.token_hex(8)
     try:
         client = get_redis()
-        count = int(client.incr(OPS_SSE_SLOT_KEY))
-        client.expire(OPS_SSE_SLOT_KEY, _ops_sse_ttl_seconds())
-        if count > OPS_SSE_MAX_STREAMS:
-            client.decr(OPS_SSE_SLOT_KEY)
-            return False
-        return True
+        for idx in range(OPS_SSE_MAX_STREAMS):
+            key = _ops_sse_slot_key(idx)
+            if client.set(key, token, nx=True, ex=OPS_SSE_LEASE_TTL_SECONDS):
+                return f"{key}|{token}"
+        return False
     except Exception:
         logger.debug("ops_sse_slot_acquire_failed", exc_info=True)
         return False
 
 
-def release_ops_sse_slot() -> None:
-    """Release an ops SSE slot. Never raises."""
+def refresh_ops_sse_slot(lease: object) -> None:
+    """Extend TTL for an active lease we still own. Never raises."""
+    parsed = _parse_ops_sse_lease(lease)
+    if parsed is None:
+        return
+    key, token = parsed
     try:
         client = get_redis()
-        remaining = int(client.decr(OPS_SSE_SLOT_KEY))
-        if remaining < 0:
-            client.set(OPS_SSE_SLOT_KEY, 0, ex=_ops_sse_ttl_seconds())
+        client.eval(_REFRESH_LEASE_LUA, 1, key, token, OPS_SSE_LEASE_TTL_SECONDS)
+    except Exception:
+        logger.debug("ops_sse_slot_refresh_failed", exc_info=True)
+
+
+def release_ops_sse_slot(lease: object = None) -> None:
+    """Release an ops SSE lease slot if we still own it. Never raises."""
+    parsed = _parse_ops_sse_lease(lease)
+    if parsed is None:
+        return
+    key, token = parsed
+    try:
+        client = get_redis()
+        client.eval(_RELEASE_LEASE_LUA, 1, key, token)
     except Exception:
         logger.debug("ops_sse_slot_release_failed", exc_info=True)
 
 
-def iter_ops_event_stream(*, heartbeat_seconds: float = HEARTBEAT_SECONDS) -> Iterator[str]:
+def iter_ops_event_stream(
+    *,
+    heartbeat_seconds: float = HEARTBEAT_SECONDS,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> Iterator[str]:
     """Yield ops SSE frames until disconnect, error, or max duration.
 
     Subscribes only to starpay:events:ops. Does not touch Mini App presence.
@@ -146,11 +190,16 @@ def iter_ops_event_stream(*, heartbeat_seconds: float = HEARTBEAT_SECONDS) -> It
                     raw = raw.decode("utf-8", errors="replace")
                 if raw:
                     yield f"data: {raw}\n\n"
-                    last_beat = time.monotonic()
+                    now = time.monotonic()
+                    if on_heartbeat and now - last_beat >= heartbeat_seconds:
+                        on_heartbeat()
+                        last_beat = now
                     continue
 
             now = time.monotonic()
             if now - last_beat >= heartbeat_seconds:
+                if on_heartbeat:
+                    on_heartbeat()
                 yield ": heartbeat\n\n"
                 last_beat = now
     except GeneratorExit:
