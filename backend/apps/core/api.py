@@ -279,6 +279,7 @@ def _user_payload(user) -> dict:
 
         nudge_profile_photo_sync(user)
     from .inventory_tracking import user_inventory_premium_unlocked
+    from .pwa_install import is_pwa_recently_active
 
     return {
         "id": user.id,
@@ -298,6 +299,7 @@ def _user_payload(user) -> dict:
         "avatar_url": _user_avatar_url(user),
         "avatar_thumb_url": _user_avatar_thumb_url(user),
         "inventory_premium_unlocked": user_inventory_premium_unlocked(user),
+        "pwa_installed": is_pwa_recently_active(user),
     }
 
 

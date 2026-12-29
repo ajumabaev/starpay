@@ -91,6 +91,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <head>
         {/*prime:298aeafd*/}
         <meta name="lava-verify" content="18f3e45394c0299d" />
+        <link rel="dns-prefetch" href="https://telegram.org" />
+        <link rel="preconnect" href="https://telegram.org" />
         {/* Native head scripts — next/script in body breaks hydration on Next 16 + React 19. */}
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER_CLEANUP }} />

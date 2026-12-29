@@ -69,6 +69,8 @@ export type Me = {
   avatar_thumb_url?: string | null;
   /** Show Premium tab after the first premium grant (prize / admin). */
   inventory_premium_unlocked?: boolean;
+  /** True once the user has installed/opened the PWA (tracked in DB). */
+  pwa_installed?: boolean;
 };
 
 export type PublicConfig = {
@@ -197,23 +199,32 @@ function writeSessionHint(present: boolean): void {
   }
 }
 
-async function ensureTelegramReady(timeoutMs = 400): Promise<ReturnType<typeof getTelegramWebApp>> {
+async function ensureTelegramReady(timeoutMs = 2500): Promise<ReturnType<typeof getTelegramWebApp>> {
   if (typeof window === "undefined" || !telegramLaunchExpected()) return null;
   const immediate = getTelegramWebApp();
   if (immediate) {
     configureTelegramCompactViewport(immediate);
     return immediate;
   }
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const tg = getTelegramWebApp();
-    if (tg) {
-      configureTelegramCompactViewport(tg);
-      return tg;
-    }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return getTelegramWebApp();
+  if (window.__starpayTgReady) return null;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("starpay-tg-ready", finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, timeoutMs);
+    window.addEventListener("starpay-tg-ready", finish, { once: true });
+    if (window.__starpayTgReady || getTelegramWebApp()) finish();
+  });
+
+  const tg = getTelegramWebApp();
+  if (tg) configureTelegramCompactViewport(tg);
+  return tg;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {

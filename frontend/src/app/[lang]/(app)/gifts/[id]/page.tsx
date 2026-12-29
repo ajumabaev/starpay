@@ -13,6 +13,7 @@ import {
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
 import { Button } from "@/components/ui/button";
+import { DiscountBadge } from "@/components/ui/discount-badge";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
@@ -255,28 +256,19 @@ export default function GiftDetailPage() {
           {price ? (
             <span
               className={cn(
-                "rounded-full border border-border-subtle bg-surface/90 px-3.5 py-1.5 text-foreground backdrop-blur-sm",
+                "inline-flex items-center gap-2 rounded-full border border-border-subtle bg-surface/90 py-1.5 text-foreground backdrop-blur-sm",
+                discountBadge ? "pl-2 pr-3.5" : "px-3.5",
                 "shadow-[var(--float-panel-shadow)]",
                 "text-[18px] font-semibold tabular-nums leading-none",
               )}
             >
-              {price}
+              {discountBadge ? <DiscountBadge label={discountBadge} size="md" /> : null}
+              <span>{price}</span>
             </span>
           ) : (
             <Skeleton className="h-8 w-28 rounded-full bg-surface-elevated" />
           )}
         </div>
-
-        {discountBadge ? (
-          <span
-            className={cn(
-              "absolute bottom-3 right-[var(--space-page-x)] z-10 shrink-0 rounded-full bg-red-600 px-2 py-0.5",
-              "text-[11px] font-semibold tabular-nums leading-none text-white",
-            )}
-          >
-            {discountBadge}
-          </span>
-        ) : null}
       </div>
 
       <div className="flex flex-col gap-4 px-[var(--space-page-x)] pb-[var(--space-page-y)] lg:justify-center lg:px-0 lg:pb-0">

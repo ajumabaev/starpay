@@ -77,8 +77,8 @@ def webapp_origin() -> str:
 
 
 def webapp_page(locale: str, page_key: str) -> str:
-    _ = locale  # URLs are locale-less; the frontend proxy resolves the locale.
-    return f"{webapp_origin()}{WEBAPP_PAGES.get(page_key, '/shop')}"
+    loc = locale if locale in ("en", "ru", "uz") else "en"
+    return f"{webapp_origin()}/{loc}{WEBAPP_PAGES.get(page_key, '/shop')}"
 
 
 def webapp_button(locale: str, page_key: str, label_key: str) -> InlineKeyboardButton:

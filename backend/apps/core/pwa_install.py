@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 import re
 from typing import Any
@@ -22,6 +23,19 @@ _CHANNEL_STAMP = {
     "browser": "last_browser_at",
 }
 _CHANNEL_REFRESH = 15 * 60
+PWA_ACTIVE_WINDOW_DAYS = 30
+
+
+def is_pwa_recently_active(user: User, *, days: int = PWA_ACTIVE_WINDOW_DAYS) -> bool:
+    """True when the user installed or opened the PWA within the activity window."""
+    timestamps = [
+        dt
+        for dt in (getattr(user, "last_pwa_at", None), getattr(user, "pwa_installed_at", None))
+        if dt is not None
+    ]
+    if not timestamps:
+        return False
+    return (timezone.now() - max(timestamps)) < timedelta(days=days)
 
 
 def normalize_pwa_install_source(raw: str | None) -> str:

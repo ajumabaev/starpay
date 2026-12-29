@@ -44,12 +44,13 @@ function formatEndsAt(iso: string, locale: string): string {
 }
 
 export function useProfileMenuItems() {
-  const { locale, publicConfig } = useAuth();
+  const { locale, publicConfig, user } = useAuth();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
   const { data: subMe, loading: subLoading } = useSubscriptionsMe();
   const paymentMethods = resolvePaymentMethods(publicConfig);
   const installedPwa = useSyncExternalStore(subscribeDisplayMode, isInstalledPwa, () => false);
+  const hideInstall = installedPwa || Boolean(user?.pwa_installed);
 
   const supportUrl = normalizeExternalUrl(publicConfig?.support_url);
   const communityUrl = normalizeExternalUrl(publicConfig?.community_url);
@@ -133,7 +134,7 @@ export function useProfileMenuItems() {
     href: "/profile/settings",
   };
 
-  const installItem: ProfileMenuItem | null = installedPwa
+  const installItem: ProfileMenuItem | null = hideInstall
     ? null
     : {
         id: "install",

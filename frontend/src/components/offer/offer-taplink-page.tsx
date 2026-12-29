@@ -15,7 +15,6 @@ import { dictionaries } from "@/lib/i18n";
 import type { OfferServerData } from "@/lib/landing-server-data";
 import { normalizeExternalUrl } from "@/lib/navigation/external-links";
 import { offerBotStartUrl } from "@/lib/offer-bot-link";
-import { isInstalledPwa } from "@/lib/pwa-display";
 import {
   captureInstallPrompt,
   detectInstallPlatform,
@@ -112,10 +111,6 @@ export function OfferTaplinkPage({
     if (!install) return;
     rememberInstallSourceFromSearch(window.location.search);
     captureInstallPrompt();
-    if (isInstalledPwa()) {
-      window.close();
-      return;
-    }
     const onInstalled = () => {
       window.close();
     };

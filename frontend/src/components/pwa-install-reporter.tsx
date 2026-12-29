@@ -16,7 +16,7 @@ const CHANNEL_KEY = "starpay-client-channel-sent";
 
 /** After login, record the first PWA install and the current access surface. */
 export function PwaInstallReporter() {
-  const { user } = useAuth();
+  const { user, updateMe } = useAuth();
 
   useEffect(() => {
     captureInstallPrompt();
@@ -28,7 +28,11 @@ export function PwaInstallReporter() {
   useEffect(() => {
     if (!user) return;
     if (shouldReportInstalledApp()) {
-      void reportPwaInstall().catch(() => undefined);
+      void reportPwaInstall()
+        .then(() => {
+          if (!user.pwa_installed) updateMe({ ...user, pwa_installed: true });
+        })
+        .catch(() => undefined);
     }
     try {
       if (sessionStorage.getItem(CHANNEL_KEY) === "1") return;
