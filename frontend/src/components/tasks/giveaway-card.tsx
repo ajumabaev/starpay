@@ -9,7 +9,7 @@ import { GiveawayPrizeTile } from "@/components/tasks/giveaway-prize-tile";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { cn } from "@/lib/cn";
 import { formatDateTimeShortMonth } from "@/lib/datetime";
-import { formatGiveawayTimeLeft, type GiveawayListItem } from "@/lib/giveaways";
+import { formatGiveawayTimeLeft, isGiveawayTerminal, type GiveawayListItem } from "@/lib/giveaways";
 import { formatInteger } from "@/lib/numbers";
 
 type GiveawayCardProps = {
@@ -22,17 +22,18 @@ export function GiveawayCard({ item, t, onOpen }: GiveawayCardProps) {
   const router = useLocalizedRouter();
   const { locale, user } = useAuth();
   const [timeLeft, setTimeLeft] = useState(() => formatGiveawayTimeLeft(item.ends_at, locale));
-  const completed = item.status === "completed";
+  const terminal = isGiveawayTerminal(item.status);
+  const cancelled = item.status === "cancelled";
   const drawingPending = Boolean(item.drawing_pending);
   const completedAtLabel = formatDateTimeShortMonth(item.ends_at, locale, user?.timezone);
 
   useEffect(() => {
-    if (completed) return;
+    if (terminal) return;
     const tick = () => setTimeLeft(formatGiveawayTimeLeft(item.ends_at, locale));
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [completed, item.ends_at, locale]);
+  }, [terminal, item.ends_at, locale]);
 
   const prizes = item.prizes_preview.slice(0, 3);
 
@@ -62,11 +63,13 @@ export function GiveawayCard({ item, t, onOpen }: GiveawayCardProps) {
           </p>
         </div>
         <div className="flex flex-col items-center justify-center rounded-[12px] bg-surface px-2 py-2.5 text-center">
-          {completed ? (
+          {terminal ? (
             <>
               <div className="flex items-center justify-center gap-1.5">
                 <Clock size={18} weight="regular" className="shrink-0 text-[#E8B923]" aria-hidden />
-                <p className="text-[10px] font-medium text-muted-foreground">{t.giveawaysDrawCompleted}</p>
+                <p className="text-[10px] font-medium text-muted-foreground">
+                  {cancelled ? t.giveawaysDrawCancelled : t.giveawaysDrawCompleted}
+                </p>
               </div>
               <p className="mt-1 text-sm font-semibold tabular-nums text-destructive">{completedAtLabel}</p>
             </>
@@ -102,7 +105,7 @@ export function GiveawayCard({ item, t, onOpen }: GiveawayCardProps) {
           else router.push(`/tasks/giveaways/${encodeURIComponent(item.id)}`);
         }}
       >
-        {completed ? (
+        {item.status === "completed" ? (
           <>
             <Trophy size={18} weight="bold" aria-hidden />
             {t.giveawaysWinnersCta}

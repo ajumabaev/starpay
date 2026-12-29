@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -9,9 +10,11 @@ from django.utils import timezone
 
 from apps.core.exceptions import ClientError
 from apps.core.giveaways import (
+    cancel_giveaway,
     draw_due_giveaways,
     draw_giveaway,
     get_giveaway_detail,
+    list_giveaways_for_user,
     pick_random_ticket_from_pool,
     spend_tickets_for_entry,
 )
@@ -20,6 +23,7 @@ from apps.core.models import (
     Giveaway,
     GiveawayParticipation,
     GiveawayPrize,
+    GiveawayTicketBalance,
     GiveawayWinner,
     TelegramGift,
     User,
@@ -444,3 +448,378 @@ class GiveawayDevSimulationTests(TestCase):
         self.assertIn(GIVEAWAY_COMPLETED, kinds)
         inv_calls = [c for c in publish_mock.call_args_list if c.args[1] == INVENTORY_CHANGED]
         self.assertEqual(len(inv_calls), 2)
+
+
+class GiveawaySortAndCancelTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="gw_cancel", telegram_id=99301)
+        self.other = User.objects.create_user(username="gw_cancel_b", telegram_id=99302)
+        self.client = Client()
+        from apps.core.jwt_auth import create_access_token
+
+        token = create_access_token(user_id=self.user.id, telegram_id=self.user.telegram_id)
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        self.gift = TelegramGift.objects.create(
+            gift_id="gw-cancel-gift",
+            star_count=40,
+            title_en="Cancel Gift",
+            title_ru="Cancel Gift",
+            title_uz="Cancel Gift",
+            is_available=True,
+            telegram_present=True,
+        )
+
+    def _fund(self, user: User, tickets: int) -> None:
+        bal = get_or_create_ticket_balance(user)
+        bal.available = tickets
+        bal.lifetime_earned = tickets
+        bal.spend_remainder_uzs = Decimal("12.50")
+        bal.save(update_fields=["available", "lifetime_earned", "spend_remainder_uzs", "updated_at"])
+
+    def _giveaway(self, *, hours: int, status: str = Giveaway.STATUS_ACTIVE, pool: int = 0) -> Giveaway:
+        gw = Giveaway.objects.create(
+            ends_at=timezone.now() + timedelta(hours=hours),
+            status=status,
+            ticket_pool_total=pool,
+        )
+        GiveawayPrize.objects.create(giveaway=gw, telegram_gift=self.gift, sort_order=0)
+        return gw
+
+    def test_list_date_sort_active_asc_completed_desc(self):
+        later = self._giveaway(hours=5)
+        sooner = self._giveaway(hours=1)
+        active_items = list_giveaways_for_user(
+            self.user, status="active", scope="all", sort="date", locale="en"
+        )
+        self.assertEqual([row["id"] for row in active_items], [str(sooner.id), str(later.id)])
+
+        older = self._giveaway(hours=2, status=Giveaway.STATUS_COMPLETED)
+        newer = self._giveaway(hours=8, status=Giveaway.STATUS_COMPLETED)
+        cancelled = self._giveaway(hours=4, status=Giveaway.STATUS_CANCELLED)
+        completed_items = list_giveaways_for_user(
+            self.user, status="completed", scope="all", sort="date", locale="en"
+        )
+        self.assertEqual(
+            [row["id"] for row in completed_items],
+            [str(newer.id), str(cancelled.id), str(older.id)],
+        )
+
+    def test_cancelled_appears_in_completed_list(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 10)
+        spend_tickets_for_entry(self.user, gw, 4)
+        cancel_giveaway(str(gw.id))
+
+        res = self.client.get("/api/giveaways?status=completed&scope=all&sort=date", **self.auth)
+        self.assertEqual(res.status_code, 200)
+        items = {row["id"]: row for row in res.json()["items"]}
+        self.assertIn(str(gw.id), items)
+        row = items[str(gw.id)]
+        self.assertEqual(row["status"], "cancelled")
+        self.assertEqual(row["your_tickets"], 0)
+        self.assertEqual(row["ticket_pool_total"], 0)
+        self.assertFalse(row["entry_open"])
+        self.assertFalse(row["drawing_pending"])
+
+        active_res = self.client.get("/api/giveaways?status=active&scope=all&sort=date", **self.auth)
+        active_ids = {item["id"] for item in active_res.json()["items"]}
+        self.assertNotIn(str(gw.id), active_ids)
+
+    def test_detail_cancelled_without_winners(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 10)
+        self._fund(self.other, 10)
+        spend_tickets_for_entry(self.user, gw, 3)
+        spend_tickets_for_entry(self.other, gw, 7)
+        cancel_giveaway(str(gw.id))
+
+        detail = get_giveaway_detail(str(gw.id), self.user, locale="en")
+        self.assertEqual(detail["status"], "cancelled")
+        self.assertNotIn("winners", detail)
+        self.assertEqual(detail["your_tickets"], 0)
+        self.assertEqual(detail["ticket_pool_total"], 0)
+        self.assertFalse(detail["entry_open"])
+        self.assertFalse(detail["drawing_pending"])
+        top_ids = {row["user_id"] for row in detail["top_participants"]}
+        self.assertEqual(top_ids, {self.user.id, self.other.id})
+
+        res = self.client.get(f"/api/giveaways/{gw.id}", **self.auth)
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["status"], "cancelled")
+        self.assertNotIn("winners", body)
+
+    def test_cancel_refunds_available_only(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 10)
+        spend_tickets_for_entry(self.user, gw, 4)
+        bal = get_or_create_ticket_balance(self.user)
+        self.assertEqual(bal.available, 6)
+
+        result = cancel_giveaway(str(gw.id))
+        self.assertTrue(result["ok"])
+        bal.refresh_from_db()
+        self.assertEqual(bal.available, 10)
+        self.assertEqual(bal.lifetime_earned, 10)
+        self.assertEqual(bal.spend_remainder_uzs, Decimal("12.50"))
+        gw.refresh_from_db()
+        self.assertEqual(gw.status, Giveaway.STATUS_CANCELLED)
+        self.assertIsNone(gw.drawn_at)
+        self.assertIsNotNone(gw.completed_at)
+        self.assertEqual(gw.ticket_pool_total, 0)
+        self.assertEqual(gw.participant_count, 1)
+        self.assertEqual(
+            GiveawayParticipation.objects.get(giveaway=gw, user=self.user).tickets_total,
+            0,
+        )
+        from apps.core.models import GiveawayEntry
+
+        self.assertEqual(GiveawayEntry.objects.filter(giveaway=gw).count(), 1)
+
+    def test_cancel_refunds_when_balance_row_missing(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 10)
+        spend_tickets_for_entry(self.user, gw, 4)
+        GiveawayTicketBalance.objects.filter(user=self.user).delete()
+
+        result = cancel_giveaway(str(gw.id))
+        self.assertTrue(result["ok"])
+        bal = GiveawayTicketBalance.objects.get(user=self.user)
+        self.assertEqual(bal.available, 4)
+        self.assertEqual(bal.lifetime_earned, 0)
+
+    def test_second_cancel_does_not_credit_again(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 8)
+        spend_tickets_for_entry(self.user, gw, 5)
+        first = cancel_giveaway(str(gw.id))
+        self.assertTrue(first["ok"])
+        second = cancel_giveaway(str(gw.id))
+        self.assertTrue(second["ok"])
+        self.assertTrue(second.get("skipped"))
+        self.assertEqual(second.get("reason"), "already_cancelled")
+        bal = get_or_create_ticket_balance(self.user)
+        self.assertEqual(bal.available, 8)
+
+    def test_cancel_draft_fails(self):
+        gw = self._giveaway(hours=3, status=Giveaway.STATUS_DRAFT)
+        result = cancel_giveaway(str(gw.id))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result.get("reason"), "not_active")
+        gw.refresh_from_db()
+        self.assertEqual(gw.status, Giveaway.STATUS_DRAFT)
+
+    def test_cancel_completed_fails(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 5)
+        spend_tickets_for_entry(self.user, gw, 2)
+        _set_giveaway_ended_without_draw_signal(gw)
+        draw_giveaway(str(gw.id), force=True)
+        result = cancel_giveaway(str(gw.id))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result.get("reason"), "already_drawn")
+        bal = get_or_create_ticket_balance(self.user)
+        self.assertEqual(bal.available, 3)
+
+    @patch("apps.core.access.is_maintenance_active", return_value=False)
+    def test_enter_cancelled_returns_404(self, _maint):
+        gw = self._giveaway(hours=3)
+        cancel_giveaway(str(gw.id))
+        self._fund(self.user, 5)
+        res = self.client.post(
+            f"/api/giveaways/{gw.id}/enter",
+            data=json.dumps({"tickets": 1}),
+            content_type="application/json",
+            **self.auth,
+        )
+        self.assertEqual(res.status_code, 404)
+        body = res.json()
+        self.assertEqual(body.get("code"), "NOT_FOUND")
+
+    def test_draw_cancelled_skips(self):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 5)
+        spend_tickets_for_entry(self.user, gw, 2)
+        cancel_giveaway(str(gw.id))
+        result = draw_giveaway(str(gw.id), force=True)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result.get("skipped"))
+        gw.refresh_from_db()
+        self.assertEqual(gw.status, Giveaway.STATUS_CANCELLED)
+        self.assertEqual(GiveawayWinner.objects.filter(giveaway=gw).count(), 0)
+
+    @patch("apps.core.giveaways.publish_user_event")
+    def test_cancel_emits_cancelled_not_completed(self, publish_mock):
+        gw = self._giveaway(hours=3)
+        self._fund(self.user, 10)
+        spend_tickets_for_entry(self.user, gw, 4)
+        with self.captureOnCommitCallbacks(execute=True):
+            cancel_giveaway(str(gw.id))
+        from apps.core.domain_events import (
+            GIVEAWAY_CANCELLED,
+            GIVEAWAY_COMPLETED,
+            GIVEAWAY_TICKETS_CREDITED,
+        )
+
+        kinds = [call.args[1] for call in publish_mock.call_args_list]
+        self.assertIn(GIVEAWAY_CANCELLED, kinds)
+        self.assertNotIn(GIVEAWAY_COMPLETED, kinds)
+        self.assertNotIn(GIVEAWAY_TICKETS_CREDITED, kinds)
+        cancel_calls = [c for c in publish_mock.call_args_list if c.args[1] == GIVEAWAY_CANCELLED]
+        self.assertEqual(len(cancel_calls), 1)
+        payload = cancel_calls[0].kwargs.get("data") or cancel_calls[0].args[2]
+        self.assertEqual(payload["giveaway_id"], str(gw.id))
+        self.assertEqual(payload["tickets"], 4)
+        self.assertEqual(payload["available"], 10)
+
+
+class GiveawayPrizeSnapshotTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="gw_snap", telegram_id=99401)
+        self.gift = TelegramGift.objects.create(
+            gift_id="gw-snap-gift",
+            star_count=75,
+            title_en="Frozen Bear",
+            title_ru="Frozen Bear",
+            title_uz="Frozen Bear",
+            is_animated=False,
+            is_available=True,
+            telegram_present=True,
+        )
+        self.giveaway = Giveaway.objects.create(
+            ends_at=timezone.now() + timedelta(hours=2),
+            status=Giveaway.STATUS_ACTIVE,
+            min_tickets_per_entry=1,
+        )
+        GiveawayPrize.objects.create(giveaway=self.giveaway, telegram_gift=self.gift, sort_order=0)
+
+    def _fund(self, tickets: int) -> None:
+        bal = get_or_create_ticket_balance(self.user)
+        bal.available = tickets
+        bal.lifetime_earned = tickets
+        bal.save(update_fields=["available", "lifetime_earned", "updated_at"])
+
+    def _mutate_catalog(self) -> None:
+        self.gift.title_en = "Live Bear"
+        self.gift.title_ru = "Live Bear"
+        self.gift.title_uz = "Live Bear"
+        self.gift.is_animated = True
+        self.gift.save(update_fields=["title_en", "title_ru", "title_uz", "is_animated", "updated_at"])
+
+    def _assert_public_prize_frozen(self, prize: dict) -> None:
+        self.assertEqual(prize["title"], "Frozen Bear")
+        self.assertFalse(prize["is_animated"])
+        self.assertEqual(
+            set(prize),
+            {"id", "title", "preview_url", "thumb_url", "is_animated", "pattern_color"},
+        )
+
+    def test_draw_keeps_frozen_titles_on_detail_and_list(self):
+        self._fund(5)
+        spend_tickets_for_entry(self.user, self.giveaway, 2)
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
+        draw_giveaway(str(self.giveaway.id), force=True)
+        prize = GiveawayPrize.objects.get(giveaway=self.giveaway)
+        self.assertIsNotNone(prize.snapshot_taken_at)
+        self.assertEqual(prize.snapshot_title_en, "Frozen Bear")
+        self.assertEqual(prize.snapshot_telegram_gift_id, "gw-snap-gift")
+        self.assertTrue(prize.snapshot_preview_url)
+        self.assertTrue(prize.snapshot_thumb_url)
+
+        self._mutate_catalog()
+        detail = get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        self._assert_public_prize_frozen(detail["prizes"][0])
+        self._assert_public_prize_frozen(detail["prizes_preview"][0])
+
+        items = list_giveaways_for_user(
+            self.user, status="completed", scope="all", sort="date", locale="en"
+        )
+        row = next(item for item in items if item["id"] == str(self.giveaway.id))
+        self._assert_public_prize_frozen(row["prizes_preview"][0])
+
+    def test_cancel_keeps_frozen_titles_on_detail_and_list(self):
+        self._fund(5)
+        spend_tickets_for_entry(self.user, self.giveaway, 2)
+        cancel_giveaway(str(self.giveaway.id))
+        prize = GiveawayPrize.objects.get(giveaway=self.giveaway)
+        self.assertIsNotNone(prize.snapshot_taken_at)
+        self.assertEqual(prize.snapshot_telegram_gift_id, "gw-snap-gift")
+        self.assertTrue(prize.snapshot_preview_url)
+        self.assertTrue(prize.snapshot_thumb_url)
+
+        self._mutate_catalog()
+        detail = get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        self._assert_public_prize_frozen(detail["prizes"][0])
+
+        items = list_giveaways_for_user(
+            self.user, status="completed", scope="all", sort="date", locale="en"
+        )
+        row = next(item for item in items if item["id"] == str(self.giveaway.id))
+        self._assert_public_prize_frozen(row["prizes_preview"][0])
+
+    def test_active_giveaway_shows_live_titles(self):
+        self._mutate_catalog()
+        detail = get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        self.assertEqual(detail["prizes"][0]["title"], "Live Bear")
+        self.assertTrue(detail["prizes"][0]["is_animated"])
+        prize = GiveawayPrize.objects.get(giveaway=self.giveaway)
+        self.assertIsNone(prize.snapshot_taken_at)
+
+        items = list_giveaways_for_user(
+            self.user, status="active", scope="all", sort="date", locale="en"
+        )
+        row = next(item for item in items if item["id"] == str(self.giveaway.id))
+        self.assertEqual(row["prizes_preview"][0]["title"], "Live Bear")
+        self.assertTrue(row["prizes_preview"][0]["is_animated"])
+
+    def test_winners_use_frozen_titles(self):
+        self._fund(5)
+        spend_tickets_for_entry(self.user, self.giveaway, 2)
+        _set_giveaway_ended_without_draw_signal(self.giveaway)
+        draw_giveaway(str(self.giveaway.id), force=True)
+        self._mutate_catalog()
+
+        detail = get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        self.assertEqual(len(detail["winners"]), 1)
+        self.assertEqual(detail["winners"][0]["prize_title"], "Frozen Bear")
+        self.assertEqual(
+            set(detail["winners"][0])
+            & {"prize_title", "prize_preview_url", "prize_thumb_url"},
+            {"prize_title", "prize_preview_url", "prize_thumb_url"},
+        )
+
+    def test_list_and_detail_prize_queries_do_not_scale_per_prize(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def _add_prizes(giveaway: Giveaway, start: int, count: int) -> None:
+            for i in range(start, start + count):
+                gift = TelegramGift.objects.create(
+                    gift_id=f"gw-snap-extra-{giveaway.id}-{i}",
+                    star_count=10 + i,
+                    title_en=f"Extra {i}",
+                    title_ru=f"Extra {i}",
+                    title_uz=f"Extra {i}",
+                    is_available=True,
+                    telegram_present=True,
+                )
+                GiveawayPrize.objects.create(giveaway=giveaway, telegram_gift=gift, sort_order=i)
+
+        _add_prizes(self.giveaway, 1, 1)
+        with CaptureQueriesContext(connection) as small_detail:
+            get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        with CaptureQueriesContext(connection) as small_list:
+            list_giveaways_for_user(
+                self.user, status="active", scope="all", sort="date", locale="en"
+            )
+
+        _add_prizes(self.giveaway, 2, 4)
+        with CaptureQueriesContext(connection) as large_detail:
+            get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        with CaptureQueriesContext(connection) as large_list:
+            list_giveaways_for_user(
+                self.user, status="active", scope="all", sort="date", locale="en"
+            )
+
+        self.assertLessEqual(len(large_detail), len(small_detail) + 2)
+        self.assertLessEqual(len(large_list), len(small_list) + 2)

@@ -13,6 +13,7 @@ import {
 import { startDomainEventStream, stopDomainEventStream, subscribeDomainEvents } from "@/lib/domain-events";
 import {
   CRYPTO_OPERATION_STATUS_CHANGED,
+  GIVEAWAY_CANCELLED,
   GIVEAWAY_COMPLETED,
   GIVEAWAY_TICKETS_CREDITED,
   GIVEAWAY_TICKETS_SPENT,
@@ -183,6 +184,12 @@ export function EventStreamProvider({ children }: { children: ReactNode }) {
       if (evt.event === GIVEAWAY_TICKETS_SPENT) {
         markQueryCacheStale("giveaway-tickets:");
         markQueryCacheStale("giveaways:");
+        return;
+      }
+
+      if (evt.event === GIVEAWAY_CANCELLED) {
+        markQueryCacheStale("giveaways:");
+        markQueryCacheStale("giveaway-tickets:");
         return;
       }
 

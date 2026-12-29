@@ -19,6 +19,7 @@ import {
   formatGiveawayCompactCount,
   formatGiveawayTimeLeft,
   GIVEAWAY_TOP_PARTICIPANTS_MAX,
+  isGiveawayTerminal,
   resolveGiveawayTopParticipantsCount,
   sortGiveawayWinnersByDrawOrder,
   type GiveawayWinner,
@@ -113,9 +114,10 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
   const ticketsQuery = useGiveawayTickets(Boolean(user));
   const { enter, submitting } = useGiveawayEnter(giveawayId);
   const detail = detailQuery.data;
-  const completed = detail?.status === "completed";
+  const terminal = isGiveawayTerminal(detail?.status);
+  const cancelled = detail?.status === "cancelled";
   const drawingPending = Boolean(detail?.drawing_pending);
-  const entryOpen = Boolean(detail && detail.entry_open !== false && !completed && !drawingPending);
+  const entryOpen = Boolean(detail && detail.entry_open !== false && !terminal && !drawingPending);
 
   const [ticketCount, setTicketCount] = useState(1);
   const [showAllPrizes, setShowAllPrizes] = useState(false);
@@ -152,12 +154,12 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
   };
 
   useEffect(() => {
-    if (!detail || completed || drawingPending) return;
+    if (!detail || terminal || drawingPending) return;
     const tick = () => setTimeLeft(formatGiveawayTimeLeft(detail.ends_at, locale));
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [completed, detail, drawingPending, locale]);
+  }, [terminal, detail, drawingPending, locale]);
 
   useEffect(() => {
     setTicketCount(minTickets);
@@ -247,7 +249,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         <StatColumn
           icon={<Clock size={20} weight="regular" className="text-amber-400" aria-hidden />}
           value={
-            completed ? (
+            terminal ? (
               <span className="text-xs leading-snug text-destructive">{completedAtLabel}</span>
             ) : drawingPending ? (
               <span className="text-xs leading-snug text-muted-foreground">{t.giveawaysEnded}</span>
@@ -256,13 +258,15 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
             )
           }
           label={
-            completed
-              ? t.giveawaysDetailCompleted
-              : drawingPending
-                ? t.giveawaysDrawing
-                : t.giveawaysDetailTimeLeft
+            cancelled
+              ? t.giveawaysDetailCancelled
+              : terminal
+                ? t.giveawaysDetailCompleted
+                : drawingPending
+                  ? t.giveawaysDrawing
+                  : t.giveawaysDetailTimeLeft
           }
-          valueClassName={completed || drawingPending ? undefined : "text-emerald-500"}
+          valueClassName={terminal || drawingPending ? undefined : "text-emerald-500"}
         />
       </div>
 
@@ -285,7 +289,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
         </div>
       </div>
 
-      {completed && detail.prize_count > 0 && winnersByDrawOrder.length > 0 ? (
+      {detail.status === "completed" && detail.prize_count > 0 && winnersByDrawOrder.length > 0 ? (
         <div className="rounded-[16px] bg-surface p-4">
           <div className="mb-3 flex min-w-0 items-center gap-2">
             <Trophy size={18} weight="fill" className="shrink-0 text-primary" aria-hidden />

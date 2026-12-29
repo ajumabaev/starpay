@@ -12,7 +12,12 @@ export type GiveawayPrizePreview = {
   pattern_color?: string;
 };
 
-export type GiveawayStatus = "active" | "completed";
+export type GiveawayStatus = "active" | "completed" | "cancelled";
+
+/** Completed and cancelled share the same terminal list/detail chrome. */
+export function isGiveawayTerminal(status: GiveawayStatus | undefined): boolean {
+  return status === "completed" || status === "cancelled";
+}
 
 /** No giveaway display name from API — list/detail cards use `giveawaysPrizesSectionTitle` for the prize grid heading. */
 export type GiveawayListItem = {

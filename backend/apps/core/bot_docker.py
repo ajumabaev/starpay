@@ -99,11 +99,66 @@ def _self_container_id() -> str:
         return ""
 
 
+# Shared ops network: hostname ``backend`` here is storebox, not StarPay.
+_SKIP_BOT_NETWORKS = frozenset({"web-proxy", "admin_net"})
+
+
+def _network_aliases(meta: object) -> list[str]:
+    if not isinstance(meta, dict):
+        return []
+    return [
+        str(item)
+        for item in list(meta.get("Aliases") or []) + list(meta.get("DNSNames") or [])
+        if item
+    ]
+
+
+def _networks_have_dns_names(networks: dict) -> bool:
+    """Docker list API leaves Aliases/DNSNames null; inspect fills them in."""
+    for meta in (networks or {}).values():
+        if _network_aliases(meta):
+            return True
+    return False
+
+
+def _inspect_container_networks(cid: str) -> dict:
+    if not cid:
+        return {}
+    try:
+        code, data = _request("GET", f"/containers/{cid}/json")
+    except Exception:  # noqa: BLE001
+        return {}
+    if code != 200 or not isinstance(data, dict):
+        return {}
+    networks = ((data.get("NetworkSettings") or {}).get("Networks")) or {}
+    return networks if isinstance(networks, dict) else {}
+
+
+def _bot_network_candidates(networks: dict) -> list[str]:
+    """Prefer the compose network where StarPay backend answers as ``backend``."""
+    aliased: list[str] = []
+    defaults: list[str] = []
+    rest: list[str] = []
+    for raw_name, meta in (networks or {}).items():
+        name = str(raw_name or "")
+        if not name or name in _SKIP_BOT_NETWORKS:
+            continue
+        if "backend" in _network_aliases(meta):
+            aliased.append(name)
+        elif name.endswith("_default"):
+            defaults.append(name)
+        else:
+            rest.append(name)
+    return aliased + defaults + rest
+
+
 def _discover_app_network() -> str | None:
     """Network of the running backend (so bot can resolve ``backend``).
 
     Prefer this container's own network when we are the backend; otherwise any
     compose ``backend`` service (starpay, legacy pay-star, …).
+    Skip ``admin_net``: that bridge is shared with storebox, whose ``backend``
+    alias would steal bot-config requests and return 404.
     """
     try:
         code, data = _request("GET", "/containers/json")
@@ -123,18 +178,34 @@ def _discover_app_network() -> str | None:
         labels = c.get("Labels") or {}
         cid = str(c.get("Id") or "")
         networks = ((c.get("NetworkSettings") or {}).get("Networks")) or {}
-        net_names = [str(n) for n in networks if n and n != "web-proxy"]
+        if not isinstance(networks, dict):
+            networks = {}
 
         is_self = bool(self_id) and (
             cid.startswith(self_id) or self_id.startswith(cid[:12]) or self_id in names
         )
+        compose_project = str(labels.get("com.docker.compose.project") or "")
+        starpay_stack = (
+            "starpay" in names
+            or "pay-star" in names
+            or "bitz" in names
+            or compose_project in {"starpay", "pay-star", "bitz"}
+        )
+        is_backend = starpay_stack and (
+            labels.get("com.docker.compose.service") == "backend" or "backend" in names
+        )
+        if not (is_self or is_backend):
+            continue
+
+        # /containers/json omits aliases, so the ``backend`` preference never fired.
+        if not _networks_have_dns_names(networks):
+            inspected = _inspect_container_networks(cid)
+            if inspected:
+                networks = inspected
+        net_names = _bot_network_candidates(networks)
+
         if is_self:
             self_networks.extend(net_names)
-
-        is_backend = labels.get("com.docker.compose.service") == "backend" or (
-            "backend" in names
-            and ("starpay" in names or "pay-star" in names or "bitz" in names)
-        )
         if is_backend:
             backend_networks.extend(net_names)
 

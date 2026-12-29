@@ -44,6 +44,7 @@ export const SPEND_GIFT_CLAIM_STATUS_CHANGED = "spend_gift.claim_status_changed"
 export const GIVEAWAY_TICKETS_CREDITED = "giveaway.tickets_credited";
 export const GIVEAWAY_TICKETS_SPENT = "giveaway.tickets_spent";
 export const GIVEAWAY_COMPLETED = "giveaway.completed";
+export const GIVEAWAY_CANCELLED = "giveaway.cancelled";
 /** All clients: top-buyers / prize ranks may have changed (global SSE fan-out). */
 export const LEADERBOARD_UPDATED = "leaderboard.updated";
 /** Client-side: stream (re)opened — safe to soft-resync (no Redis backlog). */
@@ -85,12 +86,14 @@ export const SPEND_GIFTS_DOMAIN_EVENTS = [
 export const GIVEAWAY_TICKETS_DOMAIN_EVENTS = [
   GIVEAWAY_TICKETS_CREDITED,
   GIVEAWAY_TICKETS_SPENT,
+  GIVEAWAY_CANCELLED,
   SSE_CONNECTED,
 ] as const;
 
 export const GIVEAWAYS_DOMAIN_EVENTS = [
   GIVEAWAY_TICKETS_SPENT,
   GIVEAWAY_COMPLETED,
+  GIVEAWAY_CANCELLED,
   SSE_CONNECTED,
 ] as const;
 

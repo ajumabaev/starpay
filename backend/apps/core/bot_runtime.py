@@ -16,6 +16,7 @@ def sync_bot_container() -> None:
     try:
         from .bot_docker import (
             bot_env_stale,
+            bot_network_stale,
             docker_control_enabled,
             remove_bot,
             restart_bot,
@@ -33,9 +34,9 @@ def sync_bot_container() -> None:
         cfg = get_or_create_app_config()
         st = status()
         if cfg.is_runnable():
-            if bot_env_stale():
+            if bot_env_stale() or bot_network_stale():
                 restart_bot()
-                logger.info("bot container recreated (PUBLIC_ORIGIN / internal token changed)")
+                logger.info("bot container recreated (env or compose network changed)")
             elif not st.running:
                 start_bot()
                 logger.info("bot container started (enabled in admin)")

@@ -7,11 +7,17 @@ import logging
 import secrets
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F, Prefetch, Sum
 from django.utils import timezone
 
-from .domain_events import GIVEAWAY_COMPLETED, GIVEAWAY_TICKETS_SPENT, INVENTORY_CHANGED
+from .domain_events import (
+    GIVEAWAY_CANCELLED,
+    GIVEAWAY_COMPLETED,
+    GIVEAWAY_TICKETS_SPENT,
+    INVENTORY_CHANGED,
+)
 from .event_bus import publish_user_event
 from .exceptions import ClientError
 from .giveaway_tickets import get_or_create_ticket_balance
@@ -35,12 +41,91 @@ TOP_PARTICIPANTS_LIMIT = 100
 MAX_TICKETS_PER_ENTRY = 10_000
 
 
+_PRIZE_SELECT_RELATED = (
+    "telegram_gift",
+    "telegram_gift__media_revision",
+    "telegram_gift__media_revision__preview",
+    "telegram_gift__media_revision__thumb",
+    "telegram_gift__media_revision__animated",
+    "snapshot_media_revision",
+    "snapshot_media_revision__preview",
+    "snapshot_media_revision__thumb",
+    "snapshot_media_revision__animated",
+)
+
+_SNAPSHOT_UPDATE_FIELDS = (
+    "snapshot_taken_at",
+    "snapshot_telegram_gift_id",
+    "snapshot_star_count",
+    "snapshot_title_en",
+    "snapshot_title_ru",
+    "snapshot_title_uz",
+    "snapshot_is_animated",
+    "snapshot_media_revision",
+    "snapshot_preview_url",
+    "snapshot_thumb_url",
+    "snapshot_animated_url",
+)
+
+
+def _prize_queryset():
+    return GiveawayPrize.objects.select_related(*_PRIZE_SELECT_RELATED).order_by(
+        "sort_order", "created_at"
+    )
+
+
 def _pattern_color(gift_id: str) -> str:
     digest = hashlib.md5((gift_id or "").encode("utf-8")).hexdigest()[:6]
     return f"#{digest}"
 
 
+def _resolve_snapshot_title(row: GiveawayPrize, locale: str) -> str:
+    loc = (locale or "en").lower()[:2]
+    mapping = {
+        "en": row.snapshot_title_en,
+        "ru": row.snapshot_title_ru,
+        "uz": row.snapshot_title_uz,
+    }
+    primary = (mapping.get(loc) or "").strip()
+    if primary:
+        return primary
+    for key in ("en", "ru", "uz"):
+        val = (mapping.get(key) or "").strip()
+        if val:
+            return val
+    gift_id = (row.snapshot_telegram_gift_id or "").strip()
+    if gift_id:
+        return gift_id
+    gift = getattr(row, "telegram_gift", None)
+    return gift.gift_id if gift is not None else ""
+
+
 def _serialize_prize_row(row: GiveawayPrize, *, locale: str) -> dict[str, Any]:
+    if row.snapshot_taken_at:
+        from .gift_media_proxy import resolve_loaded_gift_snapshot_media_urls
+
+        gift = row.telegram_gift
+        media = resolve_loaded_gift_snapshot_media_urls(
+            telegram_gift=gift,
+            media_revision=row.snapshot_media_revision,
+            preview_url=row.snapshot_preview_url,
+            thumb_url=row.snapshot_thumb_url,
+            animated_url=row.snapshot_animated_url,
+        )
+        preview = (media.get("preview_url") or "").strip()
+        thumb = (media.get("thumb_url") or "").strip()
+        gift_id = (row.snapshot_telegram_gift_id or "").strip() or (
+            gift.gift_id if gift is not None else ""
+        )
+        return {
+            "id": str(row.id),
+            "title": _resolve_snapshot_title(row, locale),
+            "preview_url": preview or None,
+            "thumb_url": thumb or preview or None,
+            "is_animated": bool(row.snapshot_is_animated),
+            "pattern_color": _pattern_color(gift_id),
+        }
+
     from .gift_media_proxy import gift_public_media_urls
 
     gift = row.telegram_gift
@@ -57,6 +142,45 @@ def _serialize_prize_row(row: GiveawayPrize, *, locale: str) -> dict[str, Any]:
     }
 
 
+def _snapshot_giveaway_prizes(giveaway: Giveaway) -> None:
+    from .gift_media_proxy import resolve_loaded_gift_snapshot_media_urls
+
+    prizes = list(
+        GiveawayPrize.objects.filter(giveaway=giveaway).select_related(
+            "telegram_gift",
+            "telegram_gift__media_revision",
+            "telegram_gift__media_revision__preview",
+            "telegram_gift__media_revision__thumb",
+            "telegram_gift__media_revision__animated",
+        )
+    )
+    now = timezone.now()
+    to_update: list[GiveawayPrize] = []
+    for prize in prizes:
+        if prize.snapshot_taken_at is not None:
+            continue
+        gift = prize.telegram_gift
+        rev = gift.media_revision if gift is not None else None
+        media = resolve_loaded_gift_snapshot_media_urls(
+            telegram_gift=gift,
+            media_revision=rev,
+        )
+        prize.snapshot_taken_at = now
+        prize.snapshot_telegram_gift_id = ((gift.gift_id if gift is not None else "") or "")[:64]
+        prize.snapshot_star_count = int(gift.star_count) if gift is not None else None
+        prize.snapshot_title_en = ((gift.title_en if gift is not None else "") or "")[:128]
+        prize.snapshot_title_ru = ((gift.title_ru if gift is not None else "") or "")[:128]
+        prize.snapshot_title_uz = ((gift.title_uz if gift is not None else "") or "")[:128]
+        prize.snapshot_is_animated = bool(gift.is_animated) if gift is not None else None
+        prize.snapshot_media_revision = rev
+        prize.snapshot_preview_url = (media.get("preview_url") or "")[:512]
+        prize.snapshot_thumb_url = (media.get("thumb_url") or "")[:512]
+        prize.snapshot_animated_url = (media.get("animated_url") or "")[:512]
+        to_update.append(prize)
+    if to_update:
+        GiveawayPrize.objects.bulk_update(to_update, list(_SNAPSHOT_UPDATE_FIELDS))
+
+
 def _entry_open(giveaway: Giveaway, *, now=None) -> bool:
     at = now if now is not None else timezone.now()
     return giveaway.status == Giveaway.STATUS_ACTIVE and giveaway.ends_at > at
@@ -64,6 +188,8 @@ def _entry_open(giveaway: Giveaway, *, now=None) -> bool:
 
 def _giveaway_flags(giveaway: Giveaway, *, now=None) -> dict[str, bool]:
     at = now if now is not None else timezone.now()
+    if giveaway.status == Giveaway.STATUS_CANCELLED:
+        return {"entry_open": False, "drawing_pending": False}
     entry_open = _entry_open(giveaway, now=at)
     completed = giveaway.status == Giveaway.STATUS_COMPLETED
     return {
@@ -75,7 +201,13 @@ def _giveaway_flags(giveaway: Giveaway, *, now=None) -> dict[str, bool]:
 def _public_status(giveaway: Giveaway) -> str:
     if giveaway.status == Giveaway.STATUS_COMPLETED:
         return "completed"
+    if giveaway.status == Giveaway.STATUS_CANCELLED:
+        return "cancelled"
     return "active"
+
+
+def _is_terminal_giveaway(giveaway: Giveaway) -> bool:
+    return giveaway.status in (Giveaway.STATUS_COMPLETED, Giveaway.STATUS_CANCELLED)
 
 
 def _user_entry_ticket_total(giveaway_id, user_id: int) -> int:
@@ -124,10 +256,14 @@ def list_giveaways_for_user(
     locale: str,
 ) -> list[dict[str, Any]]:
     qs = Giveaway.objects.filter(
-        status__in=(Giveaway.STATUS_ACTIVE, Giveaway.STATUS_COMPLETED),
+        status__in=(
+            Giveaway.STATUS_ACTIVE,
+            Giveaway.STATUS_COMPLETED,
+            Giveaway.STATUS_CANCELLED,
+        ),
     )
     if status == "completed":
-        qs = qs.filter(status=Giveaway.STATUS_COMPLETED)
+        qs = qs.filter(status__in=(Giveaway.STATUS_COMPLETED, Giveaway.STATUS_CANCELLED))
     else:
         qs = qs.filter(status=Giveaway.STATUS_ACTIVE)
 
@@ -141,34 +277,41 @@ def list_giveaways_for_user(
     qs = qs.prefetch_related(
         Prefetch(
             "prizes",
-            queryset=GiveawayPrize.objects.select_related("telegram_gift").order_by("sort_order", "created_at"),
+            queryset=_prize_queryset(),
         )
     )
 
     if sort == "pool":
         qs = qs.order_by("-ticket_pool_total", "-ends_at")
+    elif status == "completed":
+        qs = qs.order_by("-ends_at", "-created_at")
     else:
         qs = qs.order_by("ends_at", "-created_at")
 
     now = timezone.now()
     items: list[dict[str, Any]] = []
     for gw in qs:
+        drew = False
         if _giveaway_flags(gw, now=now)["drawing_pending"]:
             if run_giveaway_draw_if_due(str(gw.id)):
                 gw.refresh_from_db()
-        prizes = list(gw.prizes.all())
+                drew = True
+        prizes = (
+            list(_prize_queryset().filter(giveaway_id=gw.id)) if drew else list(gw.prizes.all())
+        )
         preview = [_serialize_prize_row(p, locale=locale) for p in prizes[:PREVIEW_PRIZE_COUNT]]
         flags = _giveaway_flags(gw, now=now)
+        cancelled = gw.status == Giveaway.STATUS_CANCELLED
         items.append(
             {
                 "id": str(gw.id),
                 "prize_count": len(prizes),
                 "prizes_preview": preview,
-                "ticket_pool_total": int(gw.ticket_pool_total or 0),
+                "ticket_pool_total": 0 if cancelled else int(gw.ticket_pool_total or 0),
                 "ends_at": gw.ends_at.isoformat(),
                 "status": _public_status(gw),
                 "joined": str(gw.id) in joined_ids,
-                "your_tickets": int(tickets_by_giveaway.get(str(gw.id), 0)),
+                "your_tickets": 0 if cancelled else int(tickets_by_giveaway.get(str(gw.id), 0)),
                 "entry_open": flags["entry_open"],
                 "drawing_pending": flags["drawing_pending"],
             }
@@ -178,19 +321,23 @@ def list_giveaways_for_user(
 
 def _giveaway_detail_queryset():
     return Giveaway.objects.filter(
-        status__in=(Giveaway.STATUS_ACTIVE, Giveaway.STATUS_COMPLETED),
+        status__in=(
+            Giveaway.STATUS_ACTIVE,
+            Giveaway.STATUS_COMPLETED,
+            Giveaway.STATUS_CANCELLED,
+        ),
     ).prefetch_related(
         Prefetch(
             "prizes",
-            queryset=GiveawayPrize.objects.select_related("telegram_gift").order_by(
-                "sort_order", "created_at"
-            ),
+            queryset=_prize_queryset(),
         ),
         Prefetch(
             "winners",
             queryset=GiveawayWinner.objects.select_related(
-                "user", "giveaway_prize__telegram_gift"
-            ).order_by("place"),
+                "user",
+                "giveaway_prize",
+                *[f"giveaway_prize__{rel}" for rel in _PRIZE_SELECT_RELATED],
+            ).order_by("place", "pk"),
         ),
     )
 
@@ -219,11 +366,15 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
         raise ClientError("NOT_FOUND", "Giveaway not found", 404) from exc
 
     prizes = list(gw.prizes.all())
-    your_tickets = _user_entry_ticket_total(gw.id, user.id) if user and user.is_authenticated else 0
-    joined = your_tickets > 0
+    cancelled = gw.status == Giveaway.STATUS_CANCELLED
+    entry_tickets = (
+        _user_entry_ticket_total(gw.id, user.id) if user and user.is_authenticated else 0
+    )
+    your_tickets = 0 if cancelled else entry_tickets
+    joined = entry_tickets > 0
 
     top_rows: list[dict[str, Any]] = []
-    if gw.status == Giveaway.STATUS_COMPLETED:
+    if _is_terminal_giveaway(gw):
         entry_top = list(
             GiveawayEntry.objects.filter(giveaway=gw)
             .values("user_id")
@@ -268,7 +419,7 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
         "id": str(gw.id),
         "prize_count": len(prizes),
         "prizes_preview": [_serialize_prize_row(p, locale=locale) for p in prizes[:PREVIEW_PRIZE_COUNT]],
-        "ticket_pool_total": int(gw.ticket_pool_total or 0),
+        "ticket_pool_total": 0 if cancelled else int(gw.ticket_pool_total or 0),
         "ends_at": gw.ends_at.isoformat(),
         "status": _public_status(gw),
         "joined": joined,
@@ -293,9 +444,7 @@ def get_giveaway_detail(giveaway_id: str, user: User, *, locale: str) -> dict[st
 
     if gw.status == Giveaway.STATUS_COMPLETED:
         # Fixed at draw time (place = prize trigger #). Never reshuffle per request/user.
-        winner_rows = list(
-            GiveawayWinner.objects.filter(giveaway=gw).order_by("place", "pk")
-        )
+        winner_rows = list(gw.winners.all())
         winners_out: list[dict[str, Any]] = []
         for win in winner_rows:
             prize_row = _serialize_prize_row(win.giveaway_prize, locale=locale)
@@ -510,6 +659,99 @@ def _credit_giveaway_prize(winner: GiveawayWinner, *, locale: str = "en") -> Use
     return user_gift
 
 
+def cancel_giveaway(giveaway_id: str) -> dict[str, Any]:
+    """Refund entry tickets and mark an active giveaway cancelled."""
+    now = timezone.now()
+    refunds: list[tuple[int, int, int]] = []
+
+    with transaction.atomic():
+        try:
+            gw = Giveaway.objects.select_for_update().get(pk=giveaway_id)
+        except (Giveaway.DoesNotExist, ValidationError, ValueError, TypeError):
+            return {"ok": False, "reason": "not_found"}
+
+        if gw.status == Giveaway.STATUS_CANCELLED:
+            return {"ok": True, "skipped": True, "reason": "already_cancelled"}
+
+        if gw.status == Giveaway.STATUS_COMPLETED or gw.drawn_at is not None:
+            return {"ok": False, "reason": "already_drawn"}
+
+        if gw.status != Giveaway.STATUS_ACTIVE:
+            return {"ok": False, "reason": "not_active"}
+
+        refund_rows = list(
+            GiveawayEntry.objects.filter(giveaway=gw)
+            .values("user_id")
+            .annotate(total=Sum("tickets"))
+            .order_by("user_id")
+        )
+        totals_by_user = {
+            int(row["user_id"]): int(row["total"] or 0)
+            for row in refund_rows
+            if int(row["total"] or 0) > 0
+        }
+        user_ids = sorted(totals_by_user)
+        balances: dict[int, GiveawayTicketBalance] = {}
+        if user_ids:
+            balances = {
+                int(bal.user_id): bal
+                for bal in GiveawayTicketBalance.objects.select_for_update()
+                .filter(user_id__in=user_ids)
+                .order_by("user_id")
+            }
+            missing_ids = [uid for uid in user_ids if uid not in balances]
+            if missing_ids:
+                GiveawayTicketBalance.objects.bulk_create(
+                    [
+                        GiveawayTicketBalance(user_id=uid, available=0)
+                        for uid in missing_ids
+                    ],
+                    ignore_conflicts=True,
+                )
+                balances = {
+                    int(bal.user_id): bal
+                    for bal in GiveawayTicketBalance.objects.select_for_update()
+                    .filter(user_id__in=user_ids)
+                    .order_by("user_id")
+                }
+            refund_at = timezone.now()
+            to_update: list[GiveawayTicketBalance] = []
+            for uid in user_ids:
+                bal = balances[uid]
+                total = totals_by_user[uid]
+                bal.available = int(bal.available or 0) + total
+                bal.updated_at = refund_at
+                to_update.append(bal)
+                refunds.append((uid, total, int(bal.available or 0)))
+            GiveawayTicketBalance.objects.bulk_update(to_update, ["available", "updated_at"])
+
+        GiveawayParticipation.objects.filter(giveaway=gw).update(tickets_total=0)
+        gw.ticket_pool_total = 0
+        _snapshot_giveaway_prizes(gw)
+        gw.status = Giveaway.STATUS_CANCELLED
+        gw.completed_at = now
+        gw.save(update_fields=["ticket_pool_total", "status", "completed_at", "updated_at"])
+
+    def _publish() -> None:
+        payload_base = {"giveaway_id": str(gw.id)}
+        for uid, tickets, available in refunds:
+            publish_user_event(
+                uid,
+                GIVEAWAY_CANCELLED,
+                data={
+                    **payload_base,
+                    "tickets": tickets,
+                    "available": available,
+                },
+            )
+
+    if refunds:
+        transaction.on_commit(_publish)
+
+    logger.info("giveaway_cancelled id=%s refunds=%s", giveaway_id, len(refunds))
+    return {"ok": True, "refunded_users": len(refunds)}
+
+
 def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
     """One random ticket spin per prize from the shared pool; each ticket wins at most once."""
     now = timezone.now()
@@ -528,6 +770,9 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
         if gw.drawn_at is not None:
             return {"ok": True, "skipped": True, "reason": "already_drawn"}
 
+        if gw.status == Giveaway.STATUS_CANCELLED:
+            return {"ok": True, "skipped": True, "reason": "cancelled"}
+
         if gw.status != Giveaway.STATUS_ACTIVE:
             return {"ok": False, "reason": "not_active"}
 
@@ -539,6 +784,7 @@ def draw_giveaway(giveaway_id: str, *, force: bool = False) -> dict[str, Any]:
             .select_related("telegram_gift")
             .order_by("sort_order", "created_at")
         )
+        _snapshot_giveaway_prizes(gw)
 
         def _finalize_draw() -> None:
             gw.status = Giveaway.STATUS_COMPLETED

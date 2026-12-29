@@ -4174,6 +4174,23 @@ class GiveawayPrize(models.Model):
     )
     sort_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    snapshot_taken_at = models.DateTimeField(null=True, blank=True)
+    snapshot_telegram_gift_id = models.CharField(max_length=64, blank=True, default="")
+    snapshot_star_count = models.PositiveIntegerField(null=True, blank=True)
+    snapshot_title_en = models.CharField(max_length=128, blank=True, default="")
+    snapshot_title_ru = models.CharField(max_length=128, blank=True, default="")
+    snapshot_title_uz = models.CharField(max_length=128, blank=True, default="")
+    snapshot_is_animated = models.BooleanField(null=True, blank=True)
+    snapshot_media_revision = models.ForeignKey(
+        "GiftMediaRevision",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    snapshot_preview_url = models.CharField(max_length=512, blank=True, default="")
+    snapshot_thumb_url = models.CharField(max_length=512, blank=True, default="")
+    snapshot_animated_url = models.CharField(max_length=512, blank=True, default="")
 
     class Meta:
         ordering = ["sort_order", "created_at"]

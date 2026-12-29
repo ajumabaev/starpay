@@ -146,6 +146,43 @@ def resolve_gift_snapshot_media_urls(
     }
 
 
+def resolve_loaded_gift_snapshot_media_urls(
+    *,
+    telegram_gift: TelegramGift | None = None,
+    media_revision=None,
+    preview_url: str = "",
+    thumb_url: str = "",
+    animated_url: str = "",
+) -> dict[str, str]:
+    """Same preference as resolve_gift_snapshot_media_urls using already loaded rows."""
+    live_preview = live_thumb = live_animated = ""
+    if telegram_gift is not None:
+        media = gift_public_media_urls(telegram_gift)
+        live_preview = media.get("preview_url") or ""
+        live_thumb = media.get("thumb_url") or ""
+        live_animated = media.get("animated_url") or ""
+
+    if media_revision is not None and not _pick_public_media_url(live_preview, live_thumb):
+        preview_asset = getattr(media_revision, "preview", None)
+        thumb_asset = getattr(media_revision, "thumb", None)
+        animated_asset = getattr(media_revision, "animated", None)
+        if preview_asset:
+            live_preview = live_preview or (preview_asset.url or "")
+        if thumb_asset:
+            live_thumb = live_thumb or (thumb_asset.url or "")
+        if animated_asset:
+            live_animated = live_animated or (animated_asset.url or "")
+
+    preview = _pick_public_media_url(live_preview, preview_url)
+    thumb = _pick_public_media_url(live_thumb, thumb_url, live_preview, preview_url)
+    animated = _pick_public_media_url(live_animated, animated_url)
+    return {
+        "preview_url": preview,
+        "thumb_url": thumb,
+        "animated_url": animated,
+    }
+
+
 def gift_public_media_urls(gift: TelegramGift) -> dict[str, str]:
     gid = gift.gift_id
     preview = gift_proxy_preview_path(gid)

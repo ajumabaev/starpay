@@ -1280,6 +1280,20 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         status: "completed",
         joined: true,
         your_tickets: 12,
+        entry_open: false,
+        drawing_pending: false,
+      },
+      {
+        id: "gw-cancelled-draw",
+        prize_count: 3,
+        prizes_preview: activeItems[0]!.prizes_preview,
+        ticket_pool_total: 0,
+        ends_at: iso(-172_800_000),
+        status: "cancelled",
+        joined: false,
+        your_tickets: 0,
+        entry_open: false,
+        drawing_pending: false,
       },
     ];
     let items = status === "completed" ? completedItems : activeItems;
@@ -1287,6 +1301,10 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     items = [...items];
     if (sort === "pool") {
       items.sort((a, b) => b.ticket_pool_total - a.ticket_pool_total);
+    } else if (status === "completed") {
+      items.sort(
+        (a, b) => new Date(b.ends_at).getTime() - new Date(a.ends_at).getTime(),
+      );
     } else {
       items.sort(
         (a, b) => new Date(a.ends_at).getTime() - new Date(b.ends_at).getTime(),
@@ -1414,7 +1432,24 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         },
       ],
     };
-    const lookup: Record<string, typeof activeDetail | typeof completedDetail> = {
+    const cancelledDetail = {
+      ...activeDetail,
+      id: "gw-cancelled-draw",
+      prize_count: 3,
+      prizes_preview: prizeCatalog.slice(0, 3),
+      prizes: prizeCatalog.slice(0, 3),
+      ticket_pool_total: 0,
+      ends_at: iso(-172_800_000),
+      status: "cancelled" as const,
+      joined: false,
+      your_tickets: 0,
+      entry_open: false,
+      drawing_pending: false,
+      participant_count: 0,
+      top_participants: mockTopParticipants(0),
+      top_participants_total: 0,
+    };
+    const lookup: Record<string, typeof activeDetail | typeof completedDetail | typeof cancelledDetail> = {
       "gw-all-gifts": activeDetail,
       "gw-stars-burst": {
         ...activeDetail,
@@ -1428,8 +1463,10 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
         top_participants_total: 48,
       },
       "gw-feb-draw": completedDetail,
+      "gw-cancelled-draw": cancelledDetail,
     };
-    const row = lookup[id] ?? activeDetail;
+    const row = lookup[id];
+    if (!row) throw new MockApiError("NOT_FOUND", "Giveaway not found", 404);
     return row as T;
   }
 
