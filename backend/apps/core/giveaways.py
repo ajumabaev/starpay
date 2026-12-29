@@ -259,11 +259,10 @@ def list_giveaways_for_user(
         status__in=(
             Giveaway.STATUS_ACTIVE,
             Giveaway.STATUS_COMPLETED,
-            Giveaway.STATUS_CANCELLED,
         ),
     )
     if status == "completed":
-        qs = qs.filter(status__in=(Giveaway.STATUS_COMPLETED, Giveaway.STATUS_CANCELLED))
+        qs = qs.filter(status=Giveaway.STATUS_COMPLETED)
     else:
         qs = qs.filter(status=Giveaway.STATUS_ACTIVE)
 
@@ -324,7 +323,6 @@ def _giveaway_detail_queryset():
         status__in=(
             Giveaway.STATUS_ACTIVE,
             Giveaway.STATUS_COMPLETED,
-            Giveaway.STATUS_CANCELLED,
         ),
     ).prefetch_related(
         Prefetch(

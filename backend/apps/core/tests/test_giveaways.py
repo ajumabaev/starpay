@@ -387,6 +387,7 @@ class GiveawayDevSimulationTests(TestCase):
         self.giveaway.refresh_from_db()
         self.assertEqual(self.giveaway.status, Giveaway.STATUS_COMPLETED)
         self.assertIsNotNone(self.giveaway.drawn_at)
+        self.assertEqual(self.giveaway.ticket_pool_total, 100)
 
         winners = list(GiveawayWinner.objects.filter(giveaway=self.giveaway).order_by("place"))
         self.assertEqual(len(winners), 2)
@@ -524,10 +525,11 @@ class GiveawaySortAndCancelTests(TestCase):
         )
         self.assertEqual(
             [row["id"] for row in completed_items],
-            [str(newer.id), str(cancelled.id), str(older.id)],
+            [str(newer.id), str(older.id)],
         )
+        self.assertNotIn(str(cancelled.id), [row["id"] for row in completed_items])
 
-    def test_cancelled_appears_in_completed_list(self):
+    def test_cancelled_omitted_from_public_lists(self):
         gw = self._giveaway(hours=3)
         self._fund(self.user, 10)
         spend_tickets_for_entry(self.user, gw, 4)
@@ -536,19 +538,13 @@ class GiveawaySortAndCancelTests(TestCase):
         res = self.client.get("/api/giveaways?status=completed&scope=all&sort=date", **self.auth)
         self.assertEqual(res.status_code, 200)
         items = {row["id"]: row for row in res.json()["items"]}
-        self.assertIn(str(gw.id), items)
-        row = items[str(gw.id)]
-        self.assertEqual(row["status"], "cancelled")
-        self.assertEqual(row["your_tickets"], 0)
-        self.assertEqual(row["ticket_pool_total"], 0)
-        self.assertFalse(row["entry_open"])
-        self.assertFalse(row["drawing_pending"])
+        self.assertNotIn(str(gw.id), items)
 
         active_res = self.client.get("/api/giveaways?status=active&scope=all&sort=date", **self.auth)
         active_ids = {item["id"] for item in active_res.json()["items"]}
         self.assertNotIn(str(gw.id), active_ids)
 
-    def test_detail_cancelled_without_winners(self):
+    def test_detail_cancelled_not_found(self):
         gw = self._giveaway(hours=3)
         self._fund(self.user, 10)
         self._fund(self.other, 10)
@@ -556,21 +552,13 @@ class GiveawaySortAndCancelTests(TestCase):
         spend_tickets_for_entry(self.other, gw, 7)
         cancel_giveaway(str(gw.id))
 
-        detail = get_giveaway_detail(str(gw.id), self.user, locale="en")
-        self.assertEqual(detail["status"], "cancelled")
-        self.assertNotIn("winners", detail)
-        self.assertEqual(detail["your_tickets"], 0)
-        self.assertEqual(detail["ticket_pool_total"], 0)
-        self.assertFalse(detail["entry_open"])
-        self.assertFalse(detail["drawing_pending"])
-        top_ids = {row["user_id"] for row in detail["top_participants"]}
-        self.assertEqual(top_ids, {self.user.id, self.other.id})
+        with self.assertRaises(ClientError) as raised:
+            get_giveaway_detail(str(gw.id), self.user, locale="en")
+        self.assertEqual(raised.exception.code, "NOT_FOUND")
+        self.assertEqual(raised.exception.status_code, 404)
 
         res = self.client.get(f"/api/giveaways/{gw.id}", **self.auth)
-        self.assertEqual(res.status_code, 200)
-        body = res.json()
-        self.assertEqual(body["status"], "cancelled")
-        self.assertNotIn("winners", body)
+        self.assertEqual(res.status_code, 404)
 
     def test_cancel_refunds_available_only(self):
         gw = self._giveaway(hours=3)
@@ -760,7 +748,7 @@ class GiveawayPrizeSnapshotTests(TestCase):
         row = next(item for item in items if item["id"] == str(self.giveaway.id))
         self._assert_public_prize_frozen(row["prizes_preview"][0])
 
-    def test_cancel_keeps_frozen_titles_on_detail_and_list(self):
+    def test_cancel_keeps_frozen_titles_off_public_api(self):
         self._fund(5)
         spend_tickets_for_entry(self.user, self.giveaway, 2)
         cancel_giveaway(str(self.giveaway.id))
@@ -771,14 +759,16 @@ class GiveawayPrizeSnapshotTests(TestCase):
         self.assertTrue(prize.snapshot_thumb_url)
 
         self._mutate_catalog()
-        detail = get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
-        self._assert_public_prize_frozen(detail["prizes"][0])
+        prize.refresh_from_db()
+        self.assertEqual(prize.snapshot_title_en, "Frozen Bear")
+        with self.assertRaises(ClientError) as raised:
+            get_giveaway_detail(str(self.giveaway.id), self.user, locale="en")
+        self.assertEqual(raised.exception.status_code, 404)
 
         items = list_giveaways_for_user(
             self.user, status="completed", scope="all", sort="date", locale="en"
         )
-        row = next(item for item in items if item["id"] == str(self.giveaway.id))
-        self._assert_public_prize_frozen(row["prizes_preview"][0])
+        self.assertNotIn(str(self.giveaway.id), [item["id"] for item in items])
 
     def test_active_giveaway_shows_live_titles(self):
         self._mutate_catalog()
