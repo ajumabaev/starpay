@@ -172,10 +172,10 @@ function scheduleAfterFirstPaint(task: () => void): void {
   }
   const idle = window.requestIdleCallback;
   if (typeof idle === "function") {
-    idle(() => task(), { timeout: 1800 });
+    idle(() => task(), { timeout: 2500 });
     return;
   }
-  window.setTimeout(task, 1500);
+  window.setTimeout(task, 2000);
 }
 
 async function runInWaves(jobs: Array<() => Promise<unknown>>): Promise<void> {

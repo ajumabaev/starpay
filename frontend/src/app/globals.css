@@ -1,6 +1,5 @@
 @import "../lib/design/colors.css";
 @import "../lib/design/layout.css";
-@import "boxicons/css/boxicons.min.css";
 
 @tailwind base;
 @tailwind components;

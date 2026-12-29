@@ -1,5 +1,3 @@
-import { inflate } from "pako";
-
 import { canonicalStoreMediaUrl, sameOriginCdnMediaUrl } from "@/lib/store-media-url";
 
 const lottieCache = new Map<string, Promise<object | null>>();
@@ -115,7 +113,8 @@ function lottieCacheKey(url: string | null | undefined): string | null {
   return safe;
 }
 
-function decodeTgsJson(bytes: Uint8Array): object {
+async function decodeTgsJson(bytes: Uint8Array): Promise<object> {
+  const { inflate } = await import("pako");
   const inflated = inflate(bytes);
   const jsonStr = new TextDecoder().decode(inflated);
   return JSON.parse(jsonStr) as object;
@@ -138,7 +137,7 @@ async function fetchLottieBytes(
   return { bytes: new Uint8Array(await res.arrayBuffer()) };
 }
 
-function decodeLottieBytes(bytes: Uint8Array): object | null {
+async function decodeLottieBytes(bytes: Uint8Array): Promise<object | null> {
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     return decodeTgsJson(bytes);
   }
@@ -181,7 +180,7 @@ export async function getCachedLottieData(url: string): Promise<object | null> {
           }
           continue;
         }
-        return decodeLottieBytes(hit.bytes);
+        return await decodeLottieBytes(hit.bytes);
       } catch {
         continue;
       }

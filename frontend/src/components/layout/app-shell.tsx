@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
@@ -11,13 +12,30 @@ import {
 import { BottomCtaBarProvider } from "@/components/layout/bottom-cta-bar";
 import { DesktopMainBottomCta } from "@/components/layout/desktop-main-bottom-cta";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
-import { ChannelSubscribeSheet } from "@/components/shared/channel-subscribe-sheet";
-import { OnboardingProvider } from "@/components/onboarding/onboarding-provider";
-import { PrizeWeekWinToast } from "@/components/prize-week-win-toast";
-import { PaymentMethodSheet } from "@/components/payments/payment-method-sheet";
-import { RouteWarmup } from "@/components/route-warmup";
 import { ScrollToTopOnNavigate } from "@/components/scroll-to-top-on-navigate";
 import { TelegramBackButton } from "@/components/telegram-back-button";
+
+// Non-critical overlays and background warmup — code-split out of the initial /shop chunk.
+const ChannelSubscribeSheet = dynamic(
+  () => import("@/components/shared/channel-subscribe-sheet").then((m) => m.ChannelSubscribeSheet),
+  { ssr: false },
+);
+const OnboardingProvider = dynamic(
+  () => import("@/components/onboarding/onboarding-provider").then((m) => m.OnboardingProvider),
+  { ssr: false },
+);
+const PrizeWeekWinToast = dynamic(
+  () => import("@/components/prize-week-win-toast").then((m) => m.PrizeWeekWinToast),
+  { ssr: false },
+);
+const PaymentMethodSheet = dynamic(
+  () => import("@/components/payments/payment-method-sheet").then((m) => m.PaymentMethodSheet),
+  { ssr: false },
+);
+const RouteWarmup = dynamic(
+  () => import("@/components/route-warmup").then((m) => m.RouteWarmup),
+  { ssr: false },
+);
 import { cn } from "@/lib/cn";
 import type { Locale } from "@/lib/i18n/locale";
 import { stripLocale } from "@/lib/i18n/locale";

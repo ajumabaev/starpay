@@ -32,10 +32,10 @@ const EXTRA_PREFETCH = [
   "/balance/outgoing",
 ] as const;
 
-/** Let the open page take the connection, then two routes at a time. */
+/** Let the open page finish painting and authenticating, then warm two routes at a time. */
 const WAVE_SIZE = 2;
-const WAVE_GAP_MS = 400;
-const START_MS = 800;
+const WAVE_GAP_MS = 500;
+const START_MS = 2500;
 
 /**
  * Same boot prefetch as before (JS routes + API payloads for tab swaps).
