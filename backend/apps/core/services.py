@@ -51,6 +51,21 @@ PRODUCT_STARS = "stars"
 PRODUCT_PREMIUM = "premium"
 PRODUCT_GIFTS = "gifts"
 PRODUCT_NFT = "nft"
+FRAGMENT_PREMIUM_MONTHS = frozenset({3, 6, 12})
+SHOP_PREMIUM_MONTHS = frozenset({1, 3, 6, 12})
+MANUAL_PREMIUM_MONTHS = 1
+PREMIUM_USD_FIELDS = {
+    1: "premium_usd_price_1",
+    3: "premium_usd_price_3",
+    6: "premium_usd_price_6",
+    12: "premium_usd_price_12",
+}
+PREMIUM_UZS_FIELDS = {
+    1: "premium_uzs_price_1",
+    3: "premium_uzs_price_3",
+    6: "premium_uzs_price_6",
+    12: "premium_uzs_price_12",
+}
 
 
 def normalize_buy_margin_percent(value: int | None) -> int:
@@ -256,15 +271,78 @@ def _fixed_usd_per_star(config: AppConfigSingleton, product: str) -> Decimal | N
     return None
 
 
+def validate_shop_premium_months(months: int) -> int:
+    value = int(months)
+    if value not in SHOP_PREMIUM_MONTHS:
+        raise ClientError(
+            "AMOUNT_OUT_OF_RANGE",
+            "Premium duration must be 1, 3, 6, or 12 months",
+            400,
+        )
+    return value
+
+
+def is_manual_premium_months(months: int) -> bool:
+    return int(months or 0) == MANUAL_PREMIUM_MONTHS
+
+
+def is_manual_premium_order(order: BuyOrder) -> bool:
+    meta = order.metadata if isinstance(order.metadata, dict) else {}
+    product = str(meta.get("product_type") or "").strip().lower()
+    if product and product != PRODUCT_PREMIUM:
+        return False
+    try:
+        qty = int(meta.get("quantity") or order.quantity or 0)
+    except (TypeError, ValueError):
+        qty = 0
+    if not product:
+        try:
+            product = asset_product_type(order.asset)
+        except Exception:  # noqa: BLE001
+            product = ""
+    return product == PRODUCT_PREMIUM and is_manual_premium_months(qty)
+
+
+def premium_one_month_priced(config: AppConfigSingleton | None = None) -> bool:
+    cfg = config or get_or_create_app_config()
+    uzs = Decimal(getattr(cfg, "premium_uzs_price_1", 0) or 0)
+    usd = Decimal(getattr(cfg, "premium_usd_price_1", 0) or 0)
+    return uzs > 0 or usd > 0
+
+
+def shop_premium_months(config: AppConfigSingleton | None = None) -> list[int]:
+    months = [3, 6, 12]
+    if premium_one_month_priced(config):
+        months.insert(0, 1)
+    return months
+
+
+def _manual_premium_usd(config: AppConfigSingleton) -> Decimal | None:
+    usd = Decimal(getattr(config, "premium_usd_price_1", 0) or 0)
+    if usd > 0:
+        return usd
+    uzs = Decimal(getattr(config, "premium_uzs_price_1", 0) or 0)
+    if uzs <= 0:
+        return None
+    rate = get_usd_uzs_rate(config.usd_uzs_rate)
+    if rate <= 0:
+        return None
+    return (uzs / rate).quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
+
+
 def _fixed_premium_usd(config: AppConfigSingleton, months: int) -> Decimal | None:
     """Fixed USD for a Premium term when mode is on and that term is priced (> 0).
 
     A zero term is treated as unset so quote falls back to margin on Fragment cost
     instead of raising QUOTE_UNAVAILABLE for only that duration (e.g. empty 12 mo).
+    1 month is always admin-priced and never uses Fragment.
     """
+    months_n = int(months)
+    if is_manual_premium_months(months_n):
+        return _manual_premium_usd(config)
     if not getattr(config, "buy_price_fixed_premium", False):
         return None
-    field = {3: "premium_usd_price_3", 6: "premium_usd_price_6", 12: "premium_usd_price_12"}.get(int(months))
+    field = PREMIUM_USD_FIELDS.get(months_n)
     if not field:
         return None
     value = Decimal(getattr(config, field, 0) or 0)
@@ -286,11 +364,21 @@ def _fixed_uzs_per_star(config: AppConfigSingleton, product: str) -> Decimal | N
 
 
 def _fixed_premium_uzs(config: AppConfigSingleton, months: int) -> Decimal | None:
+    months_n = int(months)
+    if is_manual_premium_months(months_n):
+        value = Decimal(getattr(config, "premium_uzs_price_1", 0) or 0)
+        if value > 0:
+            return value
+        usd = _manual_premium_usd(config)
+        if usd is None:
+            return None
+        rate = get_usd_uzs_rate(config.usd_uzs_rate)
+        if rate <= 0:
+            return None
+        return (usd * rate).quantize(FIAT_DECIMALS, rounding=ROUND_HALF_UP)
     if not getattr(config, "buy_price_fixed_premium", False):
         return None
-    field = {3: "premium_uzs_price_3", 6: "premium_uzs_price_6", 12: "premium_uzs_price_12"}.get(
-        int(months)
-    )
+    field = PREMIUM_UZS_FIELDS.get(months_n)
     if not field:
         return None
     value = Decimal(getattr(config, field, 0) or 0)
@@ -361,6 +449,15 @@ def charge_usdt_for_product(
     """
     cfg = config or get_or_create_app_config()
     if product == PRODUCT_PREMIUM:
+        if is_manual_premium_months(quantity):
+            manual = _manual_premium_usd(cfg)
+            if manual is None or manual <= 0:
+                raise ClientError(
+                    "QUOTE_UNAVAILABLE",
+                    "1 month Premium price is not configured",
+                    503,
+                )
+            return manual.quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
         fixed = _fixed_premium_usd(cfg, quantity)
         if fixed is not None:
             if fixed <= 0:
@@ -989,6 +1086,15 @@ def premium_usdt_cost_for_quote(config: AppConfigSingleton | None, months: int) 
     """Premium Fragment USD cost for quote — fixed mode avoids live Fragment."""
     cfg = config or get_or_create_app_config()
     months_n = int(months)
+    if is_manual_premium_months(months_n):
+        manual = _manual_premium_usd(cfg)
+        if manual is None or manual <= 0:
+            raise ClientError(
+                "QUOTE_UNAVAILABLE",
+                "1 month Premium price is not configured",
+                503,
+            )
+        return manual.quantize(USDT_DECIMALS, rounding=ROUND_CEILING)
     fixed = _fixed_premium_usd(cfg, months_n)
     if fixed is not None and fixed > 0:
         peeked = fragment_client.peek_premium_usd_price(months_n)
@@ -1197,13 +1303,13 @@ def build_quote(
         }
     elif product == PRODUCT_PREMIUM:
         if quantity is not None:
-            qty = fragment_client.validate_premium_months(quantity)
+            qty = validate_shop_premium_months(quantity)
         elif amount_crypto is not None and amount_crypto > 0:
             if amount_crypto != amount_crypto.to_integral_value():
                 raise ClientError("INVALID_AMOUNT", "Premium months must be a whole number", 400)
-            qty = fragment_client.validate_premium_months(int(amount_crypto))
+            qty = validate_shop_premium_months(int(amount_crypto))
         else:
-            raise ClientError("INVALID_AMOUNT", "Provide quantity (Premium months: 3, 6, or 12)", 400)
+            raise ClientError("INVALID_AMOUNT", "Provide quantity (Premium months: 1, 3, 6, or 12)", 400)
         usdt_cost = premium_usdt_cost_for_quote(config, qty)
     else:
         lo, hi = stars_bounds(asset)
@@ -1515,7 +1621,10 @@ def create_buy_order(
     recipient_telegram_id = 0
     if validate_recipient_live and not inventory_nft:
         if product == PRODUCT_PREMIUM:
-            fragment_client.validate_premium_recipient(handle, months=qty)
+            if is_manual_premium_months(qty):
+                fragment_client.validate_stars_recipient(handle)
+            else:
+                fragment_client.validate_premium_recipient(handle, months=qty)
         elif product in {PRODUCT_GIFTS, PRODUCT_NFT}:
             from .telethon_gifts import resolve_gift_recipient
 
@@ -1648,6 +1757,7 @@ def create_buy_order(
                 quote_expires_at=quote_expires_at,
                 idempotency_key=key,
                 metadata=meta,
+                manual_fulfill_only=product == PRODUCT_PREMIUM and is_manual_premium_months(qty),
             )
 
         order = create_with_unique_number(
@@ -3113,7 +3223,7 @@ def admin_process_order(*, order_id: str) -> dict[str, Any]:
         return {"ok": True, "status": order.status, "queued": False, "already_done": True}
 
     # Hard stop before any status mutation / enqueue — manual mode = no system send.
-    if getattr(order, "manual_fulfill_only", False):
+    if getattr(order, "manual_fulfill_only", False) or is_manual_premium_order(order):
         raise ClientError(
             "ORDER_MANUAL_FULFILL_ONLY",
             "Manual fulfill only is ON — all system fulfill is blocked. "
@@ -3516,9 +3626,11 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
     from .locks import try_named_lock
 
     # Cheap pre-lock gate so queued Celery jobs die immediately when manual ON.
-    order_gate = BuyOrder.objects.filter(id=order_id).only("manual_fulfill_only", "metadata").first()
+    order_gate = BuyOrder.objects.filter(id=order_id).select_related("asset").only(
+        "manual_fulfill_only", "metadata", "amount_crypto", "asset_id", "asset__symbol", "asset__metadata"
+    ).first()
     if order_gate is not None:
-        if getattr(order_gate, "manual_fulfill_only", False):
+        if getattr(order_gate, "manual_fulfill_only", False) or is_manual_premium_order(order_gate):
             logger.info("fulfill_skip_manual_only_early order=%s", order_id)
             return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
         meta_gate = order_gate.metadata if isinstance(order_gate.metadata, dict) else {}
@@ -3908,7 +4020,7 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         if order.status == BuyOrder.STATUS_FROZEN:
             return {"ok": False, "error": "frozen"}
 
-        if getattr(order, "manual_fulfill_only", False):
+        if getattr(order, "manual_fulfill_only", False) or is_manual_premium_order(order):
             logger.info("fulfill_skip_manual_only order=%s", order.id)
             return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
 
@@ -4000,7 +4112,10 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
                 order.save(update_fields=["amount_usdt_cost", "updated_at"])
             elif need_usdt <= 0:
                 if product == PRODUCT_PREMIUM:
-                    need_usdt = fragment_client.get_premium_usd_price(order.quantity)
+                    if is_manual_premium_months(order.quantity):
+                        need_usdt = premium_usdt_cost_for_quote(None, order.quantity)
+                    else:
+                        need_usdt = fragment_client.get_premium_usd_price(order.quantity)
                 else:
                     # Stars + gifts: quantity is star count.
                     need_usdt = fragment_client.get_stars_usd_price(order.quantity)

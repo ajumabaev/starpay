@@ -85,10 +85,14 @@ def fulfill_buy_order(order_id: str) -> dict:
     """Fulfill is idempotent: swap/payout claims + committed tx hashes prevent double-sends."""
     from .models import BuyOrder
 
-    order = BuyOrder.objects.filter(id=order_id).only(
-        "manual_fulfill_only", "metadata", "status"
+    order = BuyOrder.objects.filter(id=order_id).select_related("asset").only(
+        "manual_fulfill_only", "metadata", "status", "amount_crypto", "asset_id", "asset__symbol", "asset__metadata"
     ).first()
-    if order is not None and getattr(order, "manual_fulfill_only", False):
+    from .services import is_manual_premium_order
+
+    if order is not None and (
+        getattr(order, "manual_fulfill_only", False) or is_manual_premium_order(order)
+    ):
         logger.info("fulfill_task_skip_manual_only order=%s", order_id)
         return {"ok": False, "error": "manual_fulfill_only", "skipped": True}
     if order is not None:
@@ -329,6 +333,14 @@ def send_order_completed_notify_task(order_id: str) -> dict:
     from .order_notify import send_order_completed_notify
 
     return send_order_completed_notify(order_id)
+
+
+@shared_task(acks_late=True)
+def send_premium_manual_paid_notify_task(order_id: str) -> dict:
+    """DM the console notify recipient that 1-month Premium needs a manual grant."""
+    from .order_notify import send_premium_manual_paid_notify
+
+    return send_premium_manual_paid_notify(order_id)
 
 
 @shared_task(acks_late=True, bind=True, max_retries=5, default_retry_delay=30)

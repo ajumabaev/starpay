@@ -273,6 +273,15 @@ class User(AbstractUser):
         db_index=True,
     )
     acquisition_source_at = models.DateTimeField(null=True, blank=True)
+    # First successful PWA / home-screen install. Visible only in StarPay admin.
+    pwa_installed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    pwa_install_source = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    pwa_install_platform = models.CharField(max_length=16, blank=True, default="", db_index=True)
+    # Last surface the client opened: installed app, Telegram Mini App, or browser.
+    last_client_channel = models.CharField(max_length=16, blank=True, default="", db_index=True)
+    last_client_channel_at = models.DateTimeField(null=True, blank=True)
+    last_pwa_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_browser_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     def __str__(self) -> str:
         full = f"{(self.telegram_first_name or '').strip()} {(self.telegram_last_name or '').strip()}".strip()
@@ -332,6 +341,18 @@ class AppConfigSingleton(models.Model):
     buy_price_fixed_premium = models.BooleanField(
         default=False,
         help_text="When True, charge premium_usd_price_{3,6,12} instead of margin %.",
+    )
+    premium_usd_price_1 = models.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        default=Decimal("0"),
+        help_text="USD price for 1 month Premium. Manual fulfill; hidden from the shop while 0.",
+    )
+    premium_uzs_price_1 = models.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="UZS price for 1 month Premium (synced with USD via FX rate). Hidden while 0.",
     )
     premium_usd_price_3 = models.DecimalField(
         max_digits=18,
@@ -2034,11 +2055,24 @@ class BuyOrder(models.Model):
 class PaymentCard(models.Model):
     """Single receiving bank card for exact-amount HUMO/Uzcard transfers."""
 
+    BRAND_HUMO = "humo"
+    BRAND_UZCARD = "uzcard"
+    BRAND_CHOICES = (
+        (BRAND_HUMO, "HUMO"),
+        (BRAND_UZCARD, "Uzcard"),
+    )
+
     # Full PAN must be shown to the payer → encrypt at rest. Match scrapes via last4 (plain).
     number_encrypted = models.TextField(blank=True, default="")
     first_name = models.CharField(max_length=64, blank=True, default="")
     last_name = models.CharField(max_length=64, blank=True, default="")
     last4 = models.CharField(max_length=4, editable=False, db_index=True)
+    brand = models.CharField(
+        max_length=16,
+        choices=BRAND_CHOICES,
+        default=BRAND_HUMO,
+        help_text="Which bank bot the payment monitor listens to. Does not change Telethon auth.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

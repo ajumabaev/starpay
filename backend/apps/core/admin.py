@@ -787,6 +787,21 @@ class AppConfigAdmin(SingletonAdminMixin, UnfoldModelAdmin):
         messages.info(request, status_label())
         return self._bot_change_redirect(object_id)
 
+class PwaInstalledFilter(admin.SimpleListFilter):
+    title = _("App installed")
+    parameter_name = "pwa_installed"
+
+    def lookups(self, request, model_admin):
+        return (("yes", _("Yes")), ("no", _("No")))
+
+    def queryset(self, request, queryset):
+        if self.value() == "yes":
+            return queryset.filter(pwa_installed_at__isnull=False)
+        if self.value() == "no":
+            return queryset.filter(pwa_installed_at__isnull=True)
+        return queryset
+
+
 @admin.register(User, site=admin_site)
 class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     """Mostly read-only. Editable: blocked / active / staff. Superuser only via createsuperuser."""
@@ -805,6 +820,10 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "money_ops_frozen",
         "is_active",
         "acquisition_source",
+        "pwa_install_source",
+        "pwa_install_platform",
+        "last_client_channel",
+        PwaInstalledFilter,
     )
     search_fields = (
         "username",
@@ -834,6 +853,13 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
         "last_miniapp_at",
         "acquisition_source_display",
         "acquisition_source_at",
+        "pwa_installed_at",
+        "pwa_install_source",
+        "pwa_install_platform",
+        "last_client_channel",
+        "last_client_channel_at",
+        "last_pwa_at",
+        "last_browser_at",
         "reward_balance_summary",
         "invitee_stages_summary",
         "referrer_earnings_summary",
@@ -879,6 +905,14 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             {
                 "fields": (
                     "acquisition_source_display",
+                    "pwa_installed_at",
+                    "pwa_install_source",
+                    "pwa_install_platform",
+                    "last_client_channel",
+                    "last_client_channel_at",
+                    "last_pwa_at",
+                    "last_miniapp_at",
+                    "last_browser_at",
                     "reward_balance_summary",
                     "invitee_stages_summary",
                     "referrer_earnings_summary",
@@ -2177,6 +2211,7 @@ _ASSET_PRICING_FIELD_NAMES = (
     "stars_uzs_per_star",
     "stars_volume_max_percent",
     "fragment_send_anonymous",
+    "premium_uzs_price_1",
     "premium_uzs_price_3",
     "premium_uzs_price_6",
     "premium_uzs_price_12",
@@ -2217,6 +2252,7 @@ class AssetAdminForm(forms.ModelForm):
         required=False, min_value=Decimal("0"), max_value=Decimal("50"), decimal_places=2
     )
     fragment_send_anonymous = forms.BooleanField(required=False, widget=UnfoldBooleanSwitchWidget)
+    premium_uzs_price_1 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
     premium_uzs_price_3 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
     premium_uzs_price_6 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
     premium_uzs_price_12 = forms.DecimalField(required=False, min_value=Decimal("0"), decimal_places=2, max_digits=18)
@@ -2303,6 +2339,7 @@ class AssetAdminForm(forms.ModelForm):
 
         elif product == PRODUCT_PREMIUM:
             keep = {
+                "premium_uzs_price_1",
                 "premium_uzs_price_3",
                 "premium_uzs_price_6",
                 "premium_uzs_price_12",
@@ -2310,6 +2347,7 @@ class AssetAdminForm(forms.ModelForm):
                 "fragment_send_anonymous",
             }
             for months, uzs_attr, usd_attr, label in (
+                (1, "premium_uzs_price_1", "premium_usd_price_1", _("1 month (UZS)")),
                 (3, "premium_uzs_price_3", "premium_usd_price_3", _("3 months (UZS)")),
                 (6, "premium_uzs_price_6", "premium_usd_price_6", _("6 months (UZS)")),
                 (12, "premium_uzs_price_12", "premium_usd_price_12", _("12 months (UZS)")),
@@ -2319,10 +2357,11 @@ class AssetAdminForm(forms.ModelForm):
                 if uzs <= 0 and usd > 0 and rate > 0:
                     uzs = (usd * rate).quantize(Decimal("0.01"))
                 field_name = f"premium_uzs_price_{months}"
+                optional = months == 1
                 self.fields[field_name] = SpacedUzsDecimalField(
                     label=label,
-                    required=True,
-                    min_value=Decimal("0.01"),
+                    required=not optional,
+                    min_value=Decimal("0") if optional else Decimal("0.01"),
                     decimal_places=2,
                     max_digits=18,
                     help_text="",
@@ -2422,14 +2461,16 @@ class AssetAdminForm(forms.ModelForm):
                 ]
 
         elif product == PRODUCT_PREMIUM:
-            for months in (3, 6, 12):
+            for months in (1, 3, 6, 12):
                 field_name = f"premium_uzs_price_{months}"
                 raw = cleaned.get(field_name)
                 try:
                     uzs = Decimal(raw if raw is not None else 0)
                 except Exception:  # noqa: BLE001
                     uzs = Decimal("0")
-                if uzs <= 0:
+                if months == 1:
+                    cleaned[field_name] = uzs.quantize(Decimal("0.01")) if uzs > 0 else Decimal("0")
+                elif uzs <= 0:
                     self.add_error(field_name, _("Enter a valid UZS price."))
                 else:
                     cleaned[field_name] = uzs.quantize(Decimal("0.01"))
@@ -2537,6 +2578,7 @@ class AssetAdminForm(forms.ModelForm):
         elif product == PRODUCT_PREMIUM:
             cfg.buy_price_fixed_premium = True
             for months, uzs_attr, usd_attr in (
+                (1, "premium_uzs_price_1", "premium_usd_price_1"),
                 (3, "premium_uzs_price_3", "premium_usd_price_3"),
                 (6, "premium_uzs_price_6", "premium_usd_price_6"),
                 (12, "premium_uzs_price_12", "premium_usd_price_12"),
@@ -2554,6 +2596,8 @@ class AssetAdminForm(forms.ModelForm):
             cfg.fragment_send_anonymous = bool(self.cleaned_data.get("fragment_send_anonymous"))
             update_fields = [
                 "buy_price_fixed_premium",
+                "premium_uzs_price_1",
+                "premium_usd_price_1",
                 "premium_uzs_price_3",
                 "premium_usd_price_3",
                 "premium_uzs_price_6",
@@ -2690,15 +2734,21 @@ class AssetAdmin(UnfoldModelAdmin):
         return Decimal("0")
 
     def _premium_retail_usd(self, cfg, months: int) -> Decimal:
-        field_usd = {3: "premium_usd_price_3", 6: "premium_usd_price_6", 12: "premium_usd_price_12"}[
-            months
-        ]
+        field_usd = {
+            1: "premium_usd_price_1",
+            3: "premium_usd_price_3",
+            6: "premium_usd_price_6",
+            12: "premium_usd_price_12",
+        }[months]
         usd = Decimal(getattr(cfg, field_usd, 0) or 0)
         if usd > 0:
             return usd
-        field_uzs = {3: "premium_uzs_price_3", 6: "premium_uzs_price_6", 12: "premium_uzs_price_12"}[
-            months
-        ]
+        field_uzs = {
+            1: "premium_uzs_price_1",
+            3: "premium_uzs_price_3",
+            6: "premium_uzs_price_6",
+            12: "premium_uzs_price_12",
+        }[months]
         uzs = Decimal(getattr(cfg, field_uzs, 0) or 0)
         rate = Decimal(getattr(self, "_list_usd_uzs", 0) or 0)
         if uzs > 0 and rate > 0:
@@ -2747,6 +2797,7 @@ class AssetAdmin(UnfoldModelAdmin):
         if product == PRODUCT_PREMIUM:
             return [
                 *base,
+                "premium_uzs_price_1",
                 "premium_uzs_price_3",
                 "premium_uzs_price_6",
                 "premium_uzs_price_12",
@@ -2788,7 +2839,12 @@ class AssetAdmin(UnfoldModelAdmin):
             return f"{format_uzs_spaced(uzs)} {_('sum')}"
         if product == PRODUCT_PREMIUM:
             parts: list[str] = []
-            for field in ("premium_uzs_price_3", "premium_uzs_price_6", "premium_uzs_price_12"):
+            for field in (
+                "premium_uzs_price_1",
+                "premium_uzs_price_3",
+                "premium_uzs_price_6",
+                "premium_uzs_price_12",
+            ):
                 uzs = Decimal(getattr(cfg, field, 0) or 0)
                 parts.append(format_uzs_spaced(uzs) if uzs > 0 else "—")
             if all(part == "—" for part in parts):
@@ -3320,7 +3376,9 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         if obj.status != BuyOrder.STATUS_PENDING_PAYMENT:
             keep = set(keep) | {"order_check_payout"}
         # Manual fulfill only: no system Process (would double-send with hand delivery).
-        if getattr(obj, "manual_fulfill_only", False):
+        from .services import is_manual_premium_order
+
+        if getattr(obj, "manual_fulfill_only", False) or is_manual_premium_order(obj):
             keep = set(keep) - {"order_process"}
 
         actions = list(super().get_actions_detail(request, object_id))
@@ -3527,9 +3585,16 @@ class PaymentCardForm(forms.ModelForm):
         ),
     )
 
+    brand = forms.ChoiceField(
+        label=_("Payment monitoring"),
+        choices=PaymentCard.BRAND_CHOICES,
+        widget=forms.RadioSelect,
+        initial=PaymentCard.BRAND_HUMO,
+    )
+
     class Meta:
         model = PaymentCard
-        fields = ("first_name", "last_name")
+        fields = ("first_name", "last_name", "brand")
 
     @staticmethod
     def _format_card_number(value: str) -> str:
@@ -3544,6 +3609,8 @@ class PaymentCardForm(forms.ModelForm):
         inst = self.instance
         if inst and inst.pk and inst.number:
             self.fields["number"].widget.attrs["placeholder"] = mask_card_number(inst.number)
+        if inst and inst.pk:
+            self.fields["brand"].initial = inst.brand or PaymentCard.BRAND_HUMO
 
     def clean(self):
         cleaned = super().clean()
@@ -3573,8 +3640,8 @@ class PaymentCardAdmin(SingletonAdminMixin, UnfoldModelAdmin):
     """Singleton receiving card — changelist always redirects to add/change."""
 
     form = PaymentCardForm
-    list_display = ("id", "holder_name_display", "number_masked", "updated_at")
-    fields = ("number", "first_name", "last_name")
+    list_display = ("id", "holder_name_display", "number_masked", "brand", "updated_at")
+    fields = ("number", "first_name", "last_name", "brand")
 
     class Media:
         js = ("core/js/admin_payment_card.js",)

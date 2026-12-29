@@ -11,7 +11,15 @@ from asgiref.sync import sync_to_async
 from django.db import OperationalError, ProgrammingError
 from django.utils import timezone
 
-from .payment_parser import PAYMENT_BOT_ID, PAYMENT_BOT_USERNAME, match_payment_to_order, parse_payment_message
+from .payment_parser import (
+    PAYMENT_BOT_ID,
+    PAYMENT_BOT_USERNAME,
+    UZCARD_BOT_USERNAME,
+    match_payment_to_order,
+    monitor_event_source,
+    parse_monitor_payment_message,
+    payment_monitor_brand,
+)
 from .services import get_account
 from .telethon_auth import build_telegram_client, exclusive_session_lock, session_yield_requested
 
@@ -64,10 +72,10 @@ def _aware(dt: datetime) -> datetime:
     return timezone.make_aware(dt, dt_timezone.utc)
 
 
-async def _process_message_text(*, text: str, message_id: int) -> bool:
+async def _process_message_text(*, text: str, message_id: int, brand: str) -> bool:
     if not text:
         return False
-    parsed = parse_payment_message(text)
+    parsed = parse_monitor_payment_message(text, brand=brand)
     if not parsed:
         return False
     matched = await sync_to_async(match_payment_to_order)(
@@ -75,9 +83,11 @@ async def _process_message_text(*, text: str, message_id: int) -> bool:
         parsed["card_last4"],
         raw_text=text,
         telegram_message_id=int(message_id),
+        source=monitor_event_source(brand=brand),
     )
     logger.info(
-        "humo_message amount=%s last4=%s matched=%s msg_id=%s",
+        "card_message brand=%s amount=%s last4=%s matched=%s msg_id=%s",
+        brand,
         parsed["amount"],
         parsed["card_last4"],
         matched,
@@ -86,20 +96,24 @@ async def _process_message_text(*, text: str, message_id: int) -> bool:
     return bool(matched)
 
 
-async def _resolve_payment_bot(client):
-    """Resolve @HUMOcardbot (username works on cold sessions; numeric id may not)."""
-    for ref in (PAYMENT_BOT_USERNAME, PAYMENT_BOT_ID):
+async def _resolve_payment_bot(client, brand: str):
+    """Resolve the selected bank bot. Auth of the Telethon session is unchanged."""
+    if brand == "uzcard":
+        refs: tuple[str | int, ...] = (UZCARD_BOT_USERNAME,)
+    else:
+        refs = (PAYMENT_BOT_USERNAME, PAYMENT_BOT_ID)
+    for ref in refs:
         try:
             entity = await client.get_entity(ref)
-            logger.info("humo_bot_resolved ref=%s id=%s", ref, getattr(entity, "id", None))
+            logger.info("payment_bot_resolved brand=%s ref=%s id=%s", brand, ref, getattr(entity, "id", None))
             return entity
         except Exception:  # noqa: BLE001
-            logger.debug("humo_bot_resolve_failed ref=%s", ref, exc_info=True)
-    raise RuntimeError(f"Cannot resolve HUMO bot ({PAYMENT_BOT_USERNAME!r} / {PAYMENT_BOT_ID})")
+            logger.debug("payment_bot_resolve_failed brand=%s ref=%s", brand, ref, exc_info=True)
+    raise RuntimeError(f"Cannot resolve payment bot for brand={brand!r} refs={refs!r}")
 
 
-async def _backfill_since(client, bot_entity, *, since: datetime) -> int:
-    """Scan HUMO bot history from ``since`` (order create) up to now."""
+async def _backfill_since(client, bot_entity, *, since: datetime, brand: str) -> int:
+    """Scan selected bank-bot history from ``since`` (order create) up to now."""
     scanned = 0
     matched_n = 0
     since = _aware(since)
@@ -109,7 +123,7 @@ async def _backfill_since(client, bot_entity, *, since: datetime) -> int:
             break
         scanned += 1
         text = message.text or ""
-        if await _process_message_text(text=text, message_id=int(message.id)):
+        if await _process_message_text(text=text, message_id=int(message.id), brand=brand):
             matched_n += 1
         if scanned >= 500:
             logger.warning("humo_backfill_cap reached=500 since=%s", since.isoformat())
@@ -136,6 +150,8 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str, account
         retry_delay=10,
     )
 
+    brand = await sync_to_async(payment_monitor_brand)()
+
     async def _stop_when_disabled() -> None:
         while True:
             await asyncio.sleep(3)
@@ -145,6 +161,11 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str, account
                 logger.info("humo_monitor_stopped_by_admin — disconnecting")
                 await client.disconnect()
                 return
+            current_brand = await sync_to_async(payment_monitor_brand)()
+            if current_brand != brand:
+                logger.info("payment_monitor_brand_changed %s -> %s — reconnecting listener", brand, current_brand)
+                await client.disconnect()
+                return
             if await sync_to_async(session_yield_requested)(session_path):
                 logger.info("humo_monitor_yielding_session — gift/ops need Telethon")
                 await client.disconnect()
@@ -152,26 +173,30 @@ async def _run_monitor(*, api_id: int, api_hash: str, session_path: str, account
 
     try:
         await client.start()
-        bot_entity = await _resolve_payment_bot(client)
+        bot_entity = await _resolve_payment_bot(client, brand)
 
         @client.on(events.NewMessage(from_users=bot_entity))
         async def handle_new_message(event):  # noqa: ANN001
             text = event.message.text or ""
-            await _process_message_text(text=text, message_id=int(event.message.id))
+            await _process_message_text(text=text, message_id=int(event.message.id), brand=brand)
 
         # Some bank bots edit the push after sending — reprocess is safe (dedup by msg id).
         @client.on(events.MessageEdited(from_users=bot_entity))
         async def handle_edited_message(event):  # noqa: ANN001
             text = event.message.text or ""
-            await _process_message_text(text=text, message_id=int(event.message.id))
+            await _process_message_text(text=text, message_id=int(event.message.id), brand=brand)
 
-        logger.info("HUMO payment monitor started (bot_id=%s)", getattr(bot_entity, "id", PAYMENT_BOT_ID))
+        logger.info(
+            "payment monitor started brand=%s bot_id=%s",
+            brand,
+            getattr(bot_entity, "id", PAYMENT_BOT_ID),
+        )
 
         since = await sync_to_async(_oldest_pending_scan_start)()
         if since:
-            logger.info("HUMO backfill from %s (pending order create / payment)", since.isoformat())
+            logger.info("payment backfill brand=%s from %s (pending order create / payment)", brand, since.isoformat())
             try:
-                await _backfill_since(client, bot_entity, since=since)
+                await _backfill_since(client, bot_entity, since=since, brand=brand)
             except Exception:  # noqa: BLE001
                 # Live listener still useful even if history scan fails.
                 logger.exception("humo_backfill_failed — continuing with live listener")

@@ -298,6 +298,19 @@ def after_buy_order_paid(
 
     cfg = get_or_create_app_config()
     user = order.user
+    from ..services import is_manual_premium_order
+
+    if is_manual_premium_order(order):
+        try:
+            from ..order_notify import enqueue_premium_manual_paid_notify
+
+            enqueue_premium_manual_paid_notify(str(order.id))
+        except Exception:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "premium_manual_paid_notify_failed order=%s", order.id
+            )
     if getattr(user, "is_blocked", False):
         mark_order_frozen(
             order,
@@ -308,7 +321,7 @@ def after_buy_order_paid(
         return {"queued": False, "frozen": True, "reason": "user_blocked"}
 
     meta = order.metadata if isinstance(order.metadata, dict) else {}
-    if getattr(order, "manual_fulfill_only", False):
+    if getattr(order, "manual_fulfill_only", False) or is_manual_premium_order(order):
         return {
             "queued": False,
             "frozen": False,

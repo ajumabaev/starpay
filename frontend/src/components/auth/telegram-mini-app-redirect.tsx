@@ -5,10 +5,10 @@ import { usePathname } from "next/navigation";
 
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { isMarketingHomePath, isOfferPublicPath } from "@/lib/public-web-paths";
-import { isTelegramMiniApp } from "@/lib/telegram-webapp";
+import { skipsMarketingLanding } from "@/lib/pwa-display";
 
 function landingBlocked(pathname: string): boolean {
-  return isTelegramMiniApp() && (isMarketingHomePath(pathname) || isOfferPublicPath(pathname));
+  return skipsMarketingLanding() && (isMarketingHomePath(pathname) || isOfferPublicPath(pathname));
 }
 
 /** Mini App must not see the marketing site — send every landing URL to /shop. */

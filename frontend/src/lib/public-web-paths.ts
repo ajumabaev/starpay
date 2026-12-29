@@ -12,6 +12,12 @@ export function isOfferPublicPath(pathname: string): boolean {
   return path === "/offer";
 }
 
+/** PWA install trigger — guests can open the share link without a session. */
+export function isInstallPublicPath(pathname: string): boolean {
+  const path = stripLocale(pathname || "/").replace(/\/$/, "") || "/";
+  return path === "/install";
+}
+
 /** Legal docs reachable without a session (bare layout, no auth gate). */
 export function isLegalPublicPath(pathname: string): boolean {
   const path = stripLocale(pathname || "/");
@@ -27,7 +33,12 @@ export function isLegalPublicPath(pathname: string): boolean {
  * Public marketing surface (locale landing + legal docs) — not the authenticated shop.
  */
 export function isLandingPublicPath(pathname: string): boolean {
-  return isMarketingHomePath(pathname) || isLegalPublicPath(pathname) || isOfferPublicPath(pathname);
+  return (
+    isMarketingHomePath(pathname) ||
+    isLegalPublicPath(pathname) ||
+    isOfferPublicPath(pathname) ||
+    isInstallPublicPath(pathname)
+  );
 }
 
 /** Fast guest boot — no Mini App auth required. */

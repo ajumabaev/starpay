@@ -488,7 +488,71 @@ def send_order_balance_notify(order_id: str) -> dict[str, Any]:
     return result
 
 
+def format_premium_manual_paid_message(order: BuyOrder) -> str:
+    """Russian plaintext: 1-month Premium is paid and needs a manual grant."""
+    user = order.user
+    buyer = _buyer_display_name(user)
+    when = order.paid_at or timezone.now()
+    if timezone.is_naive(when):
+        when = timezone.make_aware(when, timezone=dt_timezone.utc)
+    local = when.astimezone(TASHKENT)
+    time_str = local.strftime("%d-%m-%Y %H:%M:%S")
+    type_line, amount_label, amount_value = _product_lines(order)
+    payment = Payment.objects.filter(order_id=order.id).order_by("-created_at", "-id").first()
+    pay_label = payment_method_label_ru(payment.provider if payment else None)
+    currency_label = _fiat_currency_display(order.fiat_currency)
+    total = _format_uzs_amount(order.amount_fiat)
+    number = order.number if order.number is not None else order.id
+    recipient = (order.recipient or order.destination_address or "").lstrip("@")
+    return "\n".join(
+        [
+            f"Заказ №{number} 🆔",
+            "Premium на 1 месяц оплачен — нужна ручная выдача.",
+            f"Покупатель: {buyer}",
+            f"Получатель: @{recipient}" if recipient else "Получатель: —",
+            f"Время: {time_str}",
+            f"Тип: {type_line}",
+            f"{amount_label}: {amount_value}",
+            f"Способ оплаты: {pay_label}",
+            f"Итого: {total} {currency_label} 🏷️",
+        ]
+    )
+
+
+def send_premium_manual_paid_notify(order_id: str) -> dict[str, Any]:
+    from django.core.cache import cache
+
+    from .ops_alerts import deliver_completed_to_ops
+    from .services import is_manual_premium_order
+
+    order = BuyOrder.objects.select_related("user", "asset").filter(id=order_id).first()
+    if not order:
+        return {"sent": False, "reason": "not_found"}
+    if not is_manual_premium_order(order):
+        return {"sent": False, "reason": "not_manual_premium"}
+    key = f"ops:premium1_paid:{order.id}"
+    try:
+        if not cache.add(key, "1", timeout=30 * 60):
+            return {"sent": False, "reason": "deduped"}
+    except Exception:  # noqa: BLE001
+        logger.exception("premium1_paid_notify_dedupe_failed order=%s", order_id)
+        key = ""
+    result = deliver_completed_to_ops(format_premium_manual_paid_message(order))
+    if key and not result.get("sent"):
+        try:
+            cache.delete(key)
+        except Exception:  # noqa: BLE001
+            logger.exception("premium1_paid_notify_dedupe_clear_failed order=%s", order_id)
+    return result
+
+
 def enqueue_order_completed_notify(order_id: str) -> None:
     from .tasks import send_order_completed_notify_task
 
     send_order_completed_notify_task.delay(str(order_id))
+
+
+def enqueue_premium_manual_paid_notify(order_id: str) -> None:
+    from .tasks import send_premium_manual_paid_notify_task
+
+    send_premium_manual_paid_notify_task.delay(str(order_id))

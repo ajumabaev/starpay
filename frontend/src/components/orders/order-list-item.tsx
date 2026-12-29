@@ -19,6 +19,7 @@ import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { dictionaries, premiumPeriodLabel, type Locale } from "@/lib/i18n";
 import { nftListThumbUrl } from "@/lib/nfts";
 import { formatOrderNumber, orderQuantity, type Order } from "@/lib/orders";
+import { isManualPremiumShopOrder, openPremiumManualSupportNow } from "@/lib/premium-manual-support";
 import { copyWithFeedback } from "@/lib/copy";
 import { startPayFlow } from "@/lib/payment-flow";
 import { resolvePaymentMethods } from "@/lib/payment-methods";
@@ -239,6 +240,13 @@ export function OrderListItem({
   };
   const canPay = order.can_pay;
   const canCancel = order.can_cancel ?? order.can_pay;
+  const canReport =
+    isManualPremiumShopOrder(order) &&
+    (order.status === "paid" ||
+      order.status === "fulfilling" ||
+      order.status === "swapping" ||
+      order.status === "sending" ||
+      order.status === "frozen");
   const payCurrency = order.payment?.fiat_currency || order.fiat_currency;
   // List "Итого" is always the order book amount. Charge (fee / unique digits)
   // is shown only on the payment screen after a method is chosen.
@@ -283,6 +291,15 @@ export function OrderListItem({
       paymentMethods,
       (path) => router.push(path),
     ).catch((error) => showApiErrorToast(error, locale));
+  };
+
+  const openSupportReport = () => {
+    const opened = openPremiumManualSupportNow({
+      order,
+      supportUrl: publicConfig?.support_url,
+      textTemplate: t.premiumManualSupportText,
+    });
+    if (!opened) showToast(t.actionFailed, "error");
   };
 
   const quantityLabel = premium ? t.period : t.quantity;
@@ -348,6 +365,19 @@ export function OrderListItem({
                 )}
               >
                 {t.payCta}
+              </button>
+            ) : canReport ? (
+              <button
+                type="button"
+                onClick={openSupportReport}
+                className={cn(
+                  "inline-flex h-8 items-center justify-center rounded-full px-3",
+                  "bg-primary text-[0.6875rem] font-semibold text-primary-foreground",
+                  "transition hover:bg-primary-hover",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                )}
+              >
+                {t.orderReportCta}
               </button>
             ) : (
               <OrderStatusBadge

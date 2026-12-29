@@ -20,6 +20,7 @@ import { useCachedQuery } from "@/lib/hooks/use-cached-query";
 import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries, premiumPeriodLabel } from "@/lib/i18n";
 import { isOrderAwaitingPayment, orderQuantity, type Order } from "@/lib/orders";
+import { openPremiumManualSupport } from "@/lib/premium-manual-support";
 import { copyWithFeedback } from "@/lib/copy";
 
 function DetailRow({ label, value }: { label: string; value: ReactNode }) {
@@ -70,9 +71,16 @@ export default function OrderSuccessPage() {
   useEffect(() => {
     if (!order || !orderId) return;
     if (!isOrderAwaitingPayment(order)) {
+      if (!publicConfig) return;
+      const opened = openPremiumManualSupport({
+        order,
+        supportUrl: publicConfig.support_url,
+        textTemplate: t.premiumManualSupportText,
+      });
+      if (opened === "leave") return;
       router.replace("/orders/all");
     }
-  }, [order, orderId, router]);
+  }, [order, orderId, publicConfig, router, t.premiumManualSupportText]);
 
   const awaiting = isOrderAwaitingPayment(order);
   // Order book total only — fee / unique digits are on the pay page.

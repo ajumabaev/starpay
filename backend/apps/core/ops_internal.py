@@ -313,10 +313,11 @@ def get_order(order_id: str) -> dict:
 
 def run_order_action(order_id: str, action: str, *, reason: str = "") -> dict:
     from .risk.freeze import admin_freeze_order, admin_unfreeze_order
-    from .services import admin_process_order
+    from .services import admin_mark_order_complete, admin_process_order
 
     actions = {
         "process": lambda: admin_process_order(order_id=order_id),
+        "complete": lambda: admin_mark_order_complete(order_id=order_id),
         "freeze": lambda: admin_freeze_order(order_id=order_id, reason=reason),
         "unfreeze": lambda: admin_unfreeze_order(order_id=order_id),
     }

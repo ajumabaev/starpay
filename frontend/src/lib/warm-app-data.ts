@@ -132,7 +132,7 @@ function warmHomeSoon(opts: WarmAppDataOpts = {}): void {
   }
 
   void (async () => {
-    for (const months of PREMIUM_QUOTE_MONTHS) {
+    for (const months of [...PREMIUM_QUOTE_MONTHS, 1]) {
       await fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
         apiFetch<Quote>("/orders/quote", {
           method: "POST",

@@ -21,12 +21,13 @@ import { useDomainEventReload } from "@/lib/hooks/use-domain-event-reload";
 import { dictionaries } from "@/lib/i18n";
 import { stripGrouping } from "@/lib/numbers";
 import { isOrderAwaitingPayment, type Order } from "@/lib/orders";
+import { openPremiumManualSupport } from "@/lib/premium-manual-support";
 import { copyWithFeedback } from "@/lib/copy";
 
 export default function OrderPayPage() {
   const params = useParams<{ id: string }>();
   const orderId = params?.id;
-  const { locale } = useAuth();
+  const { locale, publicConfig } = useAuth();
   const router = useLocalizedRouter();
   const t = dictionaries[locale];
 
@@ -62,9 +63,16 @@ export default function OrderPayPage() {
   useEffect(() => {
     if (!order || !orderId) return;
     if (!isOrderAwaitingPayment(order)) {
+      if (!publicConfig) return;
+      const opened = openPremiumManualSupport({
+        order,
+        supportUrl: publicConfig.support_url,
+        textTemplate: t.premiumManualSupportText,
+      });
+      if (opened === "leave") return;
       router.replace("/orders/all");
     }
-  }, [order, orderId, router]);
+  }, [order, orderId, publicConfig, router, t.premiumManualSupportText]);
 
   // Safety net while waiting for payment: refetch when the tab wakes
   // (SSE may have been dead and Redis pub/sub does not buffer).

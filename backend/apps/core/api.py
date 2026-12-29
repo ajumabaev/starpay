@@ -46,6 +46,7 @@ from .services import (
     stars_volume_tiers_for_config,
     serialize_order,
     serialize_quote_public,
+    shop_premium_months,
     stars_bounds,
     stars_usdt_cost_linear,
     treasury_balance,
@@ -144,6 +145,15 @@ class ValidateRecipientIn(Schema):
 class WarmGiftRecipientIn(Schema):
     gift_id: str | None = None
     gift_kind: str = "unlimited"
+
+
+class PwaInstallIn(Schema):
+    source: str = ""
+    platform: str = ""
+
+
+class ClientChannelIn(Schema):
+    channel: str = ""
 
 
 class MockPayIn(Schema):
@@ -746,6 +756,7 @@ def public_config(request):
             {"min_qty": min_qty, "percent": str(percent)}
             for min_qty, percent in parse_volume_discount_tiers(getattr(cfg, "premium_volume_discounts", None))
         ],
+        "premium_months": shop_premium_months(cfg),
     }
 
 
@@ -801,7 +812,7 @@ def public_stars_pricing(request):
     return out
 
 
-_LANDING_PREMIUM_MONTHS = (3, 6, 12)
+_LANDING_PREMIUM_MONTHS = (12, 6, 3, 1)
 
 
 def _landing_quote_row(pub: dict[str, Any], qty: int) -> dict[str, Any]:
@@ -1039,6 +1050,22 @@ def me_channel_subscription(request):
             "channel_photo_url": "",
         }
     return status
+
+
+@router.post("/me/pwa-install")
+def me_pwa_install(request, payload: PwaInstallIn):
+    user = _require_user(request, mutation=True)
+    from .pwa_install import record_pwa_install
+
+    return record_pwa_install(user, source=payload.source, platform=payload.platform)
+
+
+@router.post("/me/client-channel")
+def me_client_channel(request, payload: ClientChannelIn):
+    user = _require_user(request, mutation=True)
+    from .pwa_install import record_client_channel
+
+    return record_client_channel(user, channel=payload.channel)
 
 
 @router.patch("/me")

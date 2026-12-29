@@ -119,6 +119,12 @@ export function useProfileMenuItems() {
     href: "/profile/settings",
   };
 
+  const installItem: ProfileMenuItem = {
+    id: "install",
+    label: t.profileInstallApp,
+    href: "/install",
+  };
+
   const linkItems = applyExternalLinks<ProfileMenuItem>(
     [
       { id: "community", label: t.profileCommunity },
@@ -133,7 +139,7 @@ export function useProfileMenuItems() {
   const groups: { id: string; items: ProfileMenuItem[] }[] = [
     { id: "quick-access", items: quickAccessItems },
     { id: "account", items: accountItems },
-    { id: "settings", items: [settingsItem] },
+    { id: "settings", items: [installItem, settingsItem] },
   ];
 
   return {
@@ -141,6 +147,7 @@ export function useProfileMenuItems() {
     linkItems,
     subPending,
     settingsItem,
+    installItem,
     ordersItem,
     inventoryItem,
     quickAccessItems,

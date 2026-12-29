@@ -7,6 +7,7 @@ import { ReactNode } from "react";
 import { LocaleProvider } from "@/components/locale-provider";
 import { AuthProvider } from "@/components/auth-provider";
 import { AnalyticsRouteTracker } from "@/components/analytics-route-tracker";
+import { PwaInstallReporter } from "@/components/pwa-install-reporter";
 import { GoogleAnalytics } from "@/components/analytics/google-analytics";
 import { EventStreamProvider } from "@/components/event-stream-provider";
 import { AppToaster } from "@/components/toaster";
@@ -20,6 +21,7 @@ import {
   STARPay_TG_LOADER,
   STARPay_TG_LOADER_CLEANUP,
   STARPay_MINI_APP_REDIRECT_BOOT,
+  STARPay_PWA_INSTALL_BOOT,
   STARPay_THEME_BOOT,
   STARPay_TG_SHELL,
   STARPay_VIEWPORT_BOOT,
@@ -93,6 +95,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_TG_LOADER_CLEANUP }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_MINI_APP_REDIRECT_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: STARPay_PWA_INSTALL_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_VIEWPORT_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_POINTER_BOOT }} />
         <script dangerouslySetInnerHTML={{ __html: STARPay_LOCALE_BOOT }} />
@@ -108,6 +111,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               <AppThemeProvider />
               <EventStreamProvider>
                 <AnalyticsRouteTracker />
+                <PwaInstallReporter />
                 <GoogleAnalytics />
                 {children}
                 <div

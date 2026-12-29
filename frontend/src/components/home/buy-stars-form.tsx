@@ -509,7 +509,7 @@ export function BuyStarsForm({
 
       {/* Packages */}
       <section>
-        <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="mb-2 flex items-center gap-1.5">
           <p className="px-0.5 text-[12.5px] font-semibold text-foreground">{t.packagesLabel}</p>
           {subscriptionPercent > 0 ? (
             <DiscountBadge label={formatDiscountBadge(subscriptionPercent) ?? ""} />

@@ -112,6 +112,12 @@ def order_process(request, order_id: str):
     return run_order_action(order_id, "process")
 
 
+@router.post("/orders/{order_id}/complete")
+def order_complete(request, order_id: str):
+    require_ops_token(request)
+    return run_order_action(order_id, "complete")
+
+
 @router.post("/orders/{order_id}/freeze")
 def order_freeze(request, order_id: str, payload: FreezeIn):
     require_ops_token(request)
@@ -140,6 +146,11 @@ class PaymentIn(Schema):
     card_number: str
     holder_first_name: str
     holder_last_name: str
+    brand: str = ""
+
+
+class PaymentBrandIn(Schema):
+    brand: str = "humo"
 
 
 class NotifyIn(Schema):
@@ -200,6 +211,12 @@ def settings_read(request):
 def settings_payment(request, payload: PaymentIn):
     require_ops_token(request)
     return ops_settings.save_payment(payload.model_dump())
+
+
+@router.post("/settings/payment-brand")
+def settings_payment_brand(request, payload: PaymentBrandIn):
+    require_ops_token(request)
+    return ops_settings.save_payment_brand(payload.model_dump())
 
 
 @router.post("/settings/notify")

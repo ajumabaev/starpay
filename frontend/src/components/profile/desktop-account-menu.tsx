@@ -98,7 +98,7 @@ export function DesktopAccountMenu({ open, displayName, onClose }: DesktopAccoun
   const panelRef = useRef<HTMLDivElement>(null);
   const { locale, user, sessionRestorePending } = useAuth();
   const t = dictionaries[locale];
-  const { quickAccessItems, accountItems, settingsItem, subPending } = useProfileMenuItems();
+  const { quickAccessItems, accountItems, settingsItem, installItem, subPending } = useProfileMenuItems();
   const { busy: logoutBusy, signOut } = useBrowserSignOut();
 
   useEffect(() => {
@@ -137,7 +137,7 @@ export function DesktopAccountMenu({ open, displayName, onClose }: DesktopAccoun
 
   const showSignOut = Boolean(user) && !isTelegramMiniApp() && !sessionRestorePending;
 
-  const flatItems: ProfileMenuItem[] = [...quickAccessItems, ...accountItems, settingsItem];
+  const flatItems: ProfileMenuItem[] = [...quickAccessItems, ...accountItems, installItem, settingsItem];
 
   return (
     <div

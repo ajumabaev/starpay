@@ -38,8 +38,22 @@ import {
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 60_000;
-/** Display order: 1 year → 6 months → 3 months. */
+/** Inventory / Fragment durations: 1 year → 6 months → 3 months. */
 export const PREMIUM_MONTHS = PREMIUM_QUOTE_MONTHS;
+
+const SHOP_PREMIUM_MONTHS = new Set([12, 6, 3, 1]);
+
+function shopPremiumMonths(raw: number[] | undefined): number[] {
+  if (Array.isArray(raw) && raw.length) {
+    const next = raw.map(Number).filter((months) => SHOP_PREMIUM_MONTHS.has(months));
+    if (next.length) return sortShopMonths(next);
+  }
+  return [...PREMIUM_QUOTE_MONTHS].sort((a, b) => a - b);
+}
+
+function sortShopMonths(months: number[]): number[] {
+  return [...months].sort((a, b) => a - b);
+}
 
 async function fetchPremiumQuote(months: number, configVersion?: number | null): Promise<Quote> {
   return fetchQueryCache(premiumQuoteCacheKey(months, configVersion), () =>
@@ -73,7 +87,10 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     () => assets.find((a) => a.symbol.toUpperCase() === "PREMIUM") || null,
     [assets],
   );
-  const monthsOptions = PREMIUM_MONTHS;
+  const monthsOptions = useMemo(
+    () => shopPremiumMonths(publicConfig?.premium_months),
+    [publicConfig?.premium_months],
+  );
   const defaultMonths = monthsOptions[0] ?? 3;
 
   const [selectedMonths, setSelectedMonths] = useState<number>(defaultMonths);
@@ -92,8 +109,8 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const quoteSeq = useRef(0);
 
   useEffect(() => {
-    setSelectedMonths(defaultMonths);
-  }, [defaultMonths]);
+    setSelectedMonths((current) => (monthsOptions.includes(current) ? current : defaultMonths));
+  }, [monthsOptions, defaultMonths]);
 
   const liveQuote = quoteByMonths[selectedMonths] ?? null;
 
@@ -174,7 +191,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
     };
     // Prefetch when locale or App Config version changes (admin price edits bust quotes).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
-  }, [locale, configVersion]);
+  }, [locale, configVersion, monthsOptions]);
 
   // Skeleton only when no price has arrived yet (warm cache → first paint with prices).
   const pricesLoading =
@@ -248,7 +265,7 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       </div>
 
       <section data-onboard="premium-plans">
-        <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="mb-2 flex items-center gap-1.5">
           <p className="px-0.5 text-[12.5px] font-semibold text-foreground">{t.premiumMonthsLabel}</p>
           {subscriptionPercent > 0 ? (
             <DiscountBadge label={formatDiscountBadge(subscriptionPercent) ?? ""} />

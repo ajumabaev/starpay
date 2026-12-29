@@ -84,6 +84,13 @@ export function LandingFooter({
               className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5 sm:gap-y-2"
               aria-label={t.landingFooterLegalAria}
             >
+              <LocalizedLink
+                href="/install"
+                prefetch={false}
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                {t.landingFooterInstall}
+              </LocalizedLink>
               {LEGAL_LINKS.map(({ key, href }) => (
                 <LocalizedLink
                   key={key}

@@ -9,7 +9,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: SITE_NAME,
     description: "Buy Telegram Stars, Premium and gifts in Uzbekistani so'm.",
     lang: "en",
-    start_url: "/",
+    start_url: "/shop",
     scope: "/",
     categories: ["shopping", "finance"],
     icons: [

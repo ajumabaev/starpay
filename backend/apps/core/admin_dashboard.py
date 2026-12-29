@@ -462,6 +462,58 @@ def acquisition_source_stats(*, limit: int = 20) -> list[dict[str, Any]]:
     return out
 
 
+def pwa_install_stats(*, limit: int = 20) -> list[dict[str, Any]]:
+    """PWA installs by first-touch source. StarPay admin only."""
+    rows = (
+        User.objects.filter(telegram_id__isnull=False, pwa_installed_at__isnull=False)
+        .values("pwa_install_source")
+        .annotate(count=Count("id"))
+        .order_by("-count")[: max(1, int(limit))]
+    )
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        src = (row.get("pwa_install_source") or "").strip()
+        if src:
+            link = _admin_link("core", "user", query=f"?pwa_install_source__exact={src}")
+            label = src
+        else:
+            link = _admin_link("core", "user", query="?pwa_installed_at__isnull=False&pwa_install_source__exact=")
+            label = str(_("Direct"))
+        out.append(
+            {
+                "source": src,
+                "label": label,
+                "count": int(row.get("count") or 0),
+                "count_display": _fmt(row.get("count") or 0),
+                "link": link,
+            }
+        )
+    return out
+
+
+def client_channel_stats() -> list[dict[str, Any]]:
+    """Users who have opened each surface. A person can appear in more than one row."""
+    base = User.objects.filter(telegram_id__isnull=False)
+    rows = (
+        ("mini_app", _("Telegram Mini App"), "last_miniapp_at"),
+        ("pwa", _("Installed app"), "last_pwa_at"),
+        ("browser", _("Browser"), "last_browser_at"),
+    )
+    out: list[dict[str, Any]] = []
+    for channel, label, field in rows:
+        count = base.filter(**{f"{field}__isnull": False}).count()
+        out.append(
+            {
+                "channel": channel,
+                "label": str(label),
+                "count": count,
+                "count_display": _fmt(count),
+                "link": _admin_link("core", "user", query=f"?last_client_channel__exact={channel}"),
+            }
+        )
+    return out
+
+
 def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
     # StaffTimezoneMiddleware already activated the admin's local TZ for this request.
     from apps.core.admin_online import build_online_users_items, build_visitors_today_items
@@ -480,6 +532,8 @@ def dashboard_callback(request, context: dict[str, Any]) -> dict[str, Any]:
             "dashboard_visitors_today_display": _fmt(visitors_today),
             "dashboard_visitors_today_users": build_visitors_today_items(day_start=day_start),
             "dashboard_acquisition_sources": acquisition_source_stats(),
+            "dashboard_pwa_installs": pwa_install_stats(),
+            "dashboard_client_channels": client_channel_stats(),
             "dashboard_monitoring_apps": build_monitoring_apps(),
             "dashboard_config_apps": build_config_apps(),
             "dashboard_settings_link": build_settings_link(),

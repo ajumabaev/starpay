@@ -130,6 +130,7 @@ const MOCK_CONFIG = {
     { min_qty: 5000, percent: "8" },
   ],
   premium_volume_discounts: [{ min_qty: 6, percent: "5" }],
+  premium_months: [1, 3, 6, 12],
   // Design/dev: show the payment-method sheet (Click + Payme available).
   // Production availability still comes from the real /config payload.
   payment_methods: [
@@ -389,6 +390,17 @@ seedOrder("design-paid", {
   payment: makePayment("9000"),
   created_at: iso(-2 * 3_600_000),
 });
+seedOrder("design-premium-1m", {
+  number: 392,
+  status: "fulfilling",
+  asset: "PREMIUM",
+  quantity: 1,
+  amount_crypto: "1",
+  recipient: "starpay_user",
+  can_pay: false,
+  payment: makePayment("45000"),
+  created_at: iso(-40 * 60_000),
+});
 seedOrder("design-completed", {
   number: 389,
   status: "completed",
@@ -408,7 +420,7 @@ seedOrder("design-cancelled", {
   created_at: iso(-172_800_000),
 });
 
-nextMockNumber = 392;
+nextMockNumber = 393;
 
 function parseBody(init?: RequestInit): Record<string, unknown> {
   if (!init?.body || typeof init.body !== "string") return {};
@@ -432,7 +444,7 @@ function buildQuote(body: Record<string, unknown>): Quote {
   const asset = String(body.asset || "STARS").toUpperCase();
   const qty = Number(body.quantity ?? body.amount_crypto ?? 0);
   if (asset === "PREMIUM") {
-    if (![3, 6, 12].includes(qty)) {
+    if (![1, 3, 6, 12].includes(qty)) {
       throw new MockApiError("AMOUNT_OUT_OF_RANGE", "", 400);
     }
   } else if (!Number.isFinite(qty) || qty < 50 || qty > 3000) {
@@ -779,7 +791,7 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
     } as T;
   }
   if (pathname === "/public/premium-pricing" && method === "GET") {
-    const months = [3, 6, 12];
+    const months = [12, 6, 3, 1];
     return {
       items: months.map((m) => ({
         quantity: m,
@@ -800,6 +812,12 @@ export async function designMockFetch<T>(path: string, init: RequestInit = {}): 
   }
   if (pathname === "/me/prize-week-win/ack" && method === "POST") {
     return { ok: true } as T;
+  }
+  if (pathname === "/me/pwa-install" && method === "POST") {
+    return { recorded: true, already: false } as T;
+  }
+  if (pathname === "/me/client-channel" && method === "POST") {
+    return { recorded: true, already: false, channel: String(body.channel || "browser") } as T;
   }
   if (pathname === "/me" && method === "PATCH") {
     if (typeof body.preferred_currency === "string") {

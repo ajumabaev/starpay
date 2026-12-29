@@ -102,11 +102,15 @@ def _payment_public(row: PaymentCard | None) -> dict | None:
     if row is None or not (row.last4 or row.number):
         return None
     number = _digits(row.number)
+    brand = (getattr(row, "brand", "") or PaymentCard.BRAND_HUMO).strip().lower()
+    if brand not in {PaymentCard.BRAND_HUMO, PaymentCard.BRAND_UZCARD}:
+        brand = PaymentCard.BRAND_HUMO
     return {
         "card_number": number,
         "holder_first_name": row.first_name or "",
         "holder_last_name": row.last_name or "",
         "last4": row.last4 or number[-4:],
+        "brand": brand,
     }
 
 
@@ -194,7 +198,24 @@ def save_payment(payload: dict) -> dict:
     row.number = number
     row.first_name = first
     row.last_name = last
+    incoming = str(payload.get("brand") or "").strip().lower()
+    brand = incoming or (row.brand or PaymentCard.BRAND_HUMO)
+    if brand not in {PaymentCard.BRAND_HUMO, PaymentCard.BRAND_UZCARD}:
+        raise ClientError("PAYMENT_INVALID", "Card brand is invalid", 400)
+    row.brand = brand
     row.save()
+    return {"payment": _payment_public(row)}
+
+
+def save_payment_brand(payload: dict) -> dict:
+    brand = str(payload.get("brand") or "").strip().lower()
+    if brand not in {PaymentCard.BRAND_HUMO, PaymentCard.BRAND_UZCARD}:
+        raise ClientError("PAYMENT_INVALID", "Card brand is invalid", 400)
+    row = PaymentCard.objects.order_by("id").first()
+    if row is None:
+        raise ClientError("PAYMENT_NOT_FOUND", "Payment card is not configured", 404)
+    row.brand = brand
+    row.save(update_fields=["brand", "updated_at"])
     return {"payment": _payment_public(row)}
 
 
