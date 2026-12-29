@@ -1621,10 +1621,10 @@ def create_buy_order(
     recipient_telegram_id = 0
     if validate_recipient_live and not inventory_nft:
         if product == PRODUCT_PREMIUM:
-            if is_manual_premium_months(qty):
-                fragment_client.validate_stars_recipient(handle)
-            else:
-                fragment_client.validate_premium_recipient(handle, months=qty)
+            # Fragment only accepts 3/6/12 months, so use 3 to run the same
+            # Premium eligibility check (incl. already-subscribed) for 1-month orders.
+            check_months = 3 if is_manual_premium_months(qty) else qty
+            fragment_client.validate_premium_recipient(handle, months=check_months)
         elif product in {PRODUCT_GIFTS, PRODUCT_NFT}:
             from .telethon_gifts import resolve_gift_recipient
 
