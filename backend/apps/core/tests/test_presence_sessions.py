@@ -49,7 +49,12 @@ class PresenceTests(SimpleTestCase):
                 self.ops.append(("zrem", key, member))
                 return self
 
+            def exists(self, key):
+                self.ops.append(("exists", key))
+                return self
+
             def execute(self):
+                results = []
                 for op in self.ops:
                     if op[0] == "setex":
                         store[op[1]] = op[3]
@@ -59,8 +64,10 @@ class PresenceTests(SimpleTestCase):
                         store.pop(op[1], None)
                     elif op[0] == "zrem":
                         zset.pop(str(op[2]), None)
+                    elif op[0] == "exists":
+                        results.append(1 if op[1] in store else 0)
                 self.ops.clear()
-                return []
+                return results
 
         class FakeRedis:
             def pipeline(self):
@@ -111,6 +118,35 @@ class PresenceTests(SimpleTestCase):
             self.assertTrue(is_online(7))
             mark_offline(7)
             self.assertFalse(is_online(7))
+
+    def test_online_map_pipeline_and_redis_failure(self):
+        store: dict = {"starpay:presence:user:1": "1"}
+
+        class FakePipe:
+            def __init__(self):
+                self.keys = []
+
+            def exists(self, key):
+                self.keys.append(key)
+                return self
+
+            def execute(self):
+                return [1 if key in store else 0 for key in self.keys]
+
+        class FakeRedis:
+            def pipeline(self):
+                return FakePipe()
+
+        with patch("apps.core.presence.get_redis", return_value=FakeRedis()):
+            from apps.core.presence import online_map
+
+            flags = online_map([1, 2, 1, 0, "x"])
+            self.assertEqual(flags, {1: True, 2: False})
+
+        with patch("apps.core.presence.get_redis", side_effect=RuntimeError("redis down")):
+            from apps.core.presence import online_map
+
+            self.assertEqual(online_map([1, 2]), {1: False, 2: False})
 
 
 class UserSessionRollupTests(SimpleTestCase):

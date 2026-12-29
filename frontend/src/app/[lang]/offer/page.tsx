@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { LandingFontScope } from "@/components/landing/landing-font-scope";
 import { OfferTaplinkPage } from "@/components/offer/offer-taplink-page";
 import { JsonLd } from "@/components/seo/json-ld";
 import { isLocale } from "@/lib/i18n/locale";
@@ -59,7 +60,7 @@ export default async function OfferPage({
   const serverData = await getOfferServerData();
 
   return (
-    <>
+    <LandingFontScope>
       <link rel="preload" href="/offer/premium.json" as="fetch" crossOrigin="anonymous" />
       <link rel="preload" href="/offer/stars.json" as="fetch" crossOrigin="anonymous" />
       <link rel="preload" href="/offer/gifts.json" as="fetch" crossOrigin="anonymous" />
@@ -68,6 +69,6 @@ export default async function OfferPage({
       </noscript>
       <JsonLd data={buildOfferJsonLd(lang, serverData)} />
       <OfferTaplinkPage serverData={serverData} />
-    </>
+    </LandingFontScope>
   );
 }

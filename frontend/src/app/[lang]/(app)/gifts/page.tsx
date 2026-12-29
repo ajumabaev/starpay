@@ -94,7 +94,7 @@ export default function GiftsPage() {
   useEffect(() => {
     if (!items.length) return;
     warmImageUrls(
-      items.map((g) => g.thumb_url || g.preview_url),
+      items.map((g) => g.thumb_url),
       GIFTS_WARM_LIMIT,
     );
   }, [items]);
@@ -157,10 +157,7 @@ function GiftCard({
 }) {
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
-  const thumb = ensureHttpsMediaUrl(gift.thumb_url) || ensureHttpsMediaUrl(gift.preview_url) || "";
-  const preview = ensureHttpsMediaUrl(gift.preview_url) || thumb;
-  // thumb ≈ 128px, preview = 512px HQ — browser picks per card size / DPR.
-  const imageSrcSet = thumb && preview && thumb !== preview ? `${thumb} 128w, ${preview} 512w` : undefined;
+  const thumb = ensureHttpsMediaUrl(gift.thumb_url) || "";
   const animated = gift.animated_url || "";
   const anchorId = giftCatalogAnchorId(String(gift.gift_id));
   // amount_fiat is post-discount; no badge on the list (detail shows -N%).
@@ -197,9 +194,7 @@ function GiftCard({
     >
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <CatalogMediaImage
-          src={preview}
-          fallbackSrc={thumb}
-          srcSet={imageSrcSet}
+          src={thumb}
           sizes="(min-width: 1024px) 170px, 34vw"
           variant="gift"
           fit="contain"

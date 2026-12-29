@@ -5,8 +5,8 @@ export type BackRouteEntry =
 
 /** Routes where Telegram native back button is shown. */
 export const TELEGRAM_BACK_ROUTES: BackRouteEntry[] = [
-  { pattern: "/orders/:id/success", mode: "history", fallback: "/shop" },
-  { pattern: "/orders/:id/pay", mode: "history", fallback: "/orders/:id" },
+  { pattern: "/orders/:id/success", mode: "target", target: "/orders/all" },
+  { pattern: "/orders/:id/pay", mode: "target", target: "/orders/all" },
   // List tabs before `/orders/:id` so "all" / "completed" / "cancelled" are not treated as ids.
   { pattern: "/orders/all", mode: "target", target: "/profile" },
   { pattern: "/orders/completed", mode: "target", target: "/profile" },

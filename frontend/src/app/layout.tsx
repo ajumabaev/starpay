@@ -1,6 +1,6 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
-import { Inter, Poppins } from "next/font/google";
+import { Poppins } from "next/font/google";
 import { headers } from "next/headers";
 import { ReactNode } from "react";
 
@@ -30,16 +30,8 @@ import { getLandingSeoCopy } from "@/lib/seo-copy";
 
 const poppins = Poppins({
   subsets: ["latin", "latin-ext"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: ["400", "600", "700"],
   variable: "--font-poppins",
-  display: "swap",
-});
-
-/** Landing / browser marketing — Cyrillic + Latin (Poppins has no cyrillic subset). */
-const landingInter = Inter({
-  subsets: ["latin", "cyrillic"],
-  weight: ["400", "500", "600", "700", "800"],
-  variable: "--font-landing",
   display: "swap",
 });
 
@@ -93,7 +85,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const lang = isKnownLanguage(requestLocale) ? requestLocale : DEFAULT_LOCALE;
 
   return (
-    <html lang={lang} className={`${poppins.variable} ${landingInter.variable}`} suppressHydrationWarning>
+    <html lang={lang} className={poppins.variable} suppressHydrationWarning>
       <head>
         {/*prime:298aeafd*/}
         <meta name="lava-verify" content="18f3e45394c0299d" />

@@ -123,6 +123,15 @@ export function nftPreviewProxyUrl(
   return `/api/nfts/${encodeURIComponent(key)}/preview-image${qs}`;
 }
 
+/** List cards: API thumb or same-origin medium proxy. Never the large preview or Lottie. */
+export function nftListThumbUrl(
+  nft: Pick<NftListing, "thumb_url" | "slug" | "address" | "id">,
+): string {
+  const thumb = (nft.thumb_url || "").trim();
+  if (thumb && !thumb.includes("size=large") && !thumb.includes(".lottie")) return thumb;
+  return nftPreviewProxyUrl(nftRouteId(nft));
+}
+
 /** Same-origin Fragment Lottie proxy. */
 export function nftLottieProxyUrl(slug: string): string {
   const key = (slug || "").trim();

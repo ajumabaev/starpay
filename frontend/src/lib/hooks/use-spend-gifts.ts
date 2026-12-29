@@ -46,7 +46,7 @@ export function useSpendGifts() {
     const rows = data?.items;
     if (!rows?.length) return;
     warmImageUrls(
-      rows.map((item) => item.gift?.thumb_url || item.gift?.preview_url),
+      rows.map((item) => item.gift?.thumb_url),
       rows.length,
     );
   }, [data?.items]);

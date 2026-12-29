@@ -73,6 +73,47 @@ def sanitize_metadata(raw: dict | None) -> dict[str, Any]:
     return clean
 
 
+def maybe_snapshot_session_start(request, *, user, events: list[dict[str, Any]] | None) -> None:
+    """Persist a session_start ActionSnapshot for an authenticated Mini App session.
+
+    Anonymous batches, missing X-Session-Id, and sessions that already have a
+    snapshot (login on /auth/telegram) are skipped. Never raises.
+    """
+    if user is None:
+        return
+    header_sid = str((getattr(request, "META", None) or {}).get("HTTP_X_SESSION_ID") or "").strip()[:MAX_SESSION_LEN]
+    if not header_sid:
+        return
+    matched = False
+    for item in events or []:
+        if not isinstance(item, dict):
+            continue
+        event_type = normalize_event_type(item.get("event_type") or item.get("event") or "")
+        if event_type != "session_start":
+            continue
+        event_sid = str(item.get("session_id") or "").strip()[:MAX_SESSION_LEN]
+        if event_sid and event_sid != header_sid:
+            continue
+        matched = True
+        break
+    if not matched:
+        return
+    from .models import ActionSnapshot
+    from .risk.fingerprint import KIND_SESSION_START, capture_from_request, persist_action_snapshot
+
+    try:
+        if ActionSnapshot.objects.filter(user_id=user.id, session_id=header_sid).exists():
+            return
+        snap = capture_from_request(request, user=user, kind=KIND_SESSION_START)
+        persist_action_snapshot(user=user, kind=KIND_SESSION_START, snapshot=snap)
+    except Exception:
+        logger.exception(
+            "session_start_snapshot_failed user=%s session=%s",
+            getattr(user, "id", None),
+            header_sid,
+        )
+
+
 def enqueue_analytics_events(*, user_id: int | None, events: list[dict[str, Any]]) -> int:
     """Push validated events onto the Redis queue. Returns accepted count."""
     if not events:

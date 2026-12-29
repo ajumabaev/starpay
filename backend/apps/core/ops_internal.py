@@ -188,6 +188,7 @@ def serialize_customer(
     orders_count: int | None = None,
     spent=None,
     last_order_at=None,
+    online: bool = False,
 ) -> dict:
     return {
         "id": user.id,
@@ -204,6 +205,7 @@ def serialize_customer(
         "spent_currency": "UZS",
         "last_order_at": _iso(last_order_at),
         "last_seen_at": _iso(_last_seen(user)),
+        "online": bool(online),
     }
 
 
@@ -344,12 +346,13 @@ def _search_customers(qs, q: str):
     return qs.filter(cond)
 
 
-def _customer_payload(user: User) -> dict:
+def _customer_payload(user: User, *, online: bool = False) -> dict:
     return serialize_customer(
         user,
         orders_count=user.orders_count,
         spent=user.spent,
         last_order_at=user.last_order_at,
+        online=online,
     )
 
 
@@ -368,9 +371,15 @@ def list_customers(*, limit: int, offset: int, q: str, status: str = "", days: i
         qs = qs.filter(date_joined__gte=start)
     qs = _annotated_customers(qs).order_by("-date_joined", "-id")
     total = qs.count()
-    items = [_customer_payload(user) for user in qs[offset : offset + limit]]
+    page = list(qs[offset : offset + limit])
+    from .presence import online_map
+
+    flags = online_map([user.id for user in page])
+    items = [_customer_payload(user, online=bool(flags.get(user.id))) for user in page]
     return {"items": items, "total": total}
 
+
+_SESSION_LOCATION_KINDS = frozenset({"login", "session_start"})
 
 _PLATFORM_LABEL = {
     "ios": "iOS",
@@ -569,6 +578,33 @@ def _customer_trace(user_id: int) -> dict:
                 return snap
         return candidates[-1]
 
+    def location_for(row) -> str:
+        same_sid = [
+            snap
+            for snap in (snaps_by_sid.get(row.session_id) or [])
+            if (snap.kind or "") in _SESSION_LOCATION_KINDS
+        ]
+        for snap in reversed(same_sid):
+            loc = _place(snap.raw)
+            if loc:
+                return loc
+        window_end = row.ended_at + timedelta(minutes=2)
+        nearest_loc = ""
+        nearest_delta = None
+        for snap in recent_snaps:
+            if (snap.kind or "") not in _SESSION_LOCATION_KINDS:
+                continue
+            if snap.captured_at < row.started_at or snap.captured_at > window_end:
+                continue
+            loc = _place(snap.raw)
+            if not loc:
+                continue
+            delta = abs((snap.captured_at - row.started_at).total_seconds())
+            if nearest_delta is None or delta < nearest_delta:
+                nearest_loc = loc
+                nearest_delta = delta
+        return nearest_loc
+
     sessions = []
     for index, row in enumerate(rolled, start=1):
         snap = snap_for(row)
@@ -580,7 +616,7 @@ def _customer_trace(user_id: int) -> dict:
                 "device_label": _device_label(snap) if snap else "—",
                 "device_type": ((snap.tg_platform if snap else "") or "web")[:32],
                 "ip_address": (snap.client_ip if snap else "") or "",
-                "location": _place(snap.raw) if snap else "",
+                "location": location_for(row),
                 "started_at": _iso(row.started_at),
                 "last_active_at": _iso(row.last_seen_at),
                 "ended_at": None if active else _iso(row.ended_at),
@@ -594,7 +630,6 @@ def _customer_trace(user_id: int) -> dict:
     phone = ""
     if latest and isinstance(latest.raw, dict):
         phone = str(latest.raw.get("phone") or "").strip()
-    head = sessions[0] if sessions else None
     known_device = ""
     for row in sessions:
         label = (row.get("device_label") or "").strip()
@@ -603,6 +638,12 @@ def _customer_trace(user_id: int) -> dict:
             break
     if not known_device and latest is not None:
         known_device = (_device_label(latest) or "").strip()
+    known_location = ""
+    for row in sessions:
+        loc = (row.get("location") or "").strip()
+        if loc:
+            known_location = loc
+            break
 
     kind_by_snap = {
         "login": "login",
@@ -673,7 +714,7 @@ def _customer_trace(user_id: int) -> dict:
     return {
         "phone": phone or None,
         "device": known_device or None,
-        "location": (head or {}).get("location") or None,
+        "location": known_location or None,
         "activity": activity[:50],
         "sessions": sessions,
     }
@@ -767,6 +808,8 @@ def get_customer(customer_id: int) -> dict:
     user = _annotated_customers(_customers()).filter(id=customer_id).first()
     if user is None:
         raise ClientError("CUSTOMER_NOT_FOUND", "Customer not found", 404)
-    payload = _customer_payload(user)
+    from .presence import is_online
+
+    payload = _customer_payload(user, online=is_online(user.id))
     payload.update(_customer_trace(user.id))
     return payload

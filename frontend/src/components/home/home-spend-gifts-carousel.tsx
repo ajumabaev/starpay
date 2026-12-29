@@ -64,14 +64,12 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
   }, [currencyId, current, locale, publicConfig]);
 
   const thumb = ensureHttpsMediaUrl(current?.gift?.thumb_url);
-  const preview = ensureHttpsMediaUrl(current?.gift?.preview_url) || thumb;
-  const imageSrc = preview || thumb;
+  const imageSrc = thumb;
 
   useEffect(() => {
     if (!imageSrc) return;
     warmImageUrl(imageSrc);
-    if (thumb && thumb !== imageSrc) warmImageUrl(thumb);
-  }, [imageSrc, thumb]);
+  }, [imageSrc]);
 
   const awaitingFirstPayload = loading && items.length === 0;
 
@@ -98,7 +96,6 @@ export function HomeSpendGiftsCarousel({ className }: { className?: string }) {
         {imageSrc ? (
           <CatalogMediaImage
             src={imageSrc}
-            fallbackSrc={thumb && thumb !== imageSrc ? thumb : undefined}
             variant="gift"
             fit="contain"
             className="h-11 w-11 shrink-0 rounded-full bg-surface-elevated text-primary"

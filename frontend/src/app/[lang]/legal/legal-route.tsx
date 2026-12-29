@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { LandingFontScope } from "@/components/landing/landing-font-scope";
 import { LandingLegalPage, type LandingLegalDocId } from "@/components/landing/landing-legal-page";
 import { isLocale } from "@/lib/i18n/locale";
 import { getLegalDocument } from "@/lib/legal";
@@ -34,6 +35,10 @@ export function legalPage(doc: LandingLegalDocId) {
   return async function LegalRoute({ params }: LegalParams) {
     const { lang } = await params;
     if (!isLocale(lang)) notFound();
-    return <LandingLegalPage locale={lang} doc={doc} />;
+    return (
+      <LandingFontScope>
+        <LandingLegalPage locale={lang} doc={doc} />
+      </LandingFontScope>
+    );
   };
 }

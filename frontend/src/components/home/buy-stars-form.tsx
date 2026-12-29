@@ -509,7 +509,12 @@ export function BuyStarsForm({
 
       {/* Packages */}
       <section>
-        <p className="mb-2 px-0.5 text-[12.5px] font-semibold text-foreground">{t.packagesLabel}</p>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="px-0.5 text-[12.5px] font-semibold text-foreground">{t.packagesLabel}</p>
+          {subscriptionPercent > 0 ? (
+            <DiscountBadge label={formatDiscountBadge(subscriptionPercent) ?? ""} />
+          ) : null}
+        </div>
         <div className="flex flex-col gap-2">
           {visiblePackages.map((pkg) => {
             const active = selectedPackage === pkg.quantity;

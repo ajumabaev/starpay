@@ -29,7 +29,14 @@ import { adoptThemePreference } from "@/lib/theme-preference-store";
 import { writeStoredLocale } from "@/lib/locale-preference";
 import { usePathname } from "next/navigation";
 import { isBrowserSessionRestorePending } from "@/lib/auth/session-restore";
-import { invalidateQueryCache } from "@/lib/query-cache";
+import {
+  bindCatalogCacheIdentity,
+  clearCatalogQueryCache,
+  hydrateCatalogQueryCache,
+  invalidateQueryCache,
+  PUBLIC_CONFIG_CACHE_KEY,
+  writeQueryCache,
+} from "@/lib/query-cache";
 import {
   clearSessionExpired,
   isSessionExpired,
@@ -128,6 +135,14 @@ function kickWarmAppData(opts: {
   configVersion?: number | null;
   nftInventoryEnabled?: boolean;
 }) {
+  const userId = opts.userId ?? null;
+  const configVersion = opts.configVersion ?? null;
+  if (userId != null && userId > 0 && configVersion != null) {
+    bindCatalogCacheIdentity(userId, configVersion);
+    hydrateCatalogQueryCache(userId, configVersion);
+  } else {
+    bindCatalogCacheIdentity(null, null);
+  }
   void warmAppData(opts);
 }
 
@@ -210,6 +225,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userRef = useRef<Me | null>(null);
   userRef.current = user;
   const [publicConfig, setPublicConfig] = useState<PublicConfig | null>(null);
+
+  useEffect(() => {
+    if (!user?.id || publicConfig?.config_version == null) return;
+    bindCatalogCacheIdentity(user.id, publicConfig.config_version);
+    hydrateCatalogQueryCache(user.id, publicConfig.config_version);
+    writeQueryCache(PUBLIC_CONFIG_CACHE_KEY, publicConfig);
+  }, [user?.id, publicConfig]);
   const [browserAvatarUrl, setBrowserAvatarUrl] = useState<string | null>(null);
   const [initDataPhotoUrl, setInitDataPhotoUrl] = useState<string | null>(() =>
     readTelegramInitDataPhotoUrl(),
@@ -308,7 +330,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(() => {
+    const leavingUserId = userRef.current?.id ?? null;
     stopAnalytics();
+    if (leavingUserId != null) clearCatalogQueryCache(leavingUserId);
+    bindCatalogCacheIdentity(null, null);
     invalidateQueryCache();
     clearSessionExpired();
     writeSessionHint(false);

@@ -14,7 +14,7 @@ from pydantic import Field
 
 from . import fragment_client
 from .access import enforce_client_access
-from .analytics import enqueue_analytics_events
+from .analytics import enqueue_analytics_events, maybe_snapshot_session_start
 from .crypto import issue_sse_ticket, sse_signing_secret, verify_internal_token, verify_sse_ticket
 from .ops_api import router as ops_router
 from .exceptions import ClientError
@@ -495,8 +495,41 @@ def auth_refresh(request):
     return response
 
 
+def _logout_user_id(request) -> int | None:
+    """Best-effort user id from access or refresh cookie. Expired cookies → None."""
+    user = _user_from_access_token(request)
+    if user is not None:
+        return int(user.id)
+    raw = request.COOKIES.get(REFRESH_COOKIE)
+    if not raw:
+        return None
+    try:
+        payload = decode_token(raw, expected_type="refresh")
+    except ValueError:
+        return None
+    try:
+        uid = int(payload.get("user_id") or 0)
+    except (TypeError, ValueError):
+        return None
+    if uid <= 0:
+        return None
+    if not User.objects.filter(id=uid).exists():
+        return None
+    return uid
+
+
 @router.post("/auth/logout")
 def auth_logout(request):
+    uid = None
+    try:
+        uid = _logout_user_id(request)
+    except Exception:
+        logger.exception("logout_user_resolve_failed")
+        uid = None
+    if uid:
+        from .presence import mark_offline
+
+        mark_offline(uid)
     response = JsonResponse({"client_message": "Logged out"})
     clear_auth_cookies(response)
     return response
@@ -3207,9 +3240,11 @@ def analytics_events(request, payload: AnalyticsIn):
         user = _require_user(request)
     except ClientError:
         user = None
+    events = payload.events or []
+    maybe_snapshot_session_start(request, user=user, events=events)
     written = enqueue_analytics_events(
         user_id=user.id if user is not None else None,
-        events=payload.events or [],
+        events=events,
     )
     return {"accepted": written}
 

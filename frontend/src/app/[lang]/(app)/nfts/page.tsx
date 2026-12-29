@@ -29,6 +29,7 @@ import {
   NFT_FACETS_CACHE_KEY,
   mapNftFacetsPayload,
   nftLottieProxyUrl,
+  nftListThumbUrl,
   nftPreviewProxyUrl,
   nftRouteId,
   type NftFacetsPayload,
@@ -273,16 +274,13 @@ export default function NftsPage() {
   useEffect(() => {
     if (!items.length) return;
     warmImageUrls(
-      items.map((n) => {
-        const id = nftRouteId(n);
-        return id ? nftPreviewProxyUrl(id) : "";
-      }),
+      items.map((n) => nftListThumbUrl(n)),
       NFTS_WARM_LIMIT,
     );
     for (const n of items.slice(0, NFTS_PAGE_SIZE)) {
       const id = nftRouteId(n);
-      const proxy = id ? nftPreviewProxyUrl(id) : "";
-      if (proxy) void extractImageEdgeColor(proxy, { key: id });
+      const thumb = nftListThumbUrl(n);
+      if (thumb) void extractImageEdgeColor(thumb, { key: id });
     }
   }, [items]);
 
@@ -358,16 +356,16 @@ function NftCard({
   const price = formatNftStarsPrice(nft);
   const id = nftRouteId(nft);
   const anchorId = id ? nftCatalogAnchorId(id) : "";
-  const proxy = nftPreviewProxyUrl(id);
+  const thumb = nftListThumbUrl(nft);
   const href = `/nfts/${encodeURIComponent(id)}`;
 
   const warmDetail = () => {
     saveNftsListScroll(anchorId || undefined);
-    warmImageUrl(proxy);
+    warmImageUrl(thumb);
     warmImageUrl(nftPreviewProxyUrl(id, { size: "large" }));
     if (id) warmLottieUrl(nftLottieProxyUrl(id));
     seedNftDetailCache(nft, { userId });
-    if (proxy) void extractImageEdgeColor(proxy, { key: id });
+    if (thumb) void extractImageEdgeColor(thumb, { key: id });
   };
 
   return (
@@ -389,7 +387,7 @@ function NftCard({
       )}
     >
       <CatalogMediaImage
-        src={proxy}
+        src={thumb}
         variant="nft"
         fit="cover"
         className="aspect-square w-full"

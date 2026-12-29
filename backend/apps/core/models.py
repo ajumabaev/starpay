@@ -2698,6 +2698,7 @@ class ActionSnapshot(models.Model):
     """Persisted client/action fingerprint for antifraud audit trail."""
 
     KIND_LOGIN = "login"
+    KIND_SESSION_START = "session_start"
     KIND_CREATE_ORDER = "create_order"
     KIND_CHECKOUT = "checkout"
     KIND_CREATE_TOPUP = "create_topup"
@@ -2709,6 +2710,7 @@ class ActionSnapshot(models.Model):
     KIND_WITHDRAW_EXECUTE = "withdraw_execute"
     KIND_CHOICES = [
         (KIND_LOGIN, _("Login")),
+        (KIND_SESSION_START, _("Session start")),
         (KIND_CREATE_ORDER, _("Create order")),
         (KIND_CHECKOUT, _("Checkout")),
         (KIND_CREATE_TOPUP, _("Create top-up")),

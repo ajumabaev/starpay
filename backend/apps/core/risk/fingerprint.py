@@ -15,6 +15,7 @@ from ..client_ip import client_ip
 logger = logging.getLogger(__name__)
 
 KIND_LOGIN = "login"
+KIND_SESSION_START = "session_start"
 KIND_CREATE_ORDER = "create_order"
 KIND_CHECKOUT = "checkout"
 KIND_CREATE_TOPUP = "create_topup"

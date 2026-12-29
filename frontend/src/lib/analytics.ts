@@ -1,5 +1,13 @@
 import { apiFetch } from "@/lib/api";
 import { getAnalyticsSessionId } from "@/lib/analytics-session";
+import {
+  getPresencePhase,
+  isPresenceTouchAllowed,
+  startPresenceLifecycle,
+  stopPresenceLifecycle,
+  subscribePresenceLifecycle,
+  type PresenceSnapshot,
+} from "@/lib/presence-lifecycle";
 
 type PendingEvent = {
   event_type: string;
@@ -12,8 +20,9 @@ const HEARTBEAT_MS = 60_000;
 const queue: PendingEvent[] = [];
 let flushTimer: number | null = null;
 let heartbeatTimer: number | null = null;
-let leaveBound = false;
 let lifecycleStarted = false;
+let pageLeaveSent = false;
+let presenceUnsub: (() => void) | null = null;
 
 function getSessionId(): string {
   return getAnalyticsSessionId();
@@ -93,51 +102,46 @@ function flushSyncBeacon(extra?: PendingEvent) {
   }
 }
 
-function onVisibilityChange() {
-  if (typeof document === "undefined") return;
-  if (document.visibilityState === "hidden") {
-    flushSyncBeacon({
-      event_type: "page_leave",
-      path: currentPath(),
-      session_id: getSessionId(),
-      metadata: { reason: "hidden" },
-    });
-    stopHeartbeat();
-  } else if (document.visibilityState === "visible" && lifecycleStarted) {
-    enqueue("heartbeat", { reason: "visible" });
-    startHeartbeat();
-  }
-}
-
-function onPageHide() {
+function sendPageLeave(reason: "hidden" | "pagehide" | "stop") {
+  if (pageLeaveSent) return;
+  pageLeaveSent = true;
   flushSyncBeacon({
     event_type: "page_leave",
     path: currentPath(),
     session_id: getSessionId(),
-    metadata: { reason: "pagehide" },
+    metadata: { reason },
   });
   stopHeartbeat();
 }
 
-function bindLeaveHandlers() {
-  if (typeof window === "undefined" || leaveBound) return;
-  leaveBound = true;
-  document.addEventListener("visibilitychange", onVisibilityChange);
-  window.addEventListener("pagehide", onPageHide);
-}
-
-function unbindLeaveHandlers() {
-  if (typeof window === "undefined" || !leaveBound) return;
-  leaveBound = false;
-  document.removeEventListener("visibilitychange", onVisibilityChange);
-  window.removeEventListener("pagehide", onPageHide);
+function onPresenceChange(snapshot: PresenceSnapshot) {
+  if (!lifecycleStarted && snapshot.phase !== "idle") return;
+  if (snapshot.phase === "hidden_grace") {
+    stopHeartbeat();
+    return;
+  }
+  if (snapshot.phase === "online") {
+    pageLeaveSent = false;
+    if (!lifecycleStarted) return;
+    enqueue("heartbeat", { reason: "visible" });
+    startHeartbeat();
+    return;
+  }
+  if (snapshot.phase === "offline") {
+    const reason = snapshot.offlineReason === "pagehide" ? "pagehide" : "hidden";
+    sendPageLeave(reason);
+    return;
+  }
+  if (snapshot.phase === "idle" && snapshot.offlineReason === "stop") {
+    sendPageLeave("stop");
+  }
 }
 
 function startHeartbeat() {
   if (typeof window === "undefined") return;
   stopHeartbeat();
   heartbeatTimer = window.setInterval(() => {
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (!isPresenceTouchAllowed()) return;
     enqueue("heartbeat");
   }, HEARTBEAT_MS);
 }
@@ -160,24 +164,29 @@ export function trackRoutePageView(path: string) {
 export function startAnalyticsSession() {
   if (typeof window === "undefined") return;
   lifecycleStarted = true;
+  pageLeaveSent = false;
   enqueue("session_start");
   enqueue("page_view", { route: currentPath() });
-  bindLeaveHandlers();
-  startHeartbeat();
+  if (!presenceUnsub) {
+    presenceUnsub = subscribePresenceLifecycle(onPresenceChange);
+  }
+  startPresenceLifecycle();
+  if (getPresencePhase() === "online") startHeartbeat();
 }
 
 export function stopAnalytics() {
+  const alreadyStopped = !lifecycleStarted && pageLeaveSent;
   lifecycleStarted = false;
   stopHeartbeat();
-  unbindLeaveHandlers();
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
     flushTimer = null;
   }
-  flushSyncBeacon({
-    event_type: "page_leave",
-    path: currentPath(),
-    session_id: getSessionId(),
-    metadata: { reason: "stop" },
-  });
+  stopPresenceLifecycle();
+  if (presenceUnsub) {
+    presenceUnsub();
+    presenceUnsub = null;
+  }
+  if (alreadyStopped) return;
+  sendPageLeave("stop");
 }

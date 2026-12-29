@@ -17,7 +17,7 @@ import { formatUzsAsDisplay } from "@/lib/fx-display";
 import { giftDisplayTitle } from "@/lib/gifts";
 import { useAppCurrency } from "@/lib/hooks/use-app-currency";
 import { dictionaries, premiumPeriodLabel, type Locale } from "@/lib/i18n";
-import { nftPreviewProxyUrl } from "@/lib/nfts";
+import { nftListThumbUrl } from "@/lib/nfts";
 import { formatOrderNumber, orderQuantity, type Order } from "@/lib/orders";
 import { copyWithFeedback } from "@/lib/copy";
 import { startPayFlow } from "@/lib/payment-flow";
@@ -60,7 +60,7 @@ function OrderGiftDetail({
   const { publicConfig } = useAuth();
   const { currencyId } = useAppCurrency();
   const title = giftDisplayTitle(order.gift, locale) || t.productGifts;
-  const thumb = order.gift?.thumb_url || order.gift?.preview_url || "";
+  const thumb = order.gift?.thumb_url || "";
   const giftId = (order.gift?.telegram_gift_id || "").trim();
   // Book order total only — fees / unique P2P digits live on the pay page.
   const costAmount = order.amount_fiat;
@@ -127,9 +127,12 @@ function OrderNftDetail({
   const title =
     (order.nft?.name || order.nft?.title || "").trim() || t.productNfts;
   const slug = (order.nft?.slug || "").trim();
-  const cdn = (order.nft?.preview_url || order.nft?.thumb_url || "").trim();
-  const proxy = slug ? nftPreviewProxyUrl(slug) : "";
-  const thumb = proxy || cdn;
+  const thumb = nftListThumbUrl({
+    thumb_url: order.nft?.thumb_url,
+    slug,
+    address: slug,
+    id: slug,
+  });
   // Book order total only — fees / unique P2P digits live on the pay page.
   const costAmount = order.amount_fiat;
   const costLabel =
@@ -141,7 +144,6 @@ function OrderNftDetail({
     <>
       <CatalogMediaImage
         src={thumb}
-        fallbackSrc={proxy && cdn ? cdn : undefined}
         variant="nft"
         fit="cover"
         className="h-20 w-20 shrink-0 rounded-[12px] bg-surface-elevated"

@@ -10,12 +10,18 @@ export function GiveawayPrizeTile({
   prize,
   /** List card uses `bg-surface-elevated`; prize box needs `bg-surface` for contrast (detail page does not). */
   onElevatedSurface = false,
+  listThumbOnly = false,
 }: {
   prize: GiveawayPrizePreview;
   onElevatedSurface?: boolean;
+  /** Giveaway list cards load thumb only; detail can keep preview. */
+  listThumbOnly?: boolean;
 }) {
-  const preview = prize.preview_url || prize.thumb_url;
-  const thumb = prize.thumb_url && prize.thumb_url !== preview ? prize.thumb_url : undefined;
+  const preview = listThumbOnly
+    ? prize.thumb_url || ""
+    : prize.preview_url || prize.thumb_url;
+  const thumb =
+    !listThumbOnly && prize.thumb_url && prize.thumb_url !== preview ? prize.thumb_url : undefined;
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div

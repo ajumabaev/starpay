@@ -1,5 +1,10 @@
 import { apiFetch, ClientApiError, ensureSession } from "@/lib/api";
 import { isDesignMode } from "@/lib/design-mode";
+import {
+  getPresencePhase,
+  isPresenceSseHoldAllowed,
+  subscribePresenceLifecycle,
+} from "@/lib/presence-lifecycle";
 
 export type DomainEvent = {
   event: string;
@@ -52,6 +57,7 @@ let authFailStreak = 0;
 let recoverInFlight: Promise<void> | null = null;
 let windowListenersBound = false;
 let teardownTimer: number | null = null;
+let presenceUnsub: (() => void) | null = null;
 
 const STREAM_BACKOFF_MS = [800, 2_000, 5_000, 15_000, 30_000] as const;
 const AUTH_BACKOFF_MS = [5_000, 15_000, 30_000] as const;
@@ -68,6 +74,17 @@ function backoffFrom(table: readonly number[], streak: number): number {
 
 function isActive(): boolean {
   return subscribers > 0;
+}
+
+function documentVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState === "visible";
+}
+
+/** Open / reconnect SSE only while the Mini App is visible and not grace-offline. */
+function canOpenStream(): boolean {
+  if (!isActive() || !documentVisible()) return false;
+  const phase = getPresencePhase();
+  return phase !== "offline" && phase !== "hidden_grace";
 }
 
 /** Detach handlers first: a closed EventSource must not fire our callbacks. */
@@ -97,7 +114,7 @@ function clearReconnectTimer() {
 }
 
 function scheduleReconnect(delayMs: number) {
-  if (!isActive()) return;
+  if (!canOpenStream()) return;
   clearReconnectTimer();
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = null;
@@ -106,13 +123,13 @@ function scheduleReconnect(delayMs: number) {
 }
 
 async function recoverSessionAndReconnect(reason: string) {
-  if (!isActive()) return;
+  if (!canOpenStream()) return;
   if (!recoverInFlight) {
     recoverInFlight = (async () => {
       // Soft refresh first — most 401s are just an expired access cookie.
       let ok = await ensureSession();
       if (!ok) ok = await ensureSession({ force: true });
-      if (!isActive()) return;
+      if (!canOpenStream()) return;
       if (ok) {
         authFailStreak = 0;
         scheduleReconnect(400);
@@ -132,7 +149,7 @@ async function recoverSessionAndReconnect(reason: string) {
 }
 
 async function openStream() {
-  if (typeof window === "undefined" || !isActive()) return;
+  if (typeof window === "undefined" || !canOpenStream()) return;
   if (openingGeneration === generation) return;
 
   const gen = generation;
@@ -141,7 +158,7 @@ async function openStream() {
 
   try {
     const { ticket } = await apiFetch<{ ticket: string }>("/sse/ticket");
-    if (gen !== generation || !isActive()) return;
+    if (gen !== generation || !canOpenStream()) return;
 
     const es = new EventSource(`/api/sse/stream?ticket=${encodeURIComponent(ticket)}`);
     source = es;
@@ -152,6 +169,7 @@ async function openStream() {
       const owned = source === es;
       if (owned) source = null;
       if (!owned || gen !== generation || delayMs === null) return;
+      if (!canOpenStream()) return;
       scheduleReconnect(delayMs);
     };
 
@@ -188,7 +206,7 @@ async function openStream() {
       retire(isActive() ? backoffFrom(STREAM_BACKOFF_MS, errorStreak) : null);
     };
   } catch (error) {
-    if (gen !== generation || !isActive()) return;
+    if (gen !== generation || !canOpenStream()) return;
     const status = error instanceof ClientApiError ? error.status : 0;
     if (status === 401) {
       void recoverSessionAndReconnect("ticket_401");
@@ -205,11 +223,30 @@ async function openStream() {
 
 /** Revive a stream that died while the tab was hidden or offline. */
 function ensureAlive() {
-  if (!isActive()) return;
+  if (!canOpenStream()) return;
   if (reconnectTimer !== null || openingGeneration !== null) return;
   if (source && source.readyState !== EventSource.CLOSED) return;
   errorStreak = 0;
   scheduleReconnect(200);
+}
+
+function pauseStreamForOffline() {
+  generation += 1;
+  openingGeneration = null;
+  recoverInFlight = null;
+  clearReconnectTimer();
+  closeStream();
+}
+
+function onPresenceChange() {
+  if (!isActive()) return;
+  if (canOpenStream()) {
+    ensureAlive();
+    return;
+  }
+  if (isPresenceSseHoldAllowed()) return;
+  if (getPresencePhase() === "idle") return;
+  pauseStreamForOffline();
 }
 
 function onVisibilityChange() {
@@ -221,6 +258,11 @@ function bindWindowListeners() {
   windowListenersBound = true;
   window.addEventListener("online", ensureAlive);
   document.addEventListener("visibilitychange", onVisibilityChange);
+  if (!presenceUnsub) {
+    presenceUnsub = subscribePresenceLifecycle(() => {
+      onPresenceChange();
+    });
+  }
 }
 
 function unbindWindowListeners() {
@@ -228,6 +270,10 @@ function unbindWindowListeners() {
   windowListenersBound = false;
   window.removeEventListener("online", ensureAlive);
   document.removeEventListener("visibilitychange", onVisibilityChange);
+  if (presenceUnsub) {
+    presenceUnsub();
+    presenceUnsub = null;
+  }
 }
 
 /**
@@ -252,7 +298,7 @@ export function startDomainEventStream(): () => void {
     if (resumed) {
       // Connection survived the grace period; only reopen if it really died.
       ensureAlive();
-    } else {
+    } else if (canOpenStream()) {
       generation += 1;
       errorStreak = 0;
       authFailStreak = 0;
@@ -287,4 +333,10 @@ export function stopDomainEventStream() {
   clearReconnectTimer();
   closeStream();
   unbindWindowListeners();
+}
+
+/** Close Mini App SSE after presence grace / pagehide without dropping subscribers. */
+export function pauseDomainEventStreamForPresence(): void {
+  if (typeof window === "undefined") return;
+  pauseStreamForOffline();
 }

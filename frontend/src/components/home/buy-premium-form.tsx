@@ -8,6 +8,7 @@ import {
   type RecipientUsernameFieldHandle,
   type RecipientUsernameState,
 } from "@/components/shared/recipient-username-field";
+import { DiscountBadge } from "@/components/ui/discount-badge";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { BuyFormSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
@@ -29,6 +30,7 @@ import {
   type Quote,
 } from "@/lib/orders";
 import {
+  discountFromSubscriptionsMe,
   peekPremiumQuotesHydration,
   PREMIUM_QUOTE_MONTHS,
   premiumQuoteCacheKey,
@@ -96,6 +98,10 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
   const liveQuote = quoteByMonths[selectedMonths] ?? null;
 
   const volumeTiers = publicConfig?.premium_volume_discounts;
+  const subscriptionPercent =
+    peekPremiumQuotesHydration(monthsOptions, configVersion).discountPercent ??
+    discountFromSubscriptionsMe() ??
+    0;
 
   /** Volume badge only — subscription discount lives elsewhere; quote fiat already stacks both. */
   const monthDiscountBadge = useCallback(
@@ -244,6 +250,9 @@ export function BuyPremiumForm({ assets }: { assets: Asset[] }) {
       <section data-onboard="premium-plans">
         <div className="mb-2 flex items-center justify-between gap-2">
           <p className="px-0.5 text-[12.5px] font-semibold text-foreground">{t.premiumMonthsLabel}</p>
+          {subscriptionPercent > 0 ? (
+            <DiscountBadge label={formatDiscountBadge(subscriptionPercent) ?? ""} />
+          ) : null}
         </div>
         <div className="flex flex-col gap-2">
           {monthsOptions.map((months) => {

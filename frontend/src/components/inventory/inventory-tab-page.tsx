@@ -42,7 +42,7 @@ import { usePageOnboardingReady } from "@/lib/hooks/use-page-onboarding-ready";
 import { dictionaries } from "@/lib/i18n";
 import {
   mapNftFacetsPayload,
-  nftPreviewProxyUrl,
+  nftListThumbUrl,
   nftRouteId,
   type NftFacetsPayload,
   type NftListing,
@@ -272,7 +272,7 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
 
   useEffect(() => {
     if (tab !== "owned" || owned.items.length === 0) return;
-    warmImageUrls(owned.items.map((item) => nftPreviewProxyUrl(nftRouteId(item))), PAGE_SIZE);
+    warmImageUrls(owned.items.map((item) => nftListThumbUrl(item)), PAGE_SIZE);
   }, [owned.items, tab]);
 
   const openDeposit = useCallback(() => {
@@ -539,10 +539,7 @@ function OwnedGifts({
 
 /** Same chrome as catalog `/gifts` — title only under preview (no price). */
 function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
-  const thumb = ensureHttpsMediaUrl(item.thumb_url) || ensureHttpsMediaUrl(item.preview_url) || "";
-  const preview = ensureHttpsMediaUrl(item.preview_url) || thumb;
-  const imageSrcSet =
-    thumb && preview && thumb !== preview ? `${thumb} 128w, ${preview} 512w` : undefined;
+  const thumb = ensureHttpsMediaUrl(item.thumb_url) || "";
 
   return (
     <LocalizedLink
@@ -558,9 +555,7 @@ function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
     >
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <CatalogMediaImage
-          src={preview}
-          fallbackSrc={thumb}
-          srcSet={imageSrcSet}
+          src={thumb}
           sizes="(min-width: 1024px) 170px, 34vw"
           variant="gift"
           fit="contain"
@@ -648,8 +643,10 @@ function InventoryCard({
   const listed = nft.status === "listed";
   const href = `/inventory/${encodeURIComponent(id)}`;
 
+  const thumb = nftListThumbUrl(nft);
+
   const warmDetail = () => {
-    warmImageUrl(nftPreviewProxyUrl(id));
+    warmImageUrl(thumb);
     seedInventoryDetailCache(nft, { userId });
   };
 
@@ -666,7 +663,7 @@ function InventoryCard({
       )}
     >
       <CatalogMediaImage
-        src={nftPreviewProxyUrl(id)}
+        src={thumb}
         variant="nft"
         fit="cover"
         className="aspect-square w-full"

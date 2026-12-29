@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { ExternalLandingPage } from "@/components/landing/external-landing-page";
+import { LandingFontScope } from "@/components/landing/landing-font-scope";
 import { JsonLd } from "@/components/seo/json-ld";
 import { isLocale } from "@/lib/i18n/locale";
 import { getLandingServerData } from "@/lib/landing-server-data";
@@ -59,13 +60,13 @@ export default async function LandingPage({
   const serverData = await getLandingServerData(lang);
 
   return (
-    <>
+    <LandingFontScope>
       <JsonLd data={buildLandingJsonLd(lang, serverData)} />
       {/* Reveal animations start hidden until hydration — keep content readable without JS. */}
       <noscript>
         <style>{`.landing-reveal,.landing-reveal-item,.landing-reveal-group>*{opacity:1!important;transform:none!important}`}</style>
       </noscript>
       <ExternalLandingPage serverData={serverData} />
-    </>
+    </LandingFontScope>
   );
 }
