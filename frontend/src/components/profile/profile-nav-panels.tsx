@@ -124,7 +124,9 @@ function ProfileNavRow({ item, pathname }: { item: ProfileMenuItem; pathname: st
   return (
     <LocalizedLink
       href={item.href}
-      prefetch
+      prefetch={!item.newTab}
+      target={item.newTab ? "_blank" : undefined}
+      rel={item.newTab ? "opener" : undefined}
       className={className}
       aria-current={active ? "page" : undefined}
     >

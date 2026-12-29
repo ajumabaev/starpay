@@ -8,7 +8,7 @@ import { StarPayLogo } from "@/components/icons/starpay-logo";
 import { TelegramIcon } from "@/components/icons/telegram-icon";
 import { OfferLottie } from "@/components/offer/offer-lottie";
 import { useLocaleContext } from "@/components/locale-provider";
-import { LocalizedLink, useLocalizedRouter } from "@/components/ui/localized-link";
+import { LocalizedLink } from "@/components/ui/localized-link";
 import { STARPAY_LEGAL } from "@/content/legal/operator";
 import { cn } from "@/lib/cn";
 import { dictionaries } from "@/lib/i18n";
@@ -90,7 +90,6 @@ export function OfferTaplinkPage({
 }) {
   const { locale } = useLocaleContext();
   const { publicConfig } = useAuth();
-  const router = useLocalizedRouter();
   const t = dictionaries[locale];
   const botUsername = publicConfig?.bot_username ?? serverData.config?.bot_username;
   const supportUrl =
@@ -114,17 +113,17 @@ export function OfferTaplinkPage({
     rememberInstallSourceFromSearch(window.location.search);
     captureInstallPrompt();
     if (isInstalledPwa()) {
-      router.replace("/shop");
+      window.close();
       return;
     }
     const onInstalled = () => {
-      router.replace("/shop");
+      window.close();
     };
     window.addEventListener("appinstalled", onInstalled);
     return () => {
       window.removeEventListener("appinstalled", onInstalled);
     };
-  }, [install, router]);
+  }, [install]);
 
   return (
     <div className="landing-shell offer-shell relative flex min-h-dvh w-full items-stretch justify-center overflow-x-clip px-0 py-0 text-foreground sm:items-center sm:px-6 sm:py-6">

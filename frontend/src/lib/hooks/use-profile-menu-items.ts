@@ -1,5 +1,7 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
+
 import { useAuth } from "@/components/auth-provider";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { showApiErrorToast } from "@/lib/api-errors";
@@ -8,6 +10,7 @@ import { dictionaries } from "@/lib/i18n";
 import { applyExternalLinks, normalizeExternalUrl } from "@/lib/navigation/external-links";
 import { startPayFlow } from "@/lib/payment-flow";
 import { resolvePaymentMethods } from "@/lib/payment-methods";
+import { isInstalledPwa } from "@/lib/pwa-display";
 import { localizedPlanCopy } from "@/lib/subscriptions";
 
 export type ProfileMenuItem = {
@@ -15,10 +18,20 @@ export type ProfileMenuItem = {
   label: string;
   href?: string;
   external?: boolean;
+  newTab?: boolean;
   trailing?: string;
   interactive?: boolean;
   onClick?: () => void;
 };
+
+function subscribeDisplayMode(onChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => undefined;
+  }
+  const mq = window.matchMedia("(display-mode: standalone)");
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
 
 function formatEndsAt(iso: string, locale: string): string {
   const d = new Date(iso);
@@ -36,6 +49,7 @@ export function useProfileMenuItems() {
   const t = dictionaries[locale];
   const { data: subMe, loading: subLoading } = useSubscriptionsMe();
   const paymentMethods = resolvePaymentMethods(publicConfig);
+  const installedPwa = useSyncExternalStore(subscribeDisplayMode, isInstalledPwa, () => false);
 
   const supportUrl = normalizeExternalUrl(publicConfig?.support_url);
   const communityUrl = normalizeExternalUrl(publicConfig?.community_url);
@@ -119,11 +133,14 @@ export function useProfileMenuItems() {
     href: "/profile/settings",
   };
 
-  const installItem: ProfileMenuItem = {
-    id: "install",
-    label: t.profileInstallApp,
-    href: "/install",
-  };
+  const installItem: ProfileMenuItem | null = installedPwa
+    ? null
+    : {
+        id: "install",
+        label: t.profileInstallApp,
+        href: "/install",
+        newTab: true,
+      };
 
   const linkItems = applyExternalLinks<ProfileMenuItem>(
     [
@@ -139,7 +156,7 @@ export function useProfileMenuItems() {
   const groups: { id: string; items: ProfileMenuItem[] }[] = [
     { id: "quick-access", items: quickAccessItems },
     { id: "account", items: accountItems },
-    { id: "settings", items: [installItem, settingsItem] },
+    { id: "settings", items: installItem ? [installItem, settingsItem] : [settingsItem] },
   ];
 
   return {

@@ -87,7 +87,14 @@ function MenuRow({
   }
 
   return (
-    <LocalizedLink href={item.href} prefetch className={className} onClick={onNavigate}>
+    <LocalizedLink
+      href={item.href}
+      prefetch={!item.newTab}
+      target={item.newTab ? "_blank" : undefined}
+      rel={item.newTab ? "opener" : undefined}
+      className={className}
+      onClick={onNavigate}
+    >
       {inner}
     </LocalizedLink>
   );
@@ -137,7 +144,12 @@ export function DesktopAccountMenu({ open, displayName, onClose }: DesktopAccoun
 
   const showSignOut = Boolean(user) && !isTelegramMiniApp() && !sessionRestorePending;
 
-  const flatItems: ProfileMenuItem[] = [...quickAccessItems, ...accountItems, installItem, settingsItem];
+  const flatItems: ProfileMenuItem[] = [
+    ...quickAccessItems,
+    ...accountItems,
+    ...(installItem ? [installItem] : []),
+    settingsItem,
+  ];
 
   return (
     <div

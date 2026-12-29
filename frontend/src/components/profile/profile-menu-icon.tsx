@@ -2,6 +2,7 @@ import {
   Broadcast,
   Crown,
   Cube,
+  DownloadSimple,
   GearSix,
   Headset,
   Package,
@@ -26,6 +27,9 @@ export function ProfileMenuIcon({ id, size = 16 }: { id: string; size?: number }
   }
   if (id === "promocode") {
     return <Ticket className={className} size={size} weight="regular" aria-hidden />;
+  }
+  if (id === "install") {
+    return <DownloadSimple className={className} size={size} weight="regular" aria-hidden />;
   }
   return null;
 }
