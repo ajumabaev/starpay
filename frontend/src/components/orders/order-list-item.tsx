@@ -302,19 +302,24 @@ export function OrderListItem({
     if (!opened) showToast(t.actionFailed, "error");
   };
 
+  const orderTypeLabel = premium
+    ? t.productPremium
+    : gift
+      ? t.balanceOpType_gift
+      : nft
+        ? t.productNfts
+        : t.productStars;
   const quantityLabel = premium ? t.period : t.quantity;
   const quantityValue: ReactNode = premium
     ? premiumPeriodLabel(t, Number(orderQuantity(order)))
-    : gift
-      ? t.giftQuantityOne
-      : nft
-        ? t.nftQuantityOne
-        : (
-            <StarsCryptoAmount
-              amount={orderQuantity(order)}
-              className="text-xs font-medium text-foreground"
-            />
-          );
+    : nft
+      ? t.nftQuantityOne
+      : (
+          <StarsCryptoAmount
+            amount={orderQuantity(order)}
+            className="text-xs font-medium text-foreground"
+          />
+        );
 
   return (
     <>
@@ -406,7 +411,8 @@ export function OrderListItem({
               {recipientDisplay}
             </button>
           </div>
-          <DetailRow label={quantityLabel} value={quantityValue} />
+          <DetailRow label={t.balanceOpDetail_type} value={orderTypeLabel} />
+          {gift ? null : <DetailRow label={quantityLabel} value={quantityValue} />}
           <DetailRow label={t.total} value={totalDisplay} />
         </div>
 

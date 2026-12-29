@@ -329,10 +329,20 @@ def send_ops_alert_task(text: str) -> dict:
 
 @shared_task(acks_late=True)
 def send_order_completed_notify_task(order_id: str) -> dict:
-    """Post successful-order message to the configured Telegram chat."""
+    """Post successful-order message to the configured Telegram chat and buyer DM."""
     from .order_notify import send_order_completed_notify
+    from .order_system_broadcasts import send_completed_order_notice
 
-    return send_order_completed_notify(order_id)
+    user_notified = False
+    try:
+        user_notified = send_completed_order_notice(order_id=order_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("order_completed_user_dm_failed order=%s", order_id)
+
+    result = send_order_completed_notify(order_id)
+    if isinstance(result, dict):
+        result["user_notified"] = user_notified
+    return result
 
 
 @shared_task(acks_late=True)

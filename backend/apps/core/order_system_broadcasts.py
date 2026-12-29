@@ -26,6 +26,7 @@ from .services import get_or_create_app_config, order_pending_ttl_minutes
 logger = logging.getLogger(__name__)
 
 META_UNPAID_REMINDER_SENT = "system_unpaid_reminder_sent_at"
+META_COMPLETED_NOTICE_SENT = "system_order_completed_sent_at"
 CANCEL_REASON_TTL = "pending_ttl_expired"
 CANCEL_REASON_USER = "user_cancelled"
 CANCEL_REASON_ADMIN = "admin_cancelled"
@@ -42,6 +43,11 @@ def is_ttl_auto_cancel_notice_eligible(order: BuyOrder) -> bool:
         return False
     meta = order.metadata if isinstance(order.metadata, dict) else {}
     return str(meta.get("cancel_reason") or "") == CANCEL_REASON_TTL
+
+
+def is_order_completed_notice_eligible(order: BuyOrder) -> bool:
+    """Only real completed buy orders — never dry-run."""
+    return order.status == BuyOrder.STATUS_COMPLETED and not order.dry_run
 
 @dataclass(frozen=True)
 class SystemBroadcastCopy:
@@ -96,9 +102,29 @@ SYSTEM_AUTO_CANCEL = SystemBroadcastCopy(
     },
 )
 
+SYSTEM_ORDER_COMPLETED = SystemBroadcastCopy(
+    slug="order_completed",
+    title=str(_("Order completed")),
+    texts={
+        "en": (
+            "✅ Your order <b>№{number}</b> has been completed.\n\n"
+            "You can view the details anytime in the app."
+        ),
+        "ru": (
+            "✅ Заказ <b>№{number}</b> выполнен.\n\n"
+            "Посмотреть детали можно в приложении в любой момент."
+        ),
+        "uz": (
+            "✅ <b>№{number}</b> buyurtma bajarildi.\n\n"
+            "Tafsilotlarni ilovada istalgan vaqtda ko‘rishingiz mumkin."
+        ),
+    },
+)
+
 SYSTEM_BROADCASTS: tuple[SystemBroadcastCopy, ...] = (
     SYSTEM_UNPAID_REMINDER,
     SYSTEM_AUTO_CANCEL,
+    SYSTEM_ORDER_COMPLETED,
 )
 
 
@@ -131,7 +157,8 @@ def system_broadcast_timing_help_text(*, ttl_minutes: int) -> str:
         "Runs automatically via the bot. Unpaid reminder only for orders in status "
         "“pending_payment”, once, at half of the pending order TTL (%(half)s min when TTL "
         "is %(ttl)s min). Auto-cancel notice only when status is “cancelled” and "
-        "cancel_reason is “pending_ttl_expired” (TTL job), never for manual/admin cancel."
+        "cancel_reason is “pending_ttl_expired” (TTL job), never for manual/admin cancel. "
+        "Order completed notice once when status becomes “completed” (non-dry-run)."
     ) % {"half": half, "ttl": ttl_minutes}
 
 
@@ -234,6 +261,33 @@ def send_auto_cancelled_order_notice(*, order: BuyOrder) -> bool:
         text=text,
         page_key="stars",
         buy_order=order,
+    )
+
+
+def send_completed_order_notice(*, order_id: str) -> bool:
+    """Send order-completed DM to the buyer at most once per order."""
+    with transaction.atomic():
+        locked = (
+            BuyOrder.objects.select_for_update(of=("self",))
+            .select_related("user")
+            .filter(id=order_id, status=BuyOrder.STATUS_COMPLETED, dry_run=False)
+            .first()
+        )
+        if not locked or not is_order_completed_notice_eligible(locked):
+            return False
+        meta = dict(locked.metadata or {})
+        if meta.get(META_COMPLETED_NOTICE_SENT):
+            return False
+        meta[META_COMPLETED_NOTICE_SENT] = timezone.now().isoformat()
+        locked.metadata = meta
+        locked.save(update_fields=["metadata", "updated_at"])
+    text = _render_order_system_text(SYSTEM_ORDER_COMPLETED, order=locked)
+    return _bot_send_system_message(
+        user=locked.user,
+        system_key=SYSTEM_ORDER_COMPLETED.slug,
+        text=text,
+        page_key="orders",
+        buy_order=locked,
     )
 
 

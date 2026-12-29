@@ -6,7 +6,11 @@ from dataclasses import dataclass
 
 from django.utils.translation import gettext_lazy as _
 
-from .order_system_broadcasts import SYSTEM_AUTO_CANCEL, SYSTEM_UNPAID_REMINDER
+from .order_system_broadcasts import (
+    SYSTEM_AUTO_CANCEL,
+    SYSTEM_ORDER_COMPLETED,
+    SYSTEM_UNPAID_REMINDER,
+)
 from .prize_leaderboard_notifications import (
     CHANNEL_NEW_WEEK_STARTED,
     CHANNEL_RESULTS_SAMPLE,
@@ -64,6 +68,16 @@ def system_broadcast_specs() -> list[SystemBroadcastSpec]:
             system_group="order_system",
             texts=dict(SYSTEM_AUTO_CANCEL.texts),
             webapp_page_key="stars",
+            schedule_notes=order_sched,
+        )
+    )
+    specs.append(
+        SystemBroadcastSpec(
+            system_key=SYSTEM_ORDER_COMPLETED.slug,
+            name=str(_("Order completed")),
+            system_group="order_system",
+            texts=dict(SYSTEM_ORDER_COMPLETED.texts),
+            webapp_page_key="orders",
             schedule_notes=order_sched,
         )
     )
