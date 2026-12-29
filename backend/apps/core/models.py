@@ -4206,6 +4206,14 @@ class GiveawayPrize(models.Model):
         gift = self.telegram_gift
         if gift is None:
             return
+        if self.pk:
+            previous_gift_id = (
+                GiveawayPrize.objects.filter(pk=self.pk)
+                .values_list("telegram_gift_id", flat=True)
+                .first()
+            )
+            if previous_gift_id == gift.pk:
+                return
         if not gift.is_available or not gift.titles_complete():
             raise ValidationError(
                 {"telegram_gift": "Pick an available Telegram gift with all titles filled."}

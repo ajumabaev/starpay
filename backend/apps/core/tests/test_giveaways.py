@@ -5,6 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.test import Client, TestCase
 from django.utils import timezone
 
@@ -258,6 +259,28 @@ class GiveawayServiceTests(TestCase):
         second = draw_giveaway(str(self.giveaway.id), force=True)
         self.assertTrue(first["ok"])
         self.assertTrue(second.get("skipped"))
+
+    def test_existing_prize_keeps_gift_after_it_becomes_inactive(self):
+        prize = GiveawayPrize.objects.get(giveaway=self.giveaway, telegram_gift=self.gift)
+        self.gift.is_available = False
+        self.gift.save(update_fields=["is_available", "updated_at"])
+        prize.refresh_from_db()
+        prize.full_clean()
+
+    def test_new_prize_rejects_inactive_gift(self):
+        self.gift.is_available = False
+        self.gift.save(update_fields=["is_available", "updated_at"])
+        row = GiveawayPrize(giveaway=self.giveaway, telegram_gift=self.gift, sort_order=9)
+        with self.assertRaises(ValidationError):
+            row.full_clean()
+
+    def test_existing_prize_cannot_switch_to_another_inactive_gift(self):
+        prize = GiveawayPrize.objects.get(giveaway=self.giveaway, telegram_gift=self.gift)
+        self.gift2.is_available = False
+        self.gift2.save(update_fields=["is_available", "updated_at"])
+        prize.telegram_gift = self.gift2
+        with self.assertRaises(ValidationError):
+            prize.full_clean()
 
 
 class GiveawayApiTests(TestCase):

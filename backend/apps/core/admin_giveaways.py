@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from django import forms
 from django.contrib import admin, messages
+from django.db.models import Q
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils import timezone
@@ -38,9 +39,19 @@ class GiveawayPrizeInline(TabularInline):
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "telegram_gift":
-            kwargs["queryset"] = TelegramGift.objects.filter(is_available=True).order_by(
-                "sort_order", "star_count"
-            )
+            available = Q(is_available=True)
+            giveaway_id = ""
+            match = getattr(request, "resolver_match", None)
+            if match is not None:
+                giveaway_id = str((match.kwargs or {}).get("object_id") or "")
+            if giveaway_id:
+                kept = GiveawayPrize.objects.filter(giveaway_id=giveaway_id).values(
+                    "telegram_gift_id"
+                )
+                qs = TelegramGift.objects.filter(available | Q(pk__in=kept))
+            else:
+                qs = TelegramGift.objects.filter(available)
+            kwargs["queryset"] = qs.order_by("sort_order", "star_count")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def has_add_permission(self, request, obj=None):
