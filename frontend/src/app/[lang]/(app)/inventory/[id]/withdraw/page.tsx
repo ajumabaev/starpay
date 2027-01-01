@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
 import { PageContainer } from "@/components/layout/page-section";
 import { NftWithdrawConfirmSheet } from "@/components/nfts/nft-withdraw-confirm-sheet";
@@ -77,11 +78,9 @@ export default function InventoryNftWithdrawPage() {
   });
 
   useEffect(() => {
-    if (!slug || isNotFoundError(error) || (!loading && !nft && error)) {
-      invalidateQueryCache("inventory:");
-      router.replace("/shop");
-    }
-  }, [slug, error, loading, nft, router]);
+    if (!slug || !(isNotFoundError(error) || (!loading && !nft && error))) return;
+    invalidateQueryCache("inventory:");
+  }, [slug, error, loading, nft]);
 
   useEffect(() => {
     if (!slug) return;
@@ -176,7 +175,7 @@ export default function InventoryNftWithdrawPage() {
     );
   }
 
-  if (!nft) return null;
+  if (!nft) return <NotFoundView />;
 
   const previewUrl = nftPreviewProxyUrl(slug, { size: "large" }) || nft.preview_url || "";
   const animatedUrl = nftLottieProxyUrl(slug) || nft.animated_url || "";

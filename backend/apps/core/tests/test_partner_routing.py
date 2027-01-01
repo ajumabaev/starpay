@@ -6,7 +6,8 @@ from django.test import RequestFactory, TestCase, override_settings
 
 from apps.core.admin_site import admin_site
 from apps.core.models import Asset, BuyOrder, Partner, PaymentCard, User
-from apps.core.partner_routing import route_order
+from apps.core import ton_chain
+from apps.core.partner_routing import refresh_partner_balances, route_order
 from apps.core.services import create_buy_order
 
 WALLET = "0:" + "a" * 64
@@ -42,6 +43,10 @@ class PartnerRoutingTests(TestCase):
         }
         return BuyOrder.objects.create(**values)
 
+    def prime(self, amount, address=WALLET):
+        raw = ton_chain.normalize_address(address)
+        cache.set(f"partner-usdt:{raw}", str(amount), 180)
+
     def route(self, **extra):
         values = {
             "user": self.user,
@@ -60,37 +65,53 @@ class PartnerRoutingTests(TestCase):
             return self.client.get(url, **headers)
         return self.client.post(url, body or {}, content_type="application/json", **headers)
 
-    @patch(BALANCE, return_value=Decimal("100"))
-    def test_eligible_partner_is_picked(self, _balance):
+    def test_eligible_partner_is_picked(self):
+        self.prime("100")
         self.assertEqual(self.route().partner, self.partner)
 
-    @patch(BALANCE, return_value=Decimal("100"))
-    def test_over_limit_skips_to_next_then_main(self, _balance):
+    def test_over_limit_skips_to_next_then_main(self):
+        self.prime("100")
         self.assertIsNone(self.route(amount_fiat="100001"))
         bigger = self.make_partner("2", limit="500000")
         self.assertEqual(self.route(amount_fiat="100001").partner, bigger)
 
-    @patch(BALANCE, return_value=Decimal("100"))
-    def test_unset_limit_and_unsupported_product_go_to_main(self, _balance):
+    def test_unset_limit_and_unsupported_product_go_to_main(self):
+        self.prime("100")
         self.assertIsNone(self.route(product="nft"))
         Partner.objects.update(max_order_amount_uzs=None)
         self.assertIsNone(self.route())
 
-    @patch(BALANCE, return_value=Decimal("4"))
-    def test_low_balance_falls_back(self, _balance):
+    def test_low_balance_falls_back(self):
+        self.prime("4")
         self.assertIsNone(self.route())
 
-    @patch(BALANCE, return_value=Decimal("10"))
-    def test_open_orders_reserve_balance(self, _balance):
+    def test_later_partner_is_used_when_the_first_has_no_cached_balance(self):
+        later = Partner.objects.create(external_id="2", max_order_amount_uzs="100000")
+        later_address = "0:" + "c" * 64
+        later.wallets.create(address=later_address)
+        self.prime("100", later_address)
+        self.assertEqual(self.route().partner, later)
+
+    def test_open_orders_reserve_balance(self):
+        self.prime("10")
         self.make_order(1, self.partner, amount_usdt_cost=6)
         self.assertIsNone(self.route())
 
-    def test_chain_errors_fall_back(self):
-        with patch(BALANCE, side_effect=RuntimeError("boom")):
-            self.assertIsNone(self.route())
+    def test_missing_cache_falls_back_to_main(self):
+        self.assertIsNone(self.route())
 
-    @patch(BALANCE, return_value=Decimal("100"))
-    def test_commission_default_and_overrides(self, _balance):
+    def test_refresh_keeps_last_balance_when_chain_fails(self):
+        self.prime("100")
+        with (
+            patch(BALANCE, side_effect=RuntimeError("boom")),
+            patch("apps.core.ton_chain.toncenter_usdt_balance", side_effect=RuntimeError("boom")),
+        ):
+            result = refresh_partner_balances()
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(self.route().partner, self.partner)
+
+    def test_commission_default_and_overrides(self):
+        self.prime("100")
         self.partner.commission_percent = Decimal("5")
         self.partner.commission_premium_percent = Decimal("7")
         self.partner.commission_gifts_percent = Decimal("0")
@@ -116,7 +137,8 @@ class PartnerRoutingTests(TestCase):
         }
         for number, (balance, expected) in enumerate(((Decimal("100"), self.partner), (Decimal("0"), None))):
             cache.clear()
-            with patch("apps.core.services.build_quote", return_value=quote), patch(BALANCE, return_value=balance):
+            self.prime(balance)
+            with patch("apps.core.services.build_quote", return_value=quote):
                 order = create_buy_order(
                     user=self.user,
                     asset_symbol="STARS",

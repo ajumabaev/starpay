@@ -51,6 +51,7 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       SENTRY_DSN: ${SENTRY_DSN:-}
       DJANGO_ADMIN_URL_PATH: ${DJANGO_ADMIN_URL_PATH:-admin}
+      ALLOWED_HOSTS_EXTRA: ${ALLOWED_HOSTS_EXTRA:-}
       FRAGMENT_DISABLE_STATS: "1"
       # TonAPI / tonconsole — required for reliable GRAM+USDT wallet balance reads.
       TONAPI_KEY: ${TONAPI_KEY:-}

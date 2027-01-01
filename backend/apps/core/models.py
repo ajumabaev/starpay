@@ -2067,7 +2067,7 @@ class BuyOrder(models.Model):
             "external_id": partner.external_id,
             "name": partner.name or partner.username or partner.external_id,
             "wallet": signer.address if signer and signer.address else (wallet.address if wallet else ""),
-            "captured_at": timezone.now().isoformat(),
+            "captured_at": django_timezone.now().isoformat(),
             "final": final,
         }
         return True

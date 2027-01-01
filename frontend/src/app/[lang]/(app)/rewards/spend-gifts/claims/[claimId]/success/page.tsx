@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { SpendGiftBoolIcon } from "@/components/home/spend-gift-bool-icon";
 import { PageContainer } from "@/components/layout/page-section";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
@@ -56,10 +57,7 @@ export default function SpendGiftClaimSuccessPage() {
   });
 
   useEffect(() => {
-    if (!claimId || isNotFoundError(error)) {
-      router.replace("/shop");
-      return;
-    }
+    if (!claimId || isNotFoundError(error)) return;
     if (error && !claim) showApiErrorToast(error, locale);
   }, [claim, claimId, error, locale, router]);
 
@@ -68,6 +66,8 @@ export default function SpendGiftClaimSuccessPage() {
   };
 
   const sentAt = claim?.completed_at || claim?.created_at || null;
+
+  if (!claimId || isNotFoundError(error)) return <NotFoundView />;
 
   return (
     <PageContainer className="flex-1 flex justify-center flex-col gap-[var(--space-section)]">

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useParams, usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
 import { StarsMark } from "@/components/icons/stars-mark";
 import { DesktopInlineCta } from "@/components/layout/desktop-inline-cta";
@@ -219,18 +220,10 @@ export default function NftDetailPage() {
   }, [colorSampleUrl, routeSlug, slug]);
 
   useEffect(() => {
-    if (!slug) {
-      router.replace("/shop");
-      return;
-    }
-    if (isNotFoundError(error) || (!loading && !nft && error)) {
-      // Drop stale list/detail seeds so sold/delisted cards don't keep thrashing.
-      invalidateQueryCache("nfts:");
-      invalidateQueryCache("inventory:");
-      // Unavailable NFT → same as app 404 (home).
-      router.replace("/shop");
-    }
-  }, [slug, error, loading, nft, router]);
+    if (!slug || !(isNotFoundError(error) || (!loading && !nft && error))) return;
+    invalidateQueryCache("nfts:");
+    invalidateQueryCache("inventory:");
+  }, [slug, error, loading, nft]);
 
   usePageHeaderTitle(nft?.name ?? null, {
     loading: Boolean(slug) && !nft && loading,
@@ -482,7 +475,7 @@ export default function NftDetailPage() {
     );
   }
 
-  if (!nft) return null;
+  if (!nft) return <NotFoundView />;
 
   const telegramUrl = (nft.telegram_url || "").trim() || (slug ? `https://t.me/nft/${slug}` : "");
 

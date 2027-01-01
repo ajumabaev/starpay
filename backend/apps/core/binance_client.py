@@ -532,6 +532,14 @@ def withdraw_usdt_ton(
     addr = (address or "").strip()
     if not addr:
         raise ClientError("BINANCE_ADDRESS", "Fragment wallet address is missing", 400)
+    from .binance_topup import _is_partner_address
+
+    if _is_partner_address(addr):
+        raise ClientError(
+            "BINANCE_PARTNER_WALLET",
+            "Binance top-up is only for the main StarPay wallet",
+            400,
+        )
     body = signed_request(
         method="POST",
         path="/sapi/v1/capital/withdraw/apply",

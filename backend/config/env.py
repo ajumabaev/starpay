@@ -39,6 +39,9 @@ def webapp_entry_url() -> str:
 def allowed_hosts() -> list[str]:
     host = urlparse(public_origin()).hostname or "127.0.0.1"
     hosts = ["127.0.0.1", "localhost", "backend", host]
+    # Parent Caddy serves www. on the same site block. Without this, www returns 400.
+    if host and not host.startswith("www."):
+        hosts.append(f"www.{host}")
     extra = env("ALLOWED_HOSTS_EXTRA", "")
     if extra:
         hosts.extend(part.strip() for part in extra.split(",") if part.strip())

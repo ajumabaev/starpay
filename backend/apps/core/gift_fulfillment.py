@@ -79,7 +79,10 @@ def ensure_gift_account_star_balance(*, required: int) -> dict[str, Any]:
             break
         amount = fragment_purchase_amount(shortfall)
         try:
-            purchase_stars(username=username, quantity=amount)
+            from .partner_signer import main_wallet
+
+            with main_wallet():
+                purchase_stars(username=username, quantity=amount)
         except ClientError:
             raise
         except Exception as exc:  # noqa: BLE001

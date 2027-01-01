@@ -3239,9 +3239,9 @@ def _alert_if_live_inpay_after_admin_force(order: BuyOrder, *, kind: str) -> Non
 def admin_process_order(*, order_id: str) -> dict[str, Any]:
     """Admin: mark pending order paid (no card scrape) and enqueue fulfill."""
     from . import partner_signer
-    from .partner_lifecycle import handoff_if_inactive
+    from .partner_lifecycle import safe_handoff
 
-    handoff_if_inactive(order_id, schedule=False)
+    safe_handoff(order_id)
     with partner_signer.for_order(order_id), transaction.atomic():
         return _admin_process_order_locked(order_id)
 
@@ -3679,9 +3679,9 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
             logger.info("fulfill_skipped_lock order=%s", order_id)
             return {"ok": False, "error": "fulfill_in_progress"}
         from . import partner_signer
-        from .partner_lifecycle import handoff_if_inactive
+        from .partner_lifecycle import safe_handoff
 
-        handoff_if_inactive(order_id, schedule=False)
+        safe_handoff(order_id)
         with partner_signer.for_order(order_id):
             return _fulfill_order_locked(order_id)
 

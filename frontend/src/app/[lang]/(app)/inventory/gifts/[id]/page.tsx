@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
 import { SpendGiftConfirmSheet } from "@/components/home/spend-gift-confirm-sheet";
 import { DesktopInlineCta } from "@/components/layout/desktop-inline-cta";
@@ -134,13 +135,6 @@ export default function InventoryGiftWithdrawPage() {
     return () => ro.disconnect();
   }, [Boolean(row)]);
 
-  useEffect(() => {
-    if (!giftId || isNotFoundError(error) || (!loading && !row && error)) {
-      router.replace("/inventory/gifts");
-      return;
-    }
-    if (!loading && !row && !error) router.replace("/inventory/gifts");
-  }, [error, giftId, loading, router, row]);
 
   useEffect(() => {
     if (!row) return;
@@ -234,7 +228,7 @@ export default function InventoryGiftWithdrawPage() {
     );
   }
 
-  if (!row || !gift) return null;
+  if (!row || !gift) return <NotFoundView />;
 
   return (
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0 lg:grid lg:grid-cols-2 lg:items-center lg:gap-6 lg:!px-[var(--space-page-x)] lg:!py-[var(--space-page-y)]">

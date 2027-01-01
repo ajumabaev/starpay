@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -18,10 +17,11 @@ from .models import BuyOrder, Partner
 
 logger = logging.getLogger(__name__)
 
-BALANCE_CACHE_SEC = 30
-BALANCE_TIMEOUT_SEC = 2.0
-# Upper bound for chain lookups during one checkout.
-LOOKUP_BUDGET_SEC = 5.0
+# Longer than the beat interval, so one missed refresh still serves the last good balance.
+BALANCE_CACHE_SEC = 120
+BALANCE_TIMEOUT_SEC = 3.0
+REFRESH_LOCK = "partner-usdt:refresh"
+REFRESH_CURSOR = "partner-usdt:cursor"
 
 OPEN_STATUSES = (
     BuyOrder.STATUS_PENDING_PAYMENT,
@@ -39,28 +39,62 @@ class Assignment:
     commission_percent: Decimal
 
 
-def _read_balance(address: str) -> Decimal | None:
+def _read_balance(address: str) -> tuple[Decimal | None, bool]:
+    """Chain read for the background refresh. The second flag is a rate-limit stop."""
+    limited = False
     for read in (ton_chain.tonapi_usdt_balance, ton_chain.toncenter_usdt_balance):
         try:
-            return read(address, timeout=BALANCE_TIMEOUT_SEC)
-        except ton_chain.ChainUnavailable as exc:
+            return read(address, timeout=BALANCE_TIMEOUT_SEC), False
+        except Exception as exc:  # noqa: BLE001 — one wallet must not abort the sweep
+            limited = limited or "429" in str(exc)
             logger.warning("partner_balance_unavailable: %s", exc)
-    return None
+    return None, limited
 
 
 def wallet_balance(address: str) -> Decimal | None:
-    """Cached USDT balance; ``None`` when the address is invalid or unreadable."""
-    # Partner input goes into a URL path, so only the normalized form is used.
+    """Last USDT balance from the background refresh. A request never calls the chain."""
     raw = ton_chain.normalize_address(address)
     if not raw:
         return None
-    key = f"partner-usdt:{raw}"
-    cached = cache.get(key)
-    if cached is None:
-        balance = _read_balance(raw)
-        cached = "" if balance is None else str(balance)
-        cache.set(key, cached, BALANCE_CACHE_SEC)
-    return Decimal(cached) if cached else None
+    cached = cache.get(f"partner-usdt:{raw}")
+    if not cached:
+        return None
+    try:
+        return Decimal(cached)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def refresh_partner_balances() -> dict[str, int | bool | str]:
+    """Refresh one partner wallet and return. Checkout only reads the cache."""
+    from .models import PartnerWallet
+
+    if not cache.add(REFRESH_LOCK, "1", timeout=15):
+        return {"ok": True, "reason": "locked", "updated": 0}
+    try:
+        seen: list[str] = []
+        rows = PartnerWallet.objects.filter(
+            partner__is_blocked=False,
+            partner__is_frozen=False,
+            partner__deleted_at__isnull=True,
+            partner__max_order_amount_uzs__isnull=False,
+        ).values_list("address", flat=True)
+        for address in rows:
+            raw = ton_chain.normalize_address(address)
+            if raw and raw not in seen:
+                seen.append(raw)
+        if not seen:
+            return {"ok": True, "wallets": 0, "updated": 0}
+        cursor = int(cache.get(REFRESH_CURSOR) or 0)
+        raw = seen[cursor % len(seen)]
+        cache.set(REFRESH_CURSOR, (cursor + 1) % len(seen), BALANCE_CACHE_SEC)
+        balance, _limited = _read_balance(raw)
+        if balance is None:
+            return {"ok": True, "wallets": 1, "updated": 0}
+        cache.set(f"partner-usdt:{raw}", str(balance), BALANCE_CACHE_SEC)
+        return {"ok": True, "wallets": 1, "updated": 1}
+    finally:
+        cache.delete(REFRESH_LOCK)
 
 
 def _reserved_usdt(partner: Partner, user) -> Decimal:
@@ -71,24 +105,33 @@ def _reserved_usdt(partner: Partner, user) -> Decimal:
     return rows.aggregate(total=Sum("amount_usdt_cost"))["total"] or Decimal("0")
 
 
+def _covers(address: str, needed: Decimal) -> bool:
+    balance = wallet_balance(address)
+    return balance is not None and balance >= needed
+
+
 def _pick(*, user, product: str, amount_uzs: Decimal, cost_usdt: Decimal) -> Assignment | None:
-    deadline = time.monotonic() + LOOKUP_BUDGET_SEC
-    partners = Partner.objects.filter(
-        max_order_amount_uzs__gte=amount_uzs, is_blocked=False, is_frozen=False, deleted_at__isnull=True
-    ).prefetch_related("wallets")
-    for partner in partners.order_by("id"):
+    """First suitable partner from cached balances. ``None`` means main StarPay."""
+    partners = (
+        Partner.objects.filter(
+            max_order_amount_uzs__gte=amount_uzs,
+            is_blocked=False,
+            is_frozen=False,
+            deleted_at__isnull=True,
+        )
+        .prefetch_related("wallets")
+        .order_by("id")
+    )
+    for partner in partners:
         needed = cost_usdt + _reserved_usdt(partner, user)
         for wallet in partner.wallets.all():
-            if time.monotonic() >= deadline:
-                return None
-            balance = wallet_balance(wallet.address)
-            if balance is not None and balance >= needed:
+            if _covers(wallet.address, needed):
                 return Assignment(partner, partner.commission_for(product))
     return None
 
 
 def route_order(*, user, product: str, amount_fiat, fiat_currency: str, cost_usdt) -> Assignment | None:
-    """First partner (by id) whose limit covers the order and whose wallet can pay for it."""
+    """Suitable partner first (Stars/Premium, UZS, limit and wallet). Otherwise main StarPay."""
     try:
         amount = Decimal(str(amount_fiat))
         cost = Decimal(str(cost_usdt))

@@ -136,10 +136,13 @@ def _execute_premium_redeem_locked(grant_id: str) -> dict[str, Any]:
     from . import fragment_client
 
     try:
-        result = fragment_client.purchase_premium(
-            username=recipient,
-            months=int(grant.premium_months or 0),
-        )
+        from .partner_signer import main_wallet
+
+        with main_wallet():
+            result = fragment_client.purchase_premium(
+                username=recipient,
+                months=int(grant.premium_months or 0),
+            )
     except ClientError as exc:
         if exc.code in _RETRYABLE_FRAGMENT_CODES:
             logger.warning("premium_redeem_retry id=%s code=%s", grant_id, exc.code)

@@ -124,8 +124,10 @@ ensure_caddy_on_app_network() {
     echo "[vps-deploy] skip caddy network connect — backend not running yet" >&2
     return 0
   fi
+  # Never admin_net: Console's container is also aliased `backend` there, so Caddy
+  # would proxy market.jumabaev.com at the wrong app (HTTP 400 DisallowedHost).
   app_net="$(docker inspect "${backend_name}" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' 2>/dev/null \
-    | grep -v '^web-proxy$' | head -1 || true)"
+    | grep -v -E '^(web-proxy|admin_net)$' | head -1 || true)"
   if [[ -n "${app_net}" ]]; then
     echo "[vps-deploy] ensure starpay-caddy on ${app_net}"
     docker network connect "${app_net}" starpay-caddy 2>/dev/null || true

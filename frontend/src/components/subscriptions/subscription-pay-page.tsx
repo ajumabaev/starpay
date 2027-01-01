@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { PageContainer } from "@/components/layout/page-section";
 import { PayCheckoutLayout } from "@/components/orders/pay-checkout-layout";
 import { PaymentCard } from "@/components/orders/payment-card";
@@ -52,10 +53,7 @@ export function SubscriptionPayPage() {
   });
 
   useEffect(() => {
-    if (!orderId || isNotFoundError(error)) {
-      router.replace("/profile");
-      return;
-    }
+    if (!orderId || isNotFoundError(error)) return;
     if (error && !order) showApiErrorToast(error, locale);
   }, [error, locale, order, orderId, router]);
 
@@ -89,6 +87,8 @@ export function SubscriptionPayPage() {
   const copyAmount = () => {
     copyWithFeedback(String(amountToPay).replace(/[\s,]/g, ""), t.amountCopied, t.actionFailed);
   };
+
+  if (!orderId || isNotFoundError(error)) return <NotFoundView />;
 
   return (
     <PageContainer className="flex justify-center flex-col gap-[var(--space-section)]">

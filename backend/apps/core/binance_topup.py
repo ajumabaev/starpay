@@ -113,6 +113,22 @@ def _mark_healthy() -> None:
     cache.set(HEALTHY_KEY, "1", timeout=HEALTHY_SKIP_SEC)
 
 
+def _is_partner_address(address: str) -> bool:
+    """True when this TON address belongs to any partner wallet."""
+    from . import ton_chain
+    from .models import PartnerWallet
+
+    wanted = (address or "").strip()
+    if not wanted:
+        return False
+    raw = ton_chain.normalize_address(wanted)
+    for stored in PartnerWallet.objects.values_list("address", flat=True).iterator():
+        other = (stored or "").strip()
+        if other == wanted or (raw and ton_chain.normalize_address(other) == raw):
+            return True
+    return False
+
+
 def enqueue_binance_usdt_topup(
     *,
     urgent: bool = False,
@@ -132,8 +148,10 @@ def enqueue_binance_usdt_topup(
         return False
     from .tasks import maybe_binance_usdt_topup_task
 
-    wallet = Wallet.objects.only("binance_topup_enabled").order_by("id").first()
+    wallet = Wallet.objects.only("binance_topup_enabled", "address").order_by("id").first()
     if wallet is None or not wallet.binance_topup_enabled:
+        return False
+    if _is_partner_address(wallet.address):
         return False
     need = _dec(need_usdt)
     if need > 0:
@@ -195,10 +213,11 @@ def _fail(
 
 
 def _fragment_usdt() -> Decimal:
-    """Fresh on-chain USDT; raises ``FRAGMENT_BALANCE_UNKNOWN`` instead of a guessed 0."""
-    from . import fragment_client
+    """Fresh on-chain USDT of the main wallet, never a partner wallet."""
+    from . import fragment_client, partner_signer
 
-    balances = fragment_client.get_wallet_balances()
+    with partner_signer.main_wallet():
+        balances = fragment_client.get_wallet_balances()
     if not fragment_client.usdt_balance_reliable(balances):
         raise ClientError(
             "FRAGMENT_BALANCE_UNKNOWN",
@@ -386,8 +405,11 @@ def _shrink_net_to_fit_spot(
 
 
 def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False) -> dict[str, Any]:
-    """Withdraw a USDT chunk from Binance to the Fragment TON wallet if needed."""
-    from . import binance_client
+    """Withdraw a USDT chunk from Binance to the main Fragment wallet if needed."""
+    from . import binance_client, partner_signer
+
+    if partner_signer.current() is not None:
+        return {"ok": False, "reason": "partner_wallet"}
 
     wallet = Wallet.objects.order_by("id").first()
     if wallet is None:
@@ -415,6 +437,8 @@ def maybe_topup_fragment_usdt(*, force: bool = False, pending_only: bool = False
     address = (wallet.address or "").strip()
     if not address:
         return _fail(wallet, "no_address", "Fragment TON wallet address is missing")
+    if _is_partner_address(address):
+        return _fail(wallet, "partner_wallet", "Binance top-up never funds a partner wallet")
 
     try:
         validate_topup_amounts(

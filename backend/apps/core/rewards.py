@@ -872,10 +872,13 @@ def _execute_crypto_operation_locked(operation_id: str) -> dict[str, Any]:
 
     try:
         if not external_id:
-            result = fragment_client.purchase_stars(
-                username=op.destination_address,
-                quantity=int(op.amount),
-            )
+            from .partner_signer import main_wallet
+
+            with main_wallet():
+                result = fragment_client.purchase_stars(
+                    username=op.destination_address,
+                    quantity=int(op.amount),
+                )
             external_id = (result.get("transaction_id") or "").strip()
             if external_id:
                 CryptoOperation.objects.filter(id=op.id).update(

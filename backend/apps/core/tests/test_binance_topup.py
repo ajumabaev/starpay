@@ -389,3 +389,28 @@ class BinanceTopupTests(TestCase):
         self.assertEqual(result["reason"], "funded")
         self.assertTrue(cache.get(HEALTHY_KEY))
         withdraw.assert_not_called()
+
+    def test_partner_context_never_withdraws(self):
+        from apps.core import partner_signer
+
+        token = partner_signer._SIGNER.set(object())
+        try:
+            with patch("apps.core.binance_client.withdraw_usdt_ton") as withdraw:
+                result = maybe_topup_fragment_usdt(force=True)
+        finally:
+            partner_signer._SIGNER.reset(token)
+        self.assertEqual(result["reason"], "partner_wallet")
+        withdraw.assert_not_called()
+
+    def test_partner_address_is_never_the_binance_destination(self):
+        from apps.core.models import Partner
+
+        address = "0:" + "ab" * 32
+        self.wallet.address = address
+        self.wallet.save(update_fields=["address"])
+        partner = Partner.objects.create(external_id="binance-guard")
+        partner.wallets.create(address=address)
+        with patch("apps.core.binance_client.withdraw_usdt_ton") as withdraw:
+            result = maybe_topup_fragment_usdt(force=True)
+        self.assertEqual(result["reason"], "partner_wallet")
+        withdraw.assert_not_called()

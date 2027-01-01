@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { PageContainer } from "@/components/layout/page-section";
 import { SuccessPageSkeleton } from "@/components/ui/skeleton";
 import { StarsCryptoAmount } from "@/components/ui/stars-amount";
@@ -59,10 +60,7 @@ export default function OrderSuccessPage() {
   });
 
   useEffect(() => {
-    if (!orderId || isNotFoundError(error)) {
-      router.replace("/shop");
-      return;
-    }
+    if (!orderId || isNotFoundError(error)) return;
     if (error && !order) showApiErrorToast(error, locale);
   }, [error, locale, order, orderId, router]);
 
@@ -97,6 +95,8 @@ export default function OrderSuccessPage() {
   const copy = (value: string) => {
     copyWithFeedback(value, t.copied, t.actionFailed);
   };
+
+  if (!orderId || isNotFoundError(error)) return <NotFoundView />;
 
   return (
     <PageContainer maxWidth="buy-form" className="flex-1 flex justify-center flex-col gap-[var(--space-section)]">

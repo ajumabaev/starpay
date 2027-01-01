@@ -5,13 +5,13 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { PageContainer } from "@/components/layout/page-section";
+import { NotFoundView } from "@/components/not-found-view";
 import { LeaderboardMetricRow } from "@/components/home/leaderboard-metric-row";
 import { GiveawayEntryBottomDock } from "@/components/tasks/giveaway-entry-bottom-dock";
 import { GiveawayEntryPanel } from "@/components/tasks/giveaway-entry-panel";
 import { GiveawayPrizesSectionHeader } from "@/components/tasks/giveaway-prizes-section-header";
 import { GiveawayPrizeTile } from "@/components/tasks/giveaway-prize-tile";
 import { CatalogMediaImage } from "@/components/ui/catalog-media-image";
-import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { formatDateTimeShortMonth } from "@/lib/datetime";
@@ -27,6 +27,7 @@ import {
 import { useGiveawayEnter } from "@/lib/hooks/use-giveaway-enter";
 import { useGiveawayDetail } from "@/lib/hooks/use-giveaway-detail";
 import { useGiveawayTickets } from "@/lib/hooks/use-giveaway-tickets";
+import { isNotFoundError } from "@/lib/api-errors";
 import { dictionaries } from "@/lib/i18n";
 import { formatInteger } from "@/lib/numbers";
 
@@ -107,8 +108,7 @@ function SectionShowAllButton({ label, onClick }: { label: string; onClick: () =
 }
 
 export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
-  const router = useLocalizedRouter();
-  const { locale, user } = useAuth();
+  const { locale, user, sessionRestorePending } = useAuth();
   const t = dictionaries[locale];
   const detailQuery = useGiveawayDetail(giveawayId, Boolean(user));
   const ticketsQuery = useGiveawayTickets(Boolean(user));
@@ -203,7 +203,8 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
     return sortGiveawayWinnersByDrawOrder(rows);
   }, [detail?.winners]);
 
-  if (detailQuery.loading && !detail) {
+  if (!giveawayId || isNotFoundError(detailQuery.error)) return <NotFoundView />;
+  if (sessionRestorePending || (Boolean(user) && detailQuery.loading && !detail)) {
     return (
       <PageContainer className="flex flex-col gap-3">
         <Skeleton className="h-24 w-full rounded-[16px]" />
@@ -214,20 +215,7 @@ export function GiveawayDetailPage({ giveawayId }: { giveawayId: string }) {
     );
   }
 
-  if (!detail) {
-    return (
-      <PageContainer className="flex flex-col gap-3 py-8 text-center text-sm text-muted-foreground">
-        <p>{t.tasksEmptyGiveaways}</p>
-        <button
-          type="button"
-          className="text-primary underline"
-          onClick={() => router.push("/tasks/giveaways")}
-        >
-          {t.tasksTabGiveaways}
-        </button>
-      </PageContainer>
-    );
-  }
+  if (!detail) return <NotFoundView />;
 
   const completedAtLabel = formatDateTimeShortMonth(detail.ends_at, locale, user?.timezone);
 

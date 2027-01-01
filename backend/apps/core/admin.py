@@ -2956,7 +2956,34 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "assigned_partner":
             kwargs["empty_label"] = "StarPay"
+            kwargs["queryset"] = self._suitable_partners(request)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def _suitable_partners(self, request):
+        """Partners that can take this order. StarPay stays the empty choice."""
+        from .models import Partner
+
+        active = Partner.objects.filter(
+            is_blocked=False,
+            is_frozen=False,
+            deleted_at__isnull=True,
+            max_order_amount_uzs__isnull=False,
+        )
+        match = getattr(request, "resolver_match", None)
+        object_id = match.kwargs.get("object_id") if match else None
+        order = BuyOrder.objects.filter(pk=object_id).select_related("asset").first() if object_id else None
+        if order is None:
+            return active
+        from .order_notify import catalog_product_type
+
+        product = catalog_product_type(order)
+        suitable = Partner.objects.none()
+        currency = (order.fiat_currency or "").upper()
+        if product in {"stars", "premium"} and currency == "UZS" and order.amount_fiat is not None:
+            suitable = active.filter(max_order_amount_uzs__gte=order.amount_fiat)
+        if order.assigned_partner_id:
+            suitable = (suitable | Partner.objects.filter(pk=order.assigned_partner_id)).distinct()
+        return suitable
 
     def save_model(self, request, obj, form, change):
         # Never write the whole row: fulfilment workers update it concurrently.

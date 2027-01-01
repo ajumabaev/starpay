@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { PageContainer } from "@/components/layout/page-section";
 import { PayCheckoutLayout } from "@/components/orders/pay-checkout-layout";
 import { PaymentCard } from "@/components/orders/payment-card";
@@ -71,10 +72,7 @@ export default function BalanceTopupPayPage() {
   usePaymentExpiryReload(balanceTopupPaymentExpiresAt(op), reload, Boolean(opId && isBalanceTopupAwaitingPayment(op)));
 
   useEffect(() => {
-    if (!opId || isNotFoundError(error)) {
-      router.replace("/balance");
-      return;
-    }
+    if (!opId || isNotFoundError(error)) return;
     if (error && !op) showApiErrorToast(error, locale);
   }, [error, locale, op, opId, router]);
 
@@ -135,6 +133,8 @@ export default function BalanceTopupPayPage() {
     disabled: !card?.number,
     onClick: copyCard,
   });
+
+  if (!opId || isNotFoundError(error)) return <NotFoundView />;
 
   return (
     <PageContainer className="flex flex-col justify-center gap-[var(--space-section)]">

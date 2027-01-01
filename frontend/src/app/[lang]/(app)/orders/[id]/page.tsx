@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { useLocalizedRouter } from "@/components/ui/localized-link";
 import { apiFetch } from "@/lib/api";
 import { isNotFoundError, showApiErrorToast } from "@/lib/api-errors";
@@ -33,10 +34,7 @@ export default function OrderDetailRedirectPage() {
   );
 
   useEffect(() => {
-    if (!orderId || isNotFoundError(error)) {
-      router.replace("/shop");
-      return;
-    }
+    if (!orderId || isNotFoundError(error)) return;
     if (error) {
       router.replace("/shop");
       return;
@@ -66,5 +64,6 @@ export default function OrderDetailRedirectPage() {
     router.replace("/orders/all");
   }, [error, locale, order, orderId, paymentMethods, router]);
 
+  if (!orderId || isNotFoundError(error)) return <NotFoundView />;
   return null;
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useParams } from "next/navigation";
 
 import { useAuth } from "@/components/auth-provider";
+import { NotFoundView } from "@/components/not-found-view";
 import { GiftAnimation } from "@/components/gifts/gift-animation";
 import { DesktopInlineCta } from "@/components/layout/desktop-inline-cta";
 import { PageContainer } from "@/components/layout/page-section";
@@ -116,15 +117,6 @@ export default function GiftDetailPage() {
     return () => ro.disconnect();
   }, [Boolean(gift)]);
 
-  useEffect(() => {
-    if (!giftId || isNotFoundError(error) || (!loading && !gift && error)) {
-      router.replace("/shop");
-      return;
-    }
-    if (!loading && !gift && !error) {
-      router.replace("/shop");
-    }
-  }, [error, gift, giftId, loading, router]);
 
   const title = giftDisplayTitle(gift, locale);
   usePageHeaderTitle(gift ? title : null, { loading: Boolean(giftId) && !gift && loading });
@@ -200,9 +192,7 @@ export default function GiftDetailPage() {
     );
   }
 
-  if (!gift) {
-    return null;
-  }
+  if (!gift) return <NotFoundView />;
 
   return (
     <PageContainer className="flex flex-col gap-4 !px-0 !py-0 lg:grid lg:grid-cols-2 lg:items-center lg:gap-6 lg:!px-[var(--space-page-x)] lg:!py-[var(--space-page-y)]">

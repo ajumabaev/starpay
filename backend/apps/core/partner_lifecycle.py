@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import httpx
 from django.conf import settings
 from django.db import transaction
@@ -11,6 +13,8 @@ from django.utils.translation import gettext_lazy as _
 from .exceptions import ClientError
 from .locks import try_named_lock
 from .models import BuyOrder, OnChainTransfer, Partner
+
+logger = logging.getLogger(__name__)
 
 CONSOLE_ERRORS = {
     "PHONE_TAKEN": _("This login is already in use."),
@@ -119,6 +123,14 @@ def handoff_orders(partner: Partner) -> dict:
         if outcome:
             result[outcome] += 1
     return result
+
+
+def safe_handoff(order_id) -> None:
+    """Handoff must not stop StarPay fulfillment when partner data is unhealthy."""
+    try:
+        handoff_if_inactive(order_id, schedule=False)
+    except Exception:
+        logger.exception("partner_handoff_skipped order=%s", order_id)
 
 
 def handoff_if_inactive(order_id, *, schedule: bool = True) -> str | None:

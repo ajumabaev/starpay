@@ -203,6 +203,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.core.tasks.refresh_fx_rates",
         "schedule": 3600.0,
     },
+    "refresh-partner-balances-every-30-sec": {
+        "task": "apps.core.tasks.refresh_partner_balances_task",
+        "schedule": 30.0,
+    },
     "expire-subscriptions-hourly": {
         "task": "apps.core.tasks.expire_subscriptions_task",
         "schedule": 3600.0,

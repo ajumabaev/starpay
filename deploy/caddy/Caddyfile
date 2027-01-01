@@ -61,7 +61,9 @@
 		# Clickjacking protection for admin/API — not used inside Telegram WebView.
 		header X-Frame-Options "SAMEORIGIN"
 		header @noindex X-Robots-Tag "noindex, nofollow"
-		reverse_proxy backend:8000 {
+		# Container name, not the service alias `backend`: that alias also exists
+		# on admin_net for Console, and Docker DNS then sends the public site there.
+		reverse_proxy starpay-backend-1:8000 {
 			header_up Host {host}
 			header_up X-Real-IP {client_ip}
 			header_up X-Forwarded-For {client_ip}
@@ -81,7 +83,7 @@
 		# Mini App UI: must be embeddable in Telegram WebView (incl. AyuGram iframe).
 		# SAMEORIGIN breaks cross-origin/null-origin parents — see wallet.ton.org / getgems.
 		header -X-Frame-Options
-		reverse_proxy frontend:3000 {
+		reverse_proxy starpay-frontend-1:3000 {
 			header_up Host {host}
 			header_up X-Real-IP {client_ip}
 			header_up X-Forwarded-For {client_ip}
