@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.admin import TabularInline
 from unfold.widgets import (
-    UnfoldAdminPasswordInput,
+    UnfoldAdminPasswordWidget,
     UnfoldAdminTextInputWidget,
     UnfoldBooleanWidget,
 )
@@ -60,7 +60,7 @@ class PartnerTelegramAccountInline(ReadOnlyMixin, TabularInline):
 class PartnerForm(forms.ModelForm):
     login = forms.CharField(label=_("Login (phone)"), max_length=20, required=False, widget=UnfoldAdminTextInputWidget)
     new_password = forms.CharField(
-        label=_("New password"), required=False, strip=True, widget=UnfoldAdminPasswordInput(render_value=False)
+        label=_("New password"), required=False, strip=True, widget=UnfoldAdminPasswordWidget(render_value=False)
     )
     blocked = forms.BooleanField(label=_("Blocked"), required=False, widget=UnfoldBooleanWidget)
     frozen = forms.BooleanField(label=_("Frozen (read-only)"), required=False, widget=UnfoldBooleanWidget)
