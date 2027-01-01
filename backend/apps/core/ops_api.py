@@ -17,6 +17,7 @@ from .ops_internal import (
     list_customers,
     list_orders,
     ops_stats,
+    pay_debt,
     run_order_action,
 )
 from . import ops_settings
@@ -67,8 +68,12 @@ def bot_photo(request):
 
 @router.get("/stats")
 def stats(request):
-    require_ops_token(request)
-    return ops_stats()
+    return ops_stats(_partner(request))
+
+
+@router.post("/debt/pay")
+def debt_pay(request):
+    return pay_debt(_partner(request))
 
 
 @router.get("/events")
@@ -104,38 +109,29 @@ def events(request):
 
 @router.get("/orders")
 def orders(request, limit: int = 20, offset: int = 0, q: str = "", status: str = "", days: int = 0, client_id: int = 0):
-    require_ops_token(request)
-    return list_orders(limit=limit, offset=offset, q=q, status=status, days=days, client_id=client_id)
+    return list_orders(
+        _partner(request), limit=limit, offset=offset, q=q, status=status, days=days, client_id=client_id
+    )
 
 
 @router.get("/orders/{order_id}")
 def order_detail(request, order_id: str):
-    require_ops_token(request)
-    return get_order(order_id)
+    return get_order(_partner(request), order_id)
 
 
 @router.post("/orders/{order_id}/process")
 def order_process(request, order_id: str):
-    require_ops_token(request)
-    return run_order_action(order_id, "process")
-
-
-@router.post("/orders/{order_id}/complete")
-def order_complete(request, order_id: str):
-    require_ops_token(request)
-    return run_order_action(order_id, "complete")
+    return run_order_action(_partner(request), order_id, "process")
 
 
 @router.post("/orders/{order_id}/freeze")
 def order_freeze(request, order_id: str, payload: FreezeIn):
-    require_ops_token(request)
-    return run_order_action(order_id, "freeze", reason=(payload.reason or "")[:255])
+    return run_order_action(_partner(request), order_id, "freeze", reason=payload.reason)
 
 
 @router.post("/orders/{order_id}/unfreeze")
 def order_unfreeze(request, order_id: str):
-    require_ops_token(request)
-    return run_order_action(order_id, "unfreeze")
+    return run_order_action(_partner(request), order_id, "unfreeze")
 
 
 @router.get("/customers")
@@ -150,14 +146,10 @@ def customer_detail(request, customer_id: int):
     return get_customer(customer_id)
 
 
-class PaymentIn(Schema):
+class CardIn(Schema):
     card_number: str
     holder_first_name: str
     holder_last_name: str
-    brand: str = ""
-
-
-class PaymentBrandIn(Schema):
     brand: str = "humo"
 
 
@@ -166,7 +158,6 @@ class NotifyIn(Schema):
 
 
 class WalletIn(Schema):
-    clear: bool = False
     mnemonic: str = ""
     version: str = ""
     address: str = ""
@@ -209,104 +200,105 @@ class PasswordIn(Schema):
     roles: list[str] = []
 
 
+def _partner(request):
+    require_ops_token(request)
+    partner = ops_settings.get_partner(request.headers.get("X-Partner-Id", ""))
+    if partner.deleted_at or partner.is_blocked:
+        raise ClientError("PARTNER_BLOCKED", "Partner account is blocked", 403)
+    if partner.is_frozen and request.method != "GET":
+        raise ClientError("PARTNER_FROZEN", "Partner account is read-only", 403)
+    return partner
+
+
 @router.get("/settings")
 def settings_read(request):
-    require_ops_token(request)
-    return ops_settings.read_settings()
+    return ops_settings.partner_settings(_partner(request))
 
 
-@router.post("/settings/payment")
-def settings_payment(request, payload: PaymentIn):
-    require_ops_token(request)
-    return ops_settings.save_payment(payload.model_dump())
+@router.post("/settings/cards")
+def settings_card_add(request, payload: CardIn):
+    return ops_settings.partner_add_card(_partner(request), payload.model_dump())
 
 
-@router.post("/settings/payment-brand")
-def settings_payment_brand(request, payload: PaymentBrandIn):
-    require_ops_token(request)
-    return ops_settings.save_payment_brand(payload.model_dump())
+@router.post("/settings/cards/remove")
+def settings_card_remove(request, payload: AccountIdIn):
+    return ops_settings.partner_remove_card(_partner(request), payload.id)
+
+
+@router.post("/settings/wallets")
+def settings_wallet_add(request, payload: WalletIn):
+    return ops_settings.partner_add_wallet(_partner(request), payload.model_dump())
+
+
+@router.post("/settings/wallets/remove")
+def settings_wallet_remove(request, payload: AccountIdIn):
+    return ops_settings.partner_remove_wallet(_partner(request), payload.id)
 
 
 @router.post("/settings/notify")
 def settings_notify(request, payload: NotifyIn):
-    require_ops_token(request)
-    return ops_settings.save_notify(payload.notify_telegram)
+    return ops_settings.partner_save_notify(_partner(request), payload.notify_telegram)
 
 
 @router.post("/settings/notify/check")
 def settings_notify_check(request, payload: NotifyIn):
-    require_ops_token(request)
-    return ops_settings.check_notify(payload.notify_telegram)
-
-
-@router.post("/settings/wallet")
-def settings_wallet(request, payload: WalletIn):
-    require_ops_token(request)
-    body = None if payload.clear else payload.model_dump()
-    return ops_settings.save_wallet(body)
+    return ops_settings.partner_check_notify(_partner(request), payload.notify_telegram)
 
 
 @router.post("/settings/accounts")
 def settings_accounts(request, payload: AccountsIn):
-    require_ops_token(request)
-    return ops_settings.apply_accounts([item.model_dump() for item in payload.accounts])
+    return ops_settings.partner_save_accounts(_partner(request), [item.model_dump() for item in payload.accounts])
 
 
 @router.post("/settings/accounts/remove")
 def settings_accounts_remove(request, payload: AccountIdIn):
-    require_ops_token(request)
-    return ops_settings.remove_account(payload.id)
+    return ops_settings.partner_remove_account(_partner(request), payload.id)
 
 
 @router.post("/telegram/code")
 def telegram_code(request, payload: PhoneIn):
-    require_ops_token(request)
-    return ops_settings.send_code(payload.phone, payload.roles)
+    return ops_settings.partner_send_code(_partner(request), payload.phone, payload.roles)
 
 
 @router.post("/telegram/confirm")
 def telegram_confirm(request, payload: CodeIn):
-    require_ops_token(request)
-    return ops_settings.confirm_code(payload.phone, payload.code, payload.roles)
+    return ops_settings.partner_confirm_code(_partner(request), payload.phone, payload.code, payload.roles)
 
 
 @router.post("/telegram/password")
 def telegram_password(request, payload: PasswordIn):
-    require_ops_token(request)
-    return ops_settings.confirm_password(payload.phone, payload.password, payload.roles)
+    return ops_settings.partner_confirm_password(_partner(request), payload.phone, payload.password, payload.roles)
 
 
 @router.post("/telegram/check")
 def telegram_check(request, payload: PhoneIn):
-    require_ops_token(request)
-    return ops_settings.check_account(payload.phone, payload.id)
+    return ops_settings.partner_check_account(_partner(request), payload.id)
 
 
 @router.post("/telegram/logout")
 def telegram_logout(request, payload: PhoneIn):
-    require_ops_token(request)
-    return ops_settings.logout_account(payload.phone, payload.id)
+    return ops_settings.partner_logout(_partner(request), payload.id)
 
 
 @router.post("/telegram/fragment/login")
 def telegram_fragment_login(request, payload: PhoneIn):
-    require_ops_token(request)
-    return ops_settings.fragment_login(payload.phone, payload.id)
+    _partner(request)
+    ops_settings.partner_unavailable()
 
 
 @router.post("/telegram/fragment/check")
 def telegram_fragment_check(request, payload: PhoneIn):
-    require_ops_token(request)
-    return ops_settings.fragment_check(payload.phone, payload.id)
+    _partner(request)
+    ops_settings.partner_unavailable()
 
 
 @router.post("/telegram/fragment/logout")
 def telegram_fragment_logout(request, payload: PhoneIn):
-    require_ops_token(request)
-    return ops_settings.fragment_logout(payload.phone, payload.id)
+    _partner(request)
+    ops_settings.partner_unavailable()
 
 
 @router.post("/telegram/monitor")
 def telegram_monitor(request, payload: MonitorIn):
-    require_ops_token(request)
-    return ops_settings.set_monitor(payload.phone, payload.id, enabled=payload.enabled)
+    _partner(request)
+    ops_settings.partner_unavailable()

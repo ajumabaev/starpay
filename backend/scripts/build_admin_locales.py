@@ -83,6 +83,7 @@ translations = {
         "Apply": "Применить",
         "Cancel": "Отмена",
         "User": "Клиент",
+        "Buyer": "Покупатель",
     },
     "uz": {
         "Dashboard": "Boshqaruv paneli",
@@ -164,6 +165,7 @@ translations = {
         "Apply": "Qo'llash",
         "Cancel": "Bekor qilish",
         "User": "Mijoz",
+        "Buyer": "Xaridor",
     },
 }
 
@@ -1630,6 +1632,40 @@ translations["uz"].update(
     }
 )
 
+
+# Partner settings admin
+translations["ru"].update(
+    {
+        "Partner": "Партнёр",
+        "Partners": "Партнёры",
+        "Partner ID": "ID партнёра",
+        "Notification username": "Юзернейм для уведомлений",
+        "Partner card": "Карта партнёра",
+        "Partner cards": "Карты партнёра",
+        "Partner wallet": "Кошелёк партнёра",
+        "Partner wallets": "Кошельки партнёра",
+        "Partner Telegram account": "Telegram-аккаунт партнёра",
+        "Partner Telegram accounts": "Telegram-аккаунты партнёра",
+        "Card number": "Номер карты",
+        "Phone": "Телефон",
+    }
+)
+translations["uz"].update(
+    {
+        "Partner": "Hamkor",
+        "Partners": "Hamkorlar",
+        "Partner ID": "Hamkor ID",
+        "Notification username": "Bildirishnoma username",
+        "Partner card": "Hamkor kartasi",
+        "Partner cards": "Hamkor kartalari",
+        "Partner wallet": "Hamkor hamyoni",
+        "Partner wallets": "Hamkor hamyonlari",
+        "Partner Telegram account": "Hamkor Telegram akkaunti",
+        "Partner Telegram accounts": "Hamkor Telegram akkauntlari",
+        "Card number": "Karta raqami",
+        "Phone": "Telefon",
+    }
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCALE_ROOT = ROOT / "locale"

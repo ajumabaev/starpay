@@ -288,6 +288,7 @@ def create_subscription_order(
     for _ in range(PAYMENT_SUFFIX_MAX + 1):
         amount_to_pay, payment_id = _assign_unique_amount_to_pay(
             base_uzs=base_uzs,
+            card=card,
             used_amounts=used_amounts,
         )
         try:

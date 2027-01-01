@@ -118,12 +118,10 @@ export default function WithdrawFormPage() {
     !loading &&
     !amountError;
 
-  const amountPlaceholder = t.starsPlaceholder
-    .replace("{min}", formatInteger(minWithdraw > 0 ? Math.floor(minWithdraw) : 1))
-    .replace(
-      "{max}",
-      formatInteger(Math.floor(maxFillable > 0 ? maxFillable : maxWithdraw || available || 0)),
-    );
+  const amountPlaceholder = t.withdrawAmountPlaceholder.replace(
+    "{min}",
+    formatInteger(minWithdraw > 0 ? Math.floor(minWithdraw) : 1),
+  );
 
   const setMax = () => {
     if (!canUseMax) return;

@@ -2079,6 +2079,9 @@ msgstr "Number"
 msgid "Client"
 msgstr "Client"
 
+msgid "Buyer"
+msgstr "Buyer"
+
 msgid "Date"
 msgstr "Date"
 
@@ -2402,3 +2405,82 @@ msgstr "running"
 
 msgid "stopped"
 msgstr "stopped"
+
+msgid "Partner"
+msgstr "Partner"
+
+msgid "Partners"
+msgstr "Partners"
+
+msgid "Partner ID"
+msgstr "Partner ID"
+
+msgid "Notification username"
+msgstr "Notification username"
+
+msgid "Partner card"
+msgstr "Partner card"
+
+msgid "Partner cards"
+msgstr "Partner cards"
+
+msgid "Partner wallet"
+msgstr "Partner wallet"
+
+msgid "Partner wallets"
+msgstr "Partner wallets"
+
+msgid "Partner Telegram account"
+msgstr "Partner Telegram account"
+
+msgid "Partner Telegram accounts"
+msgstr "Partner Telegram accounts"
+
+msgid "Partner name"
+msgstr "Partner name"
+
+msgid "Login (phone)"
+msgstr "Login (phone)"
+
+msgid "Frozen (read-only)"
+msgstr "Frozen (read-only)"
+
+msgid "Deleted at"
+msgstr "Deleted at"
+
+msgid "New password"
+msgstr "New password"
+
+msgid "Delete partner account (cannot be undone)"
+msgstr "Delete partner account (cannot be undone)"
+
+msgid "Login and password are required."
+msgstr "Login and password are required."
+
+#, python-format
+msgid "%(count)s orders stay with the partner until their payout is verified."
+msgstr "%(count)s orders stay with the partner until their payout is verified."
+
+msgid "This partner cannot receive orders."
+msgstr "This partner cannot receive orders."
+
+msgid "This login is already in use."
+msgstr "This login is already in use."
+
+msgid "Enter a complete Uzbekistan phone number."
+msgstr "Enter a complete Uzbekistan phone number."
+
+msgid "Password must be at least 8 characters."
+msgstr "Password must be at least 8 characters."
+
+msgid "This console account is not a partner."
+msgstr "This console account is not a partner."
+
+msgid "Console account was not found."
+msgstr "Console account was not found."
+
+msgid "Console is unavailable. Try again."
+msgstr "Console is unavailable. Try again."
+
+msgid "Console rejected the request."
+msgstr "Console rejected the request."

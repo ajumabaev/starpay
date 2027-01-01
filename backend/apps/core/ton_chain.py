@@ -46,11 +46,17 @@ def _toncenter_headers() -> dict[str, str]:
     return headers
 
 
-def _get_json(url: str, *, headers: dict[str, str], params: dict[str, Any] | None = None) -> dict:
+def _get_json(
+    url: str,
+    *,
+    headers: dict[str, str],
+    params: dict[str, Any] | None = None,
+    timeout: float = HTTP_TIMEOUT_SEC,
+) -> dict:
     from .outbound_proxy import direct_httpx_client
 
     try:
-        with direct_httpx_client(timeout=HTTP_TIMEOUT_SEC, headers=headers) as http:
+        with direct_httpx_client(timeout=timeout, headers=headers) as http:
             response = http.get(url, params=params)
     except Exception as exc:  # noqa: BLE001
         raise ChainUnavailable(f"{url}: {exc}") from exc
@@ -136,9 +142,11 @@ def _units_to_usdt(raw: Any) -> Decimal:
         raise ChainUnavailable(f"bad jetton balance {raw!r}") from exc
 
 
-def tonapi_usdt_balance(owner: str) -> Decimal:
+def tonapi_usdt_balance(owner: str, *, timeout: float = HTTP_TIMEOUT_SEC) -> Decimal:
     """Official USDT balance via TonAPI. 0 when the wallet holds no USDT jetton."""
-    payload = _get_json(f"{TONAPI_BASE}/accounts/{owner}/jettons", headers=_tonapi_headers())
+    payload = _get_json(
+        f"{TONAPI_BASE}/accounts/{owner}/jettons", headers=_tonapi_headers(), timeout=timeout
+    )
     balances = payload.get("balances")
     if not isinstance(balances, list):
         raise ChainUnavailable("tonapi jettons: no balances list")
@@ -156,12 +164,13 @@ def tonapi_usdt_balance(owner: str) -> Decimal:
     return Decimal("0")
 
 
-def toncenter_usdt_balance(owner: str) -> Decimal:
+def toncenter_usdt_balance(owner: str, *, timeout: float = HTTP_TIMEOUT_SEC) -> Decimal:
     """Official USDT balance via toncenter v3 — independent of TonAPI."""
     payload = _get_json(
         f"{TONCENTER_BASE}/jetton/wallets",
         headers=_toncenter_headers(),
         params={"owner_address": owner, "jetton_address": USDT_JETTON_MASTER_RAW, "limit": 1},
+        timeout=timeout,
     )
     wallets = payload.get("jetton_wallets")
     if not isinstance(wallets, list):

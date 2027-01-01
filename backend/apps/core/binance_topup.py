@@ -126,6 +126,10 @@ def enqueue_binance_usdt_topup(
     ``need_usdt``: order cost that failed payment_methods — raise effective threshold
     so we do not mark healthy while Fragment still cannot cover the order.
     """
+    from . import partner_signer
+
+    if partner_signer.current() is not None:  # partner spend never refills StarPay
+        return False
     from .tasks import maybe_binance_usdt_topup_task
 
     wallet = Wallet.objects.only("binance_topup_enabled").order_by("id").first()

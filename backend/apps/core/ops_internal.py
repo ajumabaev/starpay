@@ -16,8 +16,10 @@ from zoneinfo import ZoneInfo
 from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 
+from . import partner_debt
 from .exceptions import ClientError
-from .models import BuyOrder, User
+from .models import BuyOrder, Partner, User
+from .risk.freeze_policy import FREEZE_SOURCE_PARTNER, partner_can_unfreeze
 
 OPS_TZ = ZoneInfo("Asia/Tashkent")
 IN_PROGRESS = (
@@ -29,6 +31,10 @@ IN_PROGRESS = (
     BuyOrder.STATUS_FROZEN,
 )
 PAGE_MAX = 100
+
+# Console visibility toggle (code-level, not exposed in admin UI).
+# When True, client/customer data is hidden from the console API.
+CONSOLE_HIDE_CLIENTS = True
 
 
 def money_str(value) -> str:
@@ -152,23 +158,32 @@ def serialize_order(order: BuyOrder, *, detail: bool = False) -> dict:
         "asset_symbol": order.asset.symbol if order.asset_id else "",
         "amount_crypto": crypto_str(order.amount_crypto),
         "counterparty": _counterparty(order),
-        "client_id": user.id,
-        "client_name": _client_name(user),
-        "client_first_name": (user.telegram_first_name or "").strip(),
-        "client_last_name": (user.telegram_last_name or "").strip(),
-        "client_photo": _photo_url(user),
-        "client_username": (user.telegram_username or "").strip().lstrip("@"),
         "created_at": _iso(order.created_at),
         "updated_at": _iso(order.updated_at),
     }
+    if order.status == BuyOrder.STATUS_FROZEN:
+        payload["freeze_code"] = order.freeze_code
+        payload["can_unfreeze"] = partner_can_unfreeze(order)
+    if not CONSOLE_HIDE_CLIENTS:
+        payload.update(
+            {
+                "client_id": user.id,
+                "client_name": _client_name(user),
+                "client_first_name": (user.telegram_first_name or "").strip(),
+                "client_last_name": (user.telegram_last_name or "").strip(),
+                "client_photo": _photo_url(user),
+                "client_username": (user.telegram_username or "").strip().lstrip("@"),
+            }
+        )
     if detail:
         payload.update(
             {
                 "paid_at": _iso(order.paid_at),
                 "completed_at": _iso(order.completed_at),
                 "failed_at": _iso(order.failed_at),
-                "failure_reason": order.failure_reason or "",
-                "freeze_reason": order.freeze_reason or "",
+                # Risk and staff notes stay inside StarPay; the console localizes freeze_code.
+                "failure_reason": "" if order.status == BuyOrder.STATUS_FROZEN else order.failure_reason or "",
+                "freeze_reason": order.freeze_reason if order.freeze_source == FREEZE_SOURCE_PARTNER else "",
                 "discount_fiat": _discount_fiat(order),
                 "gift": _gift_line(order),
             }
@@ -217,37 +232,26 @@ def _annotated_customers(qs):
     )
 
 
-def ops_stats() -> dict:
+def ops_stats(partner: Partner) -> dict:
+    """The partner's own orders only - never StarPay-wide figures."""
     start = _day_start()
-    base = BuyOrder.objects.exclude(status=BuyOrder.STATUS_QUOTE)
-    today = base.filter(created_at__gte=start)
+    base = _orders().filter(assigned_partner=partner)
     completed = base.filter(status=BuyOrder.STATUS_COMPLETED, completed_at__gte=start)
-    revenue = completed.aggregate(v=Sum("amount_fiat"))["v"] or Decimal("0")
-    people = User.objects.filter(is_superuser=False).exclude(telegram_id=None)
+    sales = completed.aggregate(v=Sum("amount_fiat"))["v"] or Decimal("0")
+    rates = {product: str(partner.commission_for(product)) for product in Partner.COMMISSION_PRODUCTS}
     return {
-        "orders_today": today.count(),
-        "revenue_today": money_str(revenue),
-        "revenue_currency": "UZS",
-        "in_progress": base.filter(status__in=IN_PROGRESS).count(),
+        "orders_today": base.filter(created_at__gte=start).count(),
         "completed_today": completed.count(),
-        "customers_today": people.filter(date_joined__gte=start).count(),
-        "visitors_today": people.filter(
-            Q(last_bot_interaction_at__gte=start) | Q(last_miniapp_at__gte=start)
-        ).count(),
-        **_project_presence(),
+        "in_progress": base.filter(status__in=IN_PROGRESS).count(),
+        "revenue_today": money_str(sales),
+        "revenue_currency": "UZS",
+        "commission": {"default": str(partner.commission_percent), **rates},
+        "debt": partner_debt.summary(partner),
     }
 
 
-def _project_presence() -> dict:
-    from .services import get_or_create_app_config
-
-    cfg = get_or_create_app_config()
-    username = (getattr(cfg, "bot_username", "") or "").strip().lstrip("@")
-    return {
-        "maintenance": bool(getattr(cfg, "maintenance_mode", False)),
-        "bot_username": username,
-    }
-
+def pay_debt(partner: Partner) -> dict:
+    return partner_debt.serialize_invoice(partner_debt.create_invoice(partner))
 
 def _search_orders(qs, q: str):
     text = (q or "").strip()
@@ -283,49 +287,60 @@ def _period_start(days: int):
     return (now - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def list_orders(*, limit: int, offset: int, q: str, status: str = "", days: int = 0, client_id: int = 0) -> dict:
+def list_orders(
+    partner: Partner,
+    *,
+    limit: int,
+    offset: int,
+    q: str,
+    status: str = "",
+    days: int = 0,
+    client_id: int = 0,
+) -> dict:
     limit, offset = _clamp(limit, offset)
-    qs = _search_orders(_orders(), q)
-    if client_id:
-        qs = qs.filter(user_id=int(client_id))
-    group = _ORDER_STATUS_GROUPS.get((status or "").strip())
-    if group:
-        qs = qs.filter(status__in=group)
-    start = _period_start(days)
-    if start is not None:
-        qs = qs.filter(created_at__gte=start)
-    qs = qs.order_by("-created_at", "-id")
-    total = qs.count()
-    items = [serialize_order(order) for order in qs[offset : offset + limit]]
-    return {"items": items, "total": total}
+    qs = _search_orders(_orders().filter(assigned_partner=partner), q)
+    if status:
+        qs = qs.filter(status__in=_ORDER_STATUS_GROUPS.get(status, (status,)))
+    since = _period_start(days)
+    if since is not None:
+        qs = qs.filter(created_at__gte=since)
+    if client_id and not CONSOLE_HIDE_CLIENTS:
+        qs = qs.filter(user_id=client_id)
+    rows = qs.order_by("-created_at")[offset : offset + limit]
+    return {"items": [serialize_order(row) for row in rows], "total": qs.count()}
 
 
-def get_order(order_id: str) -> dict:
+def _partner_order(partner: Partner, order_id: str) -> BuyOrder:
     try:
         parsed = uuid.UUID(order_id)
     except ValueError as exc:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404) from exc
-    order = _orders().filter(id=parsed).first()
+    order = _orders().filter(id=parsed, assigned_partner=partner).first()
     if order is None:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
-    return serialize_order(order, detail=True)
+    return order
 
 
-def run_order_action(order_id: str, action: str, *, reason: str = "") -> dict:
+def get_order(partner: Partner, order_id: str) -> dict:
+    return serialize_order(_partner_order(partner, order_id), detail=True)
+
+
+def run_order_action(partner: Partner, order_id: str, action: str, *, reason: str = "") -> dict:
     from .risk.freeze import admin_freeze_order, admin_unfreeze_order
-    from .services import admin_mark_order_complete, admin_process_order
+    from .services import admin_process_order
 
+    # No "complete" here: only StarPay staff can mark an order completed.
     actions = {
         "process": lambda: admin_process_order(order_id=order_id),
-        "complete": lambda: admin_mark_order_complete(order_id=order_id),
-        "freeze": lambda: admin_freeze_order(order_id=order_id, reason=reason),
-        "unfreeze": lambda: admin_unfreeze_order(order_id=order_id),
+        "freeze": lambda: admin_freeze_order(order_id=order_id, reason=reason, by_partner=True),
+        "unfreeze": lambda: admin_unfreeze_order(order_id=order_id, by_partner=True),
     }
     handler = actions.get(action)
     if handler is None:
         raise ClientError("ACTION_NOT_FOUND", "Unknown action", 404)
+    _partner_order(partner, order_id)
     handler()
-    return get_order(order_id)
+    return get_order(partner, order_id)
 
 
 def _customers():
@@ -358,6 +373,8 @@ def _customer_payload(user: User, *, online: bool = False) -> dict:
 
 
 def list_customers(*, limit: int, offset: int, q: str, status: str = "", days: int = 0) -> dict:
+    if CONSOLE_HIDE_CLIENTS:
+        return {"items": [], "total": 0}
     limit, offset = _clamp(limit, offset)
     qs = _search_customers(_customers(), q)
     state = (status or "").strip()
@@ -806,6 +823,8 @@ def bot_photo_bytes() -> tuple[bytes, str]:
 
 
 def get_customer(customer_id: int) -> dict:
+    if CONSOLE_HIDE_CLIENTS:
+        raise ClientError("CUSTOMER_NOT_FOUND", "Customer not found", 404)
     user = _annotated_customers(_customers()).filter(id=customer_id).first()
     if user is None:
         raise ClientError("CUSTOMER_NOT_FOUND", "Customer not found", 404)

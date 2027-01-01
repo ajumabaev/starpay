@@ -311,6 +311,7 @@ def _create_topup_payment(
     AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
     pending = list(
         Payment.objects.select_for_update(of=("self",)).filter(
+            card=card,
             status=Payment.STATUS_PENDING,
             provider=Payment.PROVIDER_CARD_TG,
             fiat_currency="UZS",
@@ -322,6 +323,7 @@ def _create_topup_payment(
     for _attempt in range(PAYMENT_SUFFIX_MAX + 1):
         amount_to_pay, payment_id = _assign_unique_amount_to_pay(
             base_uzs=base_uzs,
+            card=card,
             used_amounts=used_amounts,
         )
         try:

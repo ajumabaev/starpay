@@ -505,6 +505,11 @@ def mark_order_frozen(
         )
         return order
     if order.status == BuyOrder.STATUS_FROZEN:
+        from .freeze_policy import is_soft
+
+        # A later soft error must not downgrade a critical hold into a partner-liftable one.
+        if is_soft(code, source) and not is_soft(order.freeze_code, order.freeze_source):
+            return order
         # Refresh reason if already frozen (keep first frozen_at).
         order.freeze_code = (code or order.freeze_code or "")[:64]
         order.freeze_reason = (reason or order.freeze_reason or "")[:255]
@@ -776,7 +781,7 @@ def _record_release(
 
 
 @transaction.atomic
-def admin_freeze_order(*, order_id: str, reason: str = "") -> dict[str, Any]:
+def admin_freeze_order(*, order_id: str, reason: str = "", by_partner: bool = False) -> dict[str, Any]:
     order = (
         BuyOrder.objects.select_for_update()
         .select_related("user", "asset")
@@ -791,6 +796,17 @@ def admin_freeze_order(*, order_id: str, reason: str = "") -> dict[str, Any]:
             "Order cannot be frozen in its current state",
             400,
         )
+    if by_partner:
+        from .freeze_policy import FREEZE_CODE_PARTNER, FREEZE_SOURCE_PARTNER
+
+        # Holds this order only; it never arms a hold on the buyer account.
+        mark_order_frozen(
+            order,
+            code=FREEZE_CODE_PARTNER,
+            reason=(reason or "").strip() or "Frozen by partner",
+            source=FREEZE_SOURCE_PARTNER,
+        )
+        return {"ok": True, "status": order.status}
     mark_order_frozen(
         order,
         code="ADMIN_FREEZE",
@@ -826,7 +842,7 @@ def admin_freeze_op(*, operation_id: str, reason: str = "") -> dict[str, Any]:
 
 
 @transaction.atomic
-def admin_unfreeze_order(*, order_id: str) -> dict[str, Any]:
+def admin_unfreeze_order(*, order_id: str, by_partner: bool = False) -> dict[str, Any]:
     """Clear freeze only — restore prior status. Does not enqueue fulfill."""
     order = (
         BuyOrder.objects.select_for_update()
@@ -838,6 +854,12 @@ def admin_unfreeze_order(*, order_id: str) -> dict[str, Any]:
         raise ClientError("ORDER_NOT_FOUND", "Order not found", 404)
     if order.status != BuyOrder.STATUS_FROZEN:
         raise ClientError("ORDER_NOT_FROZEN", "Order is not frozen", 400)
+    if by_partner:
+        from .freeze_policy import partner_can_unfreeze
+
+        # Checked under the row lock, so a newer critical hold cannot be lifted.
+        if not partner_can_unfreeze(order):
+            raise ClientError("ORDER_CRITICAL_HOLD", "Only StarPay can release this hold", 403)
 
     meta = dict(order.metadata or {})
     resume = str(meta.pop("frozen_from_status", "") or "").strip()

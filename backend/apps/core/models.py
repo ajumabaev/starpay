@@ -5,6 +5,7 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone as django_timezone
 from django.utils.translation import gettext_lazy as _
@@ -2035,8 +2036,47 @@ class BuyOrder(models.Model):
 
     idempotency_key = models.CharField(max_length=128, unique=True)
     metadata = models.JSONField(default=dict, blank=True)
+    # Empty = main StarPay.
+    assigned_partner = models.ForeignKey(
+        "Partner",
+        verbose_name=_("Assigned partner"),
+        null=True,
+        blank=True,
+        # Deleting a partner must not silently hand their orders to StarPay.
+        on_delete=models.PROTECT,
+        related_name="orders",
+    )
+    # Who executed the order; survives handoff and partner deletion.
+    provider_snapshot = models.JSONField(default=dict, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    TERMINAL_STATUSES = ("completed", "cancelled", "expired")
+
+    def snapshot_provider(self, *, final: bool = False) -> bool:
+        """Record the current partner. A final snapshot is never overwritten."""
+        if not self.assigned_partner_id or (self.provider_snapshot or {}).get("final"):
+            return False
+        from . import partner_signer
+
+        partner = self.assigned_partner
+        signer = partner_signer.current()
+        wallet = None if signer and signer.address else partner.wallets.first()
+        self.provider_snapshot = {
+            "partner_id": partner.pk,
+            "external_id": partner.external_id,
+            "name": partner.name or partner.username or partner.external_id,
+            "wallet": signer.address if signer and signer.address else (wallet.address if wallet else ""),
+            "captured_at": timezone.now().isoformat(),
+            "final": final,
+        }
+        return True
+
+    def save(self, *args, **kwargs):
+        if self.status in self.TERMINAL_STATUSES and self.snapshot_provider(final=True):
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "provider_snapshot"}
+        super().save(*args, **kwargs)
 
     class Meta:
         ordering = ["-created_at"]
@@ -2173,6 +2213,14 @@ class Payment(models.Model):
         on_delete=models.CASCADE,
         related_name="payments",
     )
+    # Set when a partner pays commission debt to the StarPay card.
+    partner = models.ForeignKey(
+        "Partner",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="settlements",
+    )
     provider = models.CharField(max_length=32, choices=PROVIDER_CHOICES, default=PROVIDER_CARD_TG)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
     fiat_currency = models.CharField(max_length=3)
@@ -2210,12 +2258,13 @@ class Payment(models.Model):
         ]
         constraints = [
             models.UniqueConstraint(
+                fields=["card", "amount_to_pay"],
+                condition=models.Q(status="pending", provider="card_tg", fiat_currency="UZS"),
+                name="payment_unique_pending_card_amount_uzs",
+            ),
+            models.UniqueConstraint(
                 fields=["amount_to_pay"],
-                condition=models.Q(
-                    status="pending",
-                    provider="card_tg",
-                    fiat_currency="UZS",
-                ),
+                condition=models.Q(status="pending", provider="card_tg", fiat_currency="UZS", card__isnull=True),
                 name="payment_unique_pending_amount_uzs",
             ),
             models.CheckConstraint(
@@ -2224,16 +2273,25 @@ class Payment(models.Model):
                         order__isnull=False,
                         subscription_order__isnull=True,
                         crypto_operation__isnull=True,
+                        partner__isnull=True,
                     )
                     | models.Q(
                         order__isnull=True,
                         subscription_order__isnull=False,
                         crypto_operation__isnull=True,
+                        partner__isnull=True,
                     )
                     | models.Q(
                         order__isnull=True,
                         subscription_order__isnull=True,
                         crypto_operation__isnull=False,
+                        partner__isnull=True,
+                    )
+                    | models.Q(
+                        order__isnull=True,
+                        subscription_order__isnull=True,
+                        crypto_operation__isnull=True,
+                        partner__isnull=False,
                     )
                 ),
                 name="payment_exactly_one_target",
@@ -4458,3 +4516,144 @@ class PromoCodeRedemption(models.Model):
 
     def __str__(self) -> str:
         return f"{self.promo_code_id} · user {self.user_id}"
+
+
+class Partner(models.Model):
+    """Console partner. Its settings never touch the StarPay singletons."""
+
+    external_id = models.CharField(_("Partner ID"), max_length=64, unique=True)
+    name = models.CharField(_("Partner name"), max_length=128, blank=True, default="")
+    username = models.CharField(_("Login (phone)"), max_length=16, blank=True, default="")
+    is_blocked = models.BooleanField(_("Blocked"), default=False)
+    is_frozen = models.BooleanField(_("Frozen (read-only)"), default=False)
+    # Deleted partners stay as tombstones: order history and debt point at them.
+    deleted_at = models.DateTimeField(_("Deleted at"), null=True, blank=True)
+    notify_telegram = models.CharField(_("Notification username"), max_length=64, blank=True, default="")
+    notify_telegram_id = models.BigIntegerField(null=True, blank=True)
+    # Set by StarPay staff. Empty limit = the partner receives no orders.
+    max_order_amount_uzs = models.DecimalField(
+        _("Max order amount (UZS)"), max_digits=18, decimal_places=2, null=True, blank=True
+    )
+    commission_percent = models.DecimalField(
+        _("Default commission %"),
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0"),
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    commission_stars_percent = models.DecimalField(
+        _("Stars commission %"),
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    commission_premium_percent = models.DecimalField(
+        _("Premium commission %"),
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    commission_gifts_percent = models.DecimalField(
+        _("Gifts commission %"),
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    COMMISSION_PRODUCTS = ("stars", "premium", "gifts")
+
+    @property
+    def accepts_orders(self) -> bool:
+        return not (self.is_blocked or self.is_frozen or self.deleted_at)
+
+    def commission_for(self, product: str) -> Decimal:
+        override = None
+        if product in self.COMMISSION_PRODUCTS:
+            override = getattr(self, f"commission_{product}_percent")
+        return self.commission_percent if override is None else override
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = _("Partner")
+        verbose_name_plural = _("Partners")
+
+    def __str__(self) -> str:
+        return self.external_id
+
+
+class PartnerCard(models.Model):
+    partner = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name="cards")
+    brand = models.CharField(max_length=16, choices=PaymentCard.BRAND_CHOICES, default=PaymentCard.BRAND_HUMO)
+    number_encrypted = models.TextField(blank=True, default="")
+    first_name = models.CharField(max_length=64, blank=True, default="")
+    last_name = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = _("Partner card")
+        verbose_name_plural = _("Partner cards")
+
+    @property
+    def number(self) -> str:
+        return decrypt_text(self.number_encrypted) if self.number_encrypted else ""
+
+    @number.setter
+    def number(self, value: str) -> None:
+        self.number_encrypted = encrypt_text(value) if value else ""
+
+
+class PartnerWallet(models.Model):
+    partner = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name="wallets")
+    version = models.CharField(max_length=16, default="V5R1")
+    address = models.CharField(max_length=128)
+    mnemonic_encrypted = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = _("Partner wallet")
+        verbose_name_plural = _("Partner wallets")
+        constraints = [
+            models.UniqueConstraint(fields=["partner", "address"], name="partnerwallet_unique_address"),
+        ]
+
+    def set_mnemonic(self, value: str) -> None:
+        self.mnemonic_encrypted = encrypt_text(value) if value else ""
+
+
+class PartnerTelegramAccount(models.Model):
+    partner = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name="telegram_accounts")
+    phone_encrypted = models.TextField(blank=True, default="")
+    roles = models.JSONField(default=list, blank=True)
+    is_authorized = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = _("Partner Telegram account")
+        verbose_name_plural = _("Partner Telegram accounts")
+
+    @property
+    def phone(self) -> str:
+        return decrypt_text(self.phone_encrypted) if self.phone_encrypted else ""
+
+    @phone.setter
+    def phone(self, value: str) -> None:
+        self.phone_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def masked_phone(self) -> str:
+        digits = "".join(ch for ch in self.phone if ch.isdigit())
+        if digits.startswith("998") and len(digits) >= 12:
+            return f"+998 {digits[3:5]} ••• •• {digits[10:12]}"
+        return f"+{digits[:3]} ••• {digits[-2:]}" if len(digits) >= 6 else ""

@@ -8,11 +8,28 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
+import re
+from contextlib import contextmanager
 
+from django.db import transaction
+
+from . import ton_chain
+from .crypto import decrypt_text
 from .exceptions import ClientError
-from .models import Account, PaymentCard, Wallet
+from .models import (
+    Account,
+    AppConfigSingleton,
+    Partner,
+    PartnerCard,
+    PartnerTelegramAccount,
+    PartnerWallet,
+    PaymentCard,
+    Wallet,
+)
 from .ops_alerts import console_notify_get, console_notify_set, normalize_ops_alert_username
 from .services import get_or_create_app_config
+from .ton_addresses import derive_addresses
 
 UI_TO_STORE = {
     "W5": "V5R1",
@@ -751,3 +768,308 @@ def export_session(phone: str) -> dict:
         "api_id": row.resolved_api_id(),
         "api_hash": row.resolved_api_hash(),
     }
+
+
+# Partner settings. Everything below reads and writes Partner* rows only:
+# never Wallet, PaymentCard, Account, Fragment or the payment monitor.
+
+PARTNER_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+
+
+def get_partner(external_id: str) -> Partner:
+    token = (external_id or "").strip()
+    if not PARTNER_ID_RE.match(token):
+        raise ClientError("PARTNER_REQUIRED", "X-Partner-Id is required", 400)
+    return Partner.objects.get_or_create(external_id=token)[0]
+
+
+def partner_unavailable() -> None:
+    raise ClientError("FEATURE_UNAVAILABLE", "Not available for partners yet", 409)
+
+
+def _partner_item(manager, item_id: str, code: str):
+    token = (item_id or "").strip()
+    row = manager.filter(pk=int(token)).first() if token.isdigit() else None
+    if row is None:
+        raise ClientError(code, "Not found", 404)
+    return row
+
+
+def _partner_cards(partner: Partner) -> list[dict]:
+    return [
+        {
+            "id": str(row.pk),
+            "card_number": row.number,
+            "holder_first_name": row.first_name,
+            "holder_last_name": row.last_name,
+            "last4": row.number[-4:],
+            "brand": row.brand,
+        }
+        for row in partner.cards.all()
+    ]
+
+
+def _partner_wallets(partner: Partner) -> list[dict]:
+    return [
+        {"id": str(row.pk), "version": STORE_TO_UI.get(row.version, ""), "address": row.address}
+        for row in partner.wallets.all()
+    ]
+
+
+def _partner_account_public(row: PartnerTelegramAccount) -> dict:
+    return {
+        "id": str(row.pk),
+        "phone": row.masked_phone,
+        "roles": list(row.roles),
+        "authorized": row.is_authorized,
+        "fragment_active": None,
+        "payment_active": None,
+    }
+
+
+def _partner_accounts(partner: Partner) -> list[dict]:
+    return [_partner_account_public(row) for row in partner.telegram_accounts.all()]
+
+
+@contextmanager
+def _credential_lock():
+    """Serialize check-then-save: encrypted values cannot carry a DB unique constraint."""
+    with transaction.atomic():
+        AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+        yield
+
+
+def _wallet_key(address: str) -> str:
+    return ton_chain.normalize_address(address) or (address or "").strip()
+
+
+def partner_settings(partner: Partner) -> dict:
+    return {
+        "cards": _partner_cards(partner),
+        "wallets": _partner_wallets(partner),
+        "accounts": _partner_accounts(partner),
+        "notify_telegram": partner.notify_telegram,
+        "notify_telegram_id": partner.notify_telegram_id,
+    }
+
+
+def partner_add_card(partner: Partner, payload: dict) -> dict:
+    number = _digits(payload.get("card_number") or "")
+    first = (payload.get("holder_first_name") or "").strip()[:64]
+    last = (payload.get("holder_last_name") or "").strip()[:64]
+    brand = str(payload.get("brand") or PaymentCard.BRAND_HUMO).strip().lower()
+    if len(number) != 16 or len(first) < 2 or len(last) < 2:
+        raise ClientError("PAYMENT_INVALID", "Card data is invalid", 400)
+    if brand not in {PaymentCard.BRAND_HUMO, PaymentCard.BRAND_UZCARD}:
+        raise ClientError("PAYMENT_INVALID", "Card brand is invalid", 400)
+    row = next((card for card in partner.cards.all() if card.number == number), None)
+    row = row or PartnerCard(partner=partner)
+    row.number, row.first_name, row.last_name, row.brand = number, first, last, brand
+    with _credential_lock():
+        core = (_digits(card.number) for card in PaymentCard.objects.all())
+        others = (_digits(card.number) for card in PartnerCard.objects.exclude(partner=partner))
+        if number in core or number in others:
+            raise ClientError("CARD_TAKEN", "This card is already in use", 409)
+        row.save()
+    return {"cards": _partner_cards(partner)}
+
+
+def partner_remove_card(partner: Partner, item_id: str) -> dict:
+    _partner_item(partner.cards, item_id, "CARD_NOT_FOUND").delete()
+    return {"cards": _partner_cards(partner)}
+
+
+def partner_add_wallet(partner: Partner, payload: dict) -> dict:
+    version = (payload.get("version") or "").strip()
+    address = (payload.get("address") or "").strip()[:128]
+    mnemonic = " ".join((payload.get("mnemonic") or "").split())
+    if version not in UI_TO_STORE or not address:
+        raise ClientError("WALLET_INVALID", "Wallet version or address is invalid", 400)
+    if not 12 <= len(mnemonic.split()) <= 24:
+        raise ClientError("WALLET_INVALID", "Mnemonic is invalid", 400)
+    # The paying wallet comes from the seed, so the address must be one it controls.
+    raw = _wallet_key(address)
+    if raw not in {_wallet_key(item.address) for item in derive_addresses(mnemonic)}:
+        raise ClientError("WALLET_MISMATCH", "Address does not belong to this mnemonic", 400)
+    row = partner.wallets.filter(address=address).first() or PartnerWallet(partner=partner, address=address)
+    row.version = UI_TO_STORE[version]
+    row.set_mnemonic(mnemonic)
+    with _credential_lock():
+        core = [(item.address, item.mnemonic) for item in Wallet.objects.all()]
+        others = [
+            (item.address, decrypt_text(item.mnemonic_encrypted) if item.mnemonic_encrypted else "")
+            for item in PartnerWallet.objects.exclude(partner=partner)
+        ]
+        for other_address, other_mnemonic in core + others:
+            if (other_address and _wallet_key(other_address) == raw) or other_mnemonic == mnemonic:
+                raise ClientError("WALLET_TAKEN", "This wallet is already in use", 409)
+        row.save()
+    return {"wallets": _partner_wallets(partner)}
+
+
+def partner_remove_wallet(partner: Partner, item_id: str) -> dict:
+    _partner_item(partner.wallets, item_id, "WALLET_NOT_FOUND").delete()
+    return {"wallets": _partner_wallets(partner)}
+
+
+def partner_save_notify(partner: Partner, username: str) -> dict:
+    name = normalize_ops_alert_username(username)
+    if len(name) > 32:
+        raise ClientError("NOTIFY_INVALID", "Telegram username is invalid", 400)
+    if name != partner.notify_telegram:
+        with _credential_lock():
+            core = normalize_ops_alert_username(console_notify_get()["username"])
+            taken = Partner.objects.exclude(pk=partner.pk).filter(notify_telegram__iexact=name)
+            if name and (name.lower() == core.lower() or taken.exists()):
+                raise ClientError("NOTIFY_TAKEN", "This username is already in use", 409)
+            partner.notify_telegram = name
+            partner.notify_telegram_id = None
+            partner.save(update_fields=["notify_telegram", "notify_telegram_id", "updated_at"])
+    return {"notify_telegram": partner.notify_telegram, "notify_telegram_id": partner.notify_telegram_id}
+
+
+def partner_check_notify(partner: Partner, username: str) -> dict:
+    from .models import User
+
+    name = partner_save_notify(partner, username)["notify_telegram"]
+    if not name:
+        raise ClientError("NOTIFY_INVALID", "Telegram username is required", 400)
+    user = (
+        User.objects.filter(telegram_username__iexact=name)
+        .exclude(telegram_id=None)
+        .order_by("-id")
+        .first()
+    )
+    if user is None or not user.telegram_id:
+        raise ClientError("NOTIFY_UNREACHABLE", "Open the bot and press Start", 400)
+    partner.notify_telegram_id = int(user.telegram_id)
+    partner.save(update_fields=["notify_telegram_id", "updated_at"])
+    return {"notify_telegram": name, "notify_telegram_id": partner.notify_telegram_id}
+
+
+def _partner_by_phone(partner: Partner, phone: str) -> PartnerTelegramAccount | None:
+    target = _digits(phone)
+    return next((row for row in partner.telegram_accounts.all() if _digits(row.phone) == target), None)
+
+
+def _partner_upsert(partner: Partner, phone: str, roles: list[str] | None) -> PartnerTelegramAccount:
+    phone = _canonical_phone(phone)
+    if not (phone.startswith("+998") and len(_digits(phone)) == 12):
+        raise ClientError("PHONE_INVALID", "Telegram rejected the phone number", 400)
+    row = _partner_by_phone(partner, phone) or PartnerTelegramAccount(partner=partner)
+    row.phone = phone
+    selected = [role for role in (roles or []) if role in ROLES]
+    if selected:
+        row.roles = [role for role in ROLES if role in selected]
+    with _credential_lock():
+        target = _digits(phone)
+        others = PartnerTelegramAccount.objects.exclude(partner=partner)
+        if any(_digits(item.phone) == target for item in [*Account.objects.all(), *others]):
+            raise ClientError("ACCOUNT_TAKEN", "This Telegram account is already in use", 409)
+        row.save()
+    return row
+
+
+def partner_save_accounts(partner: Partner, items: list) -> dict:
+    """Upsert only. Removal is explicit, so a partial list never drops accounts."""
+    for item in items:
+        _partner_upsert(partner, item.get("phone") or "", item.get("roles"))
+    return {"accounts": _partner_accounts(partner)}
+
+
+def partner_remove_account(partner: Partner, item_id: str) -> dict:
+    row = _partner_item(partner.telegram_accounts, item_id, "ACCOUNT_NOT_FOUND")
+    if row.is_authorized:
+        partner_logout(partner, str(row.pk))
+    row.delete()
+    return {"accounts": _partner_accounts(partner), "cleared_phone": ""}
+
+
+def _partner_session(row: PartnerTelegramAccount) -> dict:
+    """Own session file and negative cache id, so core Account state is never shared."""
+    from .telethon_auth import session_dir
+
+    shared = Account()
+    api_id, api_hash = shared.resolved_api_id(), shared.resolved_api_hash()
+    if not api_id or not api_hash:
+        raise ClientError("TELEGRAM_API_MISSING", "Telegram API credentials are not set on the server", 400)
+    return {
+        "account_id": -row.pk,
+        "api_id": api_id,
+        "api_hash": api_hash,
+        "session_path": os.path.join(session_dir(), f"partner_{row.pk}"),
+    }
+
+
+def _partner_authorized(row: PartnerTelegramAccount) -> dict:
+    row.is_authorized = True
+    row.save(update_fields=["is_authorized", "updated_at"])
+    return {"id": str(row.pk), "authorized": True, "password_required": False}
+
+
+def partner_send_code(partner: Partner, phone: str, roles: list[str] | None = None) -> dict:
+    from .telethon_auth import send_login_code
+
+    row = _partner_upsert(partner, phone, roles)
+    session = _partner_session(row)
+    try:
+        already = send_login_code(phone=row.phone, **session)
+    except Exception as exc:  # noqa: BLE001
+        raise _auth_error(exc) from exc
+    if already:
+        return {**_partner_authorized(row), "already_authorized": True}
+    return {"id": str(row.pk), "password_required": False}
+
+
+def partner_confirm_code(partner: Partner, phone: str, code: str, roles: list[str]) -> dict:
+    from telethon.errors import SessionPasswordNeededError
+
+    from .telethon_auth import confirm_login_code
+
+    row = _partner_upsert(partner, phone, roles)
+    code = _digits(code)
+    if not 5 <= len(code) <= 10:
+        raise ClientError("CODE_INVALID", "Telegram code was rejected", 400)
+    session = _partner_session(row)
+    try:
+        confirm_login_code(phone=row.phone, code=code, **session)
+    except SessionPasswordNeededError:
+        return {"id": str(row.pk), "password_required": True, "authorized": False}
+    except Exception as exc:  # noqa: BLE001
+        raise _auth_error(exc) from exc
+    return _partner_authorized(row)
+
+
+def partner_confirm_password(partner: Partner, phone: str, password: str, roles: list[str]) -> dict:
+    from .telethon_auth import confirm_login_password
+
+    row = _partner_upsert(partner, phone, roles)
+    session = _partner_session(row)
+    try:
+        confirm_login_password(phone=row.phone, password=password, **session)
+    except Exception as exc:  # noqa: BLE001
+        raise _auth_error(exc) from exc
+    return _partner_authorized(row)
+
+
+def partner_check_account(partner: Partner, item_id: str) -> dict:
+    from .telethon_auth import is_session_authorized
+
+    row = _partner_item(partner.telegram_accounts, item_id, "ACCOUNT_NOT_FOUND")
+    session = _partner_session(row)
+    live = is_session_authorized(**session)
+    if live is not None and live != row.is_authorized:
+        row.is_authorized = live
+        row.save(update_fields=["is_authorized", "updated_at"])
+    return _partner_account_public(row)
+
+
+def partner_logout(partner: Partner, item_id: str) -> dict:
+    from .telethon_auth import logout_session
+
+    row = _partner_item(partner.telegram_accounts, item_id, "ACCOUNT_NOT_FOUND")
+    if not logout_session(**_partner_session(row)):
+        raise ClientError("LOGOUT_BUSY", "Telegram logout did not finish", 409)
+    row.is_authorized = False
+    row.save(update_fields=["is_authorized", "updated_at"])
+    return {"id": str(row.pk), "authorized": False, "cleared_phone": ""}

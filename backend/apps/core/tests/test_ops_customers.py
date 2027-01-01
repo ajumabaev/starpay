@@ -26,6 +26,10 @@ def _stamp_snap(snap: ActionSnapshot, when) -> None:
 @override_settings(OPS_INTERNAL_TOKEN="ops-secret")
 class OpsCustomerTraceTests(TestCase):
     def setUp(self):
+        # The console hides clients by default; these tests cover the query logic behind it.
+        visible = patch("apps.core.ops_internal.CONSOLE_HIDE_CLIENTS", False)
+        visible.start()
+        self.addCleanup(visible.stop)
         self.user = User.objects.create_user(
             username="tg_ops_cust",
             telegram_id=940001,

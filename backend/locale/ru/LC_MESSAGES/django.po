@@ -2082,6 +2082,9 @@ msgstr "Номер"
 msgid "Client"
 msgstr "Клиент"
 
+msgid "Buyer"
+msgstr "Покупатель"
+
 msgid "Date"
 msgstr "Дата"
 
@@ -2405,3 +2408,82 @@ msgstr "запущен"
 
 msgid "stopped"
 msgstr "остановлен"
+
+msgid "Partner"
+msgstr "Партнёр"
+
+msgid "Partners"
+msgstr "Партнёры"
+
+msgid "Partner ID"
+msgstr "ID партнёра"
+
+msgid "Notification username"
+msgstr "Юзернейм для уведомлений"
+
+msgid "Partner card"
+msgstr "Карта партнёра"
+
+msgid "Partner cards"
+msgstr "Карты партнёра"
+
+msgid "Partner wallet"
+msgstr "Кошелёк партнёра"
+
+msgid "Partner wallets"
+msgstr "Кошельки партнёра"
+
+msgid "Partner Telegram account"
+msgstr "Telegram-аккаунт партнёра"
+
+msgid "Partner Telegram accounts"
+msgstr "Telegram-аккаунты партнёра"
+
+msgid "Partner name"
+msgstr "Название партнёра"
+
+msgid "Login (phone)"
+msgstr "Логин (телефон)"
+
+msgid "Frozen (read-only)"
+msgstr "Заморожен (только чтение)"
+
+msgid "Deleted at"
+msgstr "Удалён"
+
+msgid "New password"
+msgstr "Новый пароль"
+
+msgid "Delete partner account (cannot be undone)"
+msgstr "Удалить аккаунт партнёра (необратимо)"
+
+msgid "Login and password are required."
+msgstr "Укажите логин и пароль."
+
+#, python-format
+msgid "%(count)s orders stay with the partner until their payout is verified."
+msgstr "Заказов остаётся у партнёра до проверки выплаты: %(count)s."
+
+msgid "This partner cannot receive orders."
+msgstr "Этот партнёр не может получать заказы."
+
+msgid "This login is already in use."
+msgstr "Этот логин уже занят."
+
+msgid "Enter a complete Uzbekistan phone number."
+msgstr "Введите полный номер телефона Узбекистана."
+
+msgid "Password must be at least 8 characters."
+msgstr "Пароль должен быть не короче 8 символов."
+
+msgid "This console account is not a partner."
+msgstr "Этот аккаунт консоли не партнёрский."
+
+msgid "Console account was not found."
+msgstr "Аккаунт консоли не найден."
+
+msgid "Console is unavailable. Try again."
+msgstr "Консоль недоступна. Повторите попытку."
+
+msgid "Console rejected the request."
+msgstr "Консоль отклонила запрос."

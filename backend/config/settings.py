@@ -289,6 +289,8 @@ TELETHON_SESSION_DIR = envcfg.env("TELETHON_SESSION_DIR", default="/app/sessions
 INTERNAL_SERVICE_TOKEN = envcfg.env("INTERNAL_SERVICE_TOKEN")
 # Console ops panel only. Separate from the bot token.
 OPS_INTERNAL_TOKEN = envcfg.env("OPS_INTERNAL_TOKEN")
+# Partner accounts live in Console; calls use OPS_INTERNAL_TOKEN over admin_net.
+CONSOLE_INTERNAL_URL = (envcfg.env("CONSOLE_INTERNAL_URL") or "http://console-api:8000").rstrip("/")
 
 # Ticket must outlive a full stream plus the browser's native retry delay, so a
 # fallback reconnect never lands on an expired ticket.

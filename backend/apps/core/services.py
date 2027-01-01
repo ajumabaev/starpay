@@ -1723,6 +1723,22 @@ def create_buy_order(
         )
 
     from .numbering import LOCK_BUY_ORDER, create_with_unique_number, next_number_for
+    from .partner_routing import route_order
+
+    # Reads chain balances, so it stays outside the transaction.
+    assignment = None
+    # Inventory NFTs and hand-fulfilled Premium are StarPay work.
+    manual = product == PRODUCT_PREMIUM and is_manual_premium_months(qty)
+    if not inventory_nft and not manual:
+        assignment = route_order(
+            user=user,
+            product=product,
+            amount_fiat=quote["amount_fiat"],
+            fiat_currency=quote["fiat_currency"],
+            cost_usdt=quote["amount_usdt_cost"],
+        )
+    if assignment:
+        meta["partner_commission_percent"] = str(assignment.commission_percent)
 
     with transaction.atomic():
         cancel_user_pending_orders(user=user)
@@ -1757,6 +1773,7 @@ def create_buy_order(
                 quote_expires_at=quote_expires_at,
                 idempotency_key=key,
                 metadata=meta,
+                assigned_partner=assignment.partner if assignment else None,
                 manual_fulfill_only=product == PRODUCT_PREMIUM and is_manual_premium_months(qty),
             )
 
@@ -1848,6 +1865,7 @@ def _pick_active_card() -> PaymentCard:
 def _assign_unique_amount_to_pay(
     *,
     base_uzs: int,
+    card: PaymentCard,
     used_amounts: set[Decimal] | None = None,
 ) -> tuple[Decimal, int]:
     """Pick amount_to_pay unique among pending card payments.
@@ -1861,6 +1879,7 @@ def _assign_unique_amount_to_pay(
         pending = list(
             Payment.objects.select_for_update(of=("self",))
             .filter(
+                card=card,
                 status=Payment.STATUS_PENDING,
                 provider=Payment.PROVIDER_CARD_TG,
                 fiat_currency="UZS",
@@ -1900,6 +1919,7 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
     pending = list(
         Payment.objects.select_for_update(of=("self",))
         .filter(
+            card=card,
             status=Payment.STATUS_PENDING,
             provider=Payment.PROVIDER_CARD_TG,
             fiat_currency="UZS",
@@ -1911,6 +1931,7 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
     for _attempt in range(PAYMENT_SUFFIX_MAX + 1):
         amount_to_pay, payment_id = _assign_unique_amount_to_pay(
             base_uzs=base_uzs,
+            card=card,
             used_amounts=used_amounts,
         )
         try:
@@ -2297,6 +2318,9 @@ def confirm_card_payment_match(
         card_l4 = (payment.card.last4 if payment.card_id else "") or ""
         if card_l4 and card_l4 != last4:
             continue
+        if payment.partner_id:
+            matched = payment
+            break
         if payment.order_id and payment.order and payment.order.status == BuyOrder.STATUS_PENDING_PAYMENT:
             matched = payment
             break
@@ -2361,7 +2385,11 @@ def confirm_card_payment_match(
         logger.info("payment_unmatched amount=%s last4=%s event=%s", amount, last4, event.id)
         return None
 
-    if matched.subscription_order_id:
+    if matched.partner_id:
+        from .partner_debt import mark_settled
+
+        mark_settled(payment=matched, provider_ref=f"humo:{telegram_message_id or event.id}")
+    elif matched.subscription_order_id:
         sub = (
             SubscriptionOrder.objects.select_for_update()
             .filter(id=matched.subscription_order_id)
@@ -3208,9 +3236,17 @@ def _alert_if_live_inpay_after_admin_force(order: BuyOrder, *, kind: str) -> Non
     transaction.on_commit(_alert)
 
 
-@transaction.atomic
 def admin_process_order(*, order_id: str) -> dict[str, Any]:
     """Admin: mark pending order paid (no card scrape) and enqueue fulfill."""
+    from . import partner_signer
+    from .partner_lifecycle import handoff_if_inactive
+
+    handoff_if_inactive(order_id, schedule=False)
+    with partner_signer.for_order(order_id), transaction.atomic():
+        return _admin_process_order_locked(order_id)
+
+
+def _admin_process_order_locked(order_id: str) -> dict[str, Any]:
     order = (
         BuyOrder.objects.select_for_update()
         .select_related("asset", "user")
@@ -3642,7 +3678,12 @@ def fulfill_order(order_id: str) -> dict[str, Any]:
         if not owned:
             logger.info("fulfill_skipped_lock order=%s", order_id)
             return {"ok": False, "error": "fulfill_in_progress"}
-        return _fulfill_order_locked(order_id)
+        from . import partner_signer
+        from .partner_lifecycle import handoff_if_inactive
+
+        handoff_if_inactive(order_id, schedule=False)
+        with partner_signer.for_order(order_id):
+            return _fulfill_order_locked(order_id)
 
 
 def _fulfill_order_locked(order_id: str) -> dict[str, Any]:
@@ -4078,6 +4119,22 @@ def _fulfill_prepare(order_id: str) -> dict[str, Any]:
         product_gate = str(
             meta_gate.get("product_type") or asset_product_type(order.asset)
         ).strip().lower()
+        from . import partner_signer
+
+        signer = partner_signer.current()
+        if order.assigned_partner_id:
+            # A partner order is paid from the partner wallet or not at all.
+            error = None
+            if product_gate not in {PRODUCT_STARS, PRODUCT_PREMIUM}:
+                error = ("PARTNER_PRODUCT_UNSUPPORTED", "Partners can only fulfil Stars and Premium")
+            elif signer is None or not signer.mnemonic:
+                error = ("PARTNER_WALLET_UNAVAILABLE", "Partner has no wallet to pay this order")
+            if error:
+                _mark_order_failed(order, code=error[0], reason=error[1])
+                return {"ok": False, "error": error[0]}
+        elif signer is not None:
+            return {"ok": False, "error": "provider_changed"}
+
         if not (product_gate == PRODUCT_NFT and inventory_gate):
             if not fragment_client.is_configured() or not execution_enabled():
                 _mark_order_failed(

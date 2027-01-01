@@ -2931,8 +2931,62 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
         "created_at_display",
     )
     list_display_links = ("order_number_display",)
-    list_select_related = ("user", "asset")
-    list_filter = ("status", "freeze_code", "freeze_source", "manual_fulfill_only", "asset", "fiat_currency", "dry_run")
+    list_select_related = ("user", "asset", "assigned_partner")
+    list_filter = (
+        "status",
+        "assigned_partner",
+        "freeze_code",
+        "freeze_source",
+        "manual_fulfill_only",
+        "asset",
+        "fiat_currency",
+        "dry_run",
+    )
+
+    # The provider is the only editable field; everything else stays browse-only.
+    def has_change_permission(self, request, obj=None):
+        if request.method == "POST" and obj is not None:
+            return True
+        return super().has_change_permission(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return [name for name in fields if name != "assigned_partner"]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "assigned_partner":
+            kwargs["empty_label"] = "StarPay"
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        # Never write the whole row: fulfilment workers update it concurrently.
+        if "assigned_partner" not in form.changed_data:
+            return
+        from django.db import transaction
+
+        with transaction.atomic():
+            order = BuyOrder.objects.select_for_update().get(pk=obj.pk)
+            # Once a payout is claimed the paying wallet is fixed.
+            claimed = OnChainTransfer.objects.filter(idempotency_key=f"payout:{order.id}").exclude(
+                status=OnChainTransfer.STATUS_FAILED
+            )
+            if order.status == BuyOrder.STATUS_COMPLETED or claimed.exists():
+                messages.error(request, _("The provider cannot be changed after payout has started."))
+                return
+            if obj.assigned_partner and not obj.assigned_partner.accepts_orders:
+                messages.error(request, _("This partner cannot receive orders."))
+                return
+            order.assigned_partner = obj.assigned_partner
+            meta = dict(order.metadata or {})
+            meta.pop("partner_commission_percent", None)
+            if order.assigned_partner:
+                from .order_notify import catalog_product_type
+
+                rate = order.assigned_partner.commission_for(catalog_product_type(order))
+                meta["partner_commission_percent"] = str(rate)
+            order.metadata = meta
+            order.save(update_fields=["assigned_partner", "metadata", "updated_at"])
+
     search_fields = (
         "number",
         "id",
@@ -3016,6 +3070,7 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
                     "cost_display",
                     "margin_display",
                     "manual_fulfill_display",
+                    "assigned_partner",
                 )
             },
         ),
@@ -3658,6 +3713,7 @@ class PaymentCardAdmin(SingletonAdminMixin, UnfoldModelAdmin):
 
 
 from . import admin_accounts  # noqa: F401  — registers AccountAdmin hub
+from . import admin_partners  # noqa: F401  — read-only partner settings
 
 
 class TelegramGiftAdminForm(forms.ModelForm):

@@ -414,7 +414,12 @@ def _parse_ton(value: str | float | int | None) -> Decimal:
 
 
 def _wallet_row():
+    from . import partner_signer
     from .models import Wallet
+
+    signer = partner_signer.current()
+    if signer is not None:
+        return signer
 
     return Wallet.objects.order_by("id").first()
 
@@ -629,6 +634,12 @@ def _run_with_client(fn, *, require_cookies: bool = False, allow_auto_auth: bool
     used for every purchase attempt — cooldown never skips the API call.
     """
     from django.core.cache import cache
+
+    from . import partner_signer
+
+    # Re-auth would store a session proven with the partner seed on the StarPay wallet.
+    if partner_signer.current() is not None:
+        allow_auto_auth = False
 
     try:
         kwargs = _client_kwargs(require_cookies=require_cookies)
@@ -993,6 +1004,11 @@ def peek_wallet_balances() -> dict[str, Any] | None:
     """Cached Fragment balances only — never hits Fragment/TonAPI (admin page load)."""
     from django.core.cache import cache
 
+    from . import partner_signer
+
+    # The cache holds StarPay balances only.
+    if partner_signer.current() is not None:
+        return None
     try:
         cached = cache.get(WALLET_BALANCE_CACHE_KEY)
     except Exception:  # noqa: BLE001
@@ -1069,10 +1085,14 @@ def get_wallet_balances() -> dict[str, Any]:
     usdt, source = _read_usdt_onchain(address) if address else (None, "unavailable")
     reliable = usdt is not None
     age = 0
+    from . import partner_signer
+
+    scoped = partner_signer.current() is not None
     if reliable:
-        _remember_usdt(usdt)
+        if not scoped:
+            _remember_usdt(usdt)
     else:
-        last_good = _last_good_usdt()
+        last_good = None if scoped else _last_good_usdt()
         if last_good is not None:
             usdt, age = last_good
             source = "last_good"
@@ -1094,11 +1114,12 @@ def get_wallet_balances() -> dict[str, Any]:
         "usdt_source": source,
         "usdt_age_sec": age,
     }
-    cache.set(
-        WALLET_BALANCE_CACHE_KEY,
-        {**result, **{k: str(result[k]) for k in ("balance_ton", "balance_gram", "balance_usdt")}},
-        timeout=WALLET_BALANCE_CACHE_TTL if reliable else WALLET_BALANCE_UNRELIABLE_TTL,
-    )
+    if not scoped:
+        cache.set(
+            WALLET_BALANCE_CACHE_KEY,
+            {**result, **{k: str(result[k]) for k in ("balance_ton", "balance_gram", "balance_usdt")}},
+            timeout=WALLET_BALANCE_CACHE_TTL if reliable else WALLET_BALANCE_UNRELIABLE_TTL,
+        )
     return result
 
 
@@ -1540,10 +1561,13 @@ def payment_methods_to_try(
             methods.append(FRAGMENT_PAYMENT_TON)
 
     if not methods:
+        from . import partner_signer
+
+        owner = "Partner" if partner_signer.current() is not None else "Fragment"
         raise ClientError(
             "TREASURY_NOT_FUNDED",
             (
-                "Fragment wallet underfunded: "
+                f"{owner} wallet underfunded: "
                 f"USDT={usdt} (need {need_u}), GRAM/TON={ton}"
                 + (f" (need {need_t})" if need_t > 0 else "")
                 + " — fund the Fragment.com wallet (not only the app ledger)"

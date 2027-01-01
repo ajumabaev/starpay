@@ -23,7 +23,7 @@ export function StarsCryptoAmount({
   iconClassName?: string;
   className?: string;
 }) {
-  const value = typeof amount === "number" ? formatCrypto(String(amount)) : amount;
+  const value = formatCrypto(String(amount));
   const signed = prefix ? `${prefix}${value}` : value;
   return (
     <span className={cn("inline-flex items-center gap-1 tabular-nums", className)}>

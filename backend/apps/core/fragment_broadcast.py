@@ -72,9 +72,12 @@ def _now_iso() -> str:
 
 
 def _fragment_wallet_address() -> str:
-    from . import ton_chain
+    from . import partner_signer, ton_chain
     from .models import Wallet
 
+    signer = partner_signer.current()
+    if signer is not None:
+        return ton_chain.normalize_address(signer.address)
     row = Wallet.objects.only("address").order_by("id").first()
     address = ton_chain.normalize_address(getattr(row, "address", "") or "")
     if address:

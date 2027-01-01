@@ -2075,6 +2075,9 @@ msgstr "Raqam"
 msgid "Client"
 msgstr "Mijoz"
 
+msgid "Buyer"
+msgstr "Xaridor"
+
 msgid "Date"
 msgstr "Sana"
 
@@ -2398,3 +2401,82 @@ msgstr "ishlamoqda"
 
 msgid "stopped"
 msgstr "to'xtatilgan"
+
+msgid "Partner"
+msgstr "Hamkor"
+
+msgid "Partners"
+msgstr "Hamkorlar"
+
+msgid "Partner ID"
+msgstr "Hamkor ID"
+
+msgid "Notification username"
+msgstr "Bildirishnoma username"
+
+msgid "Partner card"
+msgstr "Hamkor kartasi"
+
+msgid "Partner cards"
+msgstr "Hamkor kartalari"
+
+msgid "Partner wallet"
+msgstr "Hamkor hamyoni"
+
+msgid "Partner wallets"
+msgstr "Hamkor hamyonlari"
+
+msgid "Partner Telegram account"
+msgstr "Hamkor Telegram akkaunti"
+
+msgid "Partner Telegram accounts"
+msgstr "Hamkor Telegram akkauntlari"
+
+msgid "Partner name"
+msgstr "Hamkor nomi"
+
+msgid "Login (phone)"
+msgstr "Login (telefon)"
+
+msgid "Frozen (read-only)"
+msgstr "Muzlatilgan (faqat o‘qish)"
+
+msgid "Deleted at"
+msgstr "O‘chirilgan vaqti"
+
+msgid "New password"
+msgstr "Yangi parol"
+
+msgid "Delete partner account (cannot be undone)"
+msgstr "Hamkor hisobini o‘chirish (qaytarib bo‘lmaydi)"
+
+msgid "Login and password are required."
+msgstr "Login va parolni kiriting."
+
+#, python-format
+msgid "%(count)s orders stay with the partner until their payout is verified."
+msgstr "To‘lov tekshirilguncha hamkorda qoladigan buyurtmalar: %(count)s."
+
+msgid "This partner cannot receive orders."
+msgstr "Bu hamkor buyurtma qabul qila olmaydi."
+
+msgid "This login is already in use."
+msgstr "Bu login band."
+
+msgid "Enter a complete Uzbekistan phone number."
+msgstr "O‘zbekiston telefon raqamini to‘liq kiriting."
+
+msgid "Password must be at least 8 characters."
+msgstr "Parol kamida 8 belgidan iborat bo‘lishi kerak."
+
+msgid "This console account is not a partner."
+msgstr "Bu konsol hisobi hamkor hisobi emas."
+
+msgid "Console account was not found."
+msgstr "Konsol hisobi topilmadi."
+
+msgid "Console is unavailable. Try again."
+msgstr "Konsol ishlamayapti. Qayta urinib ko‘ring."
+
+msgid "Console rejected the request."
+msgstr "Konsol so‘rovni rad etdi."

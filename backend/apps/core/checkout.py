@@ -873,7 +873,7 @@ def _restore_card_tg_payment(
         return
 
     card = _pick_active_card()
-    amount_to_pay, payment_id = _assign_unique_amount_to_pay(base_uzs=base_uzs)
+    amount_to_pay, payment_id = _assign_unique_amount_to_pay(base_uzs=base_uzs, card=card)
     ttl_min = order_pending_ttl_minutes(config)
     expires_at = timezone.now() + timedelta(minutes=ttl_min) if crypto_operation is not None else None
     target_key = (
