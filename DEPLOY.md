@@ -27,6 +27,7 @@ cp .env.example .env
 # Set DJANGO_ADMIN_URL_PATH to a non-default path (e.g. admin-x7k2m9)
 npm run verify:env:prod
 docker network create web-proxy   # once per VPS, if missing
+docker network create admin_net   # shared with Console, once per VPS
 npm run up:proxy                  # prod + proxy overlay (no host :80)
 npm run createsuperuser
 ```

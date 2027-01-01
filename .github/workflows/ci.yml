@@ -116,6 +116,8 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Start stack
         run: |
+          # admin_net is external (shared with Console on the VPS). Runners have no such bridge.
+          docker network inspect admin_net >/dev/null 2>&1 || docker network create admin_net
           docker compose \
             --env-file .env \
             -f docker-compose.yml \
@@ -131,6 +133,7 @@ jobs:
             -f docker-compose.yml \
             -f docker-compose.ci.yml \
             down -v --remove-orphans
+          docker network rm admin_net >/dev/null 2>&1 || true
 
   deploy:
     needs: [backend, frontend, docker-smoke]
