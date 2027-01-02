@@ -320,8 +320,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user?.id || isDesignMode()) return;
     const timers = [
-      window.setTimeout(() => void refreshMe(), 4_000),
-      window.setTimeout(() => void refreshMe(), 14_000),
+      window.setTimeout(() => void refreshMe().catch(() => undefined), 4_000),
+      window.setTimeout(() => void refreshMe().catch(() => undefined), 14_000),
     ];
     let lastVis = 0;
     const onVisible = () => {
@@ -329,7 +329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (now - lastVis < 45_000) return;
       lastVis = now;
-      void refreshMe();
+      void refreshMe().catch(() => undefined);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {

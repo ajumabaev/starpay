@@ -227,7 +227,7 @@ export function InventoryTabPage({ tab }: { tab: InventoryTab }) {
     INVENTORY_DOMAIN_EVENTS,
     () => {
       void activeQuery.reload();
-      if (!user?.inventory_premium_unlocked) void refreshMe();
+      if (!user?.inventory_premium_unlocked) void refreshMe().catch(() => undefined);
     },
     {
       scope: "inventory",

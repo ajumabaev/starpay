@@ -3,6 +3,7 @@
 import { ReactNode, useCallback, useEffect, useState } from "react";
 
 import { StatusPage } from "@/components/status-page";
+import { clearChunkReload } from "@/lib/chunk-reload";
 import { useClientLocale } from "@/lib/use-client-locale";
 
 export function NetworkGuard({ children }: { children: ReactNode }) {
@@ -14,6 +15,7 @@ export function NetworkGuard({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    clearChunkReload();
     refresh();
     const onOnline = () => setOffline(false);
     const onOffline = () => setOffline(true);

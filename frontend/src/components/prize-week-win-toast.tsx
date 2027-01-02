@@ -103,7 +103,7 @@ export function PrizeWeekWinToast() {
             method: "POST",
             body: JSON.stringify({ week_key: res.week_key }),
           }).catch(() => undefined);
-          if (usesInventoryCopy(kind)) void refreshMe();
+          if (usesInventoryCopy(kind)) void refreshMe().catch(() => undefined);
         } catch {
           firedRef.current = false;
         }

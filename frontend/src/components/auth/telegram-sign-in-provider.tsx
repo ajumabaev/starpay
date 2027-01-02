@@ -82,7 +82,7 @@ export function TelegramSignInProvider({ children }: { children: ReactNode }) {
       updateMe(me);
       setBlocking(false);
       setOpen(false);
-      void refreshMe();
+      void refreshMe().catch(() => undefined);
     },
     [refreshMe, updateMe],
   );
