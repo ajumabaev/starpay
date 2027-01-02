@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 
 from apps.core import partner_debt, partner_signer
-from apps.core.models import Asset, BuyOrder, Partner, Payment, PaymentCard, User, Wallet
+from apps.core.models import Asset, BuyOrder, Partner, PartnerCard, Payment, PaymentCard, User, Wallet
 from apps.core.risk.freeze import mark_order_frozen
 from apps.core.services import _assign_unique_amount_to_pay, confirm_card_payment_match, fulfill_order
 from apps.core.ton_addresses import DerivedAddress
@@ -81,10 +81,85 @@ class PartnerPhase3Tests(TestCase):
     def test_amount_suffix_is_scoped_to_the_receiving_card(self):
         card = self.card()
         self.order(1, self.partner)
-        partner_debt.create_invoice(self.partner)
+        invoice = partner_debt.create_invoice(self.partner)
+        self.assertEqual(invoice.amount_to_pay, Decimal("1000.00"))
+        # The next order on this card cannot reuse the partner invoice sum.
         self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=card)[1], 1)
+        order_pay = Payment.objects.create(
+            order=self.order(4, self.partner, status=BuyOrder.STATUS_PENDING_PAYMENT),
+            provider=Payment.PROVIDER_CARD_TG,
+            status=Payment.STATUS_PENDING,
+            fiat_currency="UZS",
+            amount_fiat=Decimal("1000.00"),
+            amount_to_pay=Decimal("1001.00"),
+            payment_id=1,
+            card=card,
+            idempotency_key="pay-order-4",
+        )
+        self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=card)[1], 2)
         # A different receiving card does not see this card's amounts.
         self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=PaymentCard(pk=card.pk + 1))[1], 0)
+        invoice.expires_at = invoice.created_at
+        invoice.save(update_fields=["expires_at"])
+        self.assertEqual(partner_debt.release_expired_invoices(), 1)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, Payment.STATUS_EXPIRED)
+        order_pay.status = Payment.STATUS_CANCELLED
+        order_pay.save(update_fields=["status"])
+        self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=card)[1], 0)
+
+    def test_partner_card_has_its_own_amount_pool(self):
+        main = self.card()
+        self.order(1, self.partner)
+        partner_debt.create_invoice(self.partner)
+        row = PartnerCard(partner=self.partner, first_name="Ali", last_name="Vali")
+        row.number = "8600123412345678"
+        row.save()
+        Payment.objects.create(
+            order=self.order(8, self.partner, status=BuyOrder.STATUS_PENDING_PAYMENT),
+            provider=Payment.PROVIDER_CARD_TG,
+            status=Payment.STATUS_PENDING,
+            fiat_currency="UZS",
+            amount_fiat=Decimal("1000.00"),
+            amount_to_pay=Decimal("1000.00"),
+            payment_id=0,
+            partner_card=row,
+            idempotency_key="pay-partner-card",
+        )
+        self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=row)[1], 1)
+        self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=main)[1], 1)
+
+    @patch("apps.core.partner_lifecycle._console", return_value={})
+    def test_debt_freeze_lifts_only_when_the_debt_freeze_is_paid(self, _console):
+        self.partner.debt_limit_uzs = Decimal("500.00")
+        self.partner.save(update_fields=["debt_limit_uzs"])
+        self.order(1, self.partner)
+        partner_debt.sync_debt_freeze(self.partner)
+        self.partner.refresh_from_db()
+        self.assertEqual((self.partner.is_frozen, self.partner.freeze_reason), (True, Partner.FREEZE_DEBT))
+
+        self.partner.freeze_reason = Partner.FREEZE_ADMIN
+        self.partner.save(update_fields=["freeze_reason"])
+        Payment.objects.create(
+            partner=self.partner,
+            provider=Payment.PROVIDER_CARD_TG,
+            status=Payment.STATUS_SUCCEEDED,
+            fiat_currency="UZS",
+            amount_fiat=Decimal("1000.00"),
+            amount_to_pay=Decimal("1000.00"),
+            idempotency_key="settle-admin",
+        )
+        partner_debt.sync_debt_freeze(self.partner)
+        self.partner.refresh_from_db()
+        self.assertTrue(self.partner.is_frozen)
+        self.assertEqual(self.partner.freeze_reason, Partner.FREEZE_ADMIN)
+
+        self.partner.freeze_reason = Partner.FREEZE_DEBT
+        self.partner.save(update_fields=["freeze_reason"])
+        partner_debt.sync_debt_freeze(self.partner)
+        self.partner.refresh_from_db()
+        self.assertFalse(self.partner.is_frozen)
+        self.assertEqual(self.partner.freeze_reason, "")
 
     def test_credentials_cannot_be_shared(self):
         Partner.objects.create(external_id="2")

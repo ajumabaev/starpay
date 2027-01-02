@@ -21,6 +21,7 @@ from .models import (
     Asset,
     BuyOrder,
     OnChainTransfer,
+    PartnerCard,
     Payment,
     PaymentCard,
     PaymentEvent,
@@ -1868,29 +1869,54 @@ def _pick_active_card() -> PaymentCard:
     return card
 
 
+def _order_receiving_card(order: BuyOrder) -> PaymentCard | PartnerCard:
+    """Partner orders are paid to that partner's card. Everyone else pays the main card."""
+    if order.assigned_partner_id:
+        row = order.assigned_partner.cards.order_by("id").first()
+        if row is not None and row.number:
+            return row
+    return _pick_active_card()
+
+
+def _receiver_filter(receiving: PaymentCard | PartnerCard):
+    if isinstance(receiving, PartnerCard):
+        return {"partner_card": receiving}
+    return {"card": receiving}
+
+
+def _receiver_fields(receiving: PaymentCard | PartnerCard) -> dict:
+    if isinstance(receiving, PartnerCard):
+        return {"card": None, "partner_card": receiving}
+    return {"card": receiving, "partner_card": None}
+
+
+def _pending_on_card(receiving: PaymentCard | PartnerCard):
+    return Payment.objects.filter(
+        status=Payment.STATUS_PENDING,
+        provider=Payment.PROVIDER_CARD_TG,
+        fiat_currency="UZS",
+        **_receiver_filter(receiving),
+    )
+
+
 def _assign_unique_amount_to_pay(
     *,
     base_uzs: int,
-    card: PaymentCard,
+    card: PaymentCard | PartnerCard,
     used_amounts: set[Decimal] | None = None,
 ) -> tuple[Decimal, int]:
-    """Pick amount_to_pay unique among pending card payments.
+    """Pick amount_to_pay unique among pending payments on this receiving card.
 
-    Prefer the plain base amount (suffix 0). Only bump +1..+99 when that exact
-    sum is already used by another active (pending) payment.
+    The same sum may be open on another card. Prefer the plain base amount
+    (suffix 0). Only bump +1..+99 when this card already has that exact sum.
     """
     if used_amounts is None:
         # Serialize assignment even when the pending set is empty.
         AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
-        pending = list(
-            Payment.objects.select_for_update(of=("self",))
-            .filter(
-                card=card,
-                status=Payment.STATUS_PENDING,
-                provider=Payment.PROVIDER_CARD_TG,
-                fiat_currency="UZS",
-            )
-        )
+        from .partner_debt import release_expired_invoices
+
+        release_expired_invoices()
+        pending = list(_pending_on_card(card).select_for_update(of=("self",)))
         used_amounts = {Decimal(p.amount_to_pay).quantize(FIAT_DECIMALS) for p in pending}
     for suffix in range(PAYMENT_SUFFIX_MIN, PAYMENT_SUFFIX_MAX + 1):
         candidate = Decimal(base_uzs + suffix).quantize(FIAT_DECIMALS)
@@ -1912,7 +1938,7 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
     if order.fiat_currency.upper() != "UZS":
         raise ClientError("PAYMENT_UNAVAILABLE", "Card payments are only available for UZS right now", 400)
 
-    card = _pick_active_card()
+    card = _order_receiving_card(order)
     base_uzs = int(Decimal(order.amount_fiat).to_integral_value(rounding=ROUND_CEILING))
     if base_uzs <= 0:
         raise ClientError("INVALID_AMOUNT", "Amount too small", 400)
@@ -1922,15 +1948,10 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
 
     # Serialize + retry on unique constraint race.
     AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
-    pending = list(
-        Payment.objects.select_for_update(of=("self",))
-        .filter(
-            card=card,
-            status=Payment.STATUS_PENDING,
-            provider=Payment.PROVIDER_CARD_TG,
-            fiat_currency="UZS",
-        )
-    )
+    from .partner_debt import release_expired_invoices
+
+    release_expired_invoices()
+    pending = list(_pending_on_card(card).select_for_update(of=("self",)))
     used_amounts = {Decimal(p.amount_to_pay).quantize(FIAT_DECIMALS) for p in pending}
 
     last_error: Exception | None = None
@@ -1952,9 +1973,9 @@ def _create_pending_payment(*, order: BuyOrder, config: AppConfigSingleton, idem
                     amount_fiat=order.amount_fiat,
                     amount_to_pay=amount_to_pay,
                     payment_id=payment_id,
-                    card=card,
                     expires_at=expires_at,
                     idempotency_key=idempotency_key,
+                    **_receiver_fields(card),
                 )
             logger.info(
                 "payment_amount_assigned order=%s amount_to_pay=%s suffix=%s",
@@ -1987,7 +2008,7 @@ def serialize_payment(payment: Payment | None) -> dict[str, Any] | None:
     """
     if not payment:
         return None
-    card = payment.card
+    card = payment.card or payment.partner_card
     return {
         "amount_to_pay": str(payment.amount_to_pay),
         "fiat_currency": payment.fiat_currency,
@@ -2295,6 +2316,7 @@ def confirm_card_payment_match(
             "subscription_order",
             "crypto_operation",
             "card",
+            "partner_card",
             "order__user",
             "order__asset",
             "subscription_order__plan",
@@ -2321,8 +2343,10 @@ def confirm_card_payment_match(
         # Re-check after lock — another worker may have settled it.
         if payment.status != Payment.STATUS_PENDING:
             continue
-        card_l4 = (payment.card.last4 if payment.card_id else "") or ""
-        if card_l4 and card_l4 != last4:
+        receiving = payment.card if payment.card_id else payment.partner_card
+        card_l4 = (receiving.last4 if receiving is not None else "") or ""
+        # The bank notice only names last4. A row without one must not take the credit.
+        if card_l4 != last4:
             continue
         if payment.partner_id:
             matched = payment
@@ -3160,6 +3184,13 @@ def _complete_order_from_transfers(
             credit_tickets_for_order(order)
         except Exception:  # noqa: BLE001
             logger.exception("giveaway_tickets_credit_failed order=%s", order.id)
+        if order.assigned_partner_id:
+            try:
+                from .partner_debt import sync_debt_freeze
+
+                sync_debt_freeze(order.assigned_partner)
+            except Exception:  # noqa: BLE001
+                logger.exception("debt_freeze_sync_failed order=%s", order.id)
         try:
             from .event_bus import publish_leaderboard_updated
             from .leaderboards import invalidate_leaderboards_cache

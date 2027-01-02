@@ -95,6 +95,7 @@ class PartnerForm(forms.ModelForm):
 LIMIT_FIELDS = (
     "max_order_amount_uzs",
     "max_open_orders",
+    "debt_limit_uzs",
     "commission_percent",
     "commission_stars_percent",
     "commission_premium_percent",
@@ -110,7 +111,7 @@ class PartnerAdmin(UnfoldModelAdmin):
     list_display = ("external_id", "name", "username", "is_blocked", "is_frozen", "deleted_at", "commission_percent")
     list_filter = ("is_blocked", "is_frozen")
     search_fields = ("external_id", "name", "username", "notify_telegram")
-    readonly_fields = ("external_id", "notify_telegram", "deleted_at", "created_at", "updated_at")
+    readonly_fields = ("external_id", "notify_telegram", "freeze_reason", "deleted_at", "created_at", "updated_at")
     inlines = (PartnerCardInline, PartnerWalletInline, PartnerTelegramAccountInline)
 
     def get_queryset(self, request):
@@ -121,7 +122,17 @@ class PartnerAdmin(UnfoldModelAdmin):
         if obj is None:
             return ("name", "login", "new_password", *LIMIT_FIELDS)
         account = () if obj.deleted_at else ("login", "new_password", "blocked", "frozen", "delete_account")
-        return ("external_id", "name", *account, "notify_telegram", *LIMIT_FIELDS, "deleted_at", "created_at", "updated_at")
+        return (
+            "external_id",
+            "name",
+            *account,
+            "notify_telegram",
+            "freeze_reason",
+            *LIMIT_FIELDS,
+            "deleted_at",
+            "created_at",
+            "updated_at",
+        )
 
     def get_inlines(self, request, obj):
         return self.inlines if obj else ()
@@ -161,6 +172,12 @@ class PartnerAdmin(UnfoldModelAdmin):
                 self._report(request, partner_lifecycle.set_blocked(obj, data["blocked"]))
             if "frozen" in form.changed_data:
                 self._report(request, partner_lifecycle.set_frozen(obj, data["frozen"]))
+                obj.freeze_reason = Partner.FREEZE_ADMIN if data["frozen"] else ""
+                obj.save(update_fields=["freeze_reason", "updated_at"])
+            if "debt_limit_uzs" in form.changed_data:
+                from .partner_debt import sync_debt_freeze
+
+                sync_debt_freeze(obj)
         except ClientError as exc:
             messages.error(request, exc.client_message)
 

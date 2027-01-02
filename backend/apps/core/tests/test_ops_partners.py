@@ -54,7 +54,7 @@ class OpsPartnerIsolationTests(TestCase):
         other = self.call("get", "/settings", partner="2").json()
         self.assertEqual((other["cards"], other["wallets"], other["accounts"]), ([], [], []))
         self.assertEqual(self.call("post", "/settings/cards/remove", {"id": card["id"]}, partner="2").status_code, 404)
-        self.assertEqual(len(self.call("get", "/settings").json()["cards"]), 2)
+        self.assertEqual(len(self.call("get", "/settings").json()["cards"]), 1)
         self.assertFalse(PaymentCard.objects.exists() or Wallet.objects.exists() or Account.objects.exists())
 
     @patch("apps.core.telethon_auth.send_login_code", return_value=False)

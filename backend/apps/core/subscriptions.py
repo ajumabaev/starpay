@@ -283,7 +283,20 @@ def create_subscription_order(
     from .services import FIAT_DECIMALS as _FIAT
     from .services import PAYMENT_SUFFIX_MAX
 
-    used_amounts: set | None = None
+    from .models import AppConfigSingleton
+    from .partner_debt import release_expired_invoices
+
+    AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+    release_expired_invoices()
+    used_amounts = {
+        Decimal(amount).quantize(_FIAT)
+        for amount in Payment.objects.filter(
+            card=card,
+            status=Payment.STATUS_PENDING,
+            provider=Payment.PROVIDER_CARD_TG,
+            fiat_currency="UZS",
+        ).values_list("amount_to_pay", flat=True)
+    }
     last_err = None
     for _ in range(PAYMENT_SUFFIX_MAX + 1):
         amount_to_pay, payment_id = _assign_unique_amount_to_pay(
@@ -309,8 +322,6 @@ def create_subscription_order(
             break
         except IntegrityError as exc:
             last_err = exc
-            if used_amounts is None:
-                used_amounts = set()
             used_amounts.add(Decimal(amount_to_pay).quantize(_FIAT))
     else:
         raise ClientError("PAYMENT_CAPACITY", "Too many open payments — try again shortly", 503) from last_err

@@ -487,13 +487,17 @@ def expire_pending_buy_orders_task() -> dict:
     from .order_system_broadcasts import process_pending_order_payment_reminders
     from .services import expire_pending_buy_orders
 
+    from .partner_debt import release_expired_invoices
+
     reminders = process_pending_order_payment_reminders()
     buy = expire_pending_buy_orders()
     topup = expire_pending_balance_topups()
+    invoices = release_expired_invoices()
     return {
         "cancelled": int(buy.get("cancelled") or 0) + int(topup.get("cancelled") or 0),
         "buy_cancelled": buy.get("cancelled") or 0,
         "topup_cancelled": topup.get("cancelled") or 0,
+        "partner_invoices_expired": invoices,
         "ttl_minutes": buy.get("ttl_minutes") or topup.get("ttl_minutes"),
         "reminders_sent": reminders.get("reminders_sent") or 0,
     }

@@ -866,8 +866,8 @@ def partner_add_card(partner: Partner, payload: dict) -> dict:
         raise ClientError("PAYMENT_INVALID", "Card data is invalid", 400)
     if brand not in {PaymentCard.BRAND_HUMO, PaymentCard.BRAND_UZCARD}:
         raise ClientError("PAYMENT_INVALID", "Card brand is invalid", 400)
-    row = next((card for card in partner.cards.all() if card.number == number), None)
-    row = row or PartnerCard(partner=partner)
+    # A partner keeps one payout card. A new number replaces it.
+    row = partner.cards.order_by("id").first() or PartnerCard(partner=partner)
     row.number, row.first_name, row.last_name, row.brand = number, first, last, brand
     with _credential_lock():
         core = (_digits(card.number) for card in PaymentCard.objects.all())
@@ -875,6 +875,7 @@ def partner_add_card(partner: Partner, payload: dict) -> dict:
         if number in core or number in others:
             raise ClientError("CARD_TAKEN", "This card is already in use", 409)
         row.save()
+        partner.cards.exclude(pk=row.pk).delete()
     return {"cards": _partner_cards(partner)}
 
 

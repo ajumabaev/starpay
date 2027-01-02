@@ -2242,6 +2242,15 @@ class Payment(models.Model):
         on_delete=models.SET_NULL,
         related_name="payments",
     )
+    # Customer payments for a partner order land on that partner's card.
+    # The unique sum is per receiving card, so the main card can reuse it.
+    partner_card = models.ForeignKey(
+        "PartnerCard",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="payments",
+    )
     provider_ref = models.CharField(max_length=128, blank=True, default="")
     checkout_url = models.URLField(max_length=1024, blank=True, default="")
     idempotency_key = models.CharField(max_length=128, unique=True)
@@ -2264,8 +2273,24 @@ class Payment(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["amount_to_pay"],
-                condition=models.Q(status="pending", provider="card_tg", fiat_currency="UZS", card__isnull=True),
+                condition=models.Q(
+                    status="pending",
+                    provider="card_tg",
+                    fiat_currency="UZS",
+                    card__isnull=True,
+                    partner_card__isnull=True,
+                ),
                 name="payment_unique_pending_amount_uzs",
+            ),
+            models.UniqueConstraint(
+                fields=["partner_card", "amount_to_pay"],
+                condition=models.Q(
+                    status="pending",
+                    provider="card_tg",
+                    fiat_currency="UZS",
+                    partner_card__isnull=False,
+                ),
+                name="payment_unique_pending_partner_card_amount_uzs",
             ),
             models.CheckConstraint(
                 check=(
@@ -4571,6 +4596,24 @@ class Partner(models.Model):
         blank=True,
         validators=[MinValueValidator(0), MaxValueValidator(100)],
     )
+    debt_limit_uzs = models.DecimalField(
+        _("Debt limit (UZS)"),
+        max_digits=18,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text=_("Unpaid commission at or above this amount freezes the partner until they pay. Empty disables it."),
+    )
+    FREEZE_DEBT = "debt"
+    FREEZE_ADMIN = "admin"
+    freeze_reason = models.CharField(
+        _("Freeze reason"),
+        max_length=16,
+        blank=True,
+        default="",
+        help_text=_("debt is lifted after payment. admin stays until staff unfreeze the partner."),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -4615,6 +4658,15 @@ class PartnerCard(models.Model):
     @number.setter
     def number(self, value: str) -> None:
         self.number_encrypted = encrypt_text(value) if value else ""
+
+    @property
+    def last4(self) -> str:
+        digits = "".join(ch for ch in self.number if ch.isdigit())
+        return digits[-4:] if len(digits) >= 4 else digits
+
+    @property
+    def holder_name(self) -> str:
+        return f"{(self.first_name or '').strip()} {(self.last_name or '').strip()}".strip()
 
 
 class PartnerWallet(models.Model):

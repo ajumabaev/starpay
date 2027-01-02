@@ -58,11 +58,6 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
-def _day_start() -> datetime:
-    now = timezone.now().astimezone(OPS_TZ)
-    return now.replace(hour=0, minute=0, second=0, microsecond=0)
-
-
 def _clamp(limit: int, offset: int) -> tuple[int, int]:
     safe_limit = 20 if limit <= 0 else min(limit, PAGE_MAX)
     safe_offset = 0 if offset < 0 else offset
@@ -234,13 +229,12 @@ def _annotated_customers(qs):
 
 def ops_stats(partner: Partner) -> dict:
     """The partner's own orders only - never StarPay-wide figures."""
-    start = _day_start()
     base = _orders().filter(assigned_partner=partner)
-    completed = base.filter(status=BuyOrder.STATUS_COMPLETED, completed_at__gte=start)
+    completed = base.filter(status=BuyOrder.STATUS_COMPLETED)
     sales = completed.aggregate(v=Sum("amount_fiat"))["v"] or Decimal("0")
     rates = {product: str(partner.commission_for(product)) for product in Partner.COMMISSION_PRODUCTS}
     return {
-        "orders_today": base.filter(created_at__gte=start).count(),
+        "orders_today": base.count(),
         "completed_today": completed.count(),
         "in_progress": base.filter(status__in=IN_PROGRESS).count(),
         "revenue_today": money_str(sales),

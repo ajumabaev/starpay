@@ -9,7 +9,7 @@ from decimal import ROUND_CEILING, Decimal
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .exceptions import ClientError
@@ -839,7 +839,10 @@ def _restore_card_tg_payment(
     from .services import (
         _assign_unique_amount_to_pay,
         _create_pending_payment,
+        _order_receiving_card,
+        _pending_on_card,
         _pick_active_card,
+        _receiver_fields,
         order_pending_ttl_minutes,
     )
 
@@ -872,8 +875,7 @@ def _restore_card_tg_payment(
     if base_uzs <= 0:
         return
 
-    card = _pick_active_card()
-    amount_to_pay, payment_id = _assign_unique_amount_to_pay(base_uzs=base_uzs, card=card)
+    card = _order_receiving_card(order) if order is not None else _pick_active_card()
     ttl_min = order_pending_ttl_minutes(config)
     expires_at = timezone.now() + timedelta(minutes=ttl_min) if crypto_operation is not None else None
     target_key = (
@@ -883,26 +885,48 @@ def _restore_card_tg_payment(
         if subscription_order is not None
         else f"topup:{crypto_operation.id}"
     )
-    Payment.objects.create(
-        order=order,
-        subscription_order=subscription_order,
-        crypto_operation=crypto_operation,
-        provider=Payment.PROVIDER_CARD_TG,
-        status=Payment.STATUS_PENDING,
-        fiat_currency="UZS",
-        amount_fiat=book,
-        amount_to_pay=amount_to_pay,
-        payment_id=payment_id,
-        card=card,
-        expires_at=expires_at,
-        idempotency_key=f"pay-restore:{target_key}:{secrets.token_hex(6)}"[:128],
-        metadata={
-            "method": METHOD_P2P_UZ,
-            "book_amount_uzs": str(book),
-            "fee_percent": str(fee_pct),
-            "fee_amount_uzs": str(fee_uzs),
-        },
-    )
+    from .models import AppConfigSingleton
+    from .partner_debt import release_expired_invoices
+    from .services import PAYMENT_SUFFIX_MAX
+
+    AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+    release_expired_invoices()
+    used_amounts = {
+        Decimal(amount).quantize(FIAT_DECIMALS)
+        for amount in _pending_on_card(card).values_list("amount_to_pay", flat=True)
+    }
+    for _attempt in range(PAYMENT_SUFFIX_MAX + 1):
+        amount_to_pay, payment_id = _assign_unique_amount_to_pay(
+            base_uzs=base_uzs,
+            card=card,
+            used_amounts=used_amounts,
+        )
+        try:
+            with transaction.atomic():
+                Payment.objects.create(
+                    order=order,
+                    subscription_order=subscription_order,
+                    crypto_operation=crypto_operation,
+                    provider=Payment.PROVIDER_CARD_TG,
+                    status=Payment.STATUS_PENDING,
+                    fiat_currency="UZS",
+                    amount_fiat=book,
+                    amount_to_pay=amount_to_pay,
+                    payment_id=payment_id,
+                    expires_at=expires_at,
+                    **_receiver_fields(card),
+                    idempotency_key=f"pay-restore:{target_key}:{secrets.token_hex(6)}"[:128],
+                    metadata={
+                        "method": METHOD_P2P_UZ,
+                        "book_amount_uzs": str(book),
+                        "fee_percent": str(fee_pct),
+                        "fee_amount_uzs": str(fee_uzs),
+                    },
+                )
+            return
+        except IntegrityError:
+            used_amounts.add(amount_to_pay.quantize(FIAT_DECIMALS))
+    return
 
 
 @transaction.atomic

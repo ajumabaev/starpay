@@ -309,6 +309,9 @@ def _create_topup_payment(
     expires_at = timezone.now() + timedelta(minutes=ttl_min)
 
     AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+    from .partner_debt import release_expired_invoices
+
+    release_expired_invoices()
     pending = list(
         Payment.objects.select_for_update(of=("self",)).filter(
             card=card,

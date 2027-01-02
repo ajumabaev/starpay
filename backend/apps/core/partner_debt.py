@@ -6,6 +6,7 @@ confirmed by the bank-notification monitor.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
@@ -19,6 +20,7 @@ from .models import AppConfigSingleton, BuyOrder, Partner, Payment, TreasuryLedg
 
 INVOICE_TTL = timedelta(hours=24)
 CENT = Decimal("0.01")
+logger = logging.getLogger(__name__)
 
 
 def accrued(partner: Partner) -> Decimal:
@@ -46,6 +48,39 @@ def paid(partner: Partner) -> Decimal:
 
 def due(partner: Partner) -> Decimal:
     return max(accrued(partner) - paid(partner), Decimal("0"))
+
+
+@transaction.atomic
+def release_expired_invoices() -> int:
+    """Free unique amounts held by partner invoices past their deadline.
+
+    The pay screen already hides them. Leaving the row pending blocked that exact
+    sum for orders, balance top-ups and the next invoice on the same card.
+    """
+    now = timezone.now()
+    ids = list(
+        Payment.objects.filter(
+            partner_id__isnull=False,
+            status=Payment.STATUS_PENDING,
+            expires_at__isnull=False,
+            expires_at__lte=now,
+        ).values_list("id", flat=True)[:200]
+    )
+    released = 0
+    for payment_id in ids:
+        row = (
+            Payment.objects.select_for_update(of=("self",))
+            .filter(id=payment_id, status=Payment.STATUS_PENDING)
+            .first()
+        )
+        if row is None or row.expires_at is None or row.expires_at > now:
+            continue
+        row.status = Payment.STATUS_EXPIRED
+        row.archived_payment_id = row.payment_id
+        row.payment_id = None
+        row.save(update_fields=["status", "archived_payment_id", "payment_id", "updated_at"])
+        released += 1
+    return released
 
 
 def _open_invoice(partner: Partner) -> Payment | None:
@@ -83,9 +118,10 @@ def summary(partner: Partner) -> dict:
 @transaction.atomic
 def create_invoice(partner: Partner) -> Payment:
     """One open invoice per partner: an amount already shown must stay matchable."""
-    from .services import PAYMENT_SUFFIX_MAX, _assign_unique_amount_to_pay, _pick_active_card
+    from .services import FIAT_DECIMALS, PAYMENT_SUFFIX_MAX, _assign_unique_amount_to_pay, _pick_active_card
 
     AppConfigSingleton.objects.select_for_update().get_or_create(singleton_key="default")
+    release_expired_invoices()
     existing = _open_invoice(partner)
     if existing is not None:
         return existing
@@ -94,11 +130,12 @@ def create_invoice(partner: Partner) -> Payment:
     if base <= 0:
         raise ClientError("NO_DEBT", "Nothing to pay", 400)
     card = _pick_active_card()
-    used: set[Decimal] = set(
-        Payment.objects.filter(
+    used = {
+        Decimal(amount).quantize(FIAT_DECIMALS)
+        for amount in Payment.objects.filter(
             card=card, status=Payment.STATUS_PENDING, provider=Payment.PROVIDER_CARD_TG, fiat_currency="UZS"
         ).values_list("amount_to_pay", flat=True)
-    )
+    }
     for _attempt in range(PAYMENT_SUFFIX_MAX + 1):
         amount, suffix = _assign_unique_amount_to_pay(base_uzs=base, card=card, used_amounts=used)
         try:
@@ -140,3 +177,37 @@ def mark_settled(*, payment: Payment, provider_ref: str) -> None:
         asset_symbol="UZS",
         metadata={"partner_id": payment.partner_id, "payment_id": str(payment.id)},
     )
+    if payment.partner_id:
+        sync_debt_freeze(payment.partner)
+
+
+def sync_debt_freeze(partner: Partner) -> None:
+    """Freeze at the debt limit, and lift only a debt freeze after the partner pays.
+
+    An admin freeze is left untouched.
+    """
+    from .partner_lifecycle import set_frozen
+
+    partner.refresh_from_db(fields=["is_frozen", "freeze_reason", "debt_limit_uzs", "is_blocked", "deleted_at"])
+    if partner.deleted_at or partner.is_blocked or partner.freeze_reason == Partner.FREEZE_ADMIN:
+        return
+    limit = partner.debt_limit_uzs
+    if limit is None:
+        if partner.is_frozen and partner.freeze_reason == Partner.FREEZE_DEBT:
+            _set_debt_freeze(partner, False, set_frozen)
+        return
+    over = due(partner) >= Decimal(limit)
+    if over and not partner.is_frozen:
+        _set_debt_freeze(partner, True, set_frozen)
+    elif not over and partner.is_frozen and partner.freeze_reason == Partner.FREEZE_DEBT:
+        _set_debt_freeze(partner, False, set_frozen)
+
+
+def _set_debt_freeze(partner: Partner, frozen: bool, set_frozen) -> None:
+    try:
+        with transaction.atomic():
+            set_frozen(partner, frozen)
+            partner.freeze_reason = Partner.FREEZE_DEBT if frozen else ""
+            partner.save(update_fields=["freeze_reason", "updated_at"])
+    except ClientError:
+        logger.exception("debt_freeze_sync_failed partner=%s frozen=%s", partner.pk, frozen)
