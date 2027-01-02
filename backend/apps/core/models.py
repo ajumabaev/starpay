@@ -4523,7 +4523,7 @@ class Partner(models.Model):
 
     external_id = models.CharField(_("Partner ID"), max_length=64, unique=True)
     name = models.CharField(_("Partner name"), max_length=128, blank=True, default="")
-    username = models.CharField(_("Login (phone)"), max_length=16, blank=True, default="")
+    username = models.CharField(_("Username"), max_length=32, blank=True, default="")
     is_blocked = models.BooleanField(_("Blocked"), default=False)
     is_frozen = models.BooleanField(_("Frozen (read-only)"), default=False)
     # Deleted partners stay as tombstones: order history and debt point at them.

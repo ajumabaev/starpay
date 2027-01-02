@@ -87,6 +87,7 @@ class PartnerPhase3Tests(TestCase):
         self.assertEqual(_assign_unique_amount_to_pay(base_uzs=1000, card=PaymentCard(pk=card.pk + 1))[1], 0)
 
     def test_credentials_cannot_be_shared(self):
+        Partner.objects.create(external_id="2")
         self.card()
         card = {"card_number": CARD, "holder_first_name": "Ali", "holder_last_name": "Vali"}
         self.assertEqual(self.call("post", "/settings/cards", card).json()["code"], "CARD_TAKEN")

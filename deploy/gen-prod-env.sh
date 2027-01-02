@@ -23,7 +23,7 @@ mkdir -p "$APP_DIR"
 umask 077
 cat >"$ENV_FILE" <<EOF
 ENVIRONMENT=production
-PUBLIC_ORIGIN=https://market.jumabaev.com
+PUBLIC_ORIGIN=https://starpay.com.uz
 SECRET_KEY=${SECRET_KEY}
 FERNET_KEY=${FERNET_KEY}
 INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN}

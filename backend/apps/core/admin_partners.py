@@ -58,7 +58,7 @@ class PartnerTelegramAccountInline(ReadOnlyMixin, TabularInline):
 
 
 class PartnerForm(forms.ModelForm):
-    login = forms.CharField(label=_("Login (phone)"), max_length=20, required=False, widget=UnfoldAdminTextInputWidget)
+    login = forms.CharField(label=_("Username"), max_length=32, required=False, widget=UnfoldAdminTextInputWidget)
     new_password = forms.CharField(
         label=_("New password"), required=False, strip=True, widget=UnfoldAdminPasswordWidget(render_value=False)
     )
@@ -81,7 +81,7 @@ class PartnerForm(forms.ModelForm):
         if self.instance.pk or self.errors:
             return data
         if not data.get("login") or not data.get("new_password"):
-            raise forms.ValidationError(_("Login and password are required."))
+            raise forms.ValidationError(_("Username and password are required."))
         # Last validation step: Console assigns the partner ID.
         try:
             self.created = partner_lifecycle.create_partner(
@@ -112,6 +112,10 @@ class PartnerAdmin(UnfoldModelAdmin):
     search_fields = ("external_id", "name", "username", "notify_telegram")
     readonly_fields = ("external_id", "notify_telegram", "deleted_at", "created_at", "updated_at")
     inlines = (PartnerCardInline, PartnerWalletInline, PartnerTelegramAccountInline)
+
+    def get_queryset(self, request):
+        # Tombstones stay in the database for order history, but not in the list.
+        return super().get_queryset(request).filter(deleted_at__isnull=True)
 
     def get_fields(self, request, obj=None):
         if obj is None:

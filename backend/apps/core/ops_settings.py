@@ -777,10 +777,14 @@ PARTNER_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 
 
 def get_partner(external_id: str) -> Partner:
+    """Lookup only. Partners are created in StarPay admin, never by an ops request."""
     token = (external_id or "").strip()
     if not PARTNER_ID_RE.match(token):
         raise ClientError("PARTNER_REQUIRED", "X-Partner-Id is required", 400)
-    return Partner.objects.get_or_create(external_id=token)[0]
+    partner = Partner.objects.filter(external_id=token).first()
+    if partner is None:
+        raise ClientError("PARTNER_NOT_FOUND", "Partner is not registered in StarPay", 404)
+    return partner
 
 
 def partner_unavailable() -> None:

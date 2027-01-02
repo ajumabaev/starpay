@@ -20,12 +20,11 @@ export function effectiveMediaCdnHost(): string {
   if (typeof window !== "undefined") {
     const site = window.location.hostname.toLowerCase();
     if (site === "starpay.com.uz" || site === "www.starpay.com.uz") return "media.starpay.com.uz";
-    if (site === "market.jumabaev.com") return "media.starpay.com.uz";
     if (site.startsWith("market.") && site.includes(".")) {
       return `media.${site.slice(site.indexOf(".") + 1)}`;
     }
   }
-  if (SITE_HOST === "starpay.com.uz" || SITE_HOST === "www.starpay.com.uz" || SITE_HOST === "market.jumabaev.com") {
+  if (SITE_HOST === "starpay.com.uz" || SITE_HOST === "www.starpay.com.uz") {
     return "media.starpay.com.uz";
   }
   return "";

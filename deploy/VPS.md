@@ -19,6 +19,7 @@ chown -R actions:actions /opt/apps/starpay
 # First deploy rsyncs compose from GitHub Actions; or copy manually:
 bash /opt/apps/starpay/deploy/gen-prod-env.sh
 install -m 0644 /opt/apps/starpay/deploy/caddy-proxy/sites/starpay.caddy /opt/caddy-proxy/sites/starpay.caddy
+install -m 0644 /opt/apps/starpay/deploy/caddy-proxy/sites/market.caddy /opt/caddy-proxy/sites/market.caddy
 docker restart caddy-proxy
 ```
 

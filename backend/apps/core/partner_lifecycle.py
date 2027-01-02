@@ -17,6 +17,8 @@ from .models import BuyOrder, OnChainTransfer, Partner
 logger = logging.getLogger(__name__)
 
 CONSOLE_ERRORS = {
+    "USERNAME_TAKEN": _("This username is already in use."),
+    "INVALID_USERNAME": _("Use 3–32 letters, numbers, a dot, underscore or hyphen."),
     "PHONE_TAKEN": _("This login is already in use."),
     "INVALID_PHONE": _("Enter a complete Uzbekistan phone number."),
     "WEAK_PASSWORD": _("Password must be at least 8 characters."),
@@ -54,17 +56,18 @@ def _restrict(partner: Partner, payload: dict) -> None:
 
 
 def create_partner(*, login: str, password: str, name: str = "") -> Partner:
-    body = _console("", {"phone": login, "password": password, "name": name})
+    body = _console("", {"username": login, "password": password, "name": name})
     partner, _created = Partner.objects.update_or_create(
-        external_id=str(body["id"]), defaults={"username": body["phone"], "name": name}
+        external_id=str(body["id"]), defaults={"username": body["username"], "name": name}
     )
     return partner
 
 
 def change_credentials(partner: Partner, *, login: str = "", password: str = "") -> None:
-    body = _console(f"/{partner.external_id}", {"phone": login, "password": password})
-    partner.username = body["phone"]
-    partner.save(update_fields=["username", "updated_at"])
+    body = _console(f"/{partner.external_id}", {"username": login, "password": password})
+    if login:
+        partner.username = body["username"]
+        partner.save(update_fields=["username", "updated_at"])
 
 
 def set_blocked(partner: Partner, blocked: bool) -> dict:

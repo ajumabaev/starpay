@@ -247,6 +247,7 @@ def ops_stats(partner: Partner) -> dict:
         "revenue_currency": "UZS",
         "commission": {"default": str(partner.commission_percent), **rates},
         "debt": partner_debt.summary(partner),
+        "clients_hidden": CONSOLE_HIDE_CLIENTS,
     }
 
 

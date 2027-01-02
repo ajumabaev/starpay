@@ -125,7 +125,7 @@ ensure_caddy_on_app_network() {
     return 0
   fi
   # Never admin_net: Console's container is also aliased `backend` there, so Caddy
-  # would proxy market.jumabaev.com at the wrong app (HTTP 400 DisallowedHost).
+  # would proxy starpay.com.uz at the wrong app (HTTP 400 DisallowedHost).
   app_net="$(docker inspect "${backend_name}" --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' 2>/dev/null \
     | grep -v -E '^(web-proxy|admin_net)$' | head -1 || true)"
   if [[ -n "${app_net}" ]]; then
@@ -165,8 +165,12 @@ ensure_caddy_on_app_network
 
 PROXY_DIR="${CADDY_PROXY_DIR:-/opt/caddy-proxy}"
 SITE_SRC="${ROOT}/deploy/caddy-proxy/sites/starpay.caddy"
+MARKET_SRC="${ROOT}/deploy/caddy-proxy/sites/market.caddy"
 if [[ -f "$SITE_SRC" && -d "${PROXY_DIR}/sites" ]]; then
   install -m 0644 "$SITE_SRC" "${PROXY_DIR}/sites/starpay.caddy"
+  if [[ -f "$MARKET_SRC" ]]; then
+    install -m 0644 "$MARKET_SRC" "${PROXY_DIR}/sites/market.caddy"
+  fi
   if docker ps --format '{{.Names}}' | grep -qx caddy-proxy; then
     echo "[vps-deploy] restart edge caddy-proxy"
     docker restart caddy-proxy

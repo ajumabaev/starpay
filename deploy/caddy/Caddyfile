@@ -21,6 +21,10 @@
 {$CADDY_SITE_ADDRESS::80} {
 	encode zstd gzip
 
+	# A 301 to add the trailing slash breaks Chrome HTTP/3 (ERR_QUIC_PROTOCOL_ERROR).
+	@admin_noslash path /{$DJANGO_ADMIN_URL_PATH:admin}
+	rewrite @admin_noslash /{$DJANGO_ADMIN_URL_PATH:admin}/
+
 	handle /.caddy-health {
 		respond "ok" 200
 	}
@@ -28,8 +32,8 @@
 	# Same-origin proxy to public R2 CDN (TGS fetch without CORS or Telethon).
 	handle /cdn-media/* {
 		uri strip_prefix /cdn-media
-		reverse_proxy https://media.market.jumabaev.com:443 {
-			header_up Host media.market.jumabaev.com
+		reverse_proxy https://media.starpay.com.uz:443 {
+			header_up Host media.starpay.com.uz
 		}
 	}
 

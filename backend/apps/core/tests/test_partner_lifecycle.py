@@ -144,11 +144,11 @@ class PartnerLifecycleTests(TestCase):
         self.assertTrue(done.provider_snapshot["final"])
         self.assertEqual(BuyOrder.objects.filter(pk__in=[paid.pk, done.pk]).count(), 2)
 
-    @patch("apps.core.partner_lifecycle._console", return_value={"id": "11", "phone": "+998901110011"})
+    @patch("apps.core.partner_lifecycle._console", return_value={"id": "11", "username": "bea"})
     def test_create_partner_stores_console_id(self, _console):
-        partner = create_partner(login="+998901110011", password="password1", name="Bea")
+        partner = create_partner(login="bea", password="password1", name="Bea")
         self.assertEqual(partner.external_id, "11")
-        self.assertEqual(partner.username, "+998901110011")
+        self.assertEqual(partner.username, "bea")
         self.assertEqual(partner.name, "Bea")
 
     def test_only_stars_and_premium_orders_bind_partner_wallet(self):

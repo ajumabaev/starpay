@@ -31,7 +31,15 @@ class OpsPartnerIsolationTests(TestCase):
             self.assertEqual(response.status_code, 400, path)
         self.assertEqual(Partner.objects.count(), 0)
 
+    def test_unknown_partner_is_not_created(self):
+        response = self.call("get", "/settings", partner="9")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["code"], "PARTNER_NOT_FOUND")
+        self.assertFalse(Partner.objects.filter(external_id="9").exists())
+
     def test_cards_and_wallets_are_isolated_and_core_is_untouched(self):
+        Partner.objects.create(external_id="1")
+        Partner.objects.create(external_id="2")
         card = self.call("post", "/settings/cards", CARD).json()["cards"][0]
         self.call("post", "/settings/cards", {**CARD, "card_number": "5614680000000001", "brand": "uzcard"})
         for address, word in (("UQa", "abandon"), ("UQb", "ability")):
@@ -53,6 +61,8 @@ class OpsPartnerIsolationTests(TestCase):
     @patch.object(Account, "resolved_api_hash", return_value="hash")
     @patch.object(Account, "resolved_api_id", return_value="1")
     def test_telegram_auth_uses_partner_session(self, _api_id, _api_hash, send):
+        Partner.objects.create(external_id="1")
+        Partner.objects.create(external_id="2")
         for phone in ("+998901234561", "+998901234562", "+998901234563"):
             response = self.call("post", "/telegram/code", {"phone": phone, "roles": ["payment"]})
             self.assertEqual(response.status_code, 200)
@@ -66,11 +76,13 @@ class OpsPartnerIsolationTests(TestCase):
         self.assertFalse(Account.objects.exists())
 
     def test_fragment_and_monitoring_are_unavailable(self):
+        Partner.objects.create(external_id="1")
         for path in ("/telegram/fragment/login", "/telegram/monitor"):
             response = self.call("post", path, {"id": "1"})
             self.assertEqual(response.json()["code"], "FEATURE_UNAVAILABLE")
 
     def test_orders_are_blocked(self):
+        Partner.objects.create(external_id="1")
         order = "00000000-0000-0000-0000-000000000000"
         self.assertEqual(self.call("get", f"/orders/{order}").status_code, 404)
         for action in ("process", "complete", "unfreeze"):
