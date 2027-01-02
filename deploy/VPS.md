@@ -1,6 +1,6 @@
 # StarPay VPS (shared with ds-store)
 
-Host: `86.107.197.220`. App path: `/opt/apps/starpay`. Domain: `market.jumabaev.com`.
+Host: `86.107.197.220`. App path: `/opt/apps/starpay`. Domain: `starpay.com.uz`.
 
 Edge proxy: `/opt/caddy-proxy` (`deploy/caddy-proxy/sites/starpay.caddy` → `starpay-caddy:80`). Docker network: `web-proxy`.
 
@@ -26,9 +26,9 @@ GitHub **Environment `production`**:
 
 | Name | Type | Value |
 |------|------|--------|
-| `PUBLIC_ORIGIN` | variable | `https://market.jumabaev.com` (no locale segment) |
+| `PUBLIC_ORIGIN` | variable | `https://starpay.com.uz` (no locale segment) |
 
-`WEBAPP_ENTRY_URL` defaults to `{PUBLIC_ORIGIN}/en/shop` — only the **bot Menu / Web App entry** default. User locale still comes from DB + cookies (`/me` after login); Mini App and browser redirect `/en/…` → `/ru/…` when profile says `ru`. BotFather Login Widget domain = `market.jumabaev.com` (no path).
+`WEBAPP_ENTRY_URL` defaults to `{PUBLIC_ORIGIN}/en/shop` — only the **bot Menu / Web App entry** default. User locale still comes from DB + cookies (`/me` after login); Mini App and browser redirect `/en/…` → `/ru/…` when profile says `ru`. BotFather Login Widget domain = `starpay.com.uz` (no path).
 | `VPS_APP_PATH` | secret (optional) | `/opt/apps/starpay` |
 
 Self-hosted runner (once):
@@ -50,7 +50,7 @@ Manual: **Actions → Deploy** (workflow_dispatch).
 
 1. R2 token с доступом к **обоим** `starpay-store-*-prod` (не `storebox-*`).
 2. На сервере: `bash deploy/configure-r2-env.sh` → дописать ключи в `.env` → `bash scripts/vps-deploy.sh`.
-3. GitHub **Variables**: `NEXT_PUBLIC_MEDIA_CDN_HOST=media.market.jumabaev.com` и пересборка frontend (Deploy).
+3. GitHub **Variables**: `NEXT_PUBLIC_MEDIA_CDN_HOST=media.starpay.com.uz` и пересборка frontend (Deploy).
 4. Подробно: [deploy/R2.md](R2.md).
 
 ## Fragment on production VPS

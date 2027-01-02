@@ -65,7 +65,7 @@ jobs:
             origin="${PUBLIC_ORIGIN_VAR:-}"
           fi
           if [ -z "$origin" ]; then
-            origin="https://market.jumabaev.com"
+            origin="https://starpay.com.uz"
             echo "::warning::PUBLIC_ORIGIN not set; using ${origin}"
           fi
           origin="$(printf '%s' "$origin" | tr -d '\r' | xargs)"
@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           host="$(printf '%s' "${MEDIA_CDN_VAR:-}" | tr -d '\r' | xargs)"
           if [ -z "$host" ]; then
-            host="media.market.jumabaev.com"
+            host="media.starpay.com.uz"
             echo "::warning::NEXT_PUBLIC_MEDIA_CDN_HOST not set; using ${host}"
           fi
           host="${host#https://}"

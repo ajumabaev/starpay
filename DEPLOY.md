@@ -78,7 +78,7 @@ Manual redeploy: **Actions → Deploy**. Ops (SSH UFW, recover stack): **Actions
 
 | Name | Type | Required | Purpose |
 |------|------|----------|---------|
-| `PUBLIC_ORIGIN` | variable (or secret) | recommended | `https://market.jumabaev.com` — baked into frontend image SEO |
+| `PUBLIC_ORIGIN` | variable (or secret) | recommended | `https://starpay.com.uz` — baked into frontend image SEO |
 | `VPS_APP_PATH` | secret | no | Default `/opt/apps/starpay` |
 
 Deploy does **not** use inbound SSH from GitHub-hosted runners. A self-hosted runner on the VPS (`deploy/setup-runner-starpay.sh`) or the existing `ds-store-vps` runner (label `vps`) runs the deploy job.
@@ -126,5 +126,5 @@ bash scripts/vps-deploy.sh
 
 - Backend starts with `migrate --noinput` only — commit migrations in git; never rely on runtime `makemigrations` in prod
 - Dev overlay (`npm run up:dev`) still runs `makemigrations`
-- Media uploads are served by Django at `/media/` (Caddy proxies them). With Cloudflare R2 enabled (`USE_R2_MEDIA`), library/gift/avatar bytes live in the public bucket and browsers use `https://media.market.jumabaev.com/…` — see [deploy/R2.md](deploy/R2.md). Prefer bucket lifecycle/versioning over relying only on tarball `backend/media` when R2 is on.
+- Media uploads are served by Django at `/media/` (Caddy proxies them). With Cloudflare R2 enabled (`USE_R2_MEDIA`), library/gift/avatar bytes live in the public bucket and browsers use `https://media.starpay.com.uz/…` — see [deploy/R2.md](deploy/R2.md). Prefer bucket lifecycle/versioning over relying only on tarball `backend/media` when R2 is on.
 - Rotate MEXC keys if they ever leaked into chat/logs; whitelist VPS egress IP on MEXC
