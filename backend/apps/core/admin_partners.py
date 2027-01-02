@@ -94,6 +94,7 @@ class PartnerForm(forms.ModelForm):
 
 LIMIT_FIELDS = (
     "max_order_amount_uzs",
+    "max_open_orders",
     "commission_percent",
     "commission_stars_percent",
     "commission_premium_percent",
@@ -142,6 +143,9 @@ class PartnerAdmin(UnfoldModelAdmin):
         edited = [field for field in ("name", *LIMIT_FIELDS) if field in form.changed_data]
         if edited:
             obj.save(update_fields=[*edited, "updated_at"])
+            from .partner_routing import rebuild_ready_partners
+
+            rebuild_ready_partners()
         try:
             if data.get("delete_account"):
                 self._report(request, partner_lifecycle.delete_partner(obj))

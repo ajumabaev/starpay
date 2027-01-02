@@ -3003,6 +3003,16 @@ class BuyOrderAdmin(BrowseOnlyMixin, UnfoldModelAdmin):
             if obj.assigned_partner and not obj.assigned_partner.accepts_orders:
                 messages.error(request, _("This partner cannot receive orders."))
                 return
+            if obj.assigned_partner:
+                from .partner_routing import OPEN_STATUSES
+
+                if order.status in OPEN_STATUSES:
+                    busy = obj.assigned_partner.orders.filter(status__in=OPEN_STATUSES).exclude(pk=order.pk).count()
+                    if busy >= obj.assigned_partner.max_open_orders:
+                        messages.error(
+                            request, _("This partner already has the maximum number of orders in progress.")
+                        )
+                        return
             order.assigned_partner = obj.assigned_partner
             meta = dict(order.metadata or {})
             meta.pop("partner_commission_percent", None)

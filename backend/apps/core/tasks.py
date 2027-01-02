@@ -314,9 +314,11 @@ def retry_stale_fulfillments() -> dict:
 @shared_task
 def refresh_partner_balances_task() -> dict:
     """Keep partner USDT balances warm so checkout never calls the chain."""
-    from .partner_routing import refresh_partner_balances
+    from .partner_routing import rebuild_ready_partners, refresh_partner_balances
 
-    return refresh_partner_balances()
+    result = refresh_partner_balances()
+    result["ready"] = rebuild_ready_partners()
+    return result
 
 
 @shared_task

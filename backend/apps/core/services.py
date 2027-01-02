@@ -1725,7 +1725,7 @@ def create_buy_order(
     from .numbering import LOCK_BUY_ORDER, create_with_unique_number, next_number_for
     from .partner_routing import route_order
 
-    # Reads chain balances, so it stays outside the transaction.
+    # The ready list is already in cache, so this does not call the chain.
     assignment = None
     # Inventory NFTs and hand-fulfilled Premium are StarPay work.
     manual = product == PRODUCT_PREMIUM and is_manual_premium_months(qty)
@@ -1742,6 +1742,12 @@ def create_buy_order(
 
     with transaction.atomic():
         cancel_user_pending_orders(user=user)
+        if assignment is not None:
+            from .partner_routing import confirm_assignment
+
+            assignment = confirm_assignment(assignment, user)
+            if assignment is None:
+                meta.pop("partner_commission_percent", None)
 
         def _allocate() -> int:
             return next_number_for(BuyOrder, lock_key=LOCK_BUY_ORDER)

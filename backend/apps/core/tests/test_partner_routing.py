@@ -7,7 +7,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from apps.core.admin_site import admin_site
 from apps.core.models import Asset, BuyOrder, Partner, PaymentCard, User
 from apps.core import ton_chain
-from apps.core.partner_routing import refresh_partner_balances, route_order
+from apps.core.partner_routing import confirm_assignment, rebuild_ready_partners, refresh_partner_balances, route_order
 from apps.core.services import create_buy_order
 
 WALLET = "0:" + "a" * 64
@@ -56,6 +56,7 @@ class PartnerRoutingTests(TestCase):
             "cost_usdt": "5",
             **extra,
         }
+        rebuild_ready_partners()
         return route_order(**values)
 
     def call(self, method, path, body=None, partner="1"):
@@ -110,6 +111,39 @@ class PartnerRoutingTests(TestCase):
         self.assertEqual(result["updated"], 0)
         self.assertEqual(self.route().partner, self.partner)
 
+    def test_open_order_blocks_a_second_one_until_it_finishes(self):
+        self.prime("100")
+        self.make_order(1, self.partner, status=BuyOrder.STATUS_PAID)
+        self.assertIsNone(self.route())
+        BuyOrder.objects.filter(number=1).update(status=BuyOrder.STATUS_COMPLETED)
+        self.assertEqual(self.route().partner, self.partner)
+
+    def test_parallel_limit_comes_from_the_partner(self):
+        self.partner.max_open_orders = 2
+        self.partner.save(update_fields=["max_open_orders"])
+        self.prime("100")
+        self.make_order(1, self.partner)
+        self.assertEqual(self.route().partner, self.partner)
+
+    def test_ready_list_picks_at_random_and_empty_list_is_main(self):
+        self.prime("100")
+        other = self.make_partner("2", limit="100000")
+        rebuild_ready_partners()
+        with patch("apps.core.partner_routing.random.choice", return_value=other):
+            self.assertEqual(route_order(
+                user=self.user, product="stars", amount_fiat="50000", fiat_currency="UZS", cost_usdt="5"
+            ).partner, other)
+        cache.delete("partner-ready")
+        self.assertIsNone(route_order(
+            user=self.user, product="stars", amount_fiat="50000", fiat_currency="UZS", cost_usdt="5"
+        ))
+
+    def test_confirm_drops_a_partner_who_took_an_order(self):
+        self.prime("100")
+        assignment = self.route()
+        self.make_order(1, assignment.partner)
+        self.assertIsNone(confirm_assignment(assignment, self.user))
+
     def test_commission_default_and_overrides(self):
         self.prime("100")
         self.partner.commission_percent = Decimal("5")
@@ -138,6 +172,7 @@ class PartnerRoutingTests(TestCase):
         for number, (balance, expected) in enumerate(((Decimal("100"), self.partner), (Decimal("0"), None))):
             cache.clear()
             self.prime(balance)
+            rebuild_ready_partners()
             with patch("apps.core.services.build_quote", return_value=quote):
                 order = create_buy_order(
                     user=self.user,

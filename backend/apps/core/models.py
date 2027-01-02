@@ -4534,6 +4534,12 @@ class Partner(models.Model):
     max_order_amount_uzs = models.DecimalField(
         _("Max order amount (UZS)"), max_digits=18, decimal_places=2, null=True, blank=True
     )
+    max_open_orders = models.PositiveIntegerField(
+        _("Orders in progress"),
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text=_("Unpaid and processing orders this partner may hold at once. Main StarPay is not limited."),
+    )
     commission_percent = models.DecimalField(
         _("Default commission %"),
         max_digits=5,
