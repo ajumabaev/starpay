@@ -1,5 +1,0 @@
-# market.jumabaev.com is retired. The shop lives on starpay.com.uz.
-market.jumabaev.com, www.market.jumabaev.com {
-	tls internal
-	respond "Gone" 410
-}

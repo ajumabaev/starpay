@@ -165,12 +165,10 @@ ensure_caddy_on_app_network
 
 PROXY_DIR="${CADDY_PROXY_DIR:-/opt/caddy-proxy}"
 SITE_SRC="${ROOT}/deploy/caddy-proxy/sites/starpay.caddy"
-MARKET_SRC="${ROOT}/deploy/caddy-proxy/sites/market.caddy"
 if [[ -f "$SITE_SRC" && -d "${PROXY_DIR}/sites" ]]; then
   install -m 0644 "$SITE_SRC" "${PROXY_DIR}/sites/starpay.caddy"
-  if [[ -f "$MARKET_SRC" ]]; then
-    install -m 0644 "$MARKET_SRC" "${PROXY_DIR}/sites/market.caddy"
-  fi
+  # market.jumabaev.com is off. Do not install a site block for it.
+  rm -f "${PROXY_DIR}/sites/market.caddy"
   if docker ps --format '{{.Names}}' | grep -qx caddy-proxy; then
     echo "[vps-deploy] restart edge caddy-proxy"
     docker restart caddy-proxy

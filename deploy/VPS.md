@@ -6,7 +6,7 @@ Edge proxy: `/opt/caddy-proxy` (`deploy/caddy-proxy/sites/starpay.caddy` → `st
 
 ## Cloudflare (zone `jumabaev.com`)
 
-- `A` `market` (and `www.market` if used) → `86.107.197.220`, **proxied** (orange cloud).
+- `market.jumabaev.com` is not served. Do not add a site block or DNS record for it. Shop: `starpay.com.uz`.
 - **SSL/TLS → Overview: encryption mode `Full`** (not *Full (strict)*). Origin uses Caddy `tls internal`, like `ds-store.uz`.
 - Error **526** with origin up → almost always *Full (strict)* on this zone while the origin serves Caddy internal CA.
 - Alternative for strict: [Cloudflare Origin CA](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/) cert mounted on `/opt/caddy-proxy`.
@@ -19,8 +19,8 @@ chown -R actions:actions /opt/apps/starpay
 # First deploy rsyncs compose from GitHub Actions; or copy manually:
 bash /opt/apps/starpay/deploy/gen-prod-env.sh
 install -m 0644 /opt/apps/starpay/deploy/caddy-proxy/sites/starpay.caddy /opt/caddy-proxy/sites/starpay.caddy
-install -m 0644 /opt/apps/starpay/deploy/caddy-proxy/sites/market.caddy /opt/caddy-proxy/sites/market.caddy
-docker restart caddy-proxy
+rm -f /opt/caddy-proxy/sites/market.caddy
+docker exec caddy-proxy caddy reload --config /etc/caddy/Caddyfile
 ```
 
 GitHub **Environment `production`**:
