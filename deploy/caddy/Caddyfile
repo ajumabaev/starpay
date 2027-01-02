@@ -19,7 +19,9 @@
 }
 
 {$CADDY_SITE_ADDRESS::80} {
-	encode zstd gzip
+	# A compressed event stream dies on HTTP/2 and Chrome drops the whole tab.
+	@not_sse not path /api/sse/*
+	encode @not_sse zstd gzip
 
 	# A 301 to add the trailing slash breaks Chrome HTTP/3 (ERR_QUIC_PROTOCOL_ERROR).
 	@admin_noslash path /{$DJANGO_ADMIN_URL_PATH:admin}
@@ -74,7 +76,8 @@
 			# Preserve edge scheme (Cloudflare / upstream proxy). Do not force local http.
 			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
 			# Single backend upstream: do not mark it unhealthy (there is no failover,
-			# and active/passive failure windows caused 20-50s 503 blackouts under load).
+			# and a closed event stream must not black out the rest of the site).
+			max_fails 0
 			flush_interval -1
 			transport http {
 				dial_timeout 5s

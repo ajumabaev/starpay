@@ -115,11 +115,7 @@ export function captureInstallPrompt(): void {
   if (captureStarted) return;
   captureStarted = true;
   if ("serviceWorker" in navigator) {
-    void navigator.serviceWorker.getRegistrations().then((regs) => {
-      regs.forEach((reg) => {
-        void reg.unregister();
-      });
-    }).catch(() => undefined);
+    void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();

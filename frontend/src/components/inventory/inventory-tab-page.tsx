@@ -539,7 +539,10 @@ function OwnedGifts({
 
 /** Same chrome as catalog `/gifts` — title only under preview (no price). */
 function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
-  const thumb = ensureHttpsMediaUrl(item.thumb_url) || "";
+  const thumb = ensureHttpsMediaUrl(item.thumb_url) || ensureHttpsMediaUrl(item.preview_url) || "";
+  const preview = ensureHttpsMediaUrl(item.preview_url) || thumb;
+  const imageSrcSet =
+    thumb && preview && thumb !== preview ? `${thumb} 128w, ${preview} 512w` : undefined;
 
   return (
     <LocalizedLink
@@ -555,7 +558,9 @@ function InventoryGiftCard({ item }: { item: InventoryGiftItem }) {
     >
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <CatalogMediaImage
-          src={thumb}
+          src={preview}
+          fallbackSrc={thumb}
+          srcSet={imageSrcSet}
           sizes="(min-width: 1024px) 170px, 34vw"
           variant="gift"
           fit="contain"

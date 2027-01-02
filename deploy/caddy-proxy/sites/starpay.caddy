@@ -21,6 +21,8 @@ starpay.com.uz, www.starpay.com.uz {
 		health_timeout 5s
 		health_fails 3
 		fail_duration 10s
+		# A browser closing /api/sse/stream is not an upstream failure.
+		max_fails 0
 		transport http {
 			dial_timeout 5s
 			response_header_timeout 120s
